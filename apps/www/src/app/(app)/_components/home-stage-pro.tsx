@@ -38,13 +38,13 @@ export const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
     copy: {
       cn: {
         cta: '体验 Space',
-        prompt: '需要嵌套页面、数据库与实时同步？',
-        shortPrompt: '嵌套页面、数据库与同步？',
+        prompt: '需要嵌套页面、数据库与完整工作区？',
+        shortPrompt: '嵌套页面与完整工作区？',
       },
       en: {
         cta: 'Try Space',
-        prompt: 'Need nested pages, databases, and live sync?',
-        shortPrompt: 'Nested pages, databases & sync?',
+        prompt: 'Need nested pages, databases, and a full workspace?',
+        shortPrompt: 'Nested pages & full workspace?',
       },
     },
     target: 'space',
@@ -53,13 +53,13 @@ export const PRO_BRIDGES: Partial<Record<HomeAppId, ProBridge>> = {
     copy: {
       cn: {
         cta: '体验 Paper',
-        prompt: '需要分页修订与 DOCX 往返？',
-        shortPrompt: '分页修订与 DOCX 往返？',
+        prompt: '需要保留修订记录的 DOCX 往返？',
+        shortPrompt: '保留修订的 DOCX 往返？',
       },
       en: {
         cta: 'Try Paper',
-        prompt: 'Need tracked redlines and DOCX round-trip?',
-        shortPrompt: 'Redlines & DOCX round-trip?',
+        prompt: 'Need redlines that survive DOCX round-trip?',
+        shortPrompt: 'Redlines with DOCX round-trip?',
       },
     },
     target: 'paper',

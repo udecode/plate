@@ -79,9 +79,9 @@ export const homeDocsValue: DocumentJSON = {
     {
       children: [
         { bold: true, text: 'Owner' },
-        { text: ' Maya Chen, GC · ' },
+        { text: ' Maya Chen · ' },
         { bold: true, text: 'Target' },
-        { text: ' Dec\u00A018' },
+        { text: '\u00A0Dec\u00A018' },
       ],
       id: 'lr.meta',
       type: 'paragraph',

@@ -89,26 +89,32 @@ export function HomeStage({
             />
           )}
           <div className="relative" data-app={app} data-home-preview>
-            {!isPro && (
+            {/* Keep the bento and live Docs editor mounted across tab switches
+                so edits typed in Overview or Docs survive visiting other tabs. */}
+            <div
+              aria-hidden={!bento || undefined}
+              className={
+                bento
+                  ? 'animate-in fade-in-0 motion-reduce:animate-none'
+                  : 'hidden'
+              }
+            >
+              <HomeBento
+                expanded={app === 'docs'}
+                locale={locale}
+                onOpen={open}
+              />
+            </div>
+            {!bento && !isPro && (
               <div
-                // A new key per stage replays the enter motion; Overview and Docs
-                // share one so the live Docs editor is never remounted.
-                key={bento ? 'bento' : app}
+                key={app}
                 className="animate-in fade-in-0 motion-reduce:animate-none"
-                data-slot={bento ? undefined : 'home-starter-canvas'}
+                data-slot="home-starter-canvas"
               >
-                {bento ? (
-                  <HomeBento
-                    expanded={app === 'docs'}
-                    locale={locale}
-                    onOpen={open}
-                  />
-                ) : (
-                  <StageView
-                    app={app}
-                    playgroundPreviewData={playgroundPreviewData}
-                  />
-                )}
+                <StageView
+                  app={app}
+                  playgroundPreviewData={playgroundPreviewData}
+                />
               </div>
             )}
             {isPro && !isDesktop && (

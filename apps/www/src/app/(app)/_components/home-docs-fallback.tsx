@@ -68,8 +68,8 @@ export function HomeDocsFallback() {
           Copilot GA launch review
         </p>
         <p className="m-0 px-0 py-1 text-foreground">
-          <strong className="font-bold">Owner</strong> Maya Chen, GC ·{' '}
-          <strong className="font-bold">Target</strong> Dec&nbsp;18
+          <strong className="font-bold">Owner</strong> Maya Chen ·{' '}
+          <strong className="font-bold">Target</strong>&nbsp;Dec&nbsp;18
         </p>
         <p className="m-0 px-0 py-1 text-foreground">
           Customer contracts stay in-region and never train shared models.
@@ -208,8 +208,7 @@ export function HomeDocsFallback() {
                 </span>
               </div>
             </div>
-            <div className="relative mt-1.5 mb-1 ps-7 text-sm">
-              <div className="absolute start-[9px] top-0 h-full w-0.5 shrink-0 bg-muted" />
+            <div className="relative mt-1.5 mb-1 text-sm">
               <p className="text-foreground">SOC 2 CC8.1: is the ID logged?</p>
             </div>
           </div>
@@ -233,7 +232,7 @@ export function HomeDocsFallback() {
                 </span>
               </div>
             </div>
-            <div className="relative mt-1 mb-1 ps-7 text-sm">
+            <div className="relative mt-1 mb-1 text-sm">
               <p className="text-foreground">Yes, with a timestamp.</p>
             </div>
           </div>

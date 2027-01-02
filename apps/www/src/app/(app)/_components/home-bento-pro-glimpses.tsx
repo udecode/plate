@@ -218,13 +218,6 @@ const AGENT_CHECKLIST = [
     owner: 'Priya',
     title: '50k-row hydration < 4s',
   },
-  {
-    badge: 'Todo',
-    badgeClass: 'bg-muted text-muted-foreground',
-    done: false,
-    owner: 'Elena',
-    title: 'Cut over 42 pilot accounts',
-  },
 ] as const;
 
 export function AgentGlimpse({
@@ -277,11 +270,11 @@ export function AgentGlimpse({
               comfortable ? 'text-xs' : 'text-[10px]'
             )}
           >
-            1/4 done
+            1/2 done
           </span>
         </div>
         <div className="relative h-1 rounded-full bg-muted">
-          <span className="absolute inset-y-0 left-0 w-1/4 rounded-full bg-foreground" />
+          <span className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-foreground" />
         </div>
         <ul
           className={cn(
@@ -289,16 +282,8 @@ export function AgentGlimpse({
             comfortable ? 'text-xs' : 'text-[10.5px]'
           )}
         >
-          {AGENT_CHECKLIST.map((item, index) => (
-            <li
-              key={item.title}
-              className={cn(
-                'flex items-center gap-1.5',
-                index === 2 &&
-                  !comfortable &&
-                  'hidden lg:[@container(min-height:170px)]:flex'
-              )}
-            >
+          {AGENT_CHECKLIST.map((item) => (
+            <li key={item.title} className="flex items-center gap-1.5">
               <span
                 className={cn(
                   'flex size-3 shrink-0 items-center justify-center rounded-[3px] text-[8px]',
