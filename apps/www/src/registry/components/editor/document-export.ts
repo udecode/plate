@@ -48,7 +48,18 @@ export type WordProjection = CleanProjection | 'review';
 
 const loadDocx = () => import('platejs/docx');
 const loadKatex = () => import('katex');
-const loadReactServer = () => import('react-dom/server');
+const loadReactServer = async () => {
+  const mod = await import('react-dom/server');
+  return {
+    renderToStaticMarkup:
+      mod.renderToStaticMarkup ??
+      (
+        mod as unknown as {
+          default?: Pick<typeof mod, 'renderToStaticMarkup'>;
+        }
+      ).default?.renderToStaticMarkup,
+  };
+};
 
 const A4_PAGE_SIZE = { height: '297mm', width: '210mm' } as const;
 const LETTER_PAGE_SIZE = { height: '11in', width: '8.5in' } as const;

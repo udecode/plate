@@ -21,6 +21,7 @@ import {
   slotFacet,
   valueOf,
 } from '../core';
+import { omitPlugins } from '../core/plugin';
 import { isString } from '../core/plugin-utils';
 import { recall } from '../core/recall';
 import { words } from '../core/render-values';
@@ -668,14 +669,7 @@ export function createStaticNodeKeyResolver() {
   };
 }
 
-const withoutSync = (plugins: readonly Plugin[]): readonly Plugin[] =>
-  plugins.flatMap((plugin): readonly Plugin[] =>
-    Array.isArray(plugin)
-      ? withoutSync(plugin)
-      : 'key' in plugin && plugin.key === 'sync'
-        ? []
-        : [plugin]
-  );
+const SYNC_ONLY = new Set(['sync']);
 
 export function createStaticReadEditor(
   doc: DocumentJSON,
@@ -690,7 +684,7 @@ export function createStaticReadEditor(
   const editor = createEditor({
     history: false,
     initialValue,
-    plugins: withoutSync(effectiveKit.plugins.input),
+    plugins: omitPlugins(effectiveKit.plugins.input, SYNC_ONLY),
     readOnly: true,
   });
   if (rootName !== 'main') ROOT_SCOPE.set(editor, rootName);

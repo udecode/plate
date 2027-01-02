@@ -1410,7 +1410,12 @@ export type TemplateIntakeViewProps = Readonly<{
   template: TemplateDocumentInput;
 }>;
 
-const loadReactServer = () => import('react-dom/server');
+const loadReactServer = () =>
+  import('react-dom/server').then((m) => ({
+    renderToStaticMarkup:
+      m.renderToStaticMarkup ??
+      (m as unknown as { default?: typeof m }).default?.renderToStaticMarkup,
+  }));
 
 /**
  * Live-compiled agreement beside a schema-derived intake form, with optional

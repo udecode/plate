@@ -1,6 +1,6 @@
 import { createEditor, type Editor, type EditorOptions } from './editor';
-import type { Plugin } from './facet';
 import { contributionFacet } from './facets';
+import { omitPlugins } from './plugin';
 import { hasEdits, isCollapsed, valueOf } from './read';
 import { createSignal } from './signal';
 import { copyPluginStores } from './stores';
@@ -27,12 +27,6 @@ export function createBranch(
 ): Editor {
   const { without = [], ...rest } = options;
   const excluded = new Set(['sync', ...without]);
-  const isIn = (plugin: Plugin): boolean =>
-    Array.isArray(plugin) || !('key' in plugin) || !excluded.has(plugin.key);
-  const prune = (plugins: readonly Plugin[]): readonly Plugin[] =>
-    plugins
-      .filter(isIn)
-      .map((plugin) => (Array.isArray(plugin) ? prune(plugin) : plugin));
   const { selection } = editor;
   let baseValue: DocumentJSON | null = null;
   if (!options.initialValue) {
@@ -61,7 +55,7 @@ export function createBranch(
         ? selection
         : null,
     ...rest,
-    plugins: prune(editor.plugins.input),
+    plugins: omitPlugins(editor.plugins.input, excluded),
   });
   copyPluginStores(editor, branch);
   return branch;

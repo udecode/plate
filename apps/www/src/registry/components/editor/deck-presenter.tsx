@@ -1305,7 +1305,14 @@ export async function printDeck(
 
   if (deck.slides.length === 0) return false;
 
-  const { renderToStaticMarkup } = await import('react-dom/server');
+  const reactServerMod = await import('react-dom/server');
+  const renderToStaticMarkup =
+    reactServerMod.renderToStaticMarkup ??
+    (
+      reactServerMod as unknown as {
+        default?: Pick<typeof reactServerMod, 'renderToStaticMarkup'>;
+      }
+    ).default?.renderToStaticMarkup;
   const autoFitEnabled = storedDesign?.autoFit ?? true;
   const renderedSlides: string[] = [];
 

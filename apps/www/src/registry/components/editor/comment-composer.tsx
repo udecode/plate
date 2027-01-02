@@ -538,17 +538,15 @@ function CommentFocusRestorer({
     const buffered = takeBufferedInputRef.current?.() ?? null;
     if (buffered && buffered.text.length > 0) {
       onBufferedInputRef.current?.(buffered.text, buffered.submit);
+      if (!buffered.submit) focusEditor(editor);
       return;
     }
-    const { children } = valueOf(editor);
-    if (!selectionOf(editor) && normalizeBody(children)) {
-      editor.update(
-        (tx) => {
-          caretInto(tx, tx.state.doc.size(), undefined, -1);
-        },
-        { save: false }
-      );
+    if (!selectionOf(editor) && normalizeBody(valueOf(editor).children)) {
+      editor.update((tx) => caretInto(tx, tx.state.doc.size(), undefined, -1), {
+        save: false,
+      });
     }
+    focusEditor(editor);
   }, [autoFocus, editor, readOnly]);
 
   useIsomorphicLayoutEffect(() => {
@@ -949,14 +947,6 @@ export function CommentInput({
     >
       <div className="relative flex min-w-0 grow flex-col gap-1">
         <EditorRoot editor={commentEditor} readOnly={saving}>
-          <CommentFocusRestorer
-            autoFocus={autoFocus}
-            focusRef={focusRef}
-            formRef={formRef}
-            onBufferedInput={applyBufferedInput}
-            restoreTick={focusRestoreTick}
-            takeBufferedInput={takeBufferedInput}
-          />
           {showAvatar ? (
             <div className="flex items-start gap-2">
               <Avatar
@@ -1190,6 +1180,14 @@ export function CommentInput({
               </div>
             </div>
           )}
+          <CommentFocusRestorer
+            autoFocus={autoFocus}
+            focusRef={focusRef}
+            formRef={formRef}
+            onBufferedInput={applyBufferedInput}
+            restoreTick={focusRestoreTick}
+            takeBufferedInput={takeBufferedInput}
+          />
         </EditorRoot>
         {failure && <CommentError message={failure} />}
       </div>

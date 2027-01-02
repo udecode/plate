@@ -30,7 +30,14 @@ export const TOOL_CLASS =
   'h-10 w-9 gap-1.5 p-0 text-xs font-medium sm:h-7 sm:w-auto sm:px-2';
 
 async function downloadClientCopy(client: ClientProjection['document']) {
-  const { renderToStaticMarkup } = await import('react-dom/server');
+  const reactServerMod = await import('react-dom/server');
+  const renderToStaticMarkup =
+    reactServerMod.renderToStaticMarkup ??
+    (
+      reactServerMod as unknown as {
+        default?: Pick<typeof reactServerMod, 'renderToStaticMarkup'>;
+      }
+    ).default?.renderToStaticMarkup;
   const { data } = await renderStaticHtml(client, {
     component: EditorStatic,
     plugins: ClientCopyKit,

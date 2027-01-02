@@ -19,7 +19,6 @@ import {
   hasPlugin,
   insertBlocks,
   isElementNode,
-  isTextblock,
   keymap,
   move,
   type NodeJSON,
@@ -196,16 +195,17 @@ const siblingBeside = (
   side: -1 | 1
 ): Block | null => siblingBlocks(state, block, side).next().value ?? null;
 
-/** The block of text around the anchor of a range, or the one that starts there, unless it is inside another block. */
+/** The outermost block around the anchor of a range, or the one that starts there. */
 const topBlockAtAnchor = (
   state: EditorState,
   { anchor: { pos, root } }: Span
 ): Block | null => {
   const outermostAt = (at: number) => chainAt(state, point(at, root)).at(0);
-  const block =
+  return (
     outermostAt(pos) ??
-    (pos < state.doc.size(root) ? outermostAt(pos + 1) : undefined);
-  return block && isTextblock(state, block.node.type) ? block : null;
+    (pos < state.doc.size(root) ? outermostAt(pos + 1) : undefined) ??
+    null
+  );
 };
 
 /** The place before the top block of text with an index, or after the last one. */

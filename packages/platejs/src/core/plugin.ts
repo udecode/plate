@@ -338,3 +338,20 @@ function compile(input: readonly PluginNode[]): CompiledPlugins {
   return compiled;
 }
 const isList = (item: Plugin): item is readonly Plugin[] => Array.isArray(item);
+
+/** Drops plugins in `excluded` and any plugin that transitively requires one. */
+export function omitPlugins(
+  plugins: readonly Plugin[],
+  excluded: ReadonlySet<string>
+): readonly Plugin[] {
+  const isDropped = (plugin: PluginNode): boolean => {
+    if (plugin.kind === 'facet') return false;
+    const def = unwrapPlugin(plugin);
+    return excluded.has(def.key) || def.requires.some(isDropped);
+  };
+  const walk = (items: readonly Plugin[]): readonly Plugin[] =>
+    items.flatMap((item): readonly Plugin[] =>
+      isList(item) ? walk(item) : isDropped(item) ? [] : [item]
+    );
+  return walk(plugins);
+}
