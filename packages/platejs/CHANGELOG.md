@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.221
+
+### Patch Changes
+
+- [`4a8527b`](https://github.com/udecode/plate/commit/4a8527bf8eba33f998cc2400d8a7e02af6be3c8f) by [@zbeyens](https://github.com/zbeyens) – Fix Copilot ghost text, Tab acceptance, and keyboard triggers when the editor is wrapped with `authoredEditor`.
+
 ## 54.0.0-beta.220
 
 ### Patch Changes
