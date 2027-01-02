@@ -23,7 +23,6 @@ import {
   pointAtOwnList,
   PROBED,
   readable,
-  readConfigValueFast,
   readHeadInfoFast,
   readRefShaFast,
   REMOTE,
@@ -361,18 +360,6 @@ export const start = (root, { remote = REMOTE } = {}) => {
   } else if (isTeamClone(main)) {
     pointAtOwnList(main);
     installHooks(main);
-  }
-  const mainSyncDriver = 'node tooling/scripts/main-sync.mjs --merge %O %A %B';
-  const privMeta = resolveGitMetaFast(main, PRIVATE_DIR);
-  if (
-    !privMeta ||
-    readConfigValueFast(
-      path.join(privMeta.commonDir, 'config'),
-      'merge "main-sync"',
-      'driver'
-    ) !== mainSyncDriver
-  ) {
-    privateMust(main, ['config', 'merge.main-sync.driver', mainSyncDriver]);
   }
   if (main === root) return null;
   if (isSplit(root)) followBranch(root);

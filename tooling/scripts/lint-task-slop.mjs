@@ -64,7 +64,7 @@ function checkAddedCommentSlopInRepo(
 ) {
   if (codePaths.length === 0) return [];
 
-  const mergeBase = runGit(['merge-base', 'HEAD', 'origin/next']);
+  const mergeBase = runGit(['merge-base', 'HEAD', 'origin/main']);
   const baseRef =
     mergeBase.status === 0 && mergeBase.stdout.trim()
       ? mergeBase.stdout.trim()

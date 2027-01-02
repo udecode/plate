@@ -34,16 +34,16 @@ Follow `.github/ISSUE_TEMPLATE/bug.yml` or `.github/ISSUE_TEMPLATE/feature_reque
 - Write `NOT_ENOUGH_INFO` for any field you cannot ground in direct observation; never guess.
 - Public reproductions (minimal repo, CodeSandbox, StackBlitz, or a Draft PR) beat screenshots.
 
-## Opening a draft PR into `next` as intake
+## Opening a draft PR into `main` as intake
 
-1. Cut a branch from `origin/next` and keep the diff focused on one issue or prototype.
+1. Cut a branch from `origin/main` and keep the diff focused on one issue or prototype.
 2. Run the checks available in a public checkout:
    ```sh
    pnpm install
    pnpm lint
    pnpm --filter <package> build
-   git fetch origin next
+   git fetch origin main
    pnpm check --affected
    ```
    `pnpm check --affected` automatically skips private test and internal checks when the private repository is absent, and still validates public typechecking, manifests, and buildable surfaces.
-3. Open the PR as a **Draft** targeting `next`, link the related issue, and fill in `## Why`, `## Scope`, and `## Verification` with the exact commands you ran and what still needs private test or browser verification.
+3. Open the PR as a **Draft** targeting `main`, link the related issue, and fill in `## Why`, `## Scope`, and `## Verification` with the exact commands you ran and what still needs private test or browser verification.

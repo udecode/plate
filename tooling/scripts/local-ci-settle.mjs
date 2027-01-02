@@ -61,7 +61,7 @@ export const settleCheckCommand = (
     console.error(why ? `[local-ci] settle-check: ${why}` : SETTLE_USAGE);
     return 1;
   };
-  let ref = 'origin/next';
+  let ref = 'origin/main';
   let useStdin = false;
   const sessions = [];
   for (let at = 0; at < args.length; at += 1) {

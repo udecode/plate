@@ -297,8 +297,8 @@ export const plateUiInvariantSteps = [
     light: true,
     run: 'bun --cwd apps/www scripts/pricing-launch-invariants.ts',
     invariant:
-      'Account seat, plan-label, profile-action (incl. founder setup call), setup-copy transition, checkout-step, 1,024-state primary CTA, and catalog search/commandLabel resolvers uphold exhaustive single-owner invariants across all plan/GitHub/invite/checkout states (with matching server-side owner-seat revoke 403 guard), /pricing dynamic tier selection/emphasis and PLATE_SITE_URL stay single-owner, BusinessInvoicePoSection stays purely controlled on runtime PLATE_API_URL with exact api/ validation/billing/attribution parity, pricing terms strip keeps /pricing.md and beta links popover-only, CN catalog and skills/plate/references/pricing.md stay in parity, all ga-cutover PRE_CUTOVER_RULES exist and transform cleanly while covering every skills/plate, content/docs, and commercial plate-plus pin, and PRICING_CHECKOUT_FLAGS match api/wrangler.jsonc CHECKOUT_DISABLED.',
-    fix: "Fix the reported pricing/account state-owner, CN/skills parity, ga-cutover preflight/coverage, or api/ contract drift and rerun pnpm check pricing-launch-invariants (or debug with bun --cwd apps/www scripts/pricing-launch-invariants.ts --case='<id>')",
+      'Account seat, plan-label, profile-action (incl. founder setup call), setup-copy transition, checkout-step, 1,024-state primary CTA, and catalog search/commandLabel resolvers uphold exhaustive single-owner invariants across all plan/GitHub/invite/checkout states (with matching server-side owner-seat revoke 403 guard), /pricing dynamic tier selection/emphasis and PLATE_SITE_URL stay single-owner, BusinessInvoicePoSection stays purely controlled on runtime PLATE_API_URL with exact api/ validation/billing/attribution parity, pricing terms strip keeps /pricing.md and beta links popover-only, CN catalog and skills/plate/references/pricing.md stay in parity, commercial/docs/skills files have zero plate-plus, beta.platejs.org, @beta, or potion.platejs.org regressions, and PRICING_CHECKOUT_FLAGS match api/wrangler.jsonc CHECKOUT_DISABLED.',
+    fix: "Fix the reported pricing/account state-owner, CN/skills parity, post-GA leak, or api/ contract drift and rerun pnpm check pricing-launch-invariants (or debug with bun --cwd apps/www scripts/pricing-launch-invariants.ts --case='<id>')",
     affected: runsScript(
       'apps/www/scripts/pricing-launch-invariants.ts',
       'apps/www/scripts/pricing-launch-invariants/',
@@ -324,7 +324,6 @@ export const plateUiInvariantSteps = [
       'README.md',
       'packages/cli/README.md',
       'tooling/cn/README.md',
-      'tooling/scripts/ga-cutover/',
       'api/src/domain/billing.ts',
       'api/src/domain/invoice-request.ts',
       'api/src/routes/licenses.ts',

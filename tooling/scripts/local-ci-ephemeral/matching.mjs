@@ -159,7 +159,12 @@ export const findMatchingActiveEphemeralThread = (threads, plan) => {
     } else if (plan.kind === 'harden' && plan.step) {
       if (matchesPrefixToken(cleaned, `CI harden: ${plan.step}`)) return thread;
     } else if (plan.kind === 'beta-release') {
-      if (matchesPrefixToken(cleaned, 'Beta release (next)')) return thread;
+      if (
+        matchesPrefixToken(cleaned, 'Release (main)') ||
+        matchesPrefixToken(cleaned, 'Beta release (next)')
+      ) {
+        return thread;
+      }
     } else if (
       plan.kind === 'friction' &&
       plan.id &&

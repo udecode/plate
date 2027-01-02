@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: >-
-      github.event_name == 'pull_request' && github.repository == 'udecode/plate' && github.base_ref != 'next' && (
+      github.event_name == 'pull_request' && github.repository == 'udecode/plate' && (
         github.event.pull_request.head.repo.full_name != github.repository ||
         !startsWith(github.event.pull_request.head.ref, 'changeset-release/')
       )

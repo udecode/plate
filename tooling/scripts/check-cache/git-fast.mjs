@@ -23,7 +23,7 @@ import {
 } from '../private-files.mjs';
 import { byCodeUnit, entries, lines } from './store.mjs';
 
-export const UPSTREAM = 'refs/remotes/origin/next';
+export const UPSTREAM = 'refs/remotes/origin/main';
 export const ABSENT = /^0+$/u;
 
 const SYMLINK = '120000';
@@ -298,7 +298,7 @@ export const statusOf = (git, untracked) => {
 };
 
 export const refsPart = (root) => {
-  const refs = ['refs/remotes/origin/next', 'refs/remotes/origin/main'];
+  const refs = ['refs/remotes/origin/main'];
   const pubCommon = resolveGitCommonDirFast(path.join(root, '.git'));
   const pubHasPacked =
     pubCommon && existsSync(path.join(pubCommon, 'packed-refs'));

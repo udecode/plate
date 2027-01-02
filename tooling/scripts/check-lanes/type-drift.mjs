@@ -236,7 +236,7 @@ function inspectExportedSymbols(ts, program, absFile) {
  */
 export function checkCrossLaneTypeDrift({
   allFiles,
-  baseRef = 'origin/next',
+  baseRef = 'origin/main',
   baseSources,
   changedFiles,
   frozenPatterns = FROZEN_PATTERNS,

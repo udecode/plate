@@ -102,7 +102,7 @@ const gitLines = (cwd, args) => {
 export const detectChangedFiles = (cwd = root, baseRef = null) => {
   const resolvedBase =
     baseRef ||
-    gitLines(cwd, ['merge-base', 'HEAD', 'origin/next'])[0] ||
+    gitLines(cwd, ['merge-base', 'HEAD', 'origin/main'])[0] ||
     gitLines(cwd, ['rev-parse', '--verify', 'HEAD~1'])[0] ||
     'HEAD';
   const changed = new Set([

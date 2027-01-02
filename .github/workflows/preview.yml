@@ -63,8 +63,8 @@ jobs:
           ) {
             throw new Error('A valid PR number and exact reviewed head SHA are required.');
           }
-          if (manual && !['refs/heads/main', 'refs/heads/next'].includes(process.env.GITHUB_REF)) {
-            throw new Error('Manual previews must run from trusted main or next.');
+          if (manual && process.env.GITHUB_REF !== 'refs/heads/main') {
+            throw new Error('Manual previews must run from trusted main.');
           }
           if (!manual && process.env.GITHUB_EVENT_NAME !== 'pull_request') {
             throw new Error('Unsupported Preview event.');
@@ -88,7 +88,7 @@ jobs:
           if (!manual && !internal) {
             throw new Error('Fork previews require a manual exact-commit approval.');
           }
-          const eligible = manual || !(internal && ['main', 'next'].includes(pr.head.ref));
+          const eligible = manual || !(internal && pr.head.ref === 'main');
           let base = pr.base.sha;
           if (eligible) {
             try {

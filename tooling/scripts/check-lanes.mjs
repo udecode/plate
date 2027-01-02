@@ -144,7 +144,7 @@ function listChangedAndUntracked(rootDir, baseRef) {
  * exclusive write-set, not frozen, and does not escape via symlinks.
  */
 export function checkLaneFiles({
-  baseRef = 'origin/next',
+  baseRef = 'origin/main',
   changedFiles,
   frozenPatterns = FROZEN_PATTERNS,
   lane,
@@ -245,7 +245,7 @@ export function checkLaneFiles({
 function parseArgs(argv) {
   /** @type {{ base: string; error?: string; help?: boolean; lane: string | null; verifyMap: boolean }} */
   const opts = {
-    base: 'origin/next',
+    base: 'origin/main',
     lane: null,
     verifyMap: false,
   };

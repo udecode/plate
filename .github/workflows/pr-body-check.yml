@@ -2,7 +2,7 @@ name: PR Body Check
 
 on:
   pull_request:
-    branches: [next]
+    branches: [main]
     types: [opened, edited, synchronize, reopened]
 
 permissions:

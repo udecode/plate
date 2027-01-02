@@ -8,7 +8,7 @@ import { readOriginUrlFs } from './private-files.mjs';
 export const DEPLOY_BETA_STEP = 'deploy-beta';
 const DEPLOY_WORKFLOW = 'deploy.yml';
 const DEPLOY_REPO = 'udecode/plate';
-const DEPLOY_API_PATH = `repos/${DEPLOY_REPO}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=next&per_page=10`;
+const DEPLOY_API_PATH = `repos/${DEPLOY_REPO}/actions/workflows/${DEPLOY_WORKFLOW}/runs?branch=main&per_page=10`;
 const MAX_LOG_LINES = 120;
 const MAX_OUTPUT_LINES = 12;
 const IGNORED_CONCLUSIONS = new Set(['cancelled', 'skipped']);
@@ -171,7 +171,7 @@ export const checkDeployBeta = ({
   let tailLines = [];
   if (decision.reason === 'starved') {
     tailLines = [
-      `Deploy starvation: ${decision.cancelledCount} cancelled deploy runs over ${decision.stalledMinutes}m with no completed deploy on next (latest cancelled run ${run.id}).`,
+      `Deploy starvation: ${decision.cancelledCount} cancelled deploy runs over ${decision.stalledMinutes}m with no completed deploy on main (latest cancelled run ${run.id}).`,
     ];
   } else {
     const failedLog = runGh(
@@ -288,7 +288,7 @@ export const maybeDispatchDeployBeta = ({
       '--repo',
       DEPLOY_REPO,
       '--ref',
-      'next',
+      'main',
       '-f',
       'mode=green',
     ],

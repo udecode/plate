@@ -1,7 +1,7 @@
 // Zero-dependency per-lane classifier for Local CI green refs derived directly
 // from step `lane` metadata in tooling/scripts/check/steps-*.mjs so a red step
 // in one blast radius (e.g., www browser, lint hygiene, or private app checks)
-// never starves unrelated lanes (packages beta releases or beta.platejs.org).
+// never starves unrelated lanes (packages beta releases or platejs.org).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

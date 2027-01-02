@@ -202,11 +202,30 @@ async function main(args) {
     publishedPackages,
     version,
   });
-  const body = await generateRawReleaseNotes({
+  const rawBody = await generateRawReleaseNotes({
     fullChangelog,
     publishedPackages,
     workspacePackages,
   });
+  // GitHub Releases enforces a 125,000-character body limit; truncate safely on a
+  // line boundary with links to each package CHANGELOG when a major release exceeds it.
+  const maxBodyChars = 118_000;
+  let body = rawBody;
+  if (body.length > maxBodyChars) {
+    const urls = getPackageChangelogUrls(publishedPackages, workspacePackages, {
+      commitRef: process.env.GITHUB_SHA || `v${version}`,
+    });
+    const footer = [
+      '',
+      '---',
+      '',
+      'Release notes truncated to fit GitHub Release body limits. See full package changelogs:',
+      ...urls.map(({ name, url }) => `- [\`${name}\` CHANGELOG](${url})`),
+      '',
+    ].join('\n');
+    const cut = body.lastIndexOf('\n', maxBodyChars - footer.length);
+    body = `${body.slice(0, cut > 0 ? cut : maxBodyChars - footer.length)}${footer}`;
+  }
   const rawFile = path.join(repoRoot, `.release-notes-raw-${version}.md`);
 
   await writeFile(rawFile, body);

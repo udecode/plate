@@ -376,7 +376,7 @@ export const resolveShadowBase = (
   if (affected) {
     if (!base) return null;
     if (base.kind === 'merge-base') {
-      const target = baseRef ?? 'refs/remotes/origin/next';
+      const target = baseRef ?? 'refs/remotes/origin/main';
       const result = spawnSync('git', ['merge-base', 'HEAD', target], {
         cwd: repoRoot,
         encoding: 'utf-8',

@@ -336,10 +336,7 @@ export const steps = [
         'tooling/scripts/local-ci',
         'tooling/scripts/beta-release',
         'tooling/scripts/finalize-beta',
-        'tooling/scripts/guard-beta',
         'tooling/scripts/prepare-release-changesets',
-        'tooling/scripts/release-branch-sync',
-        'tooling/scripts/release-channel',
         'tooling/scripts/release-packages',
         'tooling/scripts/template-release-sync',
         'tooling/scripts/template-deploy',
@@ -519,7 +516,6 @@ export const steps = [
         ...PRIVATE_FILES_INPUTS,
         'tooling/scripts/radar/radar.mjs',
         'tooling/scripts/registry-copies.mjs',
-        'tooling/scripts/release-channel.mjs',
         'tooling/scripts/scenario-coverage-allowlist.json'
       )(files) ||
       files.some(

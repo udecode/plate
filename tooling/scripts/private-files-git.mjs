@@ -14,7 +14,7 @@ import path from 'node:path';
 
 export const PRIVATE_DIR = '.git-private';
 export const PRIVATE_LIST = '.gitprivate';
-export const BRANCH = 'next';
+export const BRANCH = 'main';
 export const UPSTREAM = `refs/remotes/origin/${BRANCH}`;
 export const NULL_COMMIT = /^0+$/u;
 export const OBJECT_ID = /^[0-9a-f]{40,64}$/u;
@@ -257,7 +257,7 @@ export const readRefFs = (root, ref, { side = false } = {}) => {
       return { ok: false, sha: '' };
     }
     const normalize = (name) =>
-      name === 'origin/next' ? 'refs/remotes/origin/next' : name;
+      name === 'origin/main' ? 'refs/remotes/origin/main' : name;
     let current = normalize(ref);
     for (let depth = 0; depth < 6; depth += 1) {
       if (

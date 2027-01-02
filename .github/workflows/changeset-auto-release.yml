@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >-
-      github.repository == 'udecode/plate' && github.base_ref != 'next' && github.event.pull_request.head.repo.full_name == github.repository
+      github.repository == 'udecode/plate' && github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
       - name: 📥 Checkout workflow helper

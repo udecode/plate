@@ -7,8 +7,8 @@ import { readRefFs, resolveGitCommonDirFs } from './private-files.mjs';
 
 export const REPO = 'udecode/plate';
 export const PACKAGE = 'platejs';
-export const RELEASE_BRANCH = 'next';
-export const RELEASE_CHANNEL = 'beta';
+export const RELEASE_BRANCH = 'main';
+export const RELEASE_CHANNEL = 'latest';
 export const VERSION_BRANCH = `changeset-release/${RELEASE_BRANCH}`;
 export const GREEN_REF = GREEN_LANE_REFS.packages;
 export const PRO_GREEN_REF = GREEN_LANE_REFS.pro;

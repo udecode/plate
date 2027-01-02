@@ -217,7 +217,7 @@ export const stateId = ({ head, index, work }, filesOnly) =>
 
 /**
  * @param {string} root checkout root directory
- * @param {string | null} [baseRef] optional ancestor ref to compare against instead of origin/next
+ * @param {string | null} [baseRef] optional ancestor ref to compare against instead of origin/main
  */
 export const mergeBaseState = (root, baseRef = null) => {
   const baseTree = (git, ref) => {
@@ -234,7 +234,7 @@ export const mergeBaseState = (root, baseRef = null) => {
     throw new Error(
       baseRef
         ? `no merge base with ${baseRef}.`
-        : 'no merge base with origin/next; run git fetch origin next.'
+        : 'no merge base with origin/main; run git fetch origin main.'
     );
   }
   if (isSplit(root)) {

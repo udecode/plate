@@ -150,12 +150,12 @@ export const resolveDiffBase = (root, { base, side = false } = {}) => {
   }
   const candidates = side
     ? [
-        ['merge-base', 'HEAD', 'refs/remotes/origin/next'],
+        ['merge-base', 'HEAD', 'refs/remotes/origin/main'],
         ['rev-parse', '--verify', '--quiet', 'HEAD'],
       ]
     : [
-        ['merge-base', 'HEAD', 'refs/remotes/origin/next'],
-        ['merge-base', 'HEAD', 'refs/remotes/upstream/next'],
+        ['merge-base', 'HEAD', 'refs/remotes/origin/main'],
+        ['merge-base', 'HEAD', 'refs/remotes/upstream/main'],
         ['rev-parse', '--verify', '--quiet', 'HEAD'],
       ];
   for (const args of candidates) {

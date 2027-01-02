@@ -154,11 +154,11 @@ const buildRedWorkerPlan = (spec, mainRoot) => {
     attempt >= MAX_RED_WORKER_ATTEMPTS - 1
       ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red episode. If genuinely blocked on an owner decision or external outage you cannot fix, rename yourself to \`🟠 ${title}\` via \`t3_thread_update\` and leave yourself unsettled instead of settling.`
       : attempt > 0
-        ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red episode. Diagnose why ${stepListInline} still fail on \`origin/next\` and land a verified fix.`
+        ? `Note: this is automatic recovery attempt ${attempt + 1}/${MAX_RED_WORKER_ATTEMPTS}; a prior fixer exited without clearing this red episode. Diagnose why ${stepListInline} still fail on \`origin/main\` and land a verified fix.`
         : null;
 
   const prompt = [
-    `Local CI failed on \`origin/next\` (${stepNames.length === 1 ? `step ${stepListInline}` : `${stepNames.length} red steps: ${stepListInline}`}). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
+    `Local CI failed on \`origin/main\` (${stepNames.length === 1 ? `step ${stepListInline}` : `${stepNames.length} red steps: ${stepListInline}`}). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/references/briefs.md\`.`,
     ...(retryNote ? ['', retryNote] : []),
     '',
     '### Episode Context',
@@ -176,7 +176,7 @@ const buildRedWorkerPlan = (spec, mainRoot) => {
     '',
     '### Instructions',
     `1. Check \`${mainRoot}/.git/plate-local-ci/events.jsonl\` first: if all red steps in this episode (${stepListInline}) already passed on a newer tip, stop and settle immediately.`,
-    `2. Inspect every failing step's log and run \`${unionCheckCmd}\` (if already green on \`origin/next\`, stop and settle).`,
+    `2. Inspect every failing step's log and run \`${unionCheckCmd}\` (if already green on \`origin/main\`, stop and settle).`,
     '3. Follow the green-convergence loop (never cut sync tests, park, retry, or raise limits):',
     `   - **Union-gated revert** (when reverting ${culprit ? `\`${culprit}\`` : 'a culprit commit'} instead of forward-fixing, e.g. big red >=3 failures with bisected culprit): try clean code-only \`git revert ${culprit ?? '<culprit>'}\` (+ \`Lands-With:\`, skipping \`docs/plans/\` and \`.decisions.tsv\`). Before landing any revert, you MUST verify the union of ALL red steps for this episode (\`${unionCheckCmd}\`) PLUS \`pnpm check --affected\` (and \`typecheck\`) on the reverted tree — never land a blind revert that only verified one step and breaks other steps. If reverting fails any step in the union or affected checks, abort the revert and forward-fix the root cause instead.`,
     `   - **Forward fix** (small red, unknown culprit, or tangled/failing revert): diagnose root cause across all failing steps via \`.agents/playbooks/bug-fix.md\`, add/verify regression coverage, verify \`${unionCheckCmd}\` plus \`pnpm check --affected\`, and land via \`node .agents/pstack/land.mjs --check 'pnpm check --affected'\`.`,
@@ -219,7 +219,7 @@ const buildFlakeWorkerPlan = (spec, mainRoot, now) => {
   const branch = `ci/flake-${sanitizeBranchPart(step)}-${shortHash(`${fingerprint}:${windowBucket}`, 6)}`;
   const clientRequestId = `ephemeral-ops:flake:${sanitizeToken(step)}:${sigHash}:${windowBucket}`;
   const prompt = [
-    `Local CI step \`${step}\` flaked on \`origin/next\` (failed in the main run, passed in isolated rerun). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\`.`,
+    `Local CI step \`${step}\` flaked on \`origin/main\` (failed in the main run, passed in isolated rerun). Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\`.`,
     '',
     '### Flake Context',
     `- Step: \`${step}\``,
@@ -261,11 +261,11 @@ const buildBetaReleaseWorkerPlan = (spec, mainRoot, now) => {
     ? green.slice(0, 10)
     : new Date(now).toISOString().slice(0, 13);
   const fingerprint = `beta-release:${keyPart}`;
-  const title = 'Beta release (next)';
-  const branch = `ci/beta-release-${shortHash(fingerprint, 6)}`;
+  const title = 'Release (main)';
+  const branch = `ci/release-${shortHash(fingerprint, 6)}`;
   const clientRequestId = `ephemeral-ops:beta-release:${sanitizeToken(keyPart)}`;
   const prompt = [
-    `Publish the next beta release from \`origin/next\`. Work from \`${mainRoot}\` (or this worktree); read \`AGENTS.md\` and \`.agents/skills/release-lanes/SKILL.md\`.`,
+    `Publish the next release from \`origin/main\`. Work from \`${mainRoot}\` (or this worktree); read \`AGENTS.md\` and \`.agents/skills/release-lanes/SKILL.md\`.`,
     '',
     '### Release Context',
     `- Mode: \`${mode}\``,
@@ -276,7 +276,7 @@ const buildBetaReleaseWorkerPlan = (spec, mainRoot, now) => {
     '### Instructions',
     '1. Run `node tooling/scripts/beta-release.mjs due` to inspect green tip, unreleased changesets, open `[Release] Version packages` PR, and any stuck tag state.',
     `2. Run \`node tooling/scripts/beta-release.mjs trigger --${mode}\` (or reconcile/merge the green-pinned \`[Release] Version packages\` PR per \`.agents/skills/release-lanes/SKILL.md\`).`,
-    '3. Verify the published npm `beta` dist-tag, git tags, and GitHub pre-release state match cleanly.',
+    '3. Verify the published npm `latest` dist-tag, git tags, and GitHub release state match cleanly.',
     `4. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
   ].join('\n');
   return {
@@ -371,7 +371,7 @@ const buildHardenWorkerPlan = (spec, mainRoot, now) => {
   const branch = `ci/harden-${sanitizeBranchPart(step)}-${shortHash(`${fingerprint}:${windowBucket}`, 6)}`;
   const clientRequestId = `ephemeral-ops:harden:${sanitizeToken(step)}:${windowBucket}`;
   const prompt = [
-    `Local CI step \`${step}\` recurred across distinct culprits on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/pstack/rules/shift-left.md\`.`,
+    `Local CI step \`${step}\` recurred across distinct culprits on \`origin/main\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/pstack/rules/shift-left.md\`.`,
     '',
     '### Recurrence Context',
     `- Step: \`${step}\``,
@@ -387,7 +387,7 @@ const buildHardenWorkerPlan = (spec, mainRoot, now) => {
     '### Instructions',
     '1. Run `/pstack:correct` on this recurring failure class: inspect the past failure logs and commits in `events.jsonl` to find the shared root mistake.',
     '2. Make the mistake structurally impossible in priority order: architecture/types first, then a fast `<5s` pre-land lint/invariant/check (avoid adding slow Playwright suites or docs-only prose).',
-    '3. Prove the new check fails against one of the past culprit failures (in a clean proof or unit test) and passes on `origin/next`. Do NOT escalate to `/verdict relapse` or `/sota` unless an existing `/pstack:correct` guard already failed to stop this same failure class.',
+    '3. Prove the new check fails against one of the past culprit failures (in a clean proof or unit test) and passes on `origin/main`. Do NOT escalate to `/verdict relapse` or `/sota` unless an existing `/pstack:correct` guard already failed to stop this same failure class.',
     "4. Land via `node .agents/pstack/land.mjs --check 'pnpm check --affected'`.",
     `5. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
   ].join('\n');
@@ -440,7 +440,7 @@ const buildOpsRepairWorkerPlan = (spec, mainRoot) => {
       : `Note: this is autonomous ops repair attempt ${attemptNum}/${MAX_OPS_REPAIR_ATTEMPTS}.`;
 
   const prompt = [
-    `Local CI ops daemon (\`dev.plate.ops\`) hit a persistent \`${alarmKind}\` failure on \`origin/next\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/SKILL.md\`.`,
+    `Local CI ops daemon (\`dev.plate.ops\`) hit a persistent \`${alarmKind}\` failure on \`origin/main\`. Work in this worktree (main repo: \`${mainRoot}\`); read \`AGENTS.md\` and \`.agents/skills/operator/SKILL.md\`.`,
     '',
     retryNote,
     '',
@@ -457,7 +457,7 @@ const buildOpsRepairWorkerPlan = (spec, mainRoot) => {
       : []),
     ...(filled(spec?.source) ? [`- Source: \`${spec.source.trim()}\``] : []),
     ...(filled(spec?.since) ? [`- First seen: \`${spec.since.trim()}\``] : []),
-    ...(filled(spec?.tip) ? [`- origin/next tip: \`${spec.tip.trim()}\``] : []),
+    ...(filled(spec?.tip) ? [`- origin/main tip: \`${spec.tip.trim()}\``] : []),
     ...(filled(spec?.opsLogPath)
       ? [`- Ops daemon log: \`${spec.opsLogPath.trim()}\``]
       : []),
@@ -472,7 +472,7 @@ const buildOpsRepairWorkerPlan = (spec, mainRoot) => {
       : []),
     '',
     '### Instructions',
-    `1. Inspect \`${mainRoot}/.git/plate-local-ci/ops-state.json\`, \`${mainRoot}/.git/plate-local-ci/ops-launchd.log\`, and any linked failure log above. If this issue is already fixed on \`origin/next\`, stop and settle immediately.`,
+    `1. Inspect \`${mainRoot}/.git/plate-local-ci/ops-state.json\`, \`${mainRoot}/.git/plate-local-ci/ops-launchd.log\`, and any linked failure log above. If this issue is already fixed on \`origin/main\`, stop and settle immediately.`,
     '2. Diagnose the root cause (e.g. retired package assumption, broken launchd PATH, unpinned template package, failing template sync typecheck/install, or stuck beta release tag).',
     `3. If the failure is an explicit owner-stop (missing credentials/sign-in, Stripe/payments, or an external npm/GitHub 5xx outage) that code cannot fix, do NOT hack around it: rename yourself to \`🟠 ${
       title

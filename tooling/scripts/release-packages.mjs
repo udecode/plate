@@ -1,13 +1,8 @@
 #!/usr/bin/env node
 
-import { existsSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  readBetaPreState,
-  validateBetaPreState,
-} from './guard-beta-pre-release.mjs';
 import {
   isPrereleaseVersion,
   planDistTagSync,
@@ -16,17 +11,10 @@ import {
 import {
   ensureNpmAuth,
   readPackageVersion,
-  repoRoot,
   runCommand,
 } from './release-packages-npm.mjs';
 
 export { isPrereleaseVersion, planDistTagSync, syncAndVerifyDistTags };
-
-const prePath = path.join(repoRoot, '.changeset/pre.json');
-const hiddenPrePath = path.join(
-  repoRoot,
-  '.changeset/pre.json.beta-publish-backup'
-);
 
 export function resolveReleaseChannel({
   argv = process.argv.slice(2),
@@ -46,10 +34,6 @@ export function resolveReleaseChannel({
 
   if (env.PLATE_RELEASE_CHANNEL) {
     return env.PLATE_RELEASE_CHANNEL;
-  }
-
-  if (env.GITHUB_REF_NAME === 'next') {
-    return 'beta';
   }
 
   return 'latest';
@@ -76,43 +60,6 @@ function getReleasePlan(channel) {
 
 function isPublishDisabled({ env = process.env } = {}) {
   return env.PLATE_DISABLE_PUBLISH === 'true';
-}
-
-function runBetaRelease(verifyOptions = {}) {
-  validateBetaPreState(readBetaPreState());
-
-  runCommand('pnpm', ['build']);
-  runCommand('pnpm', ['release:check:packages']);
-
-  // Changesets rejects --tag in pre mode, but without it only-pre packages
-  // can publish prereleases to latest. Hide pre state only for publish.
-  withHiddenPreState(() => {
-    runCommand('pnpm', ['changeset', 'publish', '--tag', 'beta']);
-  });
-
-  syncAndVerifyDistTags({
-    channel: 'beta',
-    expectedVersion: readPackageVersion('platejs'),
-    ...verifyOptions,
-  });
-}
-
-function withHiddenPreState(callback) {
-  if (existsSync(hiddenPrePath)) {
-    throw new Error(
-      `${hiddenPrePath} already exists. Remove the stale backup before publishing.`
-    );
-  }
-
-  renameSync(prePath, hiddenPrePath);
-
-  try {
-    callback();
-  } finally {
-    if (existsSync(hiddenPrePath)) {
-      renameSync(hiddenPrePath, prePath);
-    }
-  }
 }
 
 function isMainModule() {
@@ -188,15 +135,16 @@ if (isMainModule()) {
     getReleasePlan(channel);
 
     if (channel === 'beta') {
-      runBetaRelease(verifyOptions);
-    } else {
-      runCommand('pnpm', ['release']);
-      syncAndVerifyDistTags({
-        channel: 'latest',
-        expectedVersion: readPackageVersion('platejs'),
-        ...verifyOptions,
-      });
+      throw new Error(
+        'Beta release channel has been retired after GA cutover.'
+      );
     }
+    runCommand('pnpm', ['release']);
+    syncAndVerifyDistTags({
+      channel: 'latest',
+      expectedVersion: readPackageVersion('platejs'),
+      ...verifyOptions,
+    });
   } catch (error) {
     console.error(`::error::${error.message}`);
     process.exit(1);

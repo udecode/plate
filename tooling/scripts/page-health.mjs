@@ -324,7 +324,7 @@ async function printList({ base, root }) {
 
 function parseArgs(argv) {
   const options = {
-    base: 'https://beta.platejs.org',
+    base: 'https://platejs.org',
     engines: ENGINES,
     only: '/',
     root: ROOT,

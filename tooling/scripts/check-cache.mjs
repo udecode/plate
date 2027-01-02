@@ -47,7 +47,7 @@ export { freshRun };
  *   and ignored ones left out, HEAD, and which of the files the index tracks.
  * @typedef {{ name: string, command: string, key?: ('date' | 'refs')[], filesOnly?: boolean, tests?: string[] }} Scope
  *   One check. Without `key` it never reuses or records a pass; `'date'` adds
- *   the UTC day and `'refs'` origin/next and origin/main to its key. A
+ *   the UTC day and `'refs'` origin/main and origin/main to its key. A
  *   `filesOnly` check reads the working files and neither HEAD nor the
  *   index, so a commit that changes no file keeps its pass. A run of only
  *   `tests` is a check of its own, so it never covers the whole command.
@@ -339,7 +339,7 @@ export function openCache(
               kind: 'merge-base',
               label: baseRef
                 ? `passed at ${baseRef}`
-                : 'passed at the merge base with origin/next',
+                : 'passed at the merge base with origin/main',
             }
           );
         }

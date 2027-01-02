@@ -82,8 +82,8 @@ const isFastDynamicStep = (step) =>
 
 const resolveDefaultFastBase = () => {
   for (const args of [
-    ['merge-base', 'HEAD', 'origin/next'],
-    ['rev-parse', '--verify', 'origin/next'],
+    ['merge-base', 'HEAD', 'origin/main'],
+    ['rev-parse', '--verify', 'origin/main'],
     ['rev-parse', '--verify', 'HEAD'],
   ]) {
     const res = spawnSync('git', args, { cwd: root, encoding: 'utf-8' });

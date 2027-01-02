@@ -194,7 +194,7 @@ export async function spawnEphemeralOpsWorker(
       runtimeMode: 'full-access',
       title: plan.title,
       workspaceStrategy: {
-        baseRef: 'origin/next',
+        baseRef: 'origin/main',
         branch: plan.branch,
         startFromOrigin: true,
         type: 'worktree',

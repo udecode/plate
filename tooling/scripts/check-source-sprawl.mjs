@@ -204,7 +204,7 @@ function resolveBaseRef(root) {
     return res.status === 0 ? res.stdout.trim() : '';
   };
   const headSha = resolveCommit('HEAD');
-  const mergeBaseRes = git(['merge-base', 'HEAD', 'origin/next']);
+  const mergeBaseRes = git(['merge-base', 'HEAD', 'origin/main']);
   const mergeBase = mergeBaseRes.status === 0 ? mergeBaseRes.stdout.trim() : '';
   if (mergeBase && headSha && mergeBase !== headSha) {
     return mergeBase;

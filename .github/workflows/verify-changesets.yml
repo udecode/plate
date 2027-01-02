@@ -5,7 +5,6 @@ on:
     types: [opened, synchronize, labeled, unlabeled, edited]
     branches:
       - main
-      - next
       - 'release/**'
   merge_group:
 
@@ -16,7 +15,6 @@ jobs:
     name: Verify changeset policy
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.base_ref != 'next' }}
     permissions:
       contents: read
       pull-requests: read
@@ -139,7 +137,7 @@ jobs:
               baseRef === 'main' &&
               files.some((file) => file.filename === '.changeset/pre.json' && file.status !== 'removed')
             ) {
-              failures.push('.changeset/pre.json must not be committed to main. Pre-release mode belongs on next.');
+              failures.push('.changeset/pre.json must not be committed to main.');
             }
 
             if (headRepo === upstreamRepo) {
@@ -152,19 +150,6 @@ jobs:
                 return;
               }
 
-              if (headRef === 'next' && baseRef === 'main') {
-                if (failures.length > 0) {
-                  core.setFailed(failures.map((failure) => `- ${failure}`).join('\n'));
-                  return;
-                }
-                core.info('Verification exempt: next -> main promotion PR.');
-                return;
-              }
-
-              if (headRef === 'main' && baseRef === 'next') {
-                core.info('Verification exempt: manual main -> next sync PR.');
-                return;
-              }
             }
 
             const labels = new Set((pullRequest.labels ?? []).map((label) => label.name));
@@ -195,13 +180,6 @@ jobs:
             const hasMinorChangeset = releaseTypes.includes('minor');
             const releaseType = getChangesetReleaseType(files);
 
-            if (baseRef === 'main' && hasMajorChangeset) {
-              failures.push(`Changeset contains a major bump. Major bumps target next for beta before stable promotion.`);
-            }
-
-            if (baseRef === 'next' && hasMinorChangeset) {
-              failures.push(`Changeset contains a minor bump. Minor bumps target main; next is only for major beta work.`);
-            }
 
             if (
               baseRef.startsWith('release/') &&
