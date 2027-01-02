@@ -412,6 +412,8 @@ export function overviewLanes(suites: Suite[]) {
 
 export type DownloadRow = {
   bytes: number;
+  cssGzipBytes: number;
+  gzipBytes: number;
   highlight: boolean;
   id: string;
   label: string;
@@ -458,6 +460,8 @@ export function downloadComparison(
       )
       .map((row) => ({
         bytes: row.bytes,
+        cssGzipBytes: row.cssGzipBytes,
+        gzipBytes: row.gzipBytes,
         highlight: row.surface.editor === 'plate',
         id: `${row.surface.id}:${row.tier}`,
         label: row.surface.label,
@@ -475,6 +479,8 @@ export function downloadComparison(
     )
     .map((row) => ({
       bytes: row.bytes,
+      cssGzipBytes: row.cssGzipBytes,
+      gzipBytes: row.gzipBytes,
       highlight: row.surface.editor === 'plate',
       id: `${row.surface.id}:${row.tier}`,
       label: `${row.surface.label} · ${row.tier}`,

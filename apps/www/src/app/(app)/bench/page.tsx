@@ -1,5 +1,3 @@
-import Link from 'next/link';
-
 import { PeerWins } from '@/components/bench/benchmarks';
 import { Charts } from '@/components/bench/charts';
 import { AllResults } from '@/components/bench/matrix';
@@ -20,13 +18,7 @@ export default function BenchPage() {
   const data = { suites, surfaces, versions: provenance.versions };
   const stamp = provenanceStamp(report).text;
   return (
-    <ReportPage
-      section="bench"
-      title={title}
-      description={description}
-      secondaryAction={<Link href="/compare">Compare editors</Link>}
-      tertiaryAction={<Link href="/pricing">Pricing</Link>}
-    >
+    <ReportPage section="bench" title={title} description={description}>
       <Overview downloads={downloads} suites={suites} surfaces={surfaces} />
       <Charts {...data} stamp={stamp} />
       <AllResults {...data} />

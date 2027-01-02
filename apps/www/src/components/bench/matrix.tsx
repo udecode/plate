@@ -86,9 +86,12 @@ export function Matrix({
           <Input
             ref={inputRef}
             type="search"
-            className="px-9 text-base md:text-sm [&::-webkit-search-cancel-button]:hidden"
+            className={cn(
+              'pl-9 text-base md:text-sm [&::-webkit-search-cancel-button]:hidden',
+              filter ? 'pr-9' : 'pr-3'
+            )}
             aria-label="Filter by workload, editor or rendering mode"
-            placeholder="Search workloads, editors or modes"
+            placeholder="Search workloads or editors"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />

@@ -65,7 +65,6 @@ export function ReportPage({
   currentSuiteId,
   secondaryAction,
   section,
-  tertiaryAction,
   title,
   heading,
   description,
@@ -76,7 +75,6 @@ export function ReportPage({
   currentSuiteId?: string;
   secondaryAction?: ReactElement;
   section: Section;
-  tertiaryAction?: ReactElement;
   title: string;
   heading?: ReactNode;
   description: string;
@@ -133,15 +131,15 @@ export function ReportPage({
         <p className="mt-3 max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground">
           {description}
         </p>
-        {secondaryAction && (
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
-            <Button
-              asChild
-              className="extend-touch-target shadow-none max-sm:h-10"
-              size="sm"
-            >
-              <Link href="/docs/installation">Get started</Link>
-            </Button>
+        <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          <Button
+            asChild
+            className="extend-touch-target shadow-none max-sm:h-10"
+            size="sm"
+          >
+            <Link href="/docs/installation">Get started</Link>
+          </Button>
+          {secondaryAction && (
             <Button
               asChild
               className="extend-touch-target shadow-none max-sm:h-10"
@@ -150,18 +148,8 @@ export function ReportPage({
             >
               {secondaryAction}
             </Button>
-            {tertiaryAction && (
-              <Button
-                asChild
-                className="extend-touch-target max-sm:h-10"
-                size="sm"
-                variant="ghost"
-              >
-                {tertiaryAction}
-              </Button>
-            )}
-          </div>
-        )}
+          )}
+        </div>
         {message && (
           <p className="mt-5 flex items-start gap-2 rounded-md border border-amber-600/25 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-950 dark:text-amber-200">
             <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
