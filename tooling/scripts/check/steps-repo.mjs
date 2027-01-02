@@ -50,6 +50,7 @@ export const steps = [
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'private-space',
@@ -72,6 +73,7 @@ export const steps = [
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'consumer-bundle-packages',
@@ -184,6 +186,7 @@ export const steps = [
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'private-paper',
@@ -205,6 +208,7 @@ export const steps = [
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'private-agent',
@@ -219,13 +223,14 @@ export const steps = [
       'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
     affected: templateOwnedAffected('agent'),
     readsCoveredBy: ['private-template-consumers'],
-    // sync-plate.mjs overlays built packages/platejs/dist and materialized copies from tracked sources.
+    // sync-plate.mjs overlays built packages/platejs/dist, @platejs/cli dist, and materialized copies from tracked sources.
     ignoredReads: [
       'packages/platejs/dist/',
       'packages/cli/dist/',
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'private-pro-workbench',
@@ -325,6 +330,7 @@ export const steps = [
       MATERIALIZED_PRIVATE_APP_RE,
     ],
     key: [],
+    filesOnly: true,
   },
   {
     name: 'private-api-manifests',

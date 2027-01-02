@@ -101,7 +101,7 @@ export const createStepEvaluator = ({ checkModule, preload, root }) => {
   // review-ledger, never runs under --affected; the daily full check runs it.
   const hasRule = (step) => reaches(step, 'package.json');
 
-  return async (step) => {
+  return async (step, { cores } = {}) => {
     const declared = step.ignoredReads ?? [];
     const existedBefore = new Set(
       declared.filter(
@@ -124,6 +124,7 @@ export const createStepEvaluator = ({ checkModule, preload, root }) => {
       return owner;
     });
     const { complete, git, lines, tools, touched } = await traceStep(step, {
+      cores,
       preload,
       realRoot,
       root,

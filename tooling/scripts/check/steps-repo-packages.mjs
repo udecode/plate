@@ -396,16 +396,17 @@ export const steps = [
     invariant:
       'Every planted fault in the decorations gauntlet fails its paired law.',
     affected: touches(
-      'packages/platejs/src/',
       'tooling/gauntlet/decorations/',
       'tooling/gauntlet/kernel/harness/bundle.mjs',
       'tooling/scripts/decorations-owners.mjs',
       'tooling/scripts/shared-playwright-browser.mjs',
       'tooling/scripts/shared-playwright-browser/',
       'tooling/scripts/vnext-esbuild.mjs',
-      'tooling/scripts/vnext-esbuild/',
-      'tooling/scripts/vnext-ratchet.json'
+      'tooling/scripts/vnext-esbuild/'
     ),
+    // Product sources mutated by faults and vnext-ratchet.json are gated by decorations-gauntlet;
+    // fault anchors are gated pre-land by gauntlet-fault-anchors.
+    readsCoveredBy: ['decorations-gauntlet'],
     key: [],
   },
   {

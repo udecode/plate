@@ -87,7 +87,7 @@ const toolOfScript = (script) => {
     : path.basename(script).replace(/\.[cm]?js$/u, '');
 };
 
-const runTraced = ({ command, dir, preload, root }) =>
+const runTraced = ({ command, cores, dir, preload, root }) =>
   new Promise((resolveRun) => {
     const log = mkdtempSync(path.join(tmpdir(), 'step-reads-'));
     const cwd = path.join(root, dir);
@@ -99,6 +99,7 @@ const runTraced = ({ command, dir, preload, root }) =>
       cwd,
       env: {
         ...tracedEnv,
+        ...(cores ? { CHECK_CORES: String(cores) } : {}),
         NODE_OPTIONS: [tracedEnv.NODE_OPTIONS, `--import=${preload}`]
           .filter(Boolean)
           .join(' '),
@@ -151,7 +152,7 @@ const realPath = (file) => {
  * script that did; a path a script stats while it walks a folder it listed
  * counts as listed, since only the walk's names reach it.
  */
-export const traceStep = async (step, { preload, realRoot, root }) => {
+export const traceStep = async (step, { cores, preload, realRoot, root }) => {
   const commands = leaves(root, step.readsRun ?? step.run);
   const tools = new Set(commands.map(({ command }) => toolOf(command)));
   const touched = new Map();
@@ -159,7 +160,7 @@ export const traceStep = async (step, { preload, realRoot, root }) => {
   const lines = [];
   let complete = true;
   for (const leaf of commands.filter(({ command }) => !toolOf(command))) {
-    const run = await runTraced({ ...leaf, preload, root });
+    const run = await runTraced({ ...leaf, cores, preload, root });
     lines.push(
       `[step-reads] ${step.name}: ${leaf.command} (${run.seconds.toFixed(1)} s, exit ${run.status})`
     );

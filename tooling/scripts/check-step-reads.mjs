@@ -249,7 +249,9 @@ const main = async () => {
       const reads = (item.step.reads ?? []).filter(
         (name) => !holds.includes(name)
       );
-      const cost = item.hasTraceable ? 1 : 0;
+      const cost = item.hasTraceable
+        ? Math.min(item.step.cores ?? 1, budget)
+        : 0;
       if (
         cost > free ||
         holds.some(
@@ -265,7 +267,9 @@ const main = async () => {
       for (const name of reads) {
         readCounts.set(name, (readCounts.get(name) ?? 0) + 1);
       }
-      const promise = evaluateStep(item.step).then((result) => {
+      const promise = evaluateStep(item.step, {
+        cores: cost > 0 ? cost : undefined,
+      }).then((result) => {
         results[item.index] = result;
         free += cost;
         for (const name of holds) held.delete(name);
