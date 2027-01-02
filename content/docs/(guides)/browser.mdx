@@ -1,63 +1,65 @@
 ---
-title: "Browser"
-description: "Write Playwright browser tests for Plate editor behavior with @platejs/playwright."
+title: Browser
+description: Write Playwright browser tests for Plate editor behavior with @playwright/test and browserHandle from platejs/test.
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
-`@platejs/playwright` is Plate's Playwright test package for model state,
-rendered DOM, native selection, focus, screenshots, traces, clipboard, and
-failure-state capture. It is test infrastructure, not the product editing API;
-application code builds editors with `platejs`.
+Use `@playwright/test` with `browserHandle` and `BROWSER_HANDLE_KEY` from `platejs/test` to inspect model state, rendered DOM, native selection, physics checks, and crash capsules in a real browser. Keep `browserHandle` out of production entries.
 
 ## Install
 
+Install Playwright as a dev dependency (`platejs/test` ships inside `platejs`):
+
 ```bash
-npm install -D @platejs/playwright@beta @playwright/test
+npm install -D @playwright/test
 ```
 
-## Imports
-
-Import Playwright test helpers from `@platejs/playwright`.
-
-Headless fixtures, JSX test builders, schema arbitraries, and the browser
-inspector (`browserHandle`) live in `platejs/test` inside `platejs`. See the
-[Unit Testing Plate](/docs/unit-testing) guide for those APIs.
+Headless fixtures, JSX test builders, `createDataTransfer`, and `createEditorArbitrary` also live in `platejs/test`. See [Unit Testing Plate](/docs/unit-testing) for those APIs.
 
 ## Setup
 
-In a test or development entry, pass `browserHandle` from `platejs/test` to the
-view under test. The handle exposes editor reads and writes until that view
-unmounts. Keep it out of production entries.
+In a test or development entry, attach `browserHandle(mounted)` when the view mounts and run its cleanup function on unmount:
 
 ```tsx
-import { PlateView } from "platejs/react";
-import { browserHandle } from "platejs/test";
+import { useRef } from 'react';
+import { PlateView } from 'platejs/react';
+import { browserHandle } from 'platejs/test';
 
-<PlateView
-  onMount={(mounted) => {
-    if (mounted) browserHandle(mounted);
-  }}
-/>;
+export function TestEditorView() {
+  const stopRef = useRef<(() => void) | null>(null);
+
+  return (
+    <PlateView
+      onMount={(mounted) => {
+        stopRef.current?.();
+        stopRef.current = mounted ? browserHandle(mounted) : null;
+      }}
+    />
+  );
+}
 ```
 
-For a DOM mount, attach `browserHandle(mounted)` to the handle returned by `mountEditor(host, editor)`.
+For a headless DOM mount, pass the handle returned by `mountEditor(host, editor)` to `browserHandle(mounted)` and call the returned cleanup function before unmounting.
 
 Configure Playwright projects in `playwright.config.ts`:
 
 ```ts
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   projects: [
     {
-      name: "chromium",
+      name: 'chromium',
       use: {
-        ...devices["Desktop Chrome"],
-        permissions: ["clipboard-read", "clipboard-write"],
+        ...devices['Desktop Chrome'],
+        permissions: ['clipboard-read', 'clipboard-write'],
       },
     },
     {
-      name: "webkit",
-      use: { ...devices["Desktop Safari"] },
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
     },
   ],
 });
@@ -65,105 +67,100 @@ export default defineConfig({
 
 ## First test
 
-```ts
-import { expect, test } from "@playwright/test";
+Drive edits through real keyboard, pointer, or clipboard input and read `BROWSER_HANDLE_KEY` on the editable host to assert model state, native selection, and physics invariants:
 
-test("types through the Browser path", async ({ page }) => {
-  await page.goto("/editor");
+```ts
+import { expect, test } from '@playwright/test';
+import { BROWSER_HANDLE_KEY, type BrowserHandleElement } from 'platejs/test';
+
+test('types through the browser path', async ({ page }) => {
+  await page.goto('/editor');
   const editable = page.locator('[contenteditable="true"]').first();
 
-  await editable.waitFor({ state: "visible" });
+  await editable.waitFor({ state: 'visible' });
   await editable.click();
-  await page.keyboard.type("Hello from Playwright");
+  await page.keyboard.type('Hello from Playwright');
 
-  await expect(editable).toContainText("Hello from Playwright");
+  await expect(editable).toContainText('Hello from Playwright');
+
+  const snapshot = await editable.evaluate(
+    (el, key: typeof BROWSER_HANDLE_KEY) => {
+      const handle = (el as BrowserHandleElement)[key];
+      return {
+        physics: handle?.checkPhysics(),
+        selection: handle?.getSelection(),
+        text: handle?.getText(),
+      };
+    },
+    BROWSER_HANDLE_KEY
+  );
+
+  expect(snapshot.text).toContain('Hello from Playwright');
+  expect(snapshot.selection).not.toBeNull();
+  expect(snapshot.physics?.ok).toBe(true);
 });
 ```
 
-`editor.ready(...)` waits for the mounted editor-ready contract before actions
-run. Prefer `editor.type(...)`, semantic selection helpers, clipboard helpers,
-and native event traces over raw Playwright DOM shortcuts when the claim is
-editor behavior.
+Do not use `locator.fill()` for contenteditable behavior. It can bypass the browser input path you are trying to test. Use `page.keyboard`, pointer actions, or real clipboard events instead.
 
-Do not use `locator.fill()` for contenteditable behavior. It can bypass the
-editor path you are trying to prove. Use keyboard input, clipboard helpers, or
-the `@platejs/playwright` action that matches the claim.
+## Inspecting state and physics
 
-## Failed tests
+`browserHandle(mounted)` attaches a typed `BrowserHandle` under `BROWSER_HANDLE_KEY` (`'__EDITOR_BROWSER_HANDLE__'`) on the editable element:
 
-Import `test` and `expect` from `@platejs/playwright`. When a test fails or
-times out unexpectedly, that `test` reads every editor in the test's browser
-before its contexts close and saves `editor-state.json` in the test's results
-folder, beside Playwright's screenshot and `error-context.md`. A test that
-passes, is skipped, or fails as `test.fail()` expects saves nothing.
+| Method | Purpose |
+| --- | --- |
+| `getValue()` / `getText()` / `getBlockTexts()` | Read the full `DocumentJSON`, concatenated text, or per-block text for the mounted root. |
+| `getSelection()` / `getDOMSelection()` / `getModelSelection()` | Read the mapped test range, native DOM selection, or model `Selection`. |
+| `selectRange(range)` / `selectAll()` | Move selection through the editor and flush the view. |
+| `getElementByPath(path)` / `getNodeKey(path)` | Resolve a rendered DOM element or node key by Plate path. |
+| `checkPhysics(options?)` / `getPhysicsViolations()` | Run editor geometry and selection physics checks or read recorded violations. |
+| `exportCrashCapsule(options?)` / `clearCrashCapsule()` | Export a bounded trace of commits, focus, composition, and physics violations. |
+| `flush()` / `waitForIdle()` | Synchronously flush pending view work or wait for the next animation frame. |
 
-For each editor on every open page and frame, the file holds:
+## Capturing failure state
 
-- the document value and the model selection
-- the browser selection, with the editor that owns each end, and the selection
-  mapped to the model when both ends belong to that editor
-- focus, the text each top-level block shows without the editor's placeholder
-  and line-end characters, and input state
-- the last commit and the last 20 kernel trace entries
+Attach a crash capsule in a Playwright `afterEach` hook so unexpected failures save model state, selection, and recent commit events beside Playwright's screenshot and trace:
 
-Each field says whether it was read, cut to fit, or why it was not read. A
-field the capture could not read is not an empty value. The file also keeps
-up to 20 errors Playwright recorded, in order. A document too large for the file
-keeps only the blocks near each selection end. The capture stops reading after
-four seconds and never changes the test's result.
+```ts
+import { test } from '@playwright/test';
+import { BROWSER_HANDLE_KEY, type BrowserHandleElement } from 'platejs/test';
 
-Some failures save no editor state:
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
 
-- An editor in a browser or context the spec opens and closes itself. Open
-  pages in the test's `context` and set options with `test.use` instead.
-- An editor on a page that a fixture closes in its own teardown. Leave pages
-  to the context's own close.
-- A failure that starts in an `afterAll` hook, in the setup of a `context`
-  override, or in a fixture torn down after the capture. Add fixtures with
-  `test.extend` on this `test`, or list it first in `mergeTests`, so a fixture
-  the context does not depend on tears down before the capture runs.
+  const editable = page.locator('[contenteditable="true"]').first();
+  if ((await editable.count()) === 0) return;
+
+  const capsule = await editable.evaluate(
+    (el, key: typeof BROWSER_HANDLE_KEY) =>
+      (el as BrowserHandleElement)[key]?.exportCrashCapsule(),
+    BROWSER_HANDLE_KEY
+  );
+  if (!capsule) return;
+
+  await testInfo.attach('crash-capsule.json', {
+    body: JSON.stringify(capsule, null, 2),
+    contentType: 'application/json',
+  });
+});
+```
 
 ## Proof contracts
 
-Browser proof should usually assert more than model state:
+Browser tests should assert more than model state:
 
 | Claim | Useful proof |
 | --- | --- |
-| Model state changed correctly | model text, block text, operations, or commit metadata |
-| Browser caret is correct | DOM caret, DOM selection, or native selection snapshot |
-| Visible selection is sane | displayed selection snapshot and no double-highlight |
-| Editor stayed active | focus ownership |
-| Native input path is the bug | native event trace for input, paste, selection, or IME |
-| Visual evidence matters | screenshot or JSON artifact |
-| The editor still works afterward | follow-up typing after navigation, paste, undo, selection, or DOM repair |
+| Model state changed correctly | `getValue()`, `getBlockTexts()`, or commit trace |
+| Browser caret is correct | `getDOMSelection()` alongside `getSelection()` |
+| Visible geometry is sane | `checkPhysics()` and zero recorded violations |
+| Editor stayed active | focus ownership and follow-up typing |
+| Native input path is the bug | real keyboard, paste, selection, or IME events |
+| Visual evidence matters | screenshot or attached crash capsule |
+| The editor still works afterward | follow-up typing after navigation, paste, undo, or selection |
 
-## Low-level helpers
+A Playwright mobile viewport does not prove raw-device behavior. Raw-device claims require a real device runner and an artifact recording the device, OS, and capability scope. Desktop browser lanes remain useful evidence, but they do not verify native mobile clipboard, soft-keyboard, glide typing, or voice input.
 
-Use low-level helpers when a test needs to locate the editable or inspect a
-rendered node by path. Editor actions stay on the curated `BrowserEditorHarness`
-so volatile browser-handle method names do not become public API.
+## Pro and Business
 
-```ts
-import { expect, type Page } from "@playwright/test";
-
-export function getEditorLocator(page: Page) {
-  return page.locator('[contenteditable="true"]').first();
-}
-export { expect };
-```
-
-| Helper | Use |
-| --- | --- |
-| `getBrowserEditable` | Locate the first editor root in a page, frame, or scoped area. |
-| `locateBrowserBlock` | Locate a rendered block by Plate path. |
-| `locateBrowserText` | Locate a rendered text node by Plate path. |
-
-Prefer the `BrowserEditorHarness` methods when they already express the
-behavior. They keep model, DOM, native-selection, and screenshot proof in one
-place instead of spreading selectors through tests.
-
-A Playwright mobile viewport does not prove raw-device behavior. Raw-device
-claims require a real device runner and an artifact that records the resolved
-device, OS, and capability scope. Proxy browser lanes remain useful evidence,
-but they do not claim native mobile clipboard, human soft-keyboard, glide
-typing, or voice input.
+Plate Pro ships [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite), a copy-owned suite of 16 Playwright browser tests covering typing, IME composition, slash commands, table navigation, two-tab sync, Ink strokes, and mobile viewports. Plate Business adds [`plate verify`](/docs/business/verify) CI with `browser-editor` and `browser-ime` checks. See [Pricing](/pricing).
