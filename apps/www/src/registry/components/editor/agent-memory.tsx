@@ -1702,9 +1702,7 @@ export function MemoryPanel({
               value={value}
             >
               <span>{TAB_LABELS[value]}</span>
-              <span className="text-muted-foreground tabular-nums">
-                {counts[value]}
-              </span>
+              <span className="tabular-nums">{counts[value]}</span>
             </TabsTrigger>
           ))}
         </TabsList>
