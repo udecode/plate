@@ -7,7 +7,7 @@ description: 在本地和 GitHub Actions 中运行零 PII 基于属性的编辑�
 
 [`udecode/plate-verify-demo#1`](https://github.com/udecode/plate-verify-demo/pull/1) 展示了一个真实的 Pull Request 失败、GitHub Code Scanning SARIF 2.1.0 告警、精简反例以及生成的 `--emit-test` 回归测试。
 
-## 检查内容
+## 检查内容 [#what-it-checks]
 
 | 套件 | 模式 | 检查内容 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ description: 在本地和 GitHub Actions 中运行零 PII 基于属性的编辑�
 - **抗故障 bundle 与许可证缓存：** 运行中的任务会在 `POST https://api.platejs.org/verify/license` 交换 `PLATE_VERIFY_KEY`，并在本地（`--cache-dir`、`cache-dir` 或 `$XDG_CACHE_HOME/plate-verify`）缓存经过 Ed25519 验证的 bundle 和签名的许可证 JWT，对瞬态 `5xx` 或网络抖动提供长达 72 小时的宽限期。`401`/`403` 吊销将故障关闭（`exit 2`）；物理隔离的隔离 VPC 使用 `--offline --license-jwt`。
 - **明确的覆盖范围界限：** `browser-editor` 仅验证 Chromium 无头编辑器状态机 oracle，而 `browser-ime` 仅验证 Chromium Blink CDP IME 和剪贴板行为（不涵盖 Android Gboard、iOS UIKit、WebKit 或 Gecko）。安全检查仅验证已接入 `plate-verify.config.ts` 的策略，无法捕获绕过内核的外部路由。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 ```yaml title=".github/workflows/plate-verify.yml"
 name: Plate Verify
@@ -55,7 +55,7 @@ jobs:
           sarif_file: .plate-verify/results.sarif
 ```
 
-## CLI 标志与退出代码
+## CLI 标志与退出代码 [#cli-flags-and-exit-codes]
 
 通过 `@platejs/cli` 直接在终端或 CI 脚本中运行 `plate verify`：
 
@@ -86,7 +86,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
 - `1`：检测到一个或多个问题，或单调基线检查失败。
 - `2`：配置、入口加载、许可证验证或不确定的阳性对照错误。
 
-## 完整的 37 项检查覆盖率表格
+## 完整的 37 项检查覆盖率表格 [#complete-37-check-coverage-table]
 
 4 个 Business 软件包中的全部 37 项可用安全检查均将阳性对照（授权行为成功）与对抗性探测（未授权行为故障关闭）配对。套件会运行符合您所配置策略的检查，并在每次运行时报告精确的已执行与已跳过计数。
 
@@ -130,7 +130,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli verify src/editor.ts \
 | 36 | `legal-hold-retention-lock` | 故障关闭的保全管理员授权、活跃保全下的清除与压缩拦截（同时允许未受保全协作室）、不同释放者的职责分离、重复释放拒绝、证据链验证，以及签名仅追加保全凭证。 |
 | 37 | `network-cidr-perimeter` | IPv4 与 IPv6 CIDR 允许列表、超出范围、缺失以及畸形或区域作用域 IP 的故障关闭拒绝、受信代理 `X-Forwarded-For` 伪造拒绝，以及同步准入 `clientIp` 强制执行。 |
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Plate Business](/docs/business)
 - [Security Kernel](/docs/business/security-kernel)

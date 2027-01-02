@@ -5,7 +5,7 @@ description: 借助 Plate 规范的 JSON 契约定义文档、节点、Schema、
 
 Plate 存储编辑器原生的 JSON。Plate 维护树结构契约；Plate 插件添加经过 Schema 校验的属性，并通过格式映射将文档投影到外部格式。
 
-## 核心树
+## 核心树 [#core-tree]
 
 ~~~ts
 type TextNode = { text: string };
@@ -27,7 +27,7 @@ type DocumentJSON = {
 
 文档的顶层仅包含 `children`、`roots`、`meta` 和 `records`。`records` 保存插件声明的键值记录集，例如审阅记录。所有加载路径都会拒绝任何其他顶层字段，因此请将应用数据存放在 `meta` 中。
 
-## 应用 Schema
+## 应用 Schema [#application-schema]
 
 持久化使用从 `valueOf(editor)` 读取的文档快照。在水合（hydrating）编辑器之前，请在持久化边界验证未知的 JSON：
 
@@ -61,7 +61,7 @@ const SectionRootSchema = defineEditorSchema('sectionRoot', {
 
 `migrateV54` 将冻结的 v53.3.6 配置转换为 v54，包括元素类型的重命名（如 `'p'` 变更为 `'paragraph'`）、最终 AST 契约、目标安装 `ListPlugin` 时对相邻列表序列进行确定性 `listId` 分配，以及每个代码块保留一个包含换行符的文本子节点。当目标安装了 `BoardPlugin` 且未声明自定义 `excalidraw` 元素时，旧版 `excalidraw` 块会尽最大努力转换为带有专属 `shapes` 内容根的 `board` 块；旋转角度、不支持的元素类型（如嵌入或 iframe）以及目标 Schema 拒绝的图片 URL（例如 SVG data URL）将被丢弃。存储的 URL 被当前 Schema 拒绝的链接和媒体，会保留其标签、说明文字（caption）、替代文本（alt text）或文件名作为普通内容。存储的 mention、emoji、slash 和 footnote 输入会变成其触发符和输入的查询文本作为普通文本。存储为文本的行高会变成数字，因此 `"107%"` 变成 `1.07`，`"150%"` 或 `"1.5em"` 变成 `1.5`。该步骤会静默丢弃存储的 `"normal"`、长度值（如 `"12pt"`）、零、负数以及无法解析的文本，以便这些块遵循主题。待处理的 v53 建议会变成审阅变更。当目标 Schema 重塑了受建议节点，或者在拒绝所有待处理变更后文档仍无法适配目标时（例如某个建议移除了目标未声明的属性），该步骤会拒绝此文档。在升级之前，请在 Plate v53 中接受或拒绝这些建议。
 
-### 保存的字重
+### 保存的字重 [#saved-font-weights]
 
 粗体控制字重，且 Plate 没有专门的字重 Mark。`migrateV54` 不会转换已保存的 `fontWeight`，因为 v53 是在粗体之上绘制保存的字重。没有 `fontWeight` 文本属性的目标 Schema 会拒绝每个已保存的字重，并在文本叶子节点、已保存选区的 Mark 以及设置或移除字重的待处理建议中报错：`Unknown text property "fontWeight" in closed editor schema.`。
 
@@ -201,7 +201,7 @@ export function migrateWeightedEnvelope(
 
 Markdown 也可以包含字重，形式为 `<span style="font-weight: bold;">` 标签。没有任何插件会接管字重 span。在带有样式插件的编辑器中，仅包含字重的 span 会导致解析失败，而与其他样式并存的字重则会被静默丢弃。在解析前重写这些 span，或者保留一个声明了带有 Markdown 映射的 `fontWeight` 的应用插件。
 
-### 保存的 AI 与原始 HTML Mark
+### 保存的 AI 与原始 HTML Mark [#saved-ai-and-raw-html-marks]
 
 带有 `ai: true` 的 v53 文本叶子节点包含未被接受的 AI 输出。Plate 会将未接受的响应保留在单独的草稿中，因此 v54 文档无处放置该输出。当目标 Schema 的插件均未声明 `ai` 文本属性时，`migrateV54` 会将该文本保留为普通文本，并从每个叶子节点、每个根、每个媒体说明文字以及已保存选区的 Mark 中移除该属性。对于应用插件声明的元素属性（如应用自有的 `caption`），则保持原样。随后相邻叶子节点会照常合并。若叶子节点中已保存的 v53 建议修改了 `ai`，则会保留该 Mark，进而导致 `migrateDocument` 拒绝该文档。
 
@@ -213,7 +213,7 @@ Markdown 也可以包含字重，形式为 `<span style="font-weight: bold;">` �
 
 在响应流式传输期间被 v53 AI 套件保存的文档，其块上还会包含 `aiPreview` 以及 `aiChat` 锚点。`migrateDocument` 会因这些键名而拒绝该文档。
 
-## 代表性功能形态
+## 代表性功能形态 [#representative-feature-shapes]
 
 Plate 包拥有局部节点形态；使用它的应用的插件元组和 Schema 决定了其完整语法。当应用需要确切提交的 `Value` 类型时，请使用 `plate generate`。
 
@@ -319,7 +319,7 @@ type VideoElement = {
 
 图片的 `naturalWidth` 和 `naturalHeight` 存储源图像尺寸；媒体的 `width` 存储用户选择的渲染宽度。媒体说明文字（caption）是直接子节点。上传草稿在 Plate JSON 中持久化为 `{ type: 'upload', kind, children }`；其 `File`、任务、进度和失败状态仍为编辑器状态。上传完成后，持久 URL 会存放在普通的媒体节点上。外部 HTML、Markdown 和静态输出会忽略未解析的草稿。
 
-## 与标准的关系
+## 与标准的关系 [#standards-relationship]
 
 | 模型 | 与 Plate 的关系 |
 | --- | --- |
@@ -332,7 +332,7 @@ type VideoElement = {
 
 格式映射和格式专有的适配器将此文档契约映射到外部语法。
 
-## 结构约束
+## 结构约束 [#structural-constraints]
 
 Root 包含块。元素包含块级子节点或行内/文本子节点；其编译后的 Schema 决定了允许的语法。允许包含文本的元素永远不会置空，因此被清空的行会保留一个空文本作为其锚点，而 void 元素内部也会保留空文本。仅允许块的内容可以为空。具有相同属性的相邻文本叶子节点会合并，行内节点周围的文本间距提供有效的光标插入位置。
 
@@ -340,7 +340,7 @@ Root 包含块。元素包含块级子节点或行内/文本子节点；其编�
 
 Mark 是文本节点上经 Schema 声明的属性。Decoration 可以在不改变这些持久化属性的情况下，将文本节点拆分为渲染的叶子分段。使用 [Schema](/docs/schema) 进行验证和适配，使用 [编辑行为](/docs/editing-behavior#normalize-behavior) 在满足 Schema 的写入之后进行语义纠正。
 
-## 纯树与位置辅助函数
+## 纯树与位置辅助函数 [#pure-tree-and-location-helpers]
 
 从 `platejs` 导入扁平辅助函数（例如 `isElementNode`、`isTextNode`、`textOf`、`elementOf`、`chainAt`、`samePoint`、`ends` 和 `rangeOf`），用于纯树结构检查和位置计算。在编辑器回调内部，分组的 `state` 和 `tx` 方法也能识别当前活动的 Root、Schema 和草稿。
 

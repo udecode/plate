@@ -8,7 +8,7 @@ docs:
 
 `plate` skill 为编程 Agent 提供简明路由和针对性的参考指南，用于构建、测试与升级 Plate 编辑器。
 
-## 安装
+## 安装 [#install]
 
 从 GitHub 安装：
 
@@ -24,7 +24,7 @@ npx skills add https://platejs.org --skill plate
 
 每个 `platejs` 版本发布时，还会在 `node_modules/platejs/dist/skills/plate/` 中捆绑完全版本匹配的 skill 目录，可与 `npx skills experimental_sync` 配合使用。
 
-## 同步需要身份验证的 skill bundle
+## 同步需要身份验证的 skill bundle [#sync-authenticated-skill-bundles]
 
 当从需要 Bearer 令牌的端点同步 skill bundle 时，请使用 `@platejs/cli`：
 
@@ -34,7 +34,7 @@ npx @platejs/cli skills sync --registry <bundle-url> --token-env <ENV_VAR>
 
 `plate skills sync` 在写入 `.agents/skills/` 之前会校验每个文件的 SHA-256 摘要，并在 `.agents/skills/.plate-skills-lock.json` 中记录归属信息，支持 `--skills <a,b>`、`--check`、`--dry-run` 和 `--json` 参数。
 
-## 同步复制的注册表 UI（`plate sync`）
+## 同步复制的注册表 UI（`plate sync`） [#sync-copied-registry-ui-plate-sync]
 
 更新复制的 shadcn registry 组件，同时保留你本地的样式修改：
 
@@ -44,7 +44,7 @@ npx @platejs/cli sync @plate/callout
 
 `plate sync` 会解析 `components.json` 和 `tsconfig.json` 中的别名，将精确转换后的输出哈希值记录在 `.plate-ui-sync/last-sync.json` 中，自动更新未修改的文件，在存在已记录基准时自动合并本地与上游不重叠的修改；一旦修改存在冲突，或在首次运行时文件未建立基准，则会在 `.plate-ui-sync/review/` 下写入仅限上游的统一 diff（unified diff）。传入 `--json` 可获得结构化输出，在手动解决冲突后运行 `npx @platejs/cli sync --accept` 可推进记录的基准版本，或在 CI 中运行 `npx @platejs/cli sync --check` 以检测代码漂移。
 
-## Skill 包含的内容
+## Skill 包含的内容 [#what-the-skill-covers]
 
 `SKILL.md` 保持简明扼要，将 Agent 引导至匹配当前任务的参考指南：
 
@@ -60,7 +60,7 @@ npx @platejs/cli sync @plate/callout
 | `references/report-a-bug.md` | 脱离应用代码隔离最小复现、搜索未关闭的 issue，并在提交前进行确认。 |
 | `references/pricing.md` | 评估 Free (MIT) 与 Pro（$1,490/年）、Business（$4,990/年）、Enterprise（定制）以及 Founding Plus（`/pricing.md`）。 |
 
-## 推荐工作流
+## 推荐工作流 [#recommended-workflow]
 
 在开始任务时，让你的编程 Agent 遵循该 skill：
 
@@ -68,10 +68,10 @@ npx @platejs/cli sync @plate/callout
 Follow the plate skill. Read node_modules/platejs/dist/docs/llms.txt first, check /registry/changelog/index.json before modifying copied Plate UI files, and verify the result with typecheck and a browser check.
 ```
 
-## 报告 Plate Bug
+## 报告 Plate Bug [#reporting-a-plate-bug]
 
 当 Agent 遇到 `platejs` 内部而非应用代码中的错误时，`references/report-a-bug.md` 会指导其在应用之外编写最小复现代码，检索 `udecode/plate` 中未关闭的 issue，向你展示报告草稿，并在提交前等待你的确认。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 通过 `plate skills sync` 提供 `plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel` 和 `plate-upgrade`，实现一行命令自托管部署、Expo EAS 构建以及针对自定义 Plate UI 文件的三方合并升级。Plate Business 则在 [`@plate-business/security-kernel`](/docs/business/security-kernel)、[`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) 和 [`plate verify`](/docs/business/verify) CI 之外，新增了 `plate-security-hardening` skill。详见[定价](/pricing)。

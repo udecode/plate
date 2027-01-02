@@ -25,11 +25,11 @@ Format Blocks 包含三个部分：
 
 这三个部分均使用支持边缘运行时的 `platejs/labs/format-blocks` 子路径。
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 首先引入 [Editor](/docs/editor)、[Suggestions](/docs/suggestion) 和 [Mention](/docs/mention)。然后添加以下组件：
 
@@ -39,7 +39,7 @@ npx shadcn@latest add @plate/dropdown-chip @plate/format-blocks
 
 <ComponentSource name="format-blocks" />
 
-### 添加状态药丸标签
+### 添加状态药丸标签 [#add-status-pills]
 
 将 `DropdownChipKit` 添加到你的插件列表中。绑定到预设的药丸标签会从 `DropdownChipPresetContext` 中读取其选项，该上下文默认使用 `BUILTIN_DROPDOWN_PRESETS`。提供你组织批准的预设以替换它们：
 
@@ -88,7 +88,7 @@ editor.update((tx) => {
 });
 ```
 
-### 通过 `@` 插入药丸标签和块
+### 通过 `@` 插入药丸标签和块 [#insert-pills-and-blocks-from-]
 
 `createDropdownMentionSource` 和 `createBuildingBlockMentionSource` 返回 `MentionContextSource` 对象。每个选项都设置了 `onSelect`，因此 `MentionCombobox` 会插入药丸标签或块，而不是普通的提及：
 
@@ -121,7 +121,7 @@ export const FormatMentionKit = [
 ];
 ```
 
-### 添加编写器与选择器
+### 添加编写器与选择器 [#add-the-composer-and-the-picker]
 
 在工具栏中渲染 `<BuildingBlocksPicker>`。在与编辑器相同的 flex 容器中、编辑器之后渲染 `<FormatAiComposer>`。将 `dockMode` 设置为 `'bottom-bar'` 可在编辑器下方显示操作栏，或设置为 `'side-panel'` 可在编辑器旁边显示面板。底部操作栏会占用自身空间，因此其容器需要设置 `flex-col`。在小屏幕上，侧边面板会覆盖在编辑器上方，因此请保持容器为 `relative`：
 
@@ -175,7 +175,7 @@ export function FormatWorkspace({
 
 `Match writing style` 需要一个调用你模型的 `rewriteStyle` 函数。该函数接收来自 `buildSafeFormatTransferPrompt` 的不含范例文本的提示词以及目标块。它会返回包含重写文本的相同块。如果省略 `rewriteStyle`，该按钮将被禁用。
 
-### 服务端渲染摘要
+### 服务端渲染摘要 [#server-rendered-summary]
 
 在服务端组件（Server Components）中使用 `<FormatBlocksSummaryStatic>` 和 `DropdownChipStaticKit`。它们无需客户端 JavaScript 即可渲染蓝图标记、已批准的组织块、状态预设和药丸标签：
 
@@ -198,7 +198,7 @@ export function FormatSummary() {
 
 </Steps>
 
-## 运行时约定
+## 运行时约定 [#runtime-contracts]
 
 - **药丸标签数据：** 药丸标签从不存储 `locked`，因为该键由 `LockPlugin` 负责管理。绑定预设的药丸标签不存储任何选项。锁定徽标来自预设（`locked: true` 且 `allowCustomValues: false`）。
 - **粘贴与导入：** HTML 和 Markdown 导出时会输出便携格式（`label`、`options`、`selectedValue`），且从不输出 `presetId`。解码时，插件会丢弃任何 `presetId`，从而防止粘贴的内容冒充组织预设。无效的药丸标签数据将被解码为纯文本。
@@ -207,7 +207,7 @@ export function FormatSummary() {
 - **匹配写作风格：** 在提出任何重写建议之前，`scanTransferOutputForExemplarBleed` 会检查其是否含有范例文本短语、金丝雀标记（包括编码形式）、标识符以及类似密钥的值。未通过扫描的重写将被拦截且不会被应用。该扫描仅查找复制的文本，不会检测改写（paraphrase）、翻译或形近字符。
 - **客户端检查不等于授权：** 在该直接复制使用的 UI 中，范例是在浏览器中读取的。若要将范例文档保存在服务器上并对每次更改强制执行预设，请使用下方的 Pro 和 Business 层。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 - **Plate Pro (`@plate-pro/docs-press`)：** 用于组织构建块和下拉预设的自托管 Cloudflare Worker 和 D1 存储，提供审批检查和服务端蓝图提取。请参阅 [Format Blocks Pro 切片](/docs/pro/slices/docs-press)。
 - **Plate Business (`@plate-business/security-kernel` + `plate verify --suite auto`)：** 服务端强制执行的仅建议准入隔离、传输脱敏以及仅追加的审计链。请参阅 [Security Kernel](/docs/business/security-kernel)、[Plate Verify CI](/docs/business/verify) 以及 [价格方案](/pricing)。

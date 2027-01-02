@@ -10,7 +10,7 @@ docs:
 
 <ComponentPreview name="version-history-demo" height="680px" caption="Edit the document, compare revisions in Unified or Split view, and restore all or selected changes." />
 
-## 安装
+## 安装 [#install]
 
 `platejs/diff` 没有必需或可选的 peer dependencies。
 
@@ -24,7 +24,7 @@ npm install platejs
 npx shadcn@latest add @plate/diff @plate/merge-view
 ```
 
-## 比较两个修订版本
+## 比较两个修订版本 [#compare-two-revisions]
 
 将 `before`、`after` 以及编辑器编译后的 `schema` 传给 `compare`：
 
@@ -55,7 +55,7 @@ export async function compareRevisions(
 
 当两个快照来自同一文档且携带元素 ID 时，传入 `identity: "authoritative"`，这样匹配过程会保留每个元素的所有者 ID，而不是仅仅通过纯文本进行对齐。传入 `signal` 可通过 `AbortSignal` 取消耗时较长的比较操作。若要比较带有待审阅标记的文档，请先使用来自 [Authored Changes](/docs/authored-changes) 的 `projectAuthoredDocument` 对两侧进行投影。
 
-## 直接应用全部或选中的更改
+## 直接应用全部或选中的更改 [#apply-all-or-selected-changes-directly]
 
 使用 `prepareDiff` 编译出不透明的 `PreparedDiff`，并通过 `applyDiff` 在一次可撤销的更新中提交它，无需安装 `AuthoredPlugin`：
 
@@ -102,7 +102,7 @@ export async function restoreRevision(
 
 打开独立的[版本历史演示](/blocks/version-history-demo)，体验 Unified（统一样式）和 Split（分屏样式）的 `<DocumentDiff>` 检查、未更改区域折叠、键盘块步进（`F7` / `Shift+F7` 与 `Mod+Alt+[` / `Mod+Alt+]`）以及选择性分组恢复。
 
-## 三方合并
+## 三方合并 [#three-way-merge]
 
 使用 `merge` 将公共 `base` 快照、活动的 `current` 快照以及 `incoming` 草稿（包括无 ID 的 AI 或 Markdown 输出）进行合并：
 
@@ -142,15 +142,15 @@ export async function mergeIncomingDraft(
 
 打开独立的[合并演示](/blocks/merge-demo)，体验 `<MergeView>` 实时预览冲突高亮、行内词级冲突差异、批量解决、键盘步进（`F7` / `Shift+F7`）、冲突卡片（**保留当前**、**采用传入**、**两者保留**、**自定义**）以及流式草稿合并。
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="diff" />
 
-## 直接 Diff 与建议模式的选择
+## 直接 Diff 与建议模式的选择 [#choose-between-direct-diff-and-suggestions]
 
 - 当用户比较已保存的快照或合并分叉的草稿，并希望在一次可撤销的操作中直接应用选定结果时，请使用 `platejs/diff`。
 - 当编辑内容必须作为带归属信息的审阅标记保留在文档内部以供协作接受/拒绝工作流使用时，请使用 [Authored Changes](/docs/authored-changes)（`authoredPropose(editor, ...)`）和 [Suggestions](/docs/suggestion)。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供用于 Word `.docx` 跟踪修订引入的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)（支持基于当前的提议和直接红线标出模式，并带有 `lossy-content` 诊断信息），以及基于 `platejs/diff` 和 `AuthoredPlugin` 构建的无头多作者变更请求审阅助手。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`pcr1.` 签名比较收据、版本锁定的审批门禁和 WORM 审计日志）以及 `plate verify` CI 探针（`CHANGE-REQUEST-STALE-COMPARISON`、`CHANGE-REQUEST-RECEIPT-TAMPER`、`CHANGE-REQUEST-WORD-REDLINE-FIDELITY`）。详见[价格方案](/pricing)。

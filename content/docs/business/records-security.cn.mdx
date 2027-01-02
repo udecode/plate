@@ -7,7 +7,7 @@ description: 将 withRecordsSecurity(policy) 组合到 Security Kernel，用于�
 
 `@plate-business/records-security` 安装至 `src/server/plate-security/records-security/`，并通过 `withRecordsSecurity(policy)` 扩展 `@plate-business/security-kernel`。
 
-## 包含的策略模块
+## 包含的策略模块 [#included-policy-modules]
 
 | 子模块 | 执行内容 |
 | --- | --- |
@@ -19,7 +19,7 @@ description: 将 withRecordsSecurity(policy) 组合到 Security Kernel，用于�
 | `enrichment` | 列 ACL 与传递派生列提示词作用域限定、出站前 PII 脱敏、`CloudSafe` 外部 LLM 拒绝、持久原子消耗与行上限，以及脱敏优先的 Linked View、条件着色、Map 和 Dashboard 互不干扰。 |
 | `workspace-schemas` | 跨同步与工作区钩子的服务端权威 supertag 架构准入锁、双世界字节级一致文档/`.base`/FTS5 字段脱敏、`CloudSafe` 排除、有界 `/=` 公式沙箱，以及签名的 `/button` 执行凭据。 |
 
-## 快速入门
+## 快速入门 [#quickstart]
 
 从已安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity`，从 `@/server/plate-security/records-security` 导入 `withRecordsSecurity`，然后将它们与你的策略组合：
 
@@ -50,11 +50,11 @@ export const kernel = createPlateSecurity(
 );
 ```
 
-## 配套 Pro 组件包
+## 配套 Pro 组件包 [#pairing-pro-pack]
 
 搭配 `@plate-pro/database-block` 一起使用。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Plate Business](/docs/business)
 - [Security Kernel](/docs/business/security-kernel)

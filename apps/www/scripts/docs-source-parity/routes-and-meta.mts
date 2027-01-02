@@ -250,11 +250,11 @@ export async function checkChineseRoutes(sourceRoutes: {
   );
   assert(
     sourceRoutes.en.has('/docs/license'),
-    'Expected /docs/license English source to exist for CN fallback'
+    'Expected /docs/license English source to exist'
   );
   assert(
-    !sourceRoutes.cn.has('/cn/docs/license'),
-    'Expected /docs/license to exercise the missing-translation fallback path'
+    sourceRoutes.cn.has('/cn/docs/license'),
+    'Expected /cn/docs/license to resolve from translated MDX'
   );
 }
 
@@ -262,13 +262,20 @@ export function checkChineseFallbackDocRoutes(sourceRoutes: {
   cn: Set<string>;
   en: Set<string>;
 }) {
+  const missingRoute = '/docs/__missing-cn-fallback-check';
   const cnRouteParams = new Set([
     ...sourceRoutes.cn,
-    ...[...sourceRoutes.en].map((route) => hrefWithLocale(route, 'cn')),
+    ...[...sourceRoutes.en, missingRoute].map((route) =>
+      hrefWithLocale(route, 'cn')
+    ),
   ]);
 
   assert(
     cnRouteParams.has('/cn/docs/license'),
+    'Expected CN static params to include /cn/docs/license'
+  );
+  assert(
+    cnRouteParams.has('/cn/docs/__missing-cn-fallback-check'),
     'Expected CN static params to include English-only docs fallback routes'
   );
 }

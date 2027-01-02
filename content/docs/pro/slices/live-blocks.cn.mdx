@@ -12,7 +12,7 @@ description: 提供包含 47 个组件的生成式 UI 与交互式说明目录�
 
 <ProSliceInfo name="live-blocks" />
 
-## 解决的问题
+## 解决的问题 [#what-it-solves]
 
 - 基于 `@json-render/core` 提供 47 个 Plate 风格的目录组件，包括 `PricingCalculator`、`ApprovalChecklist`、`Slider`、`Chart`、`Diagram`、`Formula` 和 `SensitivityTable`，并具备解析后 URL 与图表校验能力。
 - 在纯 React Server Components（`live-blocks-static.tsx` 和 `@plate-pro/deck`）中渲染只读 spec、协作 record 状态以及冻结的幻灯片快照，零 `'use client'` 指令，零 `@json-render/react` 打包体积开销。
@@ -20,7 +20,7 @@ description: 提供包含 47 个组件的生成式 UI 与交互式说明目录�
 - 将 Plate `Records` 表格和已解析的智能芯片投射到实时块（live block）JSON Pointer 路径中，并将可写控件的 diff 反向映射为类型安全的 record 变更（`live-blocks-bindings.ts`）。
 - 与 `@plate-business/agent-security`（组合到 `@plate-business/security-kernel` 上）和 `plate verify --suite ai-sandbox` 配合使用，实现故障闭锁（fail-closed）SVG 和 Mermaid 准入控制、阻止选用输入泄露的机密工作簿投射、聚合图表抑制、写列白名单以及签名 action 凭据。
 
-## 快速上手
+## 快速上手 [#quickstart]
 
 ```ts
 import {
@@ -47,15 +47,15 @@ export function createLiveBlocksFetch(
 }
 ```
 
-## 包含私有参考指南
+## 包含私有参考指南 [#private-reference-included]
 
 运行 `npx shadcn@latest add @plate-pro/live-blocks` 或 `npx @platejs/cli sync @plate-pro/live-blocks` 还会将 `@lib/live-blocks/README.md` 复制到你的代码仓库中，其中包含文件映射、核心路由规范（`/health`、`/api/live-blocks/stream`、`/api/live-blocks/vision`、`/api/live-blocks/action`）、NDJSON SpecStream 协议、`LIVE_BLOCKS_D1_SCHEMA_SQL` 参考、Cloudflare 部署说明以及 Business 防护配置说明。完整包含 47 个组件的目录请参见 `live-blocks-catalog.ts`。
 
-## 部署与 Business 扩展包
+## 部署与 Business 扩展包 [#deploy-and-business-pack]
 
 使用 `plate-deploy-cloudflare` 中的 `deploy-live-blocks-worker.mjs` 部署到 Cloudflare Workers。有关准入控制和 record 元数据脱敏，请将 [`@plate-business/agent-security`](/docs/business/agent-security)（`live-blocks`）组合到 [`@plate-business/security-kernel`](/docs/business/security-kernel) 上。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Live Block 插件](/docs/live-block)
 - [Security Kernel](/docs/business/security-kernel)

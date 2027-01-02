@@ -7,24 +7,24 @@ description: 管理 void 元素和编辑器控件之间的 Tab 键焦点导航�
 
 <PackageInfo>
 
-## 功能
+## 功能 [#features]
 
 - 在编辑器内的可 Tab 聚焦元素之间保持一致的 Tab 键导航顺序。
 - 管理 void 元素、编辑器文本和外部 DOM 元素之间的焦点切换。
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加 Tab 键焦点导航最快捷的方式是使用 `TabbableKit`。安装 `IndentPlugin` 时，该 kit 会禁用其 `tab` 和 `untab` 快捷键，从而使段落中的 `Tab` 键移动焦点而不是进行缩进。占用 `Tab` 或 `Shift+Tab` 的功能（列表、代码块、表格、`Shift+Tab` 下的块引用、`Tab` 下的 Copilot 建议、打开的 combobox 以及嵌套编辑器）会自动优先于 Tabbable 运行。
 
 <ComponentSource name="tabbable" />
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -40,17 +40,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs tabbable
 ```
 
-### 添加插件
+### 添加插件 [#add-plugin]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -64,7 +64,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 ```tsx showLineNumbers
 import {
@@ -110,9 +110,9 @@ const editor = createEditor({
 
 </Steps>
 
-## 高级用法
+## 高级用法 [#advanced-usage]
 
-### 与其他插件的冲突
+### 与其他插件的冲突 [#conflicts-with-other-plugins]
 
 Tabbable 作为兜底逻辑，在编辑器快捷键、打开的 combobox、嵌套编辑器和 void 控件之后运行。列表、代码块、表格和打开的 combobox 会在 Tabbable 运行之前处理 `Tab` 和 `Shift+Tab`；块引用处理 `Shift+Tab`，Copilot 建议处理 `Tab`。当某个功能放弃处理该按键时（例如在表格的第一个单元格中按下 `Shift+Tab`），Tabbable 将接管。
 
@@ -181,7 +181,7 @@ TabbablePlugin.configure({
 });
 ```
 
-### 非 void Plate 节点
+### 非 void Plate 节点 [#non-void-plate-nodes]
 
 Tabbable 使用 [tabbable](https://www.npmjs.com/package/tabbable) 包为编辑器内的每个可 Tab 聚焦 DOM 元素创建一个 `TabbableEntry`，然后使用 `initialState.isTabbable` 过滤该列表。
 
@@ -206,7 +206,7 @@ TabbablePlugin.configure({
 });
 ```
 
-### 编辑器外部的 DOM 元素
+### 编辑器外部的 DOM 元素 [#dom-elements-outside-the-editor]
 
 要允许用户从编辑器 Tab 导航到在其外部渲染的 DOM 元素（例如交互式 popover），请覆写 `initialState.insertTabbableEntries` 以返回 `{ domNode, path }` 停留点。每个 `path` 指定将外部停留点置于 tab 顺序中的 Plate 节点。`insertTabbableEntries` 返回的条目会绕过 `isTabbable`。
 
@@ -236,7 +236,7 @@ TabbablePlugin.configure({
 });
 ```
 
-## 插件
+## 插件 [#plugins]
 
 ### TabbablePlugin
 
@@ -249,7 +249,7 @@ TabbablePlugin.configure({
 - `initialState.insertTabbableEntries` (`(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>` *(可选)*)：添加编辑器外部的可 Tab 聚焦停留点。返回的停留点会绕过 `isTabbable`。**默认值：** `() => []`。
 - `initialState.isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(可选)*)：决定编辑器内的元素是否加入 tab 顺序。**默认值：** `({ editor, entry }) => editor.state.schema.isVoid(entry.node)`。
 
-## 类型
+## 类型 [#types]
 
 ### TabbableEventContext
 

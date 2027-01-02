@@ -16,7 +16,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="prosemirror" />
 
-## 快速上手
+## 快速上手 [#quick-start]
 
 ```ts title="src/migrations/prosemirror-basic.ts"
 import {
@@ -67,15 +67,15 @@ export function openProseMirrorDocument(rawPmJson: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 由于 ProseMirror 和 Tiptap 共享 `{ type: 'doc', content }` 包装结构，`detectDocumentFormat` 对 ProseMirror 文档会返回 `null`。请始终显式调用 `importProseMirror`（如果你的 Schema 包含 `mention`、`youtube`、`details`、`callout` 或 `inlineMath` 等 Tiptap 扩展，则调用 `importTiptap`）。
 
-## Schema 节点与 Mark 映射
+## Schema 节点与 Mark 映射 [#schema-node-and-mark-mapping]
 
 `importProseMirror` 同时支持 ProseMirror 的 `snake_case` 名称（`prosemirror-schema-basic`、`prosemirror-schema-list`、`prosemirror-tables`）及其对应的 `camelCase` 形式。
 
-### 节点
+### 节点 [#nodes]
 
 | ProseMirror 节点 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ export function openProseMirrorDocument(rawPmJson: unknown) {
 | `image`（`attrs.src`，`attrs.alt`，`attrs.title`，`attrs.width`） | `{ type: 'image', url, alt?, width?, children: [{ text: title }] }` | `ImagePlugin`（`platejs/media`） | 不安全的 `src` 会触发 `unsafe-url` 并回退到 title 或 `alt` 文本。 |
 | `hard_break` / `hardBreak` | 文本叶节点内的 `'\n'` | 内置文本 | 保留附加的 mark 和链接。 |
 
-### Mark
+### Mark [#marks]
 
 | ProseMirror mark | Plate 文本 mark / 内联元素 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ export function openProseMirrorDocument(rawPmJson: unknown) {
 
 超出 `prosemirror-schema-basic` 范围的 ProseMirror Schema（如自定义 callout、脚注或嵌入项）应通过 `customNodes` 和 `customMarks` 进行映射。包含子节点或文本的未映射节点将使用 `fallback-block` 回退；空的未映射节点会触发 `unsupported-node`。
 
-## 映射自定义 ProseMirror Schema 节点
+## 映射自定义 ProseMirror Schema 节点 [#map-custom-prosemirror-schema-nodes]
 
 ProseMirror Schema 将节点属性保存在 `attrs` 中，将子节点保存在 `content` 中。读取你的 Schema 写入的所有属性并通过 `ctx.convertChildren` 转换嵌套子节点，以便在 `lossPolicy: 'reject'` 下通过未读字段检查：
 
@@ -174,7 +174,7 @@ export function importCustomProseMirror(rawDoc: unknown) {
 }
 ```
 
-## 批量数据库迁移与 `migrateDocument`
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 首先使用 `lossPolicy: 'reject'` 转换存储的 ProseMirror JSON 行，然后将清理干净的 `DocumentJSON` 树传递给 `migrateDocument` 以标记应用程序 Schema 版本：
 

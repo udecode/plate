@@ -10,7 +10,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 通过浮动工具栏、工具栏按钮或 `Cmd/Ctrl+K` 插入、编辑、复制、预览和移除超链接。
 - 在渲染的链接上执行 `Cmd/Ctrl+单击` 可在新标签页中打开目标地址；普通单击则放置光标以便编辑。
@@ -19,11 +19,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 安装 `LinkKit` 以获取预配置的 `linkPlugin`、浮动工具栏 UI、自动链接规则以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
@@ -32,7 +32,7 @@ docs:
 - [`LinkElement`](#components)：渲染支持 `Cmd/Ctrl+单击` 导航的链接元素。
 - [`LinkFloatingToolbar`](#components)：提供链接查看弹出层（URL 预览、复制、编辑、移除）和编辑/插入表单。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将该 kit 添加到你的插件列表中：
 
@@ -50,17 +50,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugin]
 
 在创建编辑器时，将 `LinkPlugin` 包含在 Plate 插件数组中。
 
@@ -75,7 +75,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 挂载 `LinkFloatingToolbar` 时需配置复制的 `linkPlugin` 描述符，因为工具栏会读取由 `linkPlugin` 持有的浮动 UI 状态和操作。当你仅需要渲染链接而不需要浮动工具栏时，可以使用 `LinkPlugin.configure({ component: LinkElement })`。
 
@@ -101,7 +101,7 @@ const editor = createEditor({
 - `slotView('afterEditable', LinkFloatingToolbar)`：在可编辑区域之后渲染 [`LinkFloatingToolbar`](#components)。
 - `nodeView({ component: LinkElement, type: linkPlugin.key })`：使用 [`LinkElement`](#components) 渲染链接元素。
 
-### 输入规则
+### 输入规则 [#input-rules]
 
 配置 `LinkPlugin`（或 `linkPlugin`）以启用内置的链接输入预设：
 
@@ -126,7 +126,7 @@ const editor = createEditor({
 - `LinkRules.autolink({ variant: 'paste' | 'space' | 'break' })`：启用纯文本 URL 自动链接。在按空格或 `Enter` 时，前面的包裹字符和末尾的句子标点在 `parseUrl` 运行前会保留在链接外部；在粘贴时，剪贴板的精确文本会传入 `parseUrl`。当 `parseUrl` 识别该文本且 `allowedSchemes` 允许生成的结果时，该 token 将转为链接。
 - `LinkRules.markdown()`：在输入闭合括号 `)` 时将 `[text](url)` 转换为链接，保留目标地址中成对的括号以及标签中的格式化文本。图片源（`![alt](src)`）和包含行内元素的选区保持为纯文本。
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-button]
 
 将 [`LinkToolbarButton`](/docs/components/link-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar)，以插入新链接或编辑当前链接。
 
@@ -136,7 +136,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 键盘快捷键
+## 键盘快捷键 [#keyboard-shortcuts]
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + K">
@@ -147,7 +147,7 @@ const editor = createEditor({
   </KeyTableItem>
 </KeyTable>
 
-## 插件
+## 插件 [#plugins]
 
 ### `LinkPlugin`
 
@@ -197,7 +197,7 @@ LinkPlugin.configure({
   });
   ```
 
-## 更新操作
+## 更新操作 [#updates]
 
 `LinkPlugin` 在编辑器上安装链接更新操作。类型由配置的编辑器推断得出，无需传递编辑器参数或事务辅助函数。
 
@@ -229,7 +229,7 @@ export function insertUserLink(url: string) {
 }
 ```
 
-## 插件 API
+## 插件 API [#plugin-api]
 
 通过已安装的插件读取链接行为：
 
@@ -238,7 +238,7 @@ export function insertUserLink(url: string) {
 | `api.getAttributes(link)` | 返回链接元素净化后的锚点属性；当 URL 不被允许时 `href` 会被省略。 |
 | `api.parseDraft(input)` | 借助 `allowedSchemes` 和安全的百分比编码解析用户输入的草稿（裸域名、`localhost`、邮箱、相对或 `#` 锚点以及显式协议），返回 `{ ok: true, url }` 或 `{ ok: false, reason: 'empty' \| 'invalid' \| 'disallowed' }`。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `getLinkHref`
 
@@ -306,7 +306,7 @@ export const TagPlugin = definePlugin({
 | `validate` | `(value: unknown) => value is string` | 当 `value` 符合存储导航 URL 基线时返回 `true`。 |
 | `validationVersion` | `number` | 在编辑器编译的 Schema 指纹中跟踪的版本号。 |
 
-## Registry 链接 UI
+## Registry 链接 UI [#registry-link-ui]
 
 复制的 `link` 项持有浮动 UI 状态（`ui: closed | view | form`）、定位、快捷键、通过 `api.parseDraft` 提交草稿、锁定与建议编辑防卫（`edit-guard`）、持久化 `#bookmark` 和 `#heading-<id>` 锚点选取与跳转（`link-anchors`）、SPA 导航（`LinkNavigationProvider`）、页面建议（`LinkSuggestionsProvider`）以及工具栏命令。它导出了应用局部的 `linkPlugin` 描述符和 `LinkFloatingToolbar` 组件。
 
@@ -331,7 +331,7 @@ unlinkLink(editor);
 ```
 
 
-## 组件
+## 组件 [#components]
 
 安装该插件复制的 UI 组件：
 
@@ -340,7 +340,7 @@ npx shadcn@latest add @plate/link
 ```
 
 <ComponentProps name="link" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 针对在页面重命名后依然有效的跨文档链接，Plate Pro 提供了 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，配备基于 D1 和内存的反向链接索引、防循环嵌入以及工作区引用偏差检查，同时提供 `Plate Space` 和 `Paper` 旗舰模板。
 

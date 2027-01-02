@@ -16,7 +16,7 @@ Plate v54 将多包的 `@platejs/*` 生态整合为一个带有命名子路径�
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="v53" />
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 在修改文件前，首先使用 `--json` 参数运行自动化的 `v53-to-v54` codemod，以检查每次重写和需要手动跟进的项目：
 
@@ -42,7 +42,7 @@ Codemod 会自动处理安全的机械化重写：
 - 重写字面量 v53 元素类型（`'p'` -> `'paragraph'`，`'a'` -> `'link'`，`'hr'` -> `'horizontalRule'`，`'code_block'` -> `'codeBlock'`，`'column_group'` -> `'columnGroup'`，`'inline_equation'` -> `'inlineEquation'`，`'tr'` -> `'tableRow'`，`'td'` / `'th'` -> `'tableCell'`，以及 `'h1'`..`'h6'` -> 带数字 `level` 的 `'heading'`）。执行后请对非 Plate 文件（如侧边栏或新建文档工厂）全文搜索字面量 `type: 'p'`，因为没有 Plate 导入的文件会被跳过。
 - 更新 `package.json`：添加或升级 `platejs`，移除未使用的 `@platejs/*` 包，保留 `@platejs/cli`，并为剩余的手动迁移项输出结构化诊断信息（包括旧版插件构建器键、`editor.children`、`editor.selection`、`editor.undo()`、`editor.redo()`、`.overrideEditor(...)` 和未升级的 `platejs`）。
 
-## 包整合
+## 包整合 [#package-consolidation]
 
 只需安装一次 `platejs`。仅 `@platejs/cli` 保留为作用域包。
 
@@ -107,17 +107,17 @@ npm install platejs
 + import { TablePlugin } from 'platejs/table/react';
 ```
 
-## 替换复制的 Plate UI 文件
+## 替换复制的 Plate UI 文件 [#replacing-copied-plate-ui-files]
 
 不要手动修改几十个复制的 v53 registry 文件（`*-node.tsx`、`*-kit.tsx`）。Plate v54 将 Kit 和 Node 整合到了扁平的 `components/editor/*` 文件中，并将简单 DOM 节点迁移至零 Fiber 的 `nodeView` spec。建议直接批量替换复制的 Plate UI，然后再重新应用真正属于应用程序的特定更改。
 
 <Steps>
 
-### 隔离并快照 Plate 拥有的复制 UI 文件
+### 隔离并快照 Plate 拥有的复制 UI 文件 [#isolate-and-snapshot-plate-owned-copied-ui-files]
 
 在修改 UI 文件前，先提交（commit）或标记（tag）工作树，以便拥有干净的 diff 基准。将 Plate 拥有的复制文件（在 v53 中，复制的节点位于 `components/ui/`，如 `components/ui/heading-node.tsx` 和 `components/ui/table-node.tsx`；复制的 Kit 位于 `components/editor/plugins/`，如 `components/editor/plugins/table-kit.tsx`）与基础 shadcn/ui 原语（`button`、`dialog`、`dropdown-menu`、`popover`、`tooltip`、`separator`、`tabs`）分离开来。基础 shadcn/ui 原语保持不变。
 
-### 将 `@plate` 指向 v54 并重新安装扁平 Kit
+### 将 `@plate` 指向 v54 并重新安装扁平 Kit [#point-plate-to-v54-and-reinstall-flat-kits]
 
 将 `components.json` 中的 `@plate` registry 条目更新为 v54 registry URL，然后将扁平的 v54 `components/editor/*` Kit 重新安装并覆盖旧的 Plate 文件：
 
@@ -133,7 +133,7 @@ npx shadcn@latest add @plate/editor-markdown --overwrite
 - **根 `TooltipProvider`：** 使用 `@/components/ui/tooltip` 中的 `TooltipProvider` 包裹应用布局，以确保 SSR 预渲染在使用 v54 Kit 时能正常执行。
 - **AI SDK 升级：** 安装 `@plate/ai` 会将 `ai` 更新到 v7，将 `@ai-sdk/react` 更新到 v4；请相应更新现有的 AI SDK v5 服务端路由。
 
-### 从 git 快照重新应用应用程序特定覆盖
+### 从 git 快照重新应用应用程序特定覆盖 [#re-apply-app-specific-overrides-from-your-git-snapshot]
 
 将 git 快照与新安装的 v54 Kit 进行比对，仅迁移真正属于应用程序的逻辑：
 
@@ -141,7 +141,7 @@ npx shadcn@latest add @plate/editor-markdown --overwrite
 - 数据获取、鉴权、上传和 AI Hook（例如 tRPC mutation、UploadThing 路由、自定义聊天传输等）
 - 自定义工具栏布局、品牌设计 token 和业务领域专用快捷键
 
-### 删除残留的 v53 孤立文件和废弃包
+### 删除残留的 v53 孤立文件和废弃包 [#delete-orphaned-v53-files-and-obsolete-packages]
 
 删除 v54 中不再存在的遗留 v53 `*-kit.tsx`、`*-base-kit.tsx` 和 `*-node.tsx` 文件。然后清理 `package.json`：
 
@@ -151,7 +151,7 @@ npx shadcn@latest add @plate/editor-markdown --overwrite
 
 </Steps>
 
-## 静默运行时与类型陷阱
+## 静默运行时与类型陷阱 [#silent-runtime-and-type-traps]
 
 请优先修复以下高频出现的 v53 模式。若忽略这些问题，部分代码可能在编译期完全正常，仅在运行时发生故障。
 
@@ -165,11 +165,11 @@ npx shadcn@latest add @plate/editor-markdown --overwrite
 - **切片提取使用 `sliceOf`：** 调用 `sliceOf(editor, range)` 并传入显式的 `Span`（或省略以使用当前选区）。
 - **旧版 `editor.*` 实例属性和方法集合已被移除：** 将 `editor.children` 替换为 `valueOf(editor).children`（或 `valueOf(editor)`），`editor.selection` 替换为 `selectionOf(editor)`，`editor.undo()` / `editor.redo()` 替换为 `undo(editor)` / `redo(editor)`，`editor.getType(Plugin)` 替换为 `pluginElementType(editor, Plugin)`，`editor.getOption` / `setOption` / `getOptions` / `setOptions` 替换为 `getPluginStore` / `usePluginStore`，以及将 `editor.getApi` / `getTransforms` 替换为扁平的功能导出。若要禁用内置历史记录（例如在嵌套幻灯片或自定义历史界面中），请向 `createEditor` / `useCreateEditor` 传入 `history: false`。
 
-## 手动迁移的概念映射
+## 手动迁移的概念映射 [#concept-mappings-for-manual-porting]
 
 使用这些表格来迁移 codemod 标记为需要手动跟进的应用自定义插件、Hook、工具函数和自定义路由。
 
-### 插件编写
+### 插件编写 [#plugin-authoring]
 
 | v53 模式 | v54 替代方案 | 说明 |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ export const BadgePlugin = definePlugin({
 });
 ```
 
-### React Hook、状态与 Shell
+### React Hook、状态与 Shell [#react-hooks-state-and-shells]
 
 | v53 模式 | v54 替代方案 | 说明 |
 | --- | --- | --- |
@@ -315,7 +315,7 @@ export function NoteEditor({
 }
 ```
 
-### 读取、写入与树辅助函数
+### 读取、写入与树辅助函数 [#reads-writes-and-tree-helpers]
 
 Plate v54 移除了旧版编辑器的读取/变换方法集合以及 `NodeApi` / `ElementApi` / `TextApi` / `PathApi` / `RangeApi` 命名空间。请导入扁平的查询辅助函数，并在 `editor.update((tx) => ...)` 内部执行变更。
 
@@ -350,7 +350,7 @@ Plate v54 移除了旧版编辑器的读取/变换方法集合以及 `NodeApi` /
 + });
 ```
 
-### 协作、AI、评论与修订记录
+### 协作、AI、评论与修订记录 [#collaboration-ai-comments-and-tracked-changes]
 
 | v53 子系统 | v54 替代方案 | 核心导出 |
 | --- | --- | --- |
@@ -360,14 +360,14 @@ Plate v54 移除了旧版编辑器的读取/变换方法集合以及 `NodeApi` /
 | `@platejs/comment` (`getCommentKey`, `getDraftCommentKey`, text marks) | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, `commentsBegin`, `commentsGetThreads`, `useCommentThreadIndex` |
 | `@platejs/diff` (`computeDiff`) | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |
 
-### 功能子系统说明
+### 功能子系统说明 [#feature-subsystem-notes]
 
 - **Combobox、提及（mention）和斜杠命令（slash command）：** v54 用编辑器上方文本的 combobox 模型替代了临时的 `mention_input` / `slash_input` 元素和 `useComboboxInput`。可以使用来自 `platejs/react` 的 `useCombobox`、`openComboboxTrigger` 和 `getActiveCombobox` 驱动自定义弹出层（或重新安装 `@plate/inline-combobox`、`@plate/mention` 和 `@plate/slash`）。
 - **经典嵌套列表（`@platejs/list-classic`）：** v54 使用由 `ListPlugin` + `IndentPlugin` 管理的、携带 `listType`（`'bulleted' | 'numbered' | 'task'`）和 `indent` 的扁平块替代了嵌套的 `ul`/`ol`/`li`/`lic` 树。请使用 `listToggle`、`indentIncrease` 和 `indentDecrease` 替换 `unwrapList` / `useListToolbarButton*`。如需自定义列表标记符，请通过 `nodeWrapperFacet` 搭配 `listMarker` 提供包装器，而不是使用 `validLiChildrenTypes`。
 - **代码块与公式：** `codeBlock` 存储单个以 `\n` 连接的文本子节点和 `language`（不再使用 `code_line` 子节点或 `lang`）。语法高亮通过 `CodeHighlightPlugin.configure({ lowlight })` 进行配置，而不是将 `lowlight` 传入 `CodeBlockPlugin`。公式将 `texExpression` 重命名为 `latex`。
 - **自定义格式编解码器与测试 Hyperscript：** 在 `definePlugin({ build })` 中使用来自 `platejs` 的 `markdownRule(key, codec, isMark?)`、`htmlRule(key, codec, isMark?)`、`docxRule(key, codec, isMark?)` 和 `plainTextRule(key, codec, isMark?)` 注册自定义 Markdown/HTML/DOCX/纯文本编解码器。对于 v53 的 `jsx` 测试 fixture（`hp`、`hh1`、`htable`、`himg`），可直接从 `platejs/test` 导入 `jsx`，或通过 `platejs/test` 中的 `createHyperscript({ elements, creators })` 注册自定义标签。
 
-## 存储文档迁移
+## 存储文档迁移 [#stored-document-migrations]
 
 Plate v54 会根据已安装的插件派生文档 Schema。默认情况下，迁移 Schema 使用 `unknown: 'preserve'`，它会保留未知元素类型和未声明的属性而不是抛出异常（如果缺少某个插件，可能会静默地将未迁移的节点以版本 54 保存）。建议在迁移 Schema 上设置 `unknown: 'reject'`，以便在遇到未迁移的 v53 结构（`type: 'p'`、`'h1'`..`'h6'`、带 `'code_line'` 子节点的 `'code_block'`、带 `caption` 属性的 `'img'`、`'tr'`/`'td'`/`'th'`、`align`、`listStyleType`、`subscript`/`superscript`）或缺失插件时立即阻断报错（在 `migrateDocument` 或 `createEditor` 中抛出 `Error`），避免在版本 54 中残留异常数据行。
 
@@ -389,7 +389,7 @@ Plate v54 会根据已安装的插件派生文档 Schema。默认情况下，迁
 | `subscript: true` / `superscript: true` | `script: 'sub'` / `script: 'sup'` | 由 `ScriptPlugin` 管理 |
 | `suggestion_*` 文本标记 | 原生 `AuthoredPlugin` 审查状态 | 需要在迁移目标插件中包含 `AuthoredPlugin` |
 
-### 标准加载边界命名 Schema 流程
+### 标准加载边界命名 Schema 流程 [#standard-load-boundary-named-schema-flow]
 
 使用 `defineDocumentMigrations` 定义一个命名的迁移目标，在加载未指定版本的 v53 数据行时运行 `migrateDocument(stored, { migrations, source: 53 })`，并持久化 `valueOf(editor)` 返回的带版本封套（envelope）。`migrateDocument` 返回 `{ output }`，其中 `output` 为 `DocumentJSON`（`{ document, schema, selection? }`）：将 `output.document` 传递给 `useCreateEditor({ initialValue })`，并将 `output` 保存回存储系统。在离线 Node.js（`tsx`）迁移脚本中，请从 `platejs/*` 导入无头插件，而不是从导入了浏览器样式表（如 `katex.min.css`）的 `*-static.tsx` UI Kit 中导入。如果存储的 v53 文档中对媒体进行了对齐（`<himg align>`、`<hmediaembed align>`、`<haudio align>`），请传入 `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })`，使 `textAlign` 也能作用于媒体元素。
 
@@ -441,7 +441,7 @@ export function serializeForStorage(editor: Editor) {
 }
 ```
 
-### 边界情况 1：v53 评论标记（`comment: true` / `comment_<id>`）
+### 边界情况 1：v53 评论标记（`comment: true` / `comment_<id>`） [#edge-case-1-v53-comment-marks-comment-true--comment]
 
 `migrateV54` 本身不会自动提取旧版的评论文本标记。在调用 `migrateDocument` 之前，请配合 `extractLegacyCommentRanges` 运行两步式的离线流程：
 
@@ -493,7 +493,7 @@ export function migrateV53DocumentWithComments(
 }
 ```
 
-### 边界情况 2：旧版自定义属性、经典列表与建议
+### 边界情况 2：旧版自定义属性、经典列表与建议 [#edge-case-2-legacy-custom-props-classic-lists-and-suggestions]
 
 - **未声明的自定义属性与经典 `ul`/`ol`/`li` 包装器：** 默认迁移 Schema 策略为 `unknown: 'preserve'`，它会保留未知的元素类型和未声明的属性。使用 `unknown: 'reject'` 时，校验会对未声明的 v53 属性（如行内文本 `style` 对象或经典的嵌套 `ul`/`ol`/`li`/`lic` 列表树）以及缺失的插件立即阻断报错，防止在版本 54 中残留损坏的数据。请在插件的 `schemaContribution` 中声明合法的自定义属性，或者在 `migrateDocument(..., { source: 53 })` 之前运行简单的预处理步骤来扁平化经典列表并剥离不支持的遗留属性：
 
@@ -587,7 +587,7 @@ export function migrateV53ReviewDocument(rawV53Doc: unknown) {
 }
 ```
 
-### 边界情况 3：二进制 `@slate-yjs/core` 快照
+### 边界情况 3：二进制 `@slate-yjs/core` 快照 [#edge-case-3-binary-slate-yjscore-snapshots]
 
 同时持久化了二进制 Yjs 快照与 JSON 内容的应用（例如 `yjsSnapshot` 列优先于 `contentRich`），必须离线迁移二进制快照：
 
@@ -609,7 +609,7 @@ export const editor = createEditor({
 });
 ```
 
-## 纯文本与编解码器变更
+## 纯文本与编解码器变更 [#plain-text-and-codec-changes]
 
 `serializePlainText` 返回 `{ data, diagnostics }`，并接受活跃的 `editor` 实例或解耦的 `(document, { plugins })` 组合：
 
@@ -636,13 +636,13 @@ export function extractPlainText(document: DocumentJSON): string {
 | 静态 React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
 | DOCX 粘贴 / 导入 / 导出 | `platejs/docx/paste`, `platejs/docx` | `WordPastePlugin`, `importDocx`, `exportDocx` |
 
-## 大型应用的渐进式双轨迁移
+## 大型应用的渐进式双轨迁移 [#incremental-side-by-side-migration-for-large-apps]
 
 大型应用无需一次性全量重写。可以在 npm 别名下安装 Plate v54，使已升级的路由在运行 `platejs` v54 的同时，未改动的 v53 编辑器继续并行工作。
 
 <Steps>
 
-### 添加双轨 npm 别名
+### 添加双轨 npm 别名 [#add-a-side-by-side-npm-alias]
 
 ```json title="package.json"
 {
@@ -656,7 +656,7 @@ export function extractPlainText(document: DocumentJSON): string {
 
 在 `tsconfig.json` 中设置 `"moduleResolution": "bundler"`（或 `"node16"` / `"nodenext"`），以便子路径导入（`platejs-v54/react`、`platejs-v54/markdown`）能通过 `package.json` 的 `exports` 正确解析。
 
-### 一次迁移一个编辑器界面
+### 一次迁移一个编辑器界面 [#migrate-one-editor-surface-at-a-time]
 
 ```bash
 npx @platejs/cli codemod v53-to-v54 ./src/features/notes --no-package-json --json
@@ -664,26 +664,26 @@ npx @platejs/cli codemod v53-to-v54 ./src/features/notes --no-package-json --jso
 
 将该迁移文件夹中的导入指向 `platejs-v54`（`platejs-v54`、`platejs-v54/react`、`platejs-v54/*`），在浏览器中验证输入、粘贴、撤销/重做以及持久化功能，然后即可发布。
 
-### 最终路由升级完成后移除别名
+### 最终路由升级完成后移除别名 [#remove-the-alias-after-the-final-route-upgrades]
 
 将 `"platejs-v54"` 替换为 `"platejs"`，移除所有遗留的 `@platejs/*` 包以及过期的 `slate*` 覆盖配置，将 `platejs-v54` 导入标识符重写为 `platejs`，并运行类型检查与生产构建。
 
 </Steps>
 
-## 验证清单
+## 验证清单 [#verification-checklist]
 
 1. 直接运行 `tsc --noEmit`（如果在开发环境中启用了 `ignoreBuildErrors`，请不要依赖 `next build`）。
 2. 如果应用需要提交生成的 Schema 类型，请运行 `npx @platejs/cli generate`。
 3. 针对真实的预发布或生产环境 v53 数据 fixture 运行 `extractLegacyCommentRanges` + `migrateDocument` 流水线，包括包含评论、建议和已解码 Yjs 快照的文档。
 4. 运行生产构建，并在浏览器中验证输入、回车/退格、撤销/重做、复制/粘贴、格式快捷键以及 `onValueChange` 持久化。
 
-## 下一步
+## 下一步 [#next-steps]
 
 - 查阅 [安装](/docs/installation) 了解 React 19.2 和 React Compiler 的要求。
 - 查阅 [文档模型](/docs/document-model) 了解 v54 节点契约和 `migrateV54` 规则。
 - 查阅 [编辑器](/docs/editor) 了解 `defineDocumentMigrations` 和 `plate migrate run`。
 - 查阅 [导入与导出](/docs/serializing) 了解纯文本、Markdown、HTML 和 DOCX 编解码器。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 正在升级包含自定义复制 Plate UI 文件的大型应用？Plate Pro 包含了用于在复制的 registry 组件之间执行可重复升级的 `plate-upgrade` skill，以及 `Plate Space`、`Paper` 和 `Plate Agent` Starter。详见 [定价](/pricing)。

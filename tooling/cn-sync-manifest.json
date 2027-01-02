@@ -1,852 +1,852 @@
 {
   "entries": {
     "content/docs/(guides)/ai-agents.mdx": {
-      "cnSha256": "7e5485b7e9d28259390434075d3b8fbe115abf6dc1c9b896395d9c8610458585",
+      "cnSha256": "199bab28e31d27e244673e5cbc0f09b4e1eb48ae9b790b0ea7d10b48a33da191",
       "enSha256": "3454f0e65dcdde17c4b430aefe2a1d51d2109d8988ca589e7780e26eae123924",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/authored-changes.mdx": {
-      "cnSha256": "1ace14bb543dea3800cce7b96f189d61ccb131a60b9d0ae5446c19c426c96342",
+      "cnSha256": "5c084847d841ee85e0df7d9e13b34a427cb71a665f2bcc653eb4d48e911bef51",
       "enSha256": "317c702b15c5ac024d151e4bb52f7e0b8d7a39edbf9beebaa0edf73aea46165b",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/browser.mdx": {
-      "cnSha256": "d671f3ba1c98eb02f60de890ba8621e4632039ad69372c415bf1f698d5bb1106",
+      "cnSha256": "c45f30d4dcc5e687da3bf72b20fdeca860a0ca916701cb84f26f567de5cdfc99",
       "enSha256": "511ca082004ccb5327d9519ed15af763c384a37939bce8b1c2dfa541a69d6fbc",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/clipboard.mdx": {
-      "cnSha256": "1e572245fb93ea52ed728cfdb6412f55302ffc327fed35637be506763ed9331e",
+      "cnSha256": "091986579bae955d6dcc6ff2c425381fef22bcb1a741e47203e6f4c1425a6e04",
       "enSha256": "0e6d368ad68620f003437bbfccda3fda48dc667ed0895d67e5493eb83fafd0e8",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/collaboration.mdx": {
-      "cnSha256": "186df68348c7044edd3a3e1b8e63de18e533b994ab1ca3fb12bb43784e69795e",
+      "cnSha256": "e443176c248b86585dece1243898c9ac01277f1c97bede09ea2cd19a2ae58ede",
       "enSha256": "ea610a7d9d51e354879eb54a57519369339796f8581bc584acf96d9210c5a3e8",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/controlled.mdx": {
-      "cnSha256": "9b65b812fcd40a54be53ce657b0dee0fc53979b40da388df6daeb576eddb4537",
+      "cnSha256": "984cfff6dd541a9950d9e00588de7a8598a523278904914de2ae66ed3a88c62f",
       "enSha256": "d74319603b0388d0da911a48ccc441017fd912210b2e68e7b6aefd2f411a3801",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/debugging.mdx": {
-      "cnSha256": "d28753c7fdeb63d101e850bb92a4a5de4867e927061f2c3a9a0e46a0ee378d64",
+      "cnSha256": "99d82a984e39fd33532d18a64319851b7a72df39d212e442bfce0e5452ad72ac",
       "enSha256": "a4eabaa2444d7f2c2fe04065d9c14479cd5178a5a887e4f86699b6750c7f2b6f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/decorations.mdx": {
-      "cnSha256": "d864b4ed5229e5ff077678508a6d4b87c33910247e3b86f822048fe0543282ea",
+      "cnSha256": "7e9e48bf531f735ad297a74a6f79ccb8943eb6ef8757a643661e9ee4d5b3b199",
       "enSha256": "dfb554f6a26c236899f7889492b1f2bbf30a5b6e7764f57826ed3df5fb4b844e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/diff.mdx": {
-      "cnSha256": "a841395cb7af84818198bc34f72e46dffb075c2da55394d842bef74fbb790705",
+      "cnSha256": "d901987dda162524af8a96961400353d31c517725f8bcfaba2620392d4233cf6",
       "enSha256": "02b34f33491c85ac53cb78d0c0aa84a39354b16f65ad73fd6b8e1aa19ed2fec5",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/document-meta.mdx": {
-      "cnSha256": "6acf7b59e8781d63af7daf958f2012a1e339bf578b46eccb276d257797dcd736",
+      "cnSha256": "c75665d85e6bfba4ad02e7ba27284f42bc1b72613ede61f4f212cadf6fb919ec",
       "enSha256": "1b01dd592294d61523f0513d18793afce3cd65d8410592485fa49f6da2f8385d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/document-model.mdx": {
-      "cnSha256": "735d193df408fc7314de2ca5c84d2d6d6a0318d725c4cc340b6c4cf64769b501",
+      "cnSha256": "09f489acb1f47bc2d32671a8696bd9e02a173fae68be6ecd2ad82ba7234193ef",
       "enSha256": "ee06a30448f7c926b9e51b40f0c0763386b437c20a3c0fa6bc93eacaec3a1a1d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/dom-coverage.mdx": {
-      "cnSha256": "ae6d595720a5aeae0820d2a3f03c9f21d33402e16f494317ca7296c2e886a98c",
+      "cnSha256": "bb7a2bdb205bb4a9e7bfb82a3212c3b8e116b26b7b43aea47c9171b5e27146ef",
       "enSha256": "f58e62b11245b302fe947649e864b760a4ff082c09a3fe4ddd6ce59e41e6b945",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/editing-behavior.mdx": {
-      "cnSha256": "882fa19f68a8939a17c47750b42214663d87fa308c80cd6ba1594b4998295b54",
+      "cnSha256": "b76c08d81a921050bfe92b661591a2b84ea1c518d3773712a3492f2340d63530",
       "enSha256": "0fa168593772ff7e7715d9f712ee9866aee08bfe6396fdd50675c7a9c1ebf4bf",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/editor-methods.mdx": {
-      "cnSha256": "dd5737fc8ab99aa35d52083582ecde71492bb118c875cd9796b96b3bc54f995f",
+      "cnSha256": "121b4ceb9afc9bf22d6b14eb39cc15626d0fc3599dd7480dbf8249457daff7a7",
       "enSha256": "5b9fd07771180c688cc32b887dfc2d188559afc554d42672231cf7644f973a4a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/editor.mdx": {
-      "cnSha256": "b94312c36235fba1735995405bd631fa46e639c50fec881db355c5a1c486280b",
+      "cnSha256": "3fa5e8395d1b7dabab5f82a13b302cc58c8c51f116e95ca58a771c65957c175f",
       "enSha256": "839231aeba81fbba3d0c36539b16b8730c044f367fed219348299289f1f21554",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/external-text.mdx": {
-      "cnSha256": "b1b5a999cfa8f26dd0c53c9ad4b13dac2c48fba500b9d38596916a07e775d2f8",
+      "cnSha256": "b7af90d464bd514327997e0a1afb731de18f21a38139bae92b4289502c8bdebe",
       "enSha256": "a20a7ca937eb99accb8bd76cab823853c30d694cc05dce7a17cfac8a8ffc79b4",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/form.mdx": {
-      "cnSha256": "15928f3d8e50a2837605eaea6b4b6721834d5edb80076aa1291f2cdcf94048e5",
+      "cnSha256": "5b506a1ff277b5f30bb19c0a4029b3a23a5079adc7cac04c51275d64abb75250",
       "enSha256": "9a0edfd90c4819cd2b60520b6b3d6c9b171f42b3816808e622a45d5bbcc1b9ca",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/history.mdx": {
-      "cnSha256": "cdc860715258cedee77aeefe610d721635a71508e10e00250d1017310da5b5d5",
+      "cnSha256": "7fe3bb74d3bf92b9a66ea428d80ff4a11fc2cbe1b7e6634a73c3b2f5cd273d68",
       "enSha256": "bd33ee1fa8cc1509eb3bb993b43b3b4f638b7584e74dc256229e1ddec28633ec",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/locations.mdx": {
-      "cnSha256": "d55410458c7b06778f60361f436bb3bbe0794db1aadc4273ddd7707f7bca4193",
+      "cnSha256": "cf517821ab7dffdecfef8e43d85c8c19bd1112a8e09b2420469da5c4684eb1ea",
       "enSha256": "20ee3d5a4a47cccfd8ed3bff63262a1b8f7c34b629f7ae22dfdc4117684eaf6a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/migration-v54.mdx": {
-      "cnSha256": "331b48f02a9940e6fb4836f24e83a65f0db1d431a4050330b430a886148d86c6",
+      "cnSha256": "6602db764c36f33830fe2a4d42cf120839e9f5a6f41cb2962a5898742ea10002",
       "enSha256": "92ff121c3a72757024072b832de096b788839d090da95e0e79b3fa64e3175f05",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/mobile.mdx": {
-      "cnSha256": "d604fda77705b4c8794ee07d5e1a5a3c4713d1599ab6d55f27aac57465212c12",
+      "cnSha256": "d913bc0548de55ad512fd3674c2a422f2db415bb388096ad8a1ebd46ddc69251",
       "enSha256": "a3a835663b2ead9acae18f2b41246c716c94c9694c964349f12ae2cb46ca85d0",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/pagination.mdx": {
-      "cnSha256": "ccfab9e39f4abfa541c9feb338108f6804f39a2dcf38aff150e25bce28e8ed10",
+      "cnSha256": "b944b29921aa96130d14eb1279bcec8273497ab9f289518e4035a56ff4d16151",
       "enSha256": "5026673a7da39561c788a4186f718c82d98ebd10b5e92d644eecd531a93e4c26",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-components.mdx": {
-      "cnSha256": "36837d88fc18fbd7cfc05e6bbe673ab38415c9a68c82e34d99cb7679f416a502",
+      "cnSha256": "5f5bbdb551d5cadadc0ee9c788b11096e9f8f6182767bca7ea4ed6586ade4088",
       "enSha256": "d63114b861b3725ef0382f453a8d216d2001782db951981a82f6fd386bca3daa",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-context.mdx": {
-      "cnSha256": "7db68eb75d2eeedad7610099ce1886430704cbd505f15013046d7dc32f8a6cf1",
+      "cnSha256": "57e4249423ac57fa40492e7e21692b0b97810956d8af98094a6ed682ef604e50",
       "enSha256": "83491039539df6ff12b6056a6b118a43fd4c4fb072008546f682033dc293c7c9",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-input-rules.mdx": {
-      "cnSha256": "604406204ce1c23782d09c5e883f7afd750f56fd6675a29c3c99db93839c055b",
+      "cnSha256": "e58080791c2234730f21ac4b69d4b3bcbebb6bd045908dedc6d8dfd2123d4439",
       "enSha256": "b4e08ccdf18725e6c525e645072e1c42973c7dd149a75a3db041a44bf4103fdd",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-methods.mdx": {
-      "cnSha256": "5c4051bf911ded22e67776fa02c02f72dbd5c088dcf65007db4c476454bb470f",
+      "cnSha256": "b6b3d3edf6ef63d62260e5d8138030d6f79ef419c6d90bebbb0082dcf7faa8b3",
       "enSha256": "d7b1f00d14a2cae58fb68c18141a2871b476ba09cdd89548502e446cba1159c7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-rules.mdx": {
-      "cnSha256": "4894ab7d16d18b91b232ba7e5c05ff97af05236d30f078c79167089491302124",
+      "cnSha256": "68f6dc7b2564286901f08046c654a5bbf41db937a8b7479783d1df27acfc2685",
       "enSha256": "2619c8c5d66f24a03f49819f8ce8164d3514bb698b1167e3cffeba83caa0952c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin-shortcuts.mdx": {
-      "cnSha256": "560882579c34a465c58bfbab01b6747b0be08806de791e5deddc4c85346cee53",
+      "cnSha256": "a0eafc6ac5264a7a6acecf312915b1323527161b10c17814ce822f74fd6b7a6f",
       "enSha256": "d3a9c1b8a0320a5170a5864fd3e984b942fa101310f77f8d0165336f880ab48e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/plugin.mdx": {
-      "cnSha256": "c95462bc8f3face24b8973eaa4056486964f49a65f6e78a84771044bb40e321a",
+      "cnSha256": "036d6814c4a4946718ce7ab843bbb96d3de510cf8f66902849862da502cc89cf",
       "enSha256": "d0f6ce455f257109ddfecd6e14750ceeb951b60fd3e6d05d00d40b49f1bcbd41",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/roots.mdx": {
-      "cnSha256": "b4c524017dcf521b50cedd4da0c59e6d3ceb457437c4d268bc6f40824f513968",
+      "cnSha256": "b7685d7222332137aebcd08cff9dbc4ef3ed12cc0acb4fe7c10f76e021a14c65",
       "enSha256": "3819e77e40290ea19c2c04fa04ab42b4851635f4f711304d3b0f31e290a6d0d6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/rtl.mdx": {
-      "cnSha256": "e1a12e77d49b220a71f9ca8180dfa4169f45188a548a3b48bd9e5bf5401ad7ef",
+      "cnSha256": "db9eda6746bfdba98d6afaece8aa23acc3d4fbe32f2677648341d72a504d1901",
       "enSha256": "1bf54baad17818fc75869feb7ff9fe9edf53c16b8c34a64c5eba18bbc0496ac9",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/schema.mdx": {
-      "cnSha256": "0159c48813708b98c34b66c73bc22d15cddf7e5e2ee5910c21f380b4a439ff6f",
+      "cnSha256": "65d6eb400beddf0bdc687f4073caeaa144f0fd789aeda3cc372a14946143dee5",
       "enSha256": "ba3edd261c1e67ccd1dd3d803a58a1e2295615b5a5cc5cdc85a791098282e586",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/selection.mdx": {
-      "cnSha256": "b369e71f9a9e6b0aaeda3a86e4e2ed482515f414541bbfddc150cb0c7053762f",
+      "cnSha256": "7a941911f2645427a43ffc554cb1e7569b59bd9aab4a838169f03df64462d456",
       "enSha256": "14808e84a8e074ff88a033cecfb82537fff1b1be68eee18ddfe7bbbaa961650e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/serializing.mdx": {
-      "cnSha256": "30e6fc6ce98d968a7d52eea85725fef29453bd9d4dc172a7698afdbe4d0265a3",
+      "cnSha256": "cba9897445dc9362f0c80859fef9709bc970c0a1d532e93f0f0acf36e7de9858",
       "enSha256": "ecbc8f3228f94e0250915957261b9473a0bfe0c766e360f7a2062e9c10040cbc",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/static.mdx": {
-      "cnSha256": "bade91ae2bd4369f1439a84440776e366b07dd2e550901a98ba51521ccd07738",
+      "cnSha256": "b3ac91377a85243e331c8c2e19f3881d66f9a851e4e90d4287cc49675452ac7e",
       "enSha256": "54dca0b4f7b78a76c3a9d61603adc411dc76bee09078486364fca5e9a3ec37e1",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/troubleshooting.mdx": {
-      "cnSha256": "1516119075688dfc4efe3ce1c56fdeee1c72294b1272df73697b5246bfaf0c0d",
+      "cnSha256": "ac2e238039a561b4d21d117cc0efa9c389b67e3ce035a890901f699d493759fd",
       "enSha256": "64e1578ad6519fad7acf6e2f42f2130b5bf9a0c045941116440d48b2649fbbc6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/typescript.mdx": {
-      "cnSha256": "3af124285a1322b270ca7866df99e19bc359f1051c9d3ee2e1d2711dfea1caa6",
+      "cnSha256": "ceb7f48146f60bbcad0a4d1b3c0f2a17958f51c4441d44c629a7baefd2a360f6",
       "enSha256": "b69e3412f218307c8f2656ea99824ad67d43da097025a40b21c6f33f3895f9f3",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/unit-testing.mdx": {
-      "cnSha256": "a11bc24f511b8e64e926a9da1052ac1fae4e47842749febfaa96a6d95d31df68",
+      "cnSha256": "8391b56609e7981519714157bf63b2dcb65060e1b295c1d0b54d4b69e1c8133a",
       "enSha256": "55eb5cfe6578deffe99220faa3dee8048c9235960898ac2f5c135f03be4c0b95",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/upload.mdx": {
-      "cnSha256": "eaaf3e76978cf2ae4f8dfd09046b77d242537f6149116d49fea23961e918bae5",
+      "cnSha256": "735f432943d52ebeab6ea6a23a2531265ef9d7213e19d61d4e0fa720ef4714be",
       "enSha256": "51ef1624386bc7b5adffb86cc6a62889509546bbbcba9c84db159de86481317f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(guides)/virtualized-rendering.mdx": {
-      "cnSha256": "11fe561f6503cc30c82232f15cd434f81ad1104f2128344e250ac8d203532615",
+      "cnSha256": "77e7f52f02e23171c7e51c341fa91d1cf6c539e542ed5f27c776e72fceb7fc26",
       "enSha256": "17c9df42bd7e940b83079e64c4e057c2de80645c444e34512fbc89a4873dc45f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/agent-automations.mdx": {
-      "cnSha256": "823a92b9437ea0d5a800d7fb7be6640b19b08f09002b66093abef20f4d0f5491",
+      "cnSha256": "9046363a6634794369b2fdbad8b677e38139c980bab138b27230cb8f4f4c8fe7",
       "enSha256": "cad7f2410829544204901408ca3246604c56cf38bc5318f10b327eb62d4dcd53",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/agent-memory.mdx": {
-      "cnSha256": "234f8efbaff3bcfd3ab8147547f2f4a125f2381d336cce37685bcf940f9a0734",
+      "cnSha256": "6c85f31949ad6053abe668f4b158fab74887c0d022f0290f4ff0604904f24bfa",
       "enSha256": "c05c1fc0728ae6ed59c77608847ef395ffa07c7a57db3d55fbe3a73beb56c23c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/ai.mdx": {
-      "cnSha256": "39915934f3b32fb9cf41167dc09e7097328d8dd30b260aab809c45e9e526dc1f",
+      "cnSha256": "cb05857d9bf4766d87a4fa19c6fbb50a641e39ef0b337eeee3067f1eedd84a39",
       "enSha256": "82cf8b5fca7b5cebbc3553d489ca08bbc0ff516c089b012591ae651da420a1ac",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/copilot.mdx": {
-      "cnSha256": "f85f9ed4cc78adccab2ee219829f2cf5a3c6969d8f3d3b1c1cf23a6f1627b61d",
+      "cnSha256": "a304dc6c0640775af87075653fcd0bbf59d1908065b55057d2b10b56cae995d0",
       "enSha256": "37b8abd36ea88d54c6c6b340e9562dc1d6db8e0c3d4447dad8f4683ea4423031",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/deep-research.mdx": {
-      "cnSha256": "fa352d927d9a183ce5545f49327dc74ff78da40934d0766ae4468cc2e00b74b3",
+      "cnSha256": "d30a601e3cc773dbd31511cdb1e96fe3591450bbca293ec6c8083b74899cf0ff",
       "enSha256": "8f84a348f891cb6435ec318cf33bf1be94f67c3662da1e19cfda0937f88b55b4",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/format-blocks.mdx": {
-      "cnSha256": "d63a706a0a1ccb08e96417cb48165e4b19d0d8890f4201c90c4c82b047e2c0f1",
+      "cnSha256": "12859522dde0c917e649c66975cc1fba473995a87680ee7d9f580b47cc3b2b21",
       "enSha256": "2406ce747974817bcb2eba6e95535b5d97da37f6628e7a2456671fc8277069a1",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/live-block.mdx": {
-      "cnSha256": "82a837e60fb74d5fe974ae10868a277c584ca6135971ee911a64137538e8369a",
+      "cnSha256": "edc0b8f44dfa34e8e67b7d3070008b8e0d168ed646e1476f12e17da68e0664b7",
       "enSha256": "1b6d57fb7d3b4885123cb31e5038d1f4026665287742cbba84f12b16a3e86328",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(ai)/prompt-editor.mdx": {
-      "cnSha256": "dec26a56584ea93cdc45783fe41b339fffe5b2447edaa5b21b0210b53b29fb8b",
+      "cnSha256": "628ce7a640ee1d58ab6caf1bc60a772753d3792f989b9bc7288d7548eb3eca89",
       "enSha256": "5977d5c6bf79141209cf21c606ecc46598eb377bf35fe50288b7c79c2b5dd5c1",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/comment.mdx": {
-      "cnSha256": "a5ac1c899b8edb579700943030a0e31928fcd1a3e0f824ef2beedcf8304e7b4a",
+      "cnSha256": "215941cd7cf57ad5e61665c8edb79aeac7d4cf728445e914b5f1622edbd5576c",
       "enSha256": "8a0c89415ffddcfe3d4815ceecafe27de0ae52cab02d4cc231a5e22590302b70",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/discussion.mdx": {
-      "cnSha256": "b53aec6fc32d4ac06cd964c4cf8b1751fe708b7b8d62ffdaefb2aa2dafa940d8",
+      "cnSha256": "34830710b55bde5a4adcb25b1367690f6f3ddbe8d251117ae503f63b2fafbbad",
       "enSha256": "0d3554247e0de7d12ec4f57150c657d92543120d944a19d610b6a44e28aa14f6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/doc-share.mdx": {
-      "cnSha256": "4becca034098498338c1a257013240f6781e9d2d6ead3a51f1b1161f408eb151",
+      "cnSha256": "1aca385ca3890f20750c32f8f73019af8bc761fbabf1d64ee818283514fd06a3",
       "enSha256": "866994255f0c3938afcb62c0257a3f8cc8f8d7a49f0a65b7d8ad1a0f28e57311",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/local-sync.mdx": {
-      "cnSha256": "b69bd0d47117f335bce5088123a38fb8a496d7c2f2162b279924b9545be19e4d",
+      "cnSha256": "d632c2957e361484683808882ac9338c6e1e7702be841dbf39994390421cdafe",
       "enSha256": "bc460e26a9513d68c87866fe51ac7599a84d0bb965115b921c687889aabe022f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/suggestion.mdx": {
-      "cnSha256": "d400ef2310d4c8004ff0472285dda52c9d515c34c409793c438d2b9290159de8",
+      "cnSha256": "7d1b2e945b9d3c414ead88d7594c0dde15c6da785a07585038f0bbca5843f2de",
       "enSha256": "3551c502cf188ec5197c0359655ee33087052ad08fb88a3740645a19cf303fc0",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/sync.mdx": {
-      "cnSha256": "a5b4dce9c19dbfeb051b155a5b28f9ac074efd95d0b1b2fa327b3a11c76bff19",
+      "cnSha256": "4a15731831c8bc712f170f2d0f1e1861e8450eb5e0f8a92a14fe1c86ab82145d",
       "enSha256": "e5acb9e22bbfcdedaf93a9b8064584e4767668d301febdfe7d5d7de47232d198",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(collaboration)/workspace.mdx": {
-      "cnSha256": "011a7abdd48cd4bb31871cba669b80d2979e58ddcad697dd11c9053ceefa0bf0",
+      "cnSha256": "f092d83e2978d2b6415c0193abc33e3bbfeaa85c68063d445f05af85cbb23438",
       "enSha256": "22b7df897401fa076b72028710b9376561cfe2e5b3d135178e7efc814cc821b8",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/basic-blocks.mdx": {
-      "cnSha256": "79929e4f9169e89b15e3050b212da281de9b865f5c65e6c026fe084098808c3e",
+      "cnSha256": "d3d4bf8b4418ccbce29aa20f6b29444e326aacc826544fd00fb1d646115c2946",
       "enSha256": "933983d7d9f5bbfa627a080f76b81f53ced4f7ce897bc50324ea5ff840389e4c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/board.mdx": {
-      "cnSha256": "b87bca31d2b8c4a1873d505cf50b029e41ef897ee5cea6ada55c888dc71a5fca",
+      "cnSha256": "5219348bb8d70cc2a04e2a6be8a1208d37df637547bd9153895fbcaa1ac649dd",
       "enSha256": "33f5e1849fb79e27e5a735f540cdc3a9414327912497db9966ca3de2b6d3894f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/callout.mdx": {
-      "cnSha256": "8492831cb6152034d3c54ccf2e15761594fbbe30746b1c1326846d71892b73e7",
+      "cnSha256": "be7cda6a061dc4bfd173e1240c4fcc3f95f027656d4aa6247bc69eefe3f56e13",
       "enSha256": "402ad5196b06710b779c488ea8e4a3d553417f8d22cf945cd4cfe21b5ab18e80",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/code-block.mdx": {
-      "cnSha256": "45223c815bba83ca4a7f77a41819090e8e88bb347048cf4f9ecbdc7fb496a5e6",
+      "cnSha256": "360bfb82dbd4d15e2cfe8b4359c750881dbc39fcb18e038c63dda4d10ec9e5d1",
       "enSha256": "e28673c2559765bcb7b7284dc6a0009fe43206c2de02e474b15159278721898a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/column.mdx": {
-      "cnSha256": "43f93ecac9a3b8bf6727deea76a2a078c98245294ba72d3fe4eee886b3abff28",
+      "cnSha256": "150be7ff25453fdb38d3dd339c3ea15873677a27434673022a6e5eafa661b57e",
       "enSha256": "74f71963862ce12602bf9a1e2f6c4911f8ea81969ee02332ab454e75af4c80eb",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/date.mdx": {
-      "cnSha256": "230030c26a2bde7b3c673967f0a6f078a64b07e5ffa27deb0fa92610f02c552f",
+      "cnSha256": "69520295d57f000d6038deec658134f0c3052569f32c28d8595321e2d5b18ca3",
       "enSha256": "a2a5bdb7c869d2f6b839faf69de5cd2365469a45330d862bdd4c6ecb660fd69f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/deck.mdx": {
-      "cnSha256": "5c0451677d43d02366f19a57d50ecef4888fccb2a32be72ebe1896874d365b50",
+      "cnSha256": "f7af65c9f91da8961c5d4c2c70a1b2b41e4459193b90071aac6781e90dedd364",
       "enSha256": "c069a6c529d36297e9c3b83f7d4331873bb15924ecd6cb9d0ac35dfd28632060",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/details.mdx": {
-      "cnSha256": "5b42690da1a10871382272673b54ead3c78da1d6223987ba068134518fdffacc",
+      "cnSha256": "3527cac975e0bb1c350c6698f4c9dfe2f1f59202f42f3777a102da6bb23bf9d5",
       "enSha256": "2fb1ee9f4ad054b6767a5e5eb8e666729de4048ebd33b6e06867e0527d6c67b6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/equation.mdx": {
-      "cnSha256": "85f66b031c3208f321fe40c4d770652e3329be40fbdeab368215ff85e0921527",
+      "cnSha256": "9fc52b67c81cf9449cb4911d111d9592f7258b4e9a10e9b67a8dadf07d89d6b3",
       "enSha256": "5607f6b75888151dacd58f87789a4c30012997e83802231036394861842c47f5",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/field.mdx": {
-      "cnSha256": "26f286b918836809fdf2b4ee6d9775b49bc83f0394fb821348e829d6fbadcf81",
+      "cnSha256": "717efbae726736d2e9100c3f9ab9de76e278913148c0630af6647760ede4aeb0",
       "enSha256": "94a85fa8717684d340e678c753f4626dfdce394b117a11fa4b173339638b460d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/footnote.mdx": {
-      "cnSha256": "49f8f5e3f554850c8301194a6207785cee947d0d2d1e4f65f32c5bf93e7f2f0a",
+      "cnSha256": "381b62c799e902156c292ab015eacce5c0acf2f9938541ee9f4b47755de1760c",
       "enSha256": "aa85baeaca78b28f27e94b8f299c23e99922b190f46e297c2c960c3a65b90367",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/ink.mdx": {
-      "cnSha256": "43bdf9d7fe8a55735d9829945ddc936e40151e7676700b2a672d9f435d05afe0",
+      "cnSha256": "34015a84d6da9fb90f30ddcad1e520cd24d27d4237f02f1e2fb4c8fdeaa55243",
       "enSha256": "497822da9ecf9d06f35e9736073ee08098ed1d69e7d4709bdbe8030458dda8ae",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/link.mdx": {
-      "cnSha256": "bcd197891105062221d3aa0232ab2af50e63838cfc37054a409d1bfd370af51b",
+      "cnSha256": "be1c49facaf5a830aca6de2436b9f9606c890dc7719b79f7b3e21c5500d6b42f",
       "enSha256": "aed24731fd5375fe3f6eaa17792b0fef263a16290faec28fe92589b1d4c14858",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/media.mdx": {
-      "cnSha256": "38bed76f8890dec759cb50976041a4ad0b26bc89dae46af0d538dacc848c7ebe",
+      "cnSha256": "514eda896a1f5c7b852b93e9dead1feb7dfc4a27be790435b479a755ed64598a",
       "enSha256": "873c2b66fbd5d38553e1c4062c4f270246e1b0c10bfa8dc0f20ee6c9f525cf60",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/mention.mdx": {
-      "cnSha256": "eb2cf99b3c9f6d63d40385dca09b8dc2f49d667fbe7a7b228908dee3983a81f2",
+      "cnSha256": "459182faac50c951b7abec0a8d98b8b7155425086a3545dbcbcff5fc9038f61a",
       "enSha256": "1f790a40403e67fefe349b4af60be904e0a240d84189edd99f37bc0e0c60b1af",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/reference.mdx": {
-      "cnSha256": "4b634d1b105864bb9063bb8dd916749090528ebf95d1e43080009b10f94b89dc",
+      "cnSha256": "74215ca32bd0a843c9efbfdd2ef4855d0bfed3ffa9320496b768d2dd3e1b1ffe",
       "enSha256": "afbf40f41ddc86953f15aaf401fa8083bff18fba357cbece0daeac2a4052bb13",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/table.mdx": {
-      "cnSha256": "efabd45044b03e1e6967c48f54141c981cbb5d667e2bcf354e99bd4a85a484cd",
+      "cnSha256": "347c2bfc1273ab902886d9f89197aafe01907d5bbefa225af91274a322b46d42",
       "enSha256": "a3ac8d4b56684ccf74a9612a5507fa9754bbf254a31427018abdefb8cfc47701",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(elements)/toc.mdx": {
-      "cnSha256": "09c013e68367debf429339bb239054ff3c1ce12b2d7eaf59d745c27aeea5dca7",
+      "cnSha256": "a79d18fc292c5f628dbed4a3f631f7e0895241fb090c2591bcfcd5c2f57b9bbd",
       "enSha256": "7634811ad5ac1c3c13ed3130272ea8ffa911e5291167a7cfebb84d746ddbfb3a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/(combobox)/combobox.mdx": {
-      "cnSha256": "f5efba14946c1afb66447649049320900061f8f5608a4a0611c88738d62705b0",
+      "cnSha256": "5ccd4c03bf1292ea43190f35b511d82e24b8dbc73b31bfa28a71e31c7e6b1144",
       "enSha256": "fc7db5de9d11c11174347cce64c41b368eb1e93aac41e68a22870351473318bf",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/(combobox)/emoji.mdx": {
-      "cnSha256": "960fa0c26a57e99754f25b824c55afbfda80778035f7b3a353fa3e4c628619ce",
+      "cnSha256": "b8439f288a82fd7290cb9b5f6247194743ab8f4d4b85cd0db9eb3c5bd4b084a7",
       "enSha256": "c95bb91b7c628af26e7fddbda0514791b8ed6d19b2bda03daafa18ca56682f65",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/(combobox)/slash-command.mdx": {
-      "cnSha256": "ae4ed8682d2258ea5a28ca297bb877772cc21c182379fce17fc78598bb850879",
+      "cnSha256": "9c83c60bef6f7968fe76ef94a86f3fdfa7accb2c0c580c2f2f6980119ac33ced",
       "enSha256": "4a5ee3c1dc9944b2405f79c6fb91d77a451faa1ce7db652b44df4dcd942351d6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/(utils)/exit-break.mdx": {
-      "cnSha256": "94db59e3d37134a56eb5b9b346fe2476a24ebece2edda8b6f3931a4aaad89283",
+      "cnSha256": "333aa8dfdf0beb3aafbddc9705acaa99818593b16d890b321e131f6440c3a9f6",
       "enSha256": "18878a1241a19412a2fe2a4e590d248fd70abbb440534cadce21a979bf145a98",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/(utils)/single-block.mdx": {
-      "cnSha256": "c0af306689201a1ed27ecccb1db70a0efa1ff8ddc1f1dfe9a006cce2ba01cfa2",
+      "cnSha256": "fd2493a1e241807fc907b9239d7afa5a1e548d523ffdaa35eb4ee9c5de591b08",
       "enSha256": "9ca8aaf4e9064bed7108064bef8a6bba3801d456822a716bc29f59a968b240e7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/block-placeholder.mdx": {
-      "cnSha256": "db9958d5bc40a7fc00209c379e186d5bc6ce30529be33c9c117ff9ee90e59690",
+      "cnSha256": "aab6dd89a65bfb77bc91ef754a0abf35854756e269544d9ffa3da594147d8214",
       "enSha256": "2027f150db1ef88e38d4dfa5363cbfdbabd78551248f79d78b7f754cff85a701",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/dnd.mdx": {
-      "cnSha256": "6b53973c7f0b0cb727235de40760601e02b824c4f67db65f378060edcfb082a1",
+      "cnSha256": "3cdefe15b3db37468c8de59fe517bcc342b8233270f1f884d9afdf7d263c2f94",
       "enSha256": "7ea531ca5e1c06d3f5650d81dabe393b2481f9e6e227dca55eb830409406afef",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/find.mdx": {
-      "cnSha256": "42fb80026b1d969862a5c165b3c55e95335bd69f951f09f2157094a1a9c780d7",
+      "cnSha256": "e0bb47471fcea47e66d1fa8d51e0cdcc2bc0b0c716fe7886be3184988859274f",
       "enSha256": "0925dc9e479d78d9404b12c944ea09b42f9c2ed06ffe4fac7e9a01f0ee55621b",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/lint.mdx": {
-      "cnSha256": "e0c9e8fb4995605027db81c9f694b5b2d27155f83199947089afba9c11b0f63e",
+      "cnSha256": "e9c0ca476fcb79bb5630b7c8e21c993ee631009a117be239b402bcedb80995d0",
       "enSha256": "7f4364406940676104b7e3b16f754a3a860f4a3a5aba960f84767907a8e58c20",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/lock.mdx": {
-      "cnSha256": "e08a5be03010e67dbf825de4557ee0fbc68e1e1772367e0ab6c0224631289de4",
+      "cnSha256": "fdf6904b58816873c2aa732fd74001a5c00ab21bb3344f3289b5a9f1ff63391d",
       "enSha256": "5a30b401b99e24499bbd61719c621f7a03d1ddaacefb7d71ad6f749f299713b7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/multi-select.mdx": {
-      "cnSha256": "206aaaa3b7d8f8ded048fb22e3e36904fc7e3145e29d1aae79b820b0eb74c62a",
+      "cnSha256": "5ba54b7bec15cb16d5048078e02b7d5891ca01ba8c455ed807ffe179f5caac6d",
       "enSha256": "10a3378cae10a2988b2dc736ff76d37bee20a8ee3f5396b754af11a710574c5b",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/navigation-feedback.mdx": {
-      "cnSha256": "c9b9c50b2a2b3138c93c6697b8cab650ea521fbc3e97b1b593d5d2692b95513e",
+      "cnSha256": "872800540b87626c7ab1846446bf49adacad72268f29681f42428a69c9c1bbe0",
       "enSha256": "e3ebf632f8c8c8e713bff0c8659e257c622de7128eb7c85ae2f301d10e01d7cc",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/non-printing.mdx": {
-      "cnSha256": "d8eed039ffa2ec1b20225be446bac30b0b0c31555b88205cda749e4cb7435beb",
+      "cnSha256": "72eadc1868d101969dbf295fb00d2175eed93a59d48b35676a34e378639fd652",
       "enSha256": "2b8fffbe7ea94013c7fad5765a4c63aa8acd58c6358ecd8e42f7b166ff4fc1e8",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/tabbable.mdx": {
-      "cnSha256": "74d868ad059d8ca8186f1e56f8f2066524c891e7f06f6684a045eddb2b6abb62",
+      "cnSha256": "15ef2ec5d0047d85ce150d1c7922d20189a516e4ff70adb11443baaa46920424",
       "enSha256": "f3a7527c4831eb6617b056a3b8a841a8b5964b3b1225419bb682435df6b46000",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(functionality)/toolbar.mdx": {
-      "cnSha256": "f33f6f1c6ef0f858a77d5706401c40191ec6d631a89b5c61f0bb60679bc261ce",
+      "cnSha256": "2239433649b1ed18d241043b452bfdc758e7b1fc4e5d078ed0f0419bf008c464",
       "enSha256": "56a0340c959d7c773e5dabdc51f196731f40026f0d9747c02921a9cbdee738a6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(marks)/basic-marks.mdx": {
-      "cnSha256": "a089e9d3752986f6123fedab9bcb2b22d739dd90ecf4c0f0c0a96849c7544845",
+      "cnSha256": "36fe9404cde311e08f394dd83410f8b372ebf09381917e76ac51d9db5e07545d",
       "enSha256": "e33bfea19874ab301efe467dce8720e78dc1bd5e904c884bc2b406d0b114953c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(serializing)/docx.mdx": {
-      "cnSha256": "2eb0035040a2ddb2cc5c09017278f7f38c57b92818d0048dcdd826c5c3b13a02",
+      "cnSha256": "d6fe6f7bb4a157f8af969d1e5e1958c3e1b0d7625ae9d46fd6c50c7aca0e26f9",
       "enSha256": "7684cceb703b0c8a5d7fdb59032b4dd2344141bb27d6cd1fb715d04fe4dbddf7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(serializing)/html.mdx": {
-      "cnSha256": "f70d5becf68f8f77834e43376a61f79dde6d4157057cf7c0b10bfde95ddf5df5",
+      "cnSha256": "18f69ceb700674331abcbb6a03d349263b3d914dc201611f3806bcc22cad685b",
       "enSha256": "a792f82c70ff56f68a298ef1bc2898e384dd1ecb83f45e93caebf57ed3e500b0",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(serializing)/live-markdown.mdx": {
-      "cnSha256": "bf25ae2737766f489974198e5fe66b4929ce0745a634d4a7fe570abcfd69d055",
+      "cnSha256": "8a7f70efe0c5dd7db46afb3a350e8764c17b06d721d11202cb041b817bdd2cce",
       "enSha256": "578962d48b48534bc0c1affbda53cc2bf6933de13973368f4ca999500241a2d3",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(serializing)/markdown.mdx": {
-      "cnSha256": "d7db276b1af52c934415bd3e2d11da7d6948437d20744e4924042b157fac7bfa",
+      "cnSha256": "d1180e3a907bc3e46cb6240e484445af9cbac929dbe45b26baa5bdb898bef788",
       "enSha256": "9838e390190350b87c17985efe90daf8a9c9adbbf5b1d903ff22302d1303b4af",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/clear-formatting.mdx": {
-      "cnSha256": "3d16920e7d794b96793b04680be50647f8b04d5f821e49febcd89c0480f264cf",
+      "cnSha256": "fa8ed6614049fdcf07413b2ee01c8d1273cacc6a7cf1c30e30994ce229fafa79",
       "enSha256": "63c132378eed943a6a0d373166b2dee974c500ec75dae663a0a1395de3da9682",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/font.mdx": {
-      "cnSha256": "290b49e0d929e7a748849ead4e30da691b2d98e09970be0d7d1502a3f0d16c74",
+      "cnSha256": "248c22021c69bbad4e23c58f4e8d70f0d411eb3b662dc642cc7d5bc2a5adfd7c",
       "enSha256": "fce758d1af23df1193664001f3151192f17373b0917c8f8ad43d69ce7912eb19",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/format-painter.mdx": {
-      "cnSha256": "da59c3344a9061c817de40a1447d0437276ef5755629b877b472756fcfe024c9",
+      "cnSha256": "9370a7dab5e52599fd077788340c08997d6e4ef58094746f86f0e61fb31f9559",
       "enSha256": "9e6a9afb286e1e9b2e009423456cbed322bc5711b0441a4f1b3e4e9fbdce2563",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/indent.mdx": {
-      "cnSha256": "16b933ee8dd7d8b89c17596cdc070b66280ea77f578909878feeea3d5bd6407a",
+      "cnSha256": "a445c4e23dc699d412ee45fd6f9de07c70a1a52000f1afbd0d1345452f1853d4",
       "enSha256": "f5b95a65cf2380a89cf16e2ababb8bf58425219940ea5ff1190fb8f5569e95a5",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/line-height.mdx": {
-      "cnSha256": "18fa2b0879c4ed08a692db0cb5ad8ac1ea00947c12d02c34da9fdcacc6806058",
+      "cnSha256": "46e66b90fa20184ccca3301a1bc26538fe71f722a684c07dc72e17c56a246ff1",
       "enSha256": "e3e86b9f05eb723d31bea4fcbc54efeb2486376958987ba0354d7ded1f6a7f81",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/list.mdx": {
-      "cnSha256": "3d570f74eee90c920e2755046f9fa16a5714d8e558272a0a2a42bd4f54681636",
+      "cnSha256": "78e1b0951187439a5f85160eeb7252ff5db80277bf2a3a23719f02ab99349b23",
       "enSha256": "75c0ba60f254c77d7d710e3529f686ea8d069a8f16db3d7566c4b8afdc80245d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/paragraph-borders.mdx": {
-      "cnSha256": "25106e604246e686de57e171a0ac7408fd020ab513c3ccbf8a757e04364f1f45",
+      "cnSha256": "3ac48fad675470151d7afb65c15aea999c647ffaf8d7f5365c8d47c84b8c6c56",
       "enSha256": "3ab7f7e81b58e9314c92b8073782481f52ab53cd801ad6fa4f28eae5d933b049",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/(plugins)/(styles)/text-align.mdx": {
-      "cnSha256": "ffab09fb2593064d635786ac12f4f683627a8388659955f96a035da436fc91ed",
+      "cnSha256": "57c101900b1184803d8cb23e928353cfcb7d02a25fe1b72c5bfe83b15f88defe",
       "enSha256": "0c0ce4e68bc354cdcd727236c2d22c50e92691af118db13e3297072f4b3e97e2",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/agents/index.mdx": {
-      "cnSha256": "a7e963a08d8976f360249a2f63dfd81d354d3ddc64481822d1a92988180dc5e8",
+      "cnSha256": "24b2cbe37a259047281253253e44789120eee5f057d9545d889c7d3a2afba94f",
       "enSha256": "afd849a937f451b0d3cfbca1de522a8df0a0c407580429abffb4efd39c9a5a33",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/agents/mcp.mdx": {
-      "cnSha256": "0222a1170eb76aa087ae08198fa2b33f1e5375de34c51163ac17f65c15c5e47d",
+      "cnSha256": "879250f5257b8b6519bb13076bfd86f886cdcb5efc89ff35fb75646728ea3b4c",
       "enSha256": "e427df0931d86d4f5958efba4e0a8d2d48b6f09c150f687d44d9ad8af1a181d9",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/agents/skills.mdx": {
-      "cnSha256": "0219959f8150884735701e989f82c646b07f5318effd7b4425cddae0206bac5d",
+      "cnSha256": "6c31d4753a69aa48f155d79f496f943b65e2d56615825fc335399f1e6408db58",
       "enSha256": "da638714c652f7ba1b27caa2ff6a3343bfd5943a40d18fded25771a85c0bffdb",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/anchor.mdx": {
-      "cnSha256": "a0dc9fcb007219ba476a72e7c5592cc16a58618bab0a4a2121f10be1fae1ff04",
+      "cnSha256": "1a79c78f09071d94e0bac8b4052a981d24a3fcc2b8bf06c5e89dfb42846d13e1",
       "enSha256": "d3b1c68f1445aa57e5ea74485854a4b834a66a2b99a52976c931b4ab3f212bee",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/compiler.mdx": {
-      "cnSha256": "d1b60f674a10ec666edec8997ebd1578243cf82180553bb40316edb6196053fa",
+      "cnSha256": "af7595994f4d42c3c4dc268ec74c40517170371ca6e32333b67ed50c6c3e941b",
       "enSha256": "992bb354a8771fbc86da166388c85997150bb0cea275eb6f2a60e6f56c65e2f4",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/core.mdx": {
-      "cnSha256": "12cae7f99ac9b37d7571145c2acc35333acad5084ceb95ba2f9d429ad606fd3e",
+      "cnSha256": "9636272000e19116d225bf15b3ecd7bc604b61fbbd1006f100bfad6f085c8f89",
       "enSha256": "8c8e6e50a8991ffbb3684c9633cbab76276e9cb6f510009ca37ab901ebea3546",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/core/plate-components.mdx": {
-      "cnSha256": "6aa88d185196e71668d7dcff3b990d6f7321307e0ffbb4b826a03843fa2ab22d",
+      "cnSha256": "ea732ed1907df795d7adae4135a9b3cf96e0a7dd11b0d042c28fd07f4b8cbe8f",
       "enSha256": "bcefb06d700bb732d312684266cceade3bf17feb549e336db57db40754131cde",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/core/plate-editor.mdx": {
-      "cnSha256": "c76f1b33341cec605fcd195303e81c9ef891d837d3e60010e0fa254c6da5581d",
+      "cnSha256": "054dcf02e41000f409af60176994750ffc90f4ac2e01e432e595f477e53b87cd",
       "enSha256": "193cd75a5dadd23e7a8d9db221377a97540b1482d14d0a3b5a9a4cee9ed74c60",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/core/plate-plugin.mdx": {
-      "cnSha256": "299008a396df264271888ab39bba3fd7596a07ca076207658e4fbd417e0ff809",
+      "cnSha256": "de4ba53af59a0292f88c1af59c4efcefa473639e2c6c959734d717af8ab48d20",
       "enSha256": "56fd3056e92070c3ab4c38f71b2f870b2e9e0e8a455902876c25cb14a68c7e22",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/core/plate-store.mdx": {
-      "cnSha256": "682c68b501db579afa25971274fabffa47d3d92d2739c0f5fccc043cbd7fa08f",
+      "cnSha256": "6c587123d148ce534a3105ff5359529f873c5d1083b62a4950cd7f80a4a3badd",
       "enSha256": "129ba8e30af4586273fd2ff6a5a774f9c5d0d127e6597fd5526cd40542f3ea8c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/document-change.mdx": {
-      "cnSha256": "f00d93a18f3ac643d1c11b5ec0502df6d941923deb92d00f921e4619717fb423",
+      "cnSha256": "120e347ad2cf2f943c4e636b9a01a132175bfaa1da9f854ba72bcf06f62ae29a",
       "enSha256": "7114726bd71d4d4091c46c785ff37bb9b9de8166316e04e388ea26cd783208e7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/dom.mdx": {
-      "cnSha256": "2555d343b589ecc7b32c9ec1b486da07334af8de3d3172ff2dde7ff6f0a5e3b7",
+      "cnSha256": "dec5327e50fed0c604b13142722ae401a2b8d886fa97c2290d86b4d967878da7",
       "enSha256": "594cdd9f6acdd269e54c310a502cea3fe78fcb32a88fe0c3087402b303570583",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/editor-api.mdx": {
-      "cnSha256": "9c5c64a06ff6cf5aef2c417273d9a30a600d7577b7d53cf17b3a8ae824a6f076",
+      "cnSha256": "72f09c5b649a9e737d410af7f6bb6d180f5ca0f385adb7bbd3171ec947911476",
       "enSha256": "93d5bc6f933d80a14456f83e3141d9834ed3e7620c28af398c9bcf874c7e79cc",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/editor-transforms.mdx": {
-      "cnSha256": "5bcfb11e1a9258944d4c941abcb054e7eb053f941f9d5baded0262f4874c3efe",
+      "cnSha256": "ea6f1dfe08d573f3f0726fafe678d9c7ba20af2e633e27a5750ba86cf0d7f168",
       "enSha256": "21d3a98b2c8f8a3326bc51a6c0d4122b45c3d5558632abf2fe00a4cf60fef583",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/element.mdx": {
-      "cnSha256": "60bd072ca4339692ca2bdac3d8c84752a69988a1cc9e6f0a2cd30b09546eba3b",
+      "cnSha256": "f5e7e4c56f34a12b99a6d52d368e1b40ffd5e175ee4ae923adcc97a75e32f0b3",
       "enSha256": "01278e28c7bc2597d4ded5db44df3b54e6d343516add780f9b88b5eed73d1b30",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/node.mdx": {
-      "cnSha256": "8f93d6fd515b742e176d29e61ea13a2be82a5ddc79719b97f31cf5cccac9d45e",
+      "cnSha256": "0735307cb58a857dd94a8a8f3f9a9ae88e54d5cd08df9781213461c385b85a97",
       "enSha256": "cdd94ed1645b5c6bbb70af5e069a015e43a01b8fe72e812bed27d77ebb8a60ee",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/path.mdx": {
-      "cnSha256": "3f983b4e23948665d6f00452af0147e955cfd907a4a4dba54e9989dc8343aade",
+      "cnSha256": "6a1e1370ee01b4620d492c93ec56535bef4aeafa5d88f6df08d9ca11b7abcac4",
       "enSha256": "81e34de8f83660af2a4422d217f75277c838dbb1e903e772a213615518133d43",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/plate.mdx": {
-      "cnSha256": "504176603b7cfe7b0b481d0a4b77e788b3b8615dc65ac0be9dffeafc6149615c",
+      "cnSha256": "780752b885d0c2ff5e0ff49896da37bd473121bff4a4b72e760edd823f17570b",
       "enSha256": "17c12e19623cf9d286adbf1c07c0843647ac3938c8e3d963ff4ec1b86c2937b5",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/range.mdx": {
-      "cnSha256": "220cd41434ef14d52296b002353f0fb8cce80cbbae9cb35412b4427fae7a5aed",
+      "cnSha256": "14a673a0f74fa3a279363d21ae975874d0a684c8ff95a831bc7f6f8c6783dbdd",
       "enSha256": "84df5f8244479d6ae822ea7d368ec208aff93e601b873bb2db9291690b0a89ce",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/react-hooks.mdx": {
-      "cnSha256": "3be9af1038fb726ca17116883f473b7ce2ee6bcc9f1a9bc8ef8dbea27965006c",
+      "cnSha256": "82d897c758e85a39deed8723fb656d6be97d04e508a40cdfa404d6dea1d8899a",
       "enSha256": "4348f9f0b7a6a5563a8467c367c94f6ed189a7558c38e2c4740193d716ffc55c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/selection.mdx": {
-      "cnSha256": "1ed9159a3b8f29c4f20fec92e0a3b7c4d7eecfe9142b5a56ab72df5382f47d24",
+      "cnSha256": "eb4f7882daf57e1f7ba4d956eabb77c17ddb6759244191406b7752a113909ea7",
       "enSha256": "94b4ca9aca0a81632a663ab5a16413d2ac48de235dd82297d092921fa4bae3b0",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/serialize.mdx": {
-      "cnSha256": "9d3fa71ace96f4c2e83ba3583e0302625021de44b7cf50f4588af55ef50e131e",
+      "cnSha256": "a8a2a4b6c36fbd41556cb924c55b38f54c5704783ebea4960da5cc23e6c34234",
       "enSha256": "7241787a0710e4792350c20d921cde9aec121def52dbe9d4f0087b451cb4443f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/api/utils.mdx": {
-      "cnSha256": "d7f56d963c362da927b344b64fe5b928ed28af12fe0f35b8474ba00b43dedc6e",
+      "cnSha256": "ebd66571b11a5f0c7a8c45a8c8ddcd232f3f7785276d62a435c918a5ec5dbad9",
       "enSha256": "c912330faf0d6524c231cb493998f5a11f7b26776622799214f790bb27fac950",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/agent-security.mdx": {
-      "cnSha256": "ef527231b8213cd1f7d9a5088d12b185055fdc24d81d4586732583f650321aa4",
+      "cnSha256": "22aa178dff69fad65d93d82f3b9a07a33e29faecb85e6517931e715b6b52dbb3",
       "enSha256": "d57d8219d87078afae628324620ab414e34dc00cf380869225e745b16b92d5b7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/compliance-pdf.mdx": {
-      "cnSha256": "3ac6cba2616ee63ac9680407721396f665780cccc025977e10f4fe2e8e31379a",
+      "cnSha256": "8a9367cc66058a9f10a1fc0613676bcfb86bef99fd334b62f196d012fba9a892",
       "enSha256": "75574531c894af97d3a045addf8584c0d5815748ee17cf190a8533e4361b2831",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/index.mdx": {
-      "cnSha256": "9573040e6a25b554d8693c4d13d5ad443d32b8d0eb6ba43ba1a925f22862cf88",
+      "cnSha256": "bd6733774b2683cba2ed778f323f08c3fab39a45f338015d2d2fb5095590cadc",
       "enSha256": "dd7ed19e737982fa56f2891852a53ba435d68188c07b4e1af37bc1791f558267",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/records-security.mdx": {
-      "cnSha256": "d0e09f5ddcd1bd09409ecec7ba27b62b01367b04530d69c3dfde6cc44cacf28f",
+      "cnSha256": "8e208823ff9acd23b7c14ac3c4be45fdda374d35a160e6a84ef63efdcc8b8385",
       "enSha256": "6badc4182120d56643b05ff09790d424a8e595931341e48e095727b32770ed59",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/security-kernel.mdx": {
-      "cnSha256": "e8bbf792fc56204ef8f391d0b1aa82e5637b3253b0cdcd1ae2ae1a2eccabb056",
+      "cnSha256": "9612a5690d92c65704f0b221af08568a9d4744e7de2fa64395c62f6d60f04d46",
       "enSha256": "96a62f48b1edbbe14002707baa4f9476bed0e5d707c1676d37d62d3e2083e803",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/business/verify.mdx": {
-      "cnSha256": "c4ab887d5d968c9ea1219c1fc2850595f732c366ecec073665352d20131d2c88",
+      "cnSha256": "b67d4fee1102b661e1b05d8137b2139b43931b16aabd5d59714d0da304a1a4c8",
       "enSha256": "b77541537940d5586ed882fd07e344952f7814c4e4e9d08d0e6a4aa51189d5f5",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/components/block-menu.mdx": {
-      "cnSha256": "0ddb638ebf513a8b03660f40b996877e183ae5ced657d0f232048fba0484d604",
+      "cnSha256": "a47b8f570ed7dbbeedd5dd1bc9d95ebca257f81f95472033d71698c788e06265",
       "enSha256": "05a52d5e17593e2c7cccd126d6972e276ea8e09a34f2ee7928c7b47f77a033c6",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/components/toolbar-buttons.mdx": {
-      "cnSha256": "f7a66a94602b55994a6c8dcca51de256b63f799b99b4c6e265ff78775b05be06",
+      "cnSha256": "75d877f85f4043144ed5d2aa98b7a6bbd858e546efa45526e93d4cd56367f2ab",
       "enSha256": "fd5300da313e9f10af408c5925f95775fd9e823182041ab9f44bbbc6cbd08e64",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/index.mdx": {
-      "cnSha256": "0196cd846d8c724cb8dcd738512eccd179b4ed8a650a9501307487105d99ca9d",
+      "cnSha256": "89f045c0a1b6b05877f9e9bf9b246533f825633aa4adf73dd28e83b3c1a920eb",
       "enSha256": "f9c48f333f987b93ec802a20721ea8a54a9375e56c3499186c411958976ab0dc",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/installation.mdx": {
-      "cnSha256": "f514812e1f148f9150b0c9833114526ef5b83fde663e842663843fc3ebf770e4",
+      "cnSha256": "613380412b17fc2a7f46ef9374da5103ff2b1f06a104373a201a8d6246860dbb",
       "enSha256": "f3eb97d5001ff4707b01ceb06e1a391b6ea49efa09b8ba2e9334f476d7d28561",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/installation/node.mdx": {
-      "cnSha256": "c85585014c48efb24916791f01a5d959d87629190de1e94791e1abe979b4a638",
+      "cnSha256": "a44c7875f31d867fe7783105ce1b57c8a70495ebdf3bc8b0473cccce025ce67f",
       "enSha256": "7ae01238e792ffdc08da6d5b26a5dac3fe9599adf5b54202835b97685eae3fd7",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/installation/plate-ui.mdx": {
-      "cnSha256": "8aea8675f8c24a123bdc5b8405145d608a86557d7aeb2fa398314a19fa951861",
+      "cnSha256": "8ee47b0e1413763b88b3520071abf4ce9c65a26ff586e2d851af7a440d0b0782",
       "enSha256": "a4fd57690eb3add8d4bbc185611e533d3e2a4b21d3b34d5d847be8b0e92f8d3d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/license.mdx": {
-      "cnSha256": "d1c447976465d6cd3317e2a13e704cc490660ee81c04c92e650f8fa6233b7ac2",
+      "cnSha256": "286e8950b68afe076552427c10300e76a8c6922087a201ef7cafc16865c6bc2e",
       "enSha256": "00a96c4db76a6bd367c0780c814728e457d8c8ccdb94dba388b354237c14d784",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/blocknote.mdx": {
-      "cnSha256": "4da9338f099b1b38c32d59a39743f543c41c415b5a9c4b21630b581fcc1dff25",
+      "cnSha256": "ce7cff0875f79cf381fe1da1f684b708ac7130766753d3ef0ab0b34a6b045522",
       "enSha256": "0341d156c7bcecd3534f0f17177c017a2d5f86754d6e73b2739cf82b97e615db",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/editorjs.mdx": {
-      "cnSha256": "cd90a98767bf4259a29c75bde54a4fc145e0edb222cd649ed9385c9b446cfc7b",
+      "cnSha256": "b0e16d89d14155abee9d17831ceceac1218e7de99b844ab88a1833f3837ccfd9",
       "enSha256": "90e4cc969f621bcd7547c85f1f31ec8f372b835bd1753754eb952f78b03429e4",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/index.mdx": {
-      "cnSha256": "f94cadcc145342bfd1a465faeb38d299a08e88e57952bfc3d9553ceb16143331",
+      "cnSha256": "d0cbd7068e435a0474493c3d7711a594a2300c11088b2ea455ed4b12957a5161",
       "enSha256": "0f9e79d7853b2a7607f8d490545407cdd0ee28ec2d21ca1af054d65c3777648a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/lexical.mdx": {
-      "cnSha256": "32f828344367b4fb4df0d22755ca6e5b483c399a93c649301ff571cbe4355bb9",
+      "cnSha256": "da4670716431e831eaa76207caeff86bc5e853d4e4ba91ad256363eca3a94cde",
       "enSha256": "85c1dacff600ac5d24e323200da09be5d8b4a03028261fed10cf0800722337ed",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/prosemirror.mdx": {
-      "cnSha256": "2fc19dba43da5b9a6d6e125cf790dc884abca0c0fa2bcfe6348088094f3952ef",
+      "cnSha256": "b6790c74723d545e27478b198032009443ffab2bad6186190ed3e079e2af8418",
       "enSha256": "a20016d729643f89708257fd2d6636ce9b21d61f73287dceb494f41a3280d43a",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/quill.mdx": {
-      "cnSha256": "dee0d3ca65bd30026dbdc4293132270b09896ef4da94f4f26e90ae9db3d0bc2f",
+      "cnSha256": "dc68e4210a33e851c6259f1705cfdf2d53f0e7f1d4131358287ff64b0665c49a",
       "enSha256": "c4956577c974f3013dee661b0e0bf6ce3ab23843a8cfc4e9e60d9734a2ba31fb",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/slate.mdx": {
-      "cnSha256": "24cb2e286505cee375243350f224bdea8226bbfce3e3a2ab03260613329952dc",
+      "cnSha256": "85074042d3bc7a131344748ef7b590fe58ed7bbd93497bbd99992bcb8b3fda77",
       "enSha256": "3be92c9adbf18064cd8868f7b2832fe297280a566c02512df952d71ecba93878",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/migrate/tiptap.mdx": {
-      "cnSha256": "2f2bb2e25be90db10d46c9f9f5271e949fe2073039a98bdd8cf9bef7e9d6a58a",
+      "cnSha256": "45a1379a957001158168f07751a1149414cb7929d0cbe7bc8736508100a134ff",
       "enSha256": "702ea250684828ad5d3e615e82fec2e172541017e23c9f75affbe5b5001df67d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/index.mdx": {
-      "cnSha256": "16abc94062809cd0486cb896c2fb91fab006c8a27a1242d6456a87543e82839b",
+      "cnSha256": "7a42f4e31966b172734d751c30b5c60eecde50625eec9dc36afc14871cc724ce",
       "enSha256": "c8369261605293afafbc7f23a72ff492cef9c755d9a631acea8cb0bb5492230f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/installation.mdx": {
-      "cnSha256": "7ed5cb342504f42248c6916e7e58c621ada13d5f5af7c959437aa0ec2ca631f9",
+      "cnSha256": "0f9298ec4996431b2dca09586f1bdf2593189ada8d6f81638f4fc8473b5f240a",
       "enSha256": "2c73c7b3bd1d6f26cba434966bd492b57b54d542a9c99c560c640b628e1338ed",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/agent-runtime.mdx": {
-      "cnSha256": "17e925e9ecfd7ced4f0612da8fee3944a8d6ea4827b835dddab6c2a806f32c7a",
+      "cnSha256": "b038864387a0b4df3aee28dd746e342c3472e4a628a03ca5676a549367f85e6b",
       "enSha256": "42593540e3e468695c02e45a953a7be09398ca19afb9caf6d6970f53c968662f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/agent-starter.mdx": {
-      "cnSha256": "19c008c4da93b345039a6109c1c78283a2d466d933201b4ebef0b0ebb011bb71",
+      "cnSha256": "5b10ce755268b23347a891f94de27e9e4ba7c1e8b3099ef6929b16085996f732",
       "enSha256": "2c05ee8918f8f538cdca0062c6ea971633031b12df6465def8720a2e9d31eecd",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/board-workspace.mdx": {
-      "cnSha256": "c969f7b1bd151fee689645f5acb35ae56c2877cb6ffb06d11605b686d72c319e",
+      "cnSha256": "922d6da18f367864f8f6a401628357caa39a301389560107676f6d225c20ee4e",
       "enSha256": "4151053745b590112c6aaafc5655c60741648fd72c428909a8f935dd8b74cbf1",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/collab-do.mdx": {
-      "cnSha256": "a5e63e65180f571d1c2c5ebf07c2e15eac6bed3d46aa8514788e42cbf7bd2d7b",
+      "cnSha256": "e7defb3744e836db012e49143bf1a60611d6c48b9e0fa7c32f4d797506cfe91d",
       "enSha256": "41ce9f397135660bb2c31e23fff7e24d047325b528216f311adbac043dc5f24f",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/connectors.mdx": {
-      "cnSha256": "7ab0ffd9e9fc3e47e8acedcc8c4c035de1b4168f98dddeadf76a6a11731fee00",
+      "cnSha256": "aa02b39d6a20aa6461f75768baf1670946c8351da3a3d53e2cce07133147e184",
       "enSha256": "07dcf50b541a1dd1d704fc8857a34eca4b05d51c95c8e2f202ec1c8566dbd936",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/database-block.mdx": {
-      "cnSha256": "5018e49074bfa32dcb333fb5c8dd7079e666abc6891be9dde85561012d84197d",
+      "cnSha256": "ab075bdcaeba7c63747c9ed34d649478b893942e67c106d818090d2bd8ab0b37",
       "enSha256": "65e8b5a19c1c61c28d0fe85fe3a9282634cefeb0640110923ba28398b66dc0af",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/deck.mdx": {
-      "cnSha256": "f2e1d32686c8df0b4bb7a28b25c695c6fcb39a6291a31303b12b7ee7c39b7a60",
+      "cnSha256": "8db77ebeae068a7e90cbfd33405664753cf86fbf5f23a521d4311e5181fe1ebc",
       "enSha256": "31a75d6b9352523b45ed30523b100d3fd7364b9333353774c2356d4a24a80b08",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/deep-research.mdx": {
-      "cnSha256": "bcb15ea70b5493f62bf98e737258ba3c2c4e2b0fce1b08de88ce63e3e78a6d84",
+      "cnSha256": "e8b748eefd4d1ae245232f9e4b1dcfa2ea38fc9a25388658242578483abe1653",
       "enSha256": "566c9ac03689adf65d59ee6ee247a6a3f6740c8df2b32586e53f04ff07f53193",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/doc-share.mdx": {
-      "cnSha256": "9e46e2e14ad5d8ee7b035f0f6534526e707da4614e48a30baccc9daf994d9096",
+      "cnSha256": "0740635798f7b34bf229bdc8086a534e47d43f2d4c65dc28b411c69cb7c4c19b",
       "enSha256": "390574bf69b9109b4392564594a844326731ab9c1d40b87d28460b245ed184ab",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/doc-voice.mdx": {
-      "cnSha256": "5c88385f4417aa80d583b1c1d6708c27cad013c25d85dc0410d3b5d13463f5b7",
+      "cnSha256": "3d3b9eff6fa0f3a82faa78bc955966ba141061d2ee7a3b12e5010cb65b2c2e1e",
       "enSha256": "0bcc7a404b97a2a4304d22b201f0b78ac0d2ad0cc757aa916c742b889088000e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/docs-press.mdx": {
-      "cnSha256": "8af233175cd9efcd9143e5ff38ecafd7c756b45d716e3ec9deeb0e04f2083e0a",
+      "cnSha256": "517d8dd4773ba1b37eff0db412a2e60d350c95cd3f0555e094b3ffb3966be624",
       "enSha256": "23fd033d4ca2b6f32abc06e42a50c376d0f2b7486ec854bdff3088ba7a582b7e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/governance.mdx": {
-      "cnSha256": "6cddefc8210be79eca41ab06072c0f22d8651144b166d3661d4902629a50aec2",
+      "cnSha256": "c336be2052f7056c940f9fff55ec55fa08b8f8691af0760c7b41b825e224a5a4",
       "enSha256": "f2070aa2184b2b112580adb9eb66f003b6408063bb9fd1ca65228477ef30eb22",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/legal-redlines.mdx": {
-      "cnSha256": "2f55d0123a10d8613097c3563a7ddb5cbc99d9c8b8b2e3c5a3f8b13c537c7179",
+      "cnSha256": "9405657c9182dc2b4aa4ba62ac5bd3a33e33b35a2bbf2ed174054e8ac5e16f2d",
       "enSha256": "3f83ac6711c09b05f47bdf21ef918e69578e193b2dcbe24514c7ae163c79bf9d",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/live-blocks.mdx": {
-      "cnSha256": "9f91c6c02376f4f2a92cd38fa4ebc25345db28750a00f53308ac205529400bbd",
+      "cnSha256": "0805d5ebf53d004b41077d20873b8b8065fd6bf8e8def998134246848f103965",
       "enSha256": "7291fca957348e75e700b87c90fc9b617ba671c5a6755b3413caa3ed0e4449e1",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/mcp-apps.mdx": {
-      "cnSha256": "a00dc62808792b3bcfda273d1643f944ac57843ca2d005914e188715fd860764",
+      "cnSha256": "ca3cb2f73fb1bbc0b0b408a0662140942e6c8f6e6e2845ae21c8ca1bc218881b",
       "enSha256": "81b1c6dab8b747def4aa503de00857b1d8d5930ca26a8626d549b2696cbcd3a0",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/mobile-sync.mdx": {
-      "cnSha256": "695a728039d4caa872f919ebb83aedd9265d79930a7c5ccef5f9a06c5ae66406",
+      "cnSha256": "912d6b97adea4ad0ef2245f0a476f6eec9498becb605ea98022a83efc4e4af31",
       "enSha256": "bfaed23b4c62aa524381ede883f75582f29a75544a697d2def6e811722d16a27",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/playwright-suite.mdx": {
-      "cnSha256": "853d060f55907394129e069ce2e53bfae5f0c3d9088fa6febc14e26c850a1c12",
+      "cnSha256": "cd99b07f98e069a056b73a52ae7fa18c4522ceba14bee319c1c77c829c2139aa",
       "enSha256": "a49418dbeb64df7455ac9d21b7f9bb10d64705ae5ca380e159d3cc152092e94e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/vault-git.mdx": {
-      "cnSha256": "25e0e61aaf490e0be673292d5ed400f067e41a21eaffdde8b38456163352d281",
+      "cnSha256": "0ceb0b964f2f62c640c7c2c856d006622fe8831a61da84ae39f79f8e18a365e4",
       "enSha256": "f84caa4e947e0dae3647d7c8e92946f52f409252bb4ae782a032d64f48c5dfd3",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/workspace-ai.mdx": {
-      "cnSha256": "7df6f5548dc5b5b7704574109e51f20d571a2a552d97d4b46f50724aa8b7d3c8",
+      "cnSha256": "9e2e09dcfda589bff1d4c0daca3bace1e43c856e1f0a2fd876f24d30ad67e715",
       "enSha256": "493dedccd6367f383eefba00f176aa4dd2f008d0e57ca28ec9d5b3dd9bfe3e7c",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/slices/workspace-graph.mdx": {
-      "cnSha256": "d29bea6c58349fc572dccdd1e4cf53706880bce89f4fb30dde43f87a5750b749",
+      "cnSha256": "fce256cd973b44af8e772eca244529c361a784cbb03410bf5355d3fcef09ef00",
       "enSha256": "1b2b270724ccdbc9c4fd2df9f31d8776911f8730a9c3703359b42a3b4b9fc077",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/pro/templates.mdx": {
-      "cnSha256": "75288dc48a8d098ee5c0c27bdff1985f0765056684c99cfd27e518f7124312db",
+      "cnSha256": "69bed76ac111d27182cf38a024c7c983c0666ca7ee947c5247eaa59f941d5fb9",
       "enSha256": "14cc30922f78f65aeadb7354405a061d8119ebce0fc0089a6c3321f1c758967e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     },
     "content/docs/releases/index.mdx": {
       "cnSha256": "9bea9a141b7ed66b81a62c2a95272c905449b467a16f3e2d48875754d2bd35f9",
       "enSha256": "7473b6395c7f45720c965640c8e3e0f895819326da54c76a134e52364486b49e",
-      "updatedAt": "2027-01-02T09:57:11.821Z"
+      "updatedAt": "2027-01-02T10:23:31.871Z"
     }
   },
   "model": "gemini/gemini-flash-latest",
-  "updatedAt": "2027-01-02T09:57:11.833Z",
+  "updatedAt": "2027-01-02T10:23:31.948Z",
   "version": 1
 }

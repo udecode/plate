@@ -24,7 +24,7 @@ docs:
 
 <ComponentPreview name="collaboration-demo" caption="Type in either editor to see live sync, remote cursors, offline queuing, and conflict recovery." />
 
-## 选择你的技术栈
+## 选择你的技术栈 [#choose-your-stack]
 
 | 需求 | 入口或套件 | 指南 |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ docs:
 | 实时多智能体（Agent）房间调用追踪检查 | `createEditorAI`（`platejs/ai`）+ `loopbackTransport`（`platejs/sync`）、`AgentTraceDrawer` | [AI 与编辑器智能体](/docs/ai-agents)、[智能体追踪抽屉](/docs/components/agent-trace-drawer) |
 | 针对选定块的客户端编辑保护 | `LockPlugin`、`LockKit` | [块锁定](/docs/lock) |
 
-## 各层如何协作
+## 各层如何协作 [#how-the-layers-compose]
 
 每一层各自负责一块独立的状态切片，并写入规范的文档变更：
 
@@ -52,7 +52,7 @@ docs:
 - **工作区查询运行在即用即弃的 SQLite 缓存上。** `createWorkspaceQueryStore`（`platejs/labs/workspace/query`）对文档与具类型记录建立索引，用于 FTS5 BM25 搜索、JSON1 生成列、基于键集的键值分页以及记录分组聚合，并通过 `store.attach(source)` 订阅已打开文档的更新。
 - **选区与行框锚点在重排布局中保持固定。** `captureTextQuoteAnchor` 与 `relocateTextQuoteAnchor`（`platejs`）在编辑后重新定位 W3C `TextQuoteSelector` 锚点，而 `useRangeAnchorGeometry` 与 `useLineBoxAnchors`（`platejs/react`）则在滚动、缩放和建议预览时测量选区与行框的几何坐标。
 
-## 快速组装
+## 快速组装 [#quick-composition]
 
 安装 `platejs` 并复制所需的协作 UI 组件：
 
@@ -133,7 +133,7 @@ export function CollaborativeEditor({
 
 使用 `platejs/sync/server` 中的 `createSyncServer` 或 `SyncRoomHost` 接入对应的权威服务端。完整服务端搭建与离线冲突处理请参阅 [同步](/docs/sync)。
 
-## 授权与安全边界
+## 授权与安全边界 [#authorization-and-safety-boundaries]
 
 切勿依赖 UI 模式或客户端插件进行访问控制：
 
@@ -142,22 +142,22 @@ export function CollaborativeEditor({
 - **将块锁定视为一种防误触的编辑辅助体验。** [块锁定](/docs/lock) 可防止客户端对锁定的条款发生误编辑、误拖拽或 AI 误改写，但不会在服务器端强制执行基于用户的权限控制。
 - **在你的 API 中对评论操作进行鉴权。** 每次创建、回复、编辑、表情反应和解决都会作为单条命令抵达你的存储层。在服务器端使用 `reduceComment` 进行校验，它无需运行编辑器，也无需加载文档。
 
-## 验证与迁移完备性
+## 验证与迁移完备性 [#verification-and-migration-readiness]
 
 `platejs/sync` 采用服务端权威变更日志与可选的本地因果操作日志（oplog），而非第三方 Yjs 绑定。通过确定性故障注入模拟、基于属性的不变量测试套件以及运行时契约测试，验证了重连恢复、离线冷合并、实时模式演进和多标签页故障转移的可靠性。
 
-### 重连恢复与冲突处理
+### 重连恢复与冲突处理 [#reconnect-recovery-and-conflict-handling]
 
 - **内存 vs 持久化发件箱：** `SyncPlugin` 在短暂断网期间将未发送的编辑缓存在内存中，并在重连时基于服务器条目进行 rebase。传入 `platejs/sync` 的 `store: browserStore()` 可在标签页刷新重载时持久化保存未发送的编辑。
 - **过期基准或拒绝时无静默丢失：** 当服务器压缩或模式升级超过客户端的基准版本，或者房间拒绝某个批次时，客户端会通过 `useSyncKept(editor)` 呈现未确认的编辑。
 - **显式恢复操作：** 在 `SyncReview` 中解决保留项，或使用 `syncDismiss(editor, id)` 忽略它们。调用 `syncRestart(editor)` 可从致命终止中恢复并从房间最新头指针（head）重新连接。
 - **单写入者（Single-writer）房间：** `createSyncServer` 与 `SyncRoomHost`（`platejs/sync/server`）在 `memoryStore()` 或 `sqliteStore` 之上为每个房间运行一个权威写入者。
 
-### 离线持久化
+### 离线持久化 [#offline-persistence]
 
 当用户需要在跨页面刷新或断网情况下进行离线编辑时，请使用 `platejs/sync`（带有 `browserStore` 或 `memoryStore` 的 `SyncPlugin`），并搭配 `platejs/labs/e2ee-vault` 实现加密保险库备份与设备配对。
 
-### 解耦模式的实时同步与迁移
+### 解耦模式的实时同步与迁移 [#schema-decoupled-live-sync-and-migrations]
 
 具名 Plate 模式（`schema: { id, version }`，默认配置为 `unknown: 'preserve'`）将实时同步的兼容性与纯 UI 级和增量模式扩展解耦，使旧版本和新版本客户端无需转换层即可安全地协同编辑同一房间：
 
@@ -167,7 +167,7 @@ export function CollaborativeEditor({
 - **平稳的 `'protocol'`、`'unservable'` 以及纯净标签页 `'epoch'` 恢复：** 破坏性的传输契约或协议不匹配会触发 `stoppedReason: 'protocol'`（刷新即可更新）。存储状态无法提供服务的房间将以 `stoppedReason: 'unservable'` 安全关闭（只读且可导出，绝不会陷入重新加载死循环）。没有未发送或保留本地编辑的纯净标签页可以在房间纪元（epoch）重置时自动恢复并清除跨纪元的撤销历史；包含未提交内容的脏标签页则仍会以 `stoppedReason: 'epoch'` 停止以保护本地未发送编辑。
 - **仅向前的破坏性切换：** 对于破坏性的模式大版本升级，传入由 `platejs/migrations` 中的 `defineDocumentMigrations` 与 `migrateDocument` 驱动的 `migrate` 钩子，将持久化的房间原子级重写到受 CAS 防护的新纪元中。
 
-### 自动化验证测试套件
+### 自动化验证测试套件 [#automated-proof-suites]
 
 在代码库检出目录运行以下测试套件，对照当前代码验证各项特性：
 
@@ -178,7 +178,7 @@ export function CollaborativeEditor({
 | 跨版本传输兼容性 | `pnpm check:sync-wire-compat-invariants` | 确定性契约投影门禁（网格模板、限定作用域的 `setValued`、空文本保留属性、`unique`/`split: 'drop'` 生命周期、记录 ACL/CRDT 集、不透明未知节点上的 `AuthoredPlugin` 保留与交叉决策、v3 到 v4 的唤醒提升），外加涵盖旧客户端、新客户端及完整无头服务器的 500 个跨版本模糊测试种子。 |
 | 多标签页协调与服务端 AI 节点 | `pnpm check:multi-tab-sync-invariants` | 单写入者领导者围栏防护（`maxConcurrentWriters === 1`）、跨标签页的单 Socket 房间复用、`SharedWorker` 故障转移，以及 Durable Objects 存储和 `loopbackTransport` AI 节点契约规范。 |
 
-### 采纳评估清单
+### 采纳评估清单 [#adoption-gate-checklist]
 
 在替换现有同步技术栈之前，请针对你的生产文档模式进行定向验证（spike），确认以下六个关键项：
 
@@ -189,11 +189,11 @@ export function CollaborativeEditor({
 5. **测试一次跨版本部署与一次破坏性切换。** 在服务器和较新客户端上添加新的块插件（配置为 `unknown: 'preserve'`），同时保持旧客户端在线连接；确认旧客户端完成能力子集协商、通过 `unknownWidget` 渲染新块，并能继续编辑相邻的兄弟块；随后针对某次破坏性版本升级执行一次 `migrate` 切换。
 6. **验证房间会话粘性路由与 WebSocket 升级标头。** 确认你的部署环境能够通过 Cloudflare Durable Objects 或基于读写主库 PostgreSQL 的一致性哈希 Pod，将同一房间的所有连接路由至单个写入者实例，并正确回显 `Sec-WebSocket-Protocol: editor-sync.v4`。
 
-## 已验证特性
+## 已验证特性 [#verified-behavior]
 
 <SpecList spec="collaboration" />
 
-## 后续步骤
+## 后续步骤 [#next-steps]
 
 - 在 [同步](/docs/sync) 中配置实时房间、存储适配器与离线恢复。
 - 在 [本地同步](/docs/local-sync) 中持久化离线操作日志、冷合并与 WebCrypto 端到端加密。
@@ -202,6 +202,6 @@ export function CollaborativeEditor({
 - 在 [评论](/docs/comment) 与 [讨论](/docs/discussion) 中将嵌套会话关联至文本选区或提议。
 - 在 [块锁定](/docs/lock) 中保护模板区域以防止误操作编辑。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)（支持休眠的 Cloudflare Durable Object 房间与 D1 投影）、[`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)（用于跨文档同步根节点）以及 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)（面向受众投影与交易对手子房间），同时包含 `Plate Space` 与 `Paper` 旗舰模板。Plate Business 则补充了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（用于传输级读取遮脱与哈希链 WORM 审计日志）以及 [`plate verify --suite sync-security`](/docs/business/verify) CI 工具。详情请参阅 [定价](/pricing)。

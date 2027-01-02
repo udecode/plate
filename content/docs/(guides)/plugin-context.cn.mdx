@@ -5,7 +5,7 @@ description: 在 Plate 插件中访问编辑器实例、插件选项、元素类
 
 使用 `definePlugin({ key, options?, requires?, conflicts?, build })` 构建的插件会在 `build()` 中接收 `{ options }`，并提供 facet 和命令重写。在运行时，事件处理函数、生命周期钩子、命令和独立辅助函数可以通过从 `platejs` 导入的纯函数以及从 `platejs/react` 导入的 React Hook 来访问插件状态、选项、元素类型和 facet。
 
-## 运行时辅助函数
+## 运行时辅助函数 [#runtime-helpers]
 
 每次插件查找都接收编辑器（或事务 `tx`）以及插件句柄（或插件 key）：
 
@@ -20,7 +20,7 @@ description: 在 Plate 插件中访问编辑器实例、插件选项、元素类
 | `usePluginStore(Plugin, key \| selector)` | 将 React 组件订阅到插件的单编辑器 store。 |
 | `useViewStore(Plugin, key \| selector)` | 将 React 组件订阅到插件的单视图 store。 |
 
-## 事件与生命周期处理函数
+## 事件与生命周期处理函数 [#event-and-lifecycle-handlers]
 
 通过 `keyFacet` 注册的 DOM 事件处理函数会接收当前活跃的 `editor`、DOM `event` 以及插件 `store`：
 
@@ -70,7 +70,7 @@ export const CounterShortcutPlugin = definePlugin({
 
 在此示例中，`store` 的作用域限定为 `CounterPlugin`。
 
-## 独立辅助函数
+## 独立辅助函数 [#standalone-helpers]
 
 将插件与通过 `getPluginStore` 读取状态或通过 `editor.update((tx) => ...)` 运行事务的独立函数搭配使用：
 
@@ -97,7 +97,7 @@ export const isCounterEmpty = (editor: Editor) =>
   getPluginStore(editor, SimpleCounterPlugin).get('count') === 0;
 ```
 
-## Schema 贡献
+## Schema 贡献 [#schema-contributions]
 
 在 `build()` 中使用 `schemaContribution`、`nodeSchema`、`markSchema` 或 `propertySchema` 贡献 element、mark 和 property schema：
 
@@ -125,7 +125,7 @@ export const StrongPlugin = definePlugin({
 
 通过 `htmlRule`、`markdownRule`、`docxRule` 和 `plainTextRule`（它们注入到 `formatFacet`）注册格式编解码器，并通过 `dataTransferFormatFacet` 注册完整载荷的浏览器 MIME 处理函数。
 
-## 读取其他插件
+## 读取其他插件 [#reading-another-plugin]
 
 当一个插件需要检查另一个已安装的插件时，请使用 `hasPlugin`、`pluginOptions`、`pluginElementType` 和 `getPluginStore`：
 
@@ -158,7 +158,7 @@ export const LinkAwarePlugin = definePlugin({
 
 在 `requires` 中声明必需的依赖项，以便 Plate 在依赖它的插件之前进行安装。对于可选集成，请先检查 `hasPlugin(editor, Plugin)`。尽量减少跨插件的写入操作，因为这会导致两个插件紧密耦合。
 
-## React 组件
+## React 组件 [#react-components]
 
 在 `<EditorRoot>` 内部将 `useEditor()` 与 `hasPlugin`、`pluginOptions`、`usePluginStore` 和 `useViewStore` 结合使用：
 
@@ -207,7 +207,7 @@ export function CounterBadge({ editor }: { editor: Editor }) {
 }
 ```
 
-## Store 状态
+## Store 状态 [#store-state]
 
 插件状态是针对每个编辑器独立存储的。更新一个编辑器的插件 store 不会影响另一个编辑器。可以在应用编辑器上通过 `.configure({ initialState })` 覆盖默认状态：
 
@@ -240,7 +240,7 @@ export function resetCounter(editor: Editor) {
 
 请始终将插件句柄传给 `usePluginStore`，以便 TypeScript 和运行时查找能够准确定位到该插件 key。
 
-## 视图状态
+## 视图状态 [#view-state]
 
 一个编辑器的所有视图都共享其插件 store。当两个 `EditorRoot` 实例渲染同一个编辑器时，属于单个视图的状态（例如哪些折叠块处于折叠状态）应存放在插件的 view store 中。可以通过 `pluginStoreFacet` 上的 `initialViewState` 来声明它。Plate 会为每个视图以及基础编辑器各创建一个副本。
 
@@ -309,7 +309,7 @@ export function FocusModeButton() {
 }
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
 | Helper | Scope | Notes |
 | --- | --- | --- |

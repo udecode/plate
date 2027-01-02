@@ -7,14 +7,14 @@ description: 自托管包含 16 个工具的多保险库 MCP 服务端与 ACP �
 
 基于 MIT 许可的 [`platejs/labs/workspace`](/docs/workspace) 和 [`platejs/labs/e2ee-vault`](/docs/local-sync) 包构建。
 
-## 包含内容
+## 包含内容 [#what-it-includes]
 
 - **多保险库 MCP、ACP 与内存路由器：** 包含 16 个工具的 MCP 服务端、ACP 客户端桥接器、支持 `CloudSafe` 感知的 FTS5/BM25 跨保险库内存搜索、强化的 Node 和浏览器 OPFS 文件系统适配器、自动 Git 快照以及 D1 Worker。
 - **Git/MDX 双向同步：** 基于源码范围（Source-span）的 `.md` 与 `.mdx` 最小差异打补丁工具、GitHub App 与 GitLab 提供商适配器、原始载荷 webhook 验证、三向冲突检测以及 Worker/D1 同步处理器。
 - **分支审查收件箱与 MCP Hook：** 基于 D1 持久化的多文档分支审查收件箱、跨文档评论分类流转、MCP 编码 Agent 审查循环以及供编码 Agent 使用的 Hook 代码片段。
 - **主权 E2EE 保险库备份与 CLI：** 针对加密 `.platevault.enc` 归档的零知识 Cloudflare D1/R2 备份 Worker、盲化 SAS/二维码设备配对邮箱、M-of-N 托管人恢复托管槽位，以及基于 `platejs/labs/e2ee-vault` 与 Node 内置模块构建的离线恢复 CLI。
 
-## 安装与部署
+## 安装与部署 [#install-and-deploy]
 
 ```bash
 npx shadcn@latest add @plate-pro/vault-git
@@ -23,15 +23,15 @@ npx @platejs/cli sync @plate-pro/vault-git
 
 使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-vault-git-worker.mjs` 将其部署到 Cloudflare Workers。
 
-## 包含专用参考文档
+## 包含专用参考文档 [#private-reference-included]
 
 安装或同步时会复制 `@lib/vault-git/README.md`，其中包含已安装文件映射、Worker 路由前缀（Vault MCP、GitSync、Branch Review 和 E2EE Vault）、依赖项以及 `deploy-vault-git-worker.mjs --check` 命令。
 
-## 搭配 Business 包
+## 搭配 Business 包 [#pairing-business-pack]
 
 - [`@plate-business/security-kernel`](/docs/business/security-kernel)（核心）：`e2ee-blobs` 信封与分块不透明度验证、单调密钥轮次（key-epoch）防回滚、租户 blob ACL、上传隔离以及符合 WORM 安全规范的 GC 保留机制。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Workspace](/docs/workspace)
 - [本地同步](/docs/local-sync)

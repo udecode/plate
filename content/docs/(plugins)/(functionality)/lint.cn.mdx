@@ -7,7 +7,7 @@ description: 使用自定义规则、严重级别下划线和快速修复检查�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 仅检查提交中发生变更的文本块，并且每个变更块只对每个规则调用一次。
 - 读取穿透行内元素的块文本，将每个行内 void 元素标记为 `U+FFFC`，并跳过非内容文本（例如已划掉的建议内容）。
@@ -22,17 +22,17 @@ description: 使用自定义规则、严重级别下划线和快速修复检查�
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/lint
 ```
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -53,7 +53,7 @@ const editor = createEditor({
 
 <ComponentSource name="lint" />
 
-## 规则
+## 规则 [#rules]
 
 一条规则检查一个文本块。`check` 接收该块的内容文本，并返回包含该文本中 UTF-16 偏移量的匹配项、消息和可选的修复方案。每个行内 void 元素（例如提及或行内公式）在 `text` 中均显示为 `U+FFFC`（`\uFFFC`），跨越行内 void 元素的任何匹配项都将被丢弃，从而避免修复操作删除 void 元素。`check` 还会接收块和编辑器对象，因此规则可以跳过代码块：
 
@@ -98,7 +98,7 @@ import { fillerWords } from '@/components/editor/lint';
 lintRun(editor, [commaSpacing, fillerWords]);
 ```
 
-## 服务端规则
+## 服务端规则 [#server-rules]
 
 若规则的 `check` 返回 promise，则为服务端规则。可通过 `signal` 中止请求：
 
@@ -120,7 +120,7 @@ const terminology: LintRule = {
 
 仅当块与发送时一致（包括其类型、标记和行内元素）时，插件才会保留回复。若块在回复到达之前发生变更，插件将丢弃该回复，忽略已被丢弃请求产生的过期错误，并发送最新的块。在某个块中输入内容会隐藏该块的服务端检查结果，直到其新文本的回复到达为止。每个块和规则最多只能有一个正在进行的请求，每个规则最多有四个并发请求。其余请求排队等待，且自上次请求后文本发生变更的块会优先于尚未检查的块。`clear`、`run`、移除块以及销毁编辑器操作都会通过 `signal` 中止正在进行的请求。非过期的被拒绝请求会设置 store 的 `error`。
 
-## 检查结果列表
+## 检查结果列表 [#findings-list]
 
 `api.findings()` 按文档顺序返回检查结果，在 store 的 `version` 变化之前保持同一个数组引用。在 React 中订阅 store 以读取它：
 
@@ -175,11 +175,11 @@ function LintList() {
 
 在不改变检查结果的前提下，同一块内的编辑（例如在检查结果之前输入文本）不会改变 Id。块检查结果的任何其他变更（无论是来自编辑、忽略操作还是服务端回复）都会为其全部赋予新的 Id，此时对旧 Id 执行 `fix` 和 `select` 将返回 `false`。已被忽略的结果在同一块内的不相关编辑中保持隐藏，并在编辑被忽略的文本或调用 `api.run()` / `api.clear()` 时重置。
 
-## 协同与建议
+## 协同与建议 [#collaboration-and-suggestions]
 
 协作者的编辑提交方式与本地编辑相同，因此插件会重新检查其修改的每个块。在处于建议模式的编辑器中，修复操作会像其他编辑一样变成一条建议。被替换的文本将保留为带删除线的建议（规则绝不会看到它），插入的修复内容则计为正文内容。
 
-## 光标浮层
+## 光标浮层 [#caret-popover]
 
 `useLintFindingsAt` 返回选区焦点下的所有检查结果，按严重程度降序排列（`error`、`warning`、`info`）。它会在 store 发生变更和提交后重新读取，因此如果静止光标下方收到了服务端回复，也会打开 `LintPopover`：
 
@@ -212,7 +212,7 @@ export function useLintFindingsAt() {
 
 当检查结果滚动出编辑器的可见区域时，浮层保持打开但隐藏，点击事件可穿透至其下方的文本。一旦检查结果滚动回可见区域，浮层将重新显示。如果是文档内部的滚动区域（如宽表格或代码块）将检查结果滚出视图，浮层则保持显示。复制的代码中的 `useVisibleAnchor` Hook 通过 `useEditableClip` 实现了这一功能。
 
-## 键盘行为
+## 键盘行为 [#keyboard-behavior]
 
 | 按键 | 行为 |
 | --- | --- |
@@ -223,7 +223,7 @@ export function useLintFindingsAt() {
 
 当检查结果在不同范围发生重叠时，`F8` 会逐个遍历每个不同的范围，并且 `LintPopover` 会显示覆盖光标的所有检查结果。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 在不使用复制的 UI 组件的情况下使用无头（headless）插件：
 
@@ -257,7 +257,7 @@ const lintEditor = createEditor({
 
 该插件仅检查主文档，不检查块内嵌套可编辑区域中的文本。
 
-## 插件
+## 插件 [#plugins]
 
 ### `LintPlugin`
 
@@ -270,7 +270,7 @@ const lintEditor = createEditor({
 
 store 还包含 `version`（每当检查结果列表发生变化时更新）和 `error`（最近一次非过期的规则失败）。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `api.findings`
 
@@ -396,14 +396,14 @@ store 还包含 `version`（每当检查结果列表发生变化时更新）和 
 | `severity` | `'error' \| 'info' \| 'warning'` | 规则检查结果的严重程度。 |
 | `check` | `(text: string, context: { block: ElementNode; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | 检查单个块的内容文本（每个行内 void 元素处为 `U+FFFC`）。每个 `LintMatch` 均为 `{ start, end, message, fixes? }`，包含在 `text` 中的 UTF-16 偏移量以及可选的 `string \| LintFix` 修复方案。 |
 
-## 句子高亮透镜
+## 句子高亮透镜 [#sentence-highlight-lens]
 
 `SentenceLensPlugin` 是一个视图本地装饰插件（`static: false`），包含在 `LintKit` 中，并可独立导出用于合规护栏等编辑器场景。它默认处于关闭状态且没有任何装饰，直到你通过 `<SentenceLensAssist />` 或 `sentenceLensSetMode(editor, mode)` 切换模式：
 
 - **句子长度 (`'length'`)**：同步运行且无网络请求，跳过标题和代码块，对正文句子根据五个词数区间（`1-3`、`4-6`、`7-9`、`10-12`、`12+`）进行着色。`<SentenceLensAssist />` 渲染一个 20 段的离散直方图、精确的区间百分比、可点击的区间跨度单步导航（`update.stepBucket`）以及具体的句长平衡建议。
 - **句子角色 (`'roles'`)**：为 `'editorial'` 预设（`Claim`、`Opinion`、`Evidence`、`Example`、`Qualification`、`Speculation`、`Concession`、`Framing`）或 `'enterprise'` 预设（`Unsubstantiated Claim`、`Cited Fact`、`Obligation`、`Qualification`）绘制柔和的色调跨度。悬停或将光标放置在高亮句子内会打开带有实时多标签概率条的 `SentenceLensTooltip`（`setClassifier` 支持自定义同步或异步分类器，并在编辑时针对块级别中止）。
 
-## 合规护栏
+## 合规护栏 [#compliance-guardrails]
 
 安装复制的 `guardrails` 项目，以便在 `platejs/labs/lint`（`DiagnosticStore`）之上强制执行术语检查、禁用声明（可配置跨块披露信息）以及带校验和的 DLP 检测器（Luhn 算法信用卡、SSN、IBAN、AWS 密钥、私钥和 API 令牌）：
 
@@ -418,7 +418,7 @@ npx shadcn@latest add @plate/guardrails
 
 `platejs/labs/guardrails` 将默认可忽略字符、组合字符标记、`NFKC` 兼容形式、西里尔与希腊易混淆字符以及双向覆盖（bidi override）范围归一化回精准的 UTF-16 偏移量，同时抑制会拆分多字符连字的修复。在强制执行服务端 `onAdmit` 策略规则的协同应用中，实时的 `platejs/labs/lint` 波浪线会在用户输入时标记编辑，而被拒绝的同步批次则会呈现在同步客户端的 `keptItems()` 审查队列中。
 
-## 组件
+## 组件 [#components]
 
 安装此插件的复制 UI 组件：
 
@@ -427,11 +427,11 @@ npx shadcn@latest add @plate/lint
 ```
 
 <ComponentProps name="lint" />
-## Pro 与 Business 版
+## Pro 与 Business 版 [#pro-and-business]
 
 对于希望将合规护栏扩展到生产工作流的团队，[Plate Pro](/pricing) 包含了 [`@plate-pro/governance`](/docs/pro/slices/governance)（兼容 Vale 的规则包导入、带 SHA-256 固定校验的组织级优先于团队级规则合并、LanguageTool `AnnotatedText` 以及带有保持长度的出站前 DLP 脱敏的溯源 LLM 适配器，以及通过 `plate-deploy-cloudflare` 部署的 Cloudflare 检查 Worker）。[Plate Business](/pricing) 则在 [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) 中增加了服务端 `onAdmit`、评论变更以及导出前合规门禁，并在 `plate verify` 中提供了自动规避检测和导出泄漏 CI 检查。
 
-## 相关文档
+## 相关文档 [#related-docs]
 
 - [查找 (Find)](/docs/find)
 - [插件快捷键 (Plugin Shortcuts)](/docs/plugin-shortcuts)

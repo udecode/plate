@@ -10,7 +10,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 使用 `Tab` 和 `Shift+Tab` 键盘快捷键添加离散块级缩进（`indent`）。
 - 通过 `setParagraphIndent` 以 CSS 像素为单位设置连续段落缩进（`indentStart`、`indentEnd`，以及用于首行或悬挂缩进的带符号 `firstLineIndent`）。
@@ -21,11 +21,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加缩进功能最快的方式是使用 `IndentKit`，它包含预配置的 `IndentPlugin`，适用于文本、折叠项（Details）、媒体和其他常见块。表格不包含在内，因为表格保持其自有的左边距。
 
@@ -35,7 +35,7 @@ docs:
 - 为缩进间距设置 `24px` 的自定义偏移量。
 - 提供用于增加和减少缩进的 Tab/Shift+Tab 快捷键。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将 kit 添加到你的插件中：
 
@@ -53,17 +53,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugin]
 
 创建编辑器时将 `IndentPlugin` 包含在 Plate 插件数组中。
 
@@ -79,7 +79,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 你可以配置 `IndentPlugin` 以针对特定元素并自定义缩进行为。
 
@@ -116,13 +116,13 @@ const editor = createEditor({
 - `initialState.unit`：缩进值的单位（默认值：`'px'`）。
 - `initialState.indentMax`：允许的最大缩进级别数。
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-button]
 
 你可以将 [`IndentToolbarButton`](/docs/components/indent-toolbar-button) 添加到你的[工具栏](/docs/toolbar)中以控制缩进。
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `IndentPlugin`
 
@@ -137,7 +137,7 @@ const editor = createEditor({
 | `initialState.unit` | `string` *(可选)* | 用于 `(offset * element.indent) + unit` 的缩进单位。**默认值：** `'px'` |
 | `initialState.indentMax` | `number` *(可选)* | 允许的最大缩进级别数。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs`（或 `platejs/react`）导入独立的缩进辅助函数。
 
@@ -225,7 +225,7 @@ indentSetParagraphIndent(editor, {
 | `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
 | `options` | `IndentChangeOptions` *(可选)* | 用于定位块的平面选项（`at`、`match`、`mode`）。 |
 
-## 类型
+## 类型 [#types]
 
 ### `ParagraphIndentInput`
 
@@ -249,7 +249,7 @@ indentSetParagraphIndent(editor, {
 | `match` | `(node: ElementNode, path: Path) => boolean` *(可选)* | 过滤目标块的附加谓词。 |
 | `mode` | `'all' \| 'highest' \| 'lowest'` *(可选)* | 块匹配模式。**默认值：** `'lowest'` |
 
-## 工具栏按钮
+## 工具栏按钮 [#toolbar-buttons]
 
 `IndentToolbarButton` 渲染一个拆分按钮，其主要操作会调用 `indentIncrease(editor)`，其弹出框以点（pt）为单位编辑左侧（`indentStart`）、右侧（`indentEnd`）和特殊缩进（通过 `firstLineIndent` 支持 `None`、`First line` 或 `Hanging`）。`OutdentToolbarButton` 会调用 `indentDecrease(editor)`。自定义工具栏控件可以直接调用这些独立辅助函数：
 

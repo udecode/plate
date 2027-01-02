@@ -5,7 +5,7 @@ description: "使用额外的根节点处理页眉、页脚、同步块、说明
 
 Plate 将主文档存储为普通的块数组。额外的根节点（Roots）允许单个编辑器直接拥有页眉、页脚、同步块、说明文字、侧边栏面板及其他可编辑区域，而无需创建单独的编辑器实例。当内容需要共享编辑器状态、历史记录、协同编辑、Schema 和命令时，请使用 roots。
 
-## 数据结构 (Value shape)
+## 数据结构 (Value shape) [#value-shape]
 
 最短的编辑器值仍然是一个块数组。Plate 将其视为主文档。
 
@@ -39,7 +39,7 @@ const editor = createEditor({
 
 请通过完整的 [Document Meta](/docs/document-meta) 值来持久化 roots，而不是仅保存一个挂载的 root。当应用程序发布完整的外部快照时，请仅使用 `tx.value.replace({ children, roots, meta, selection })`。它会原子性地应用合并后的文档、移除省略的 roots、重置省略的持久化 meta，并在省略 `selection` 时清除选择区。无效的合并载荷将返回 `false` 且不发布任何内容。仅在对指定的命名 root 进行有针对性的更改时使用 `tx.roots.*`。
 
-## 读取与写入 roots
+## 读取与写入 roots [#reading-and-writing-roots]
 
 使用 `valueOf(editor)` 读取主文档。通过键名读取额外的 root。
 
@@ -64,7 +64,7 @@ editor.update((tx) => {
 
 请使用普通的节点和文本 transform 来更改主文档，而非使用 `tx.roots`。
 
-## 渲染 roots
+## 渲染 roots [#rendering-roots]
 
 当一个 React 树需要渲染具名 root 时，向 `PlateView` 传入 `root`。
 
@@ -96,7 +96,7 @@ export function HeaderRootSection() {
 
 将 `useEditor()` 与 `useEditorSelector(selector, options?)` 配合使用，适用于仅读取某个 root 状态而无需订阅编辑器所有变更的 UI。当 `PlateView` 显示该 root 时，其 DOM 辅助函数（`focusEditor`、`resolveDOMNode` 等）与其命令都在该 root 的同一个视图中运行。
 
-## 内容根节点 (Content roots)
+## 内容根节点 (Content roots) [#content-roots]
 
 内容根节点将一个可单独寻址的可编辑 root 附加到另一个 root 中的元素上。`element.childRoots[slot]` 存储该 root 键，脱离的内容保存在 `valueOf(editor).roots?.[rootKey]` 中。普通的结构性内容仍保留在元素的 `children` 中。
 
@@ -177,7 +177,7 @@ export function forkSyncedBlock(
 }
 ```
 
-### 复制、粘贴和拖拽
+### 复制、粘贴和拖拽 [#copy-paste-and-drag]
 
 复制和粘贴、`tx.blocks.duplicate` 以及拖拽会携带被复制宿主所声明的每个内容根节点，且该 root 的所有权决定了它最终归属的键。
 
@@ -202,7 +202,7 @@ export function forkSyncedBlock(
 
 `Slice` 会跨越剪贴板和插入边界（包括折叠目标）携带可传递的分离 root 载荷。剪切操作会在单次事务中删除宿主和 root 之前捕获该载荷。撤销和重做会同时恢复宿主、root 内容以及带 root 限定的选择区。对粘贴执行一次撤销操作会移除粘贴的宿主；如果粘贴时创建了该 root，也会一并移除。
 
-### 集合根节点 (Set roots)
+### 集合根节点 (Set roots) [#set-roots]
 
 当独占内容根节点的每个顶层块都是独立项时（例如[画板 (board)](/docs/board) 的图形），在其上声明 `structure: { kind: 'set' }`。此时该 root 的每个顶层块都是集合的一个成员。
 
@@ -317,7 +317,7 @@ const Board = (props: EditorElementProps) => {
 
 将内容根节点用于同步块、可编辑卡片以及元素拥有的可编辑区域。当内容位于同一个 root 中但有意不进行挂载时（例如折叠的手风琴内容体或非活动标签页面板），请使用 [DOM 覆盖边界 (DOM coverage boundaries)](/docs/dom-coverage)。
 
-## 同步块与实时组件 (Synced blocks and live components)
+## 同步块与实时组件 (Synced blocks and live components) [#synced-blocks-and-live-components]
 
 安装复制的 `@plate/synced-block` 注册项，在共享的 `synced:<id>` 内容根节点之上跨文档嵌入实时双向同步的传送门（portals）、投票表格和状态跟踪器：
 
@@ -332,6 +332,6 @@ npx shadcn@latest add @plate/synced-block
   caption="Cast the deciding vote, type in the launch gate, or change a milestone status in either document. The same block updates in the other document."
 />
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)（包含 `plate-deploy-cloudflare` 部署自动化），用于跨文档 `synced:` root 复制、Cloudflare Durable Object 扇出、D1 规范 CAS 存储和重新连接对齐，并提供 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) 用于具名标签受众投影及交易对手子房间。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 [`plate verify`](/docs/business/verify) CI，用于服务器强制执行的多 root 写入 ACL（`canWriteRoot`）、零存在预言机（zero-existence-oracle）组件投影、DAG 环路/深度防护、带签名的 `psv1.` 投票/法定人数收据以及 WORM 审计链。详情请参阅[定价](/pricing)。

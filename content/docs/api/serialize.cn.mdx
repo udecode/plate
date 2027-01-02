@@ -44,7 +44,7 @@ const documentJson = serializeJson(editor);
 const childrenJson = serializeJson(editor, "children");
 ```
 
-## 增量缓存
+## 增量缓存 [#incremental-caching]
 
 `serializeJson` 生成与 `JSON.stringify(valueOf(reader))`（针对 `'children'` 时为 `JSON.stringify(valueOf(reader).children)`）完全相同的字符串，同时避免在每次保存时重新序列化整个文档：
 
@@ -52,6 +52,6 @@ const childrenJson = serializeJson(editor, "children");
 - **快照复用（Snapshot reuse）：** 编辑器宿主会为当前 `valueOf(reader)` 快照缓存最新的序列化 `children` 和 `document` 字符串。在未变更的快照上重复调用将直接返回缓存字符串，无需额外计算。
 - **插件导出贡献（Plugin export contributions）：** 当插件通过 `core.exportValue` 贡献修改导出的 `DocumentJSON` 时，`serializeJson` 会回退到对修改后的值调用 `JSON.stringify`，以确保自定义导出的准确性。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs/serialize" symbols={['serializeJson']} />

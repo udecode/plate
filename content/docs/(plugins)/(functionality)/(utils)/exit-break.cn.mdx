@@ -7,7 +7,7 @@ description: 通过可配置的快捷键利落地退出嵌套块结构。
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 使用键盘快捷键退出嵌套块结构（例如代码块、表格和分栏）。
 - 仅脱离最近的一层结构，因此在分栏内的代码块、图片或分割线中按下 `Mod+Enter` 时，会在该分栏内插入新块。
@@ -15,17 +15,17 @@ description: 通过可配置的快捷键利落地退出嵌套块结构。
 
 </PackageInfo>
 
-## Kit 使用方式
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加退出换行快捷键最快的方式是使用 `ExitBreakKit`，它将 `Mod+Enter` 和 `Mod+Shift+Enter` 绑定到 `tx.break.exit`。
 
 <ComponentSource name="exit-break" />
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -41,7 +41,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用方式
+## 手动使用方式 [#manual-usage]
 
 使用 `definePlugin` 将键盘快捷键直接绑定到 [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options)：
 
@@ -101,7 +101,7 @@ const editor = createEditor({
 
 在只读模式下或 `exitBlock(tx)` 返回 `false` 时（例如容器已满），`ExitBreakKit` 不会处理 `Mod+Enter`。当锁定的容器拒绝退出时，快捷键仍会消费该按键事件并提示拒绝。
 
-## 键盘快捷键
+## 键盘快捷键 [#keyboard-shortcuts]
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + Enter">
@@ -119,13 +119,13 @@ const editor = createEditor({
 - `before?: boolean`: 插入在退出结构的前面而不是后面。
 - `match?: (node: ElementNode, path: Path) => boolean`: 过滤可以退出的层级。
 
-## Exit break 工作原理
+## Exit break 工作原理 [#how-exit-break-works]
 
 Exit break 会脱离折叠文本选区或单块节点选区（例如选中的图片、分割线或画板）周围最近的结构。展开的文本选区和多块节点选区将返回 `false`。
 
 代码块、图片或分割线属于独立的结构，因此 exit 会在相同容器内直接紧随其后插入新块。对于其他任何块，exit 会脱离最近一个允许在其旁边容纳段落的容器：引用块或 callout 中的段落会脱离该容器，而分栏中的段落会脱离整个分栏组（column group），因为分栏组只能容纳分栏。新块将是该结构父级声明的默认块。
 
-### 退出点判定
+### 退出点判定 [#exit-point-determination]
 
 触发 exit break 时，Plate 会执行以下步骤：
 
@@ -138,7 +138,7 @@ Exit break 会脱离折叠文本选区或单块节点选区（例如选中的图
 
 一旦 exit 停在某个容器处，就不会继续向上攀升。当该容器的父级为只读、未声明默认块、没有容纳另一个块的空间，或者其默认块需要未提供的属性或不包含文本时，`tx.break.exit()` 不做任何更改并返回 `false`。
 
-### 示例
+### 示例 [#examples]
 
 `|` 标记表示按下 `Mod+Enter` 前后的光标位置。
 
@@ -243,7 +243,7 @@ Second exit:
 <paragraph>|</paragraph>
 ```
 
-### 自定义插件配置
+### 自定义插件配置 [#custom-plugin-configuration]
 
 声明每个自定义元素允许的子项内容及其默认值。退出操作会跳过父级无法容纳段落的祖先（例如行中的单元格），并插入目标父级所声明的默认块：
 

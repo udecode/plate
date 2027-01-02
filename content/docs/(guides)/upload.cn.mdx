@@ -5,7 +5,7 @@ description: 使用 UploadPlugin 通过自定义上传处理程序或复制的 F
 
 `UploadPlugin` 负责管理草稿插槽（draft slots）、验证规则和上传任务。你的 `upload` 处理程序负责传输字节并解析为持久化的 URL，无论是基于复制的 Files SDK 方案、UploadThing、S3 预签名 URL 还是你自己的接口端点。添加[媒体插件](/docs/media)以渲染完成后的图片、视频、音频和文件节点。
 
-## 预览
+## 预览 [#preview]
 
 <DevelopmentOnly>
 
@@ -17,19 +17,19 @@ description: 使用 UploadPlugin 通过自定义上传处理程序或复制的 F
 
 </DevelopmentOnly>
 
-### 浏览器本地
+### 浏览器本地 [#browser-local]
 
 此预览将文件保存在当前浏览器标签页中，并在编辑器卸载时释放它们。文档打开时包含一个失败的上传任务，你可以重试或替换。打开“Simulate”修改模拟的上传时间或使下一次上传失败，然后点击“Try sample”查看进度、取消和就地重试；“Instant”则会立即完成。
 
 <ComponentPreview name="upload-demo" provider="browser" caption="Drop, pick, or trigger a sample image or file to inspect draft progress, cancellation, inline link embedding, and in-place retry." />
 
-## 安装
+## 安装 [#installation]
 
 安装复制的媒体 UI，然后选择一个上传提供商。每个提供商都会安装共享的 `upload` UI：
 
 <ComponentInstallation name="media" inline />
 
-### 浏览器本地
+### 浏览器本地 [#browser-local-1]
 
 <ComponentInstallation name="upload-browser" inline />
 
@@ -53,7 +53,7 @@ R2 配方设置了 `/api/files`。请设置 `FILES_R2_BUCKET`、`FILES_R2_ACCOUN
 
 S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`。通过 AWS 凭证链提供凭据。两个持久化提供商都在 `lib/files.ts` 中复用相同的复制网关策略；它们的路由文件仅构造所选的适配器。构建其他提供商方案时，直接安装 `files-api`。
 
-## 配置编辑器
+## 配置编辑器 [#configure-the-editor]
 
 在 `UploadPlugin` 上为编辑器的文档生命周期提供一个 `upload` 处理程序。该处理程序接收 `(file, { onProgress, signal })` 并解析为持久化媒体 URL。你可以调用任何上传后端，包括复制的 `files-sdk` 客户端：
 
@@ -109,7 +109,7 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 
 如果使用复制的 `UploadKit`，请修改 `upload` 内部的端点以包含活动的 `documentId`，如上述配置所示。
 
-## 提交、重试和观察文件
+## 提交、重试和观察文件 [#submit-retry-and-observe-files]
 
 ```tsx
 import {
@@ -150,7 +150,7 @@ export function manageUploads(
 
 `api.fitsAfter(draftKey)` 指示相同类型的第二个草稿是否可以容纳在草稿之后（即插槽提交放置第二个文件草稿的位置）。它不执行写入操作，如果传入的键未指定任何上传草稿，则返回 `false`。它读取已提交的文档，因此在更新事务内部无法看到该更新插入的草稿。复制的 `UploadElement` 每次打开文件选择器时都会调用它，并且仅在结果为 `true` 时选择器才接受多个文件。因此，如果草稿是其容器容纳的唯一块（例如白板的[图片图形](/docs/board#picture-files)中的草稿），则只能选择一个文件。
 
-## 自行插入草稿
+## 自行插入草稿 [#insert-drafts-yourself]
 
 `submit` 将其草稿作为块插入。如果容器需要将每个草稿包裹在自己的元素中（例如画廊卡片或白板的[图片图形](/docs/board#picture-files)），则会自行插入草稿。在单次更新中，先使用 `admit` 检查批次，插入其返回的草稿，然后使用 `fill` 指定每个文件的草稿：
 
@@ -213,7 +213,7 @@ Upload 不会追踪 `admit` 返回的草稿。在同一更新中将它们插入�
 
 检查失败会抛出标明 `fill` 的错误且不会给任何文件分配草稿，在捕获错误后可以执行正确的 `fill`。每次上传都在更新提交后开始，与 `submit` 一样。没有被 `fill` 指定的草稿保持为空闲草稿且不会上传任何内容。该批次仅在准入它的更新期间有效，因此请在该更新内部调用 `fill`。
 
-## 拖放文件
+## 拖放文件 [#dropped-files]
 
 React `UploadPlugin` 会通过与[块拖拽](/docs/dnd)相同的落点规则，将拖入编辑器的文件放置在指针下方的块边缘。被拒绝的拖放不会插入任何内容。复制的拖拽套件会在文件悬停时绘制拖放指示线。仅包含 `UploadPlugin` 的编辑器会将拖放的文件视为粘贴文件。它会替换拖放点处的空块或在该块后插入，不包含落点规则或否决逻辑，且拖放中的 HTML 优先。
 
@@ -242,7 +242,7 @@ export const MyFileDropPlugin = definePlugin({
 });
 ```
 
-## 粘贴图片
+## 粘贴图片 [#pasted-pictures]
 
 配置了 `upload` 处理程序和 `image` 规则的 `UploadPlugin` 编辑器，会上传粘贴随附字节的图片。这些包括粘贴 HTML 中或编辑器自身剪贴板中的光栅 `data` 地址、[Word 粘贴](/docs/docx#paste-from-word)从 RTF 副本重建的图片，以及带有 `blob` 地址的图片（例如在 Safari 中从 Word 复制的图片）。`blob` 地址仅在执行粘贴的标签页中有效，因此粘贴在运行时会读取其字节。每张图片都会在其落点生成一个上传草稿，因此文档永远不会存储其 `data` 或 `blob` 地址。其上传在粘贴提交后开始，完成后的图片会保留图片的 alt 文本、宽度和题注。如果未同时配置这两项设置，粘贴的图片将保持原样。复制的 `UploadKit` 对两者都进行了配置。
 
@@ -258,9 +258,9 @@ export const MyFileDropPlugin = definePlugin({
 - 粘贴前已存在于文档中的图片。
 - 粘贴添加的内容根节点内部的图片（例如复制卡片的主体）。添加此类根节点的粘贴也会保留所有 `blob` 图片为粘贴原样。
 
-HTML 拖放以上传图片的逻辑与之相同。使用 React `UploadPlugin` 时，带有文件的拖放将改为上传这些文件，如[拖放文件](#拖放文件)中所述。
+HTML 拖放以上传图片的逻辑与之相同。使用 React `UploadPlugin` 时，带有文件的拖放将改为上传这些文件，如[拖放文件](#dropped-files)中所述。
 
-## 内容寻址工作区 Blob
+## 内容寻址工作区 Blob [#content-addressed-workspace-blobs]
 
 对于本地优先或多文档工作区，可以使用 `platejs/labs/workspace` 中的 `createBlobUploadHandler` 作为 `UploadPlugin` 的 `upload` 处理程序。它将浏览器 `File` 字节流式传输到基于内容寻址的 `BlobStore` 中，具有真实的字节进度和 `AbortSignal` 取消支持，然后将规范的 `blob:<sha256>` URI 写入完成的媒体节点，而不是临时标签页本地 URL 或外部存储桶 URL。请将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资产保存在 blob 存储中，而不是内联在 CRDT 文档中。
 
@@ -307,7 +307,7 @@ export function createLocalBlobEditor() {
 - **渲染 `blob:<sha256>` 节点：** 在媒体组件中使用 `blobUrls.acquire(url, { signal })` 解析存储的 `blob:<sha256>` URL，并在卸载时调用 `handle.release()`。`createBlobUrlCache` 会合并并发读取，在创建对象 URL 之前运行 `sniffSafeBlobMimeType`，并在引用计数归零时撤销该 URL。
 - **存储、同步和垃圾回收：** 使用 `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')` 处理磁盘库，使用 `scanDocumentBlobRefs` 检查文档引用，使用 `syncWorkspaceBlobs` 在 `BlobRemote` 上推送或拉取 blob，并使用 `collectWorkspaceBlobGarbage` 进行故障关闭清理。有关完整存储、URI 辅助函数（`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`）和 E2EE 契约，请参阅[工作区 blob 存储](/docs/workspace#content-addressed-blob-store-platejslabsworkspace)。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | 接口 | 用途 |
 | --- | --- |
@@ -325,6 +325,6 @@ export function createLocalBlobEditor() {
 
 草稿具有持久化的 `upload` 类型和必需的 `kind`，而其 `File`、进度和失败状态保存在编辑器状态中。已完成的媒体存储 URL 和普通媒体字段。JSON 会保留未解析的草稿；外部 HTML、Markdown 和静态渲染会忽略它们。加载草稿用于静态渲染的编辑器必须包含 `UploadPlugin`；仅渲染已完成的媒体只需要媒体插件。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 [Plate Pro](/docs/pro) 在 `Plate Space` 和 `Paper` [Pro 模板](/docs/pro/templates)以及 `plate-deploy-cloudflare` 部署技能中包含 Cloudflare R2 `files-sdk` 上传配置。[Plate Business](/docs/business) 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，用于在零网络合规 PDF 中进行 SSRF 强化的光栅媒体内联，以及用于自动化远程媒体允许列表和导入隔离检查的 [Plate Verify CI](/docs/business/verify)。详情见[定价](/pricing)。

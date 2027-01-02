@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 单击格式刷可绘制一次。双击可持续绘制，直到按下 `Escape` 或再次单击格式刷。
 - 拖动会绘制所选取的文本。不拖动的单击会绘制光标所在的单词。
@@ -22,11 +22,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `FormatPainterKit` 会添加 `FormatPainterPlugin`。格式刷依赖 `FormattingPlugin`，因此请在其之前添加 [`FormattingKit`](/docs/clear-formatting#kit-usage)。
 
@@ -43,7 +43,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-the-toolbar-button]
 
 安装 `FormatPainterToolbarButton` 以获取格式刷按钮。当格式刷处于激活状态时，它会显示为按下状态。
 
@@ -61,17 +61,17 @@ export function FormattingControls() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装包
+### 安装包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 ```tsx
 import { FormatPainterPlugin } from "platejs/react";
@@ -82,7 +82,7 @@ export const editor = createEditor({
 });
 ```
 
-### 控制格式刷
+### 控制格式刷 [#drive-the-brush]
 
 格式刷存在于每个编辑器视图中。从视图 store 中读取 `armed` 来显示其状态，并调用插件 API 来更改它。
 
@@ -116,7 +116,7 @@ export function PainterButton() {
 
 </Steps>
 
-## 行为
+## 行为 [#behavior]
 
 | 场景 | 结果 |
 | --- | --- |
@@ -140,7 +140,7 @@ export function PainterButton() {
 
 只有段落和标题会更改类型，因此绘制操作绝不会添加或移除列表符号、引用或代码块。编辑器的每个视图保留其自己的格式刷和已复制样式。
 
-## 通过代码绘制
+## 通过代码绘制 [#paint-from-code]
 
 Headless 代码使用 `FormattingPlugin` 的 capture 和 apply 方法。`capture` 获取选区开头的样式，`apply` 清除目标格式并在单个撤销步骤中赋予其该样式。捕获的格式是不透明的，因此请直接将其传回给 `apply`，不要尝试读取它。
 
@@ -163,7 +163,7 @@ export function copyFormat(editor: Editor, source: Span, target: Span) {
 
 当格式不是来自 `capture`，或者目标折叠或为块级选区时，`apply` 不会更改任何内容。
 
-## 来自其他插件的块类型
+## 来自其他插件的块类型 [#block-types-from-other-plugins]
 
 当 `formatting` 贡献项在块上保留 `type` 时，该块在绘制过程中会保留其类型。列表插件就是通过这种方式保留每个列表项的类型。
 
@@ -174,7 +174,7 @@ import { definePlugin } from "platejs";
 export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
 
-## 指针选区结束
+## 指针选区结束 [#pointer-selection-end]
 
 格式刷会在指针选区（鼠标、触摸或手写笔）结束时进行绘制。Plate 插件通过 `on.pointerSelectionEnd` 监听相同的时刻，该钩子在编辑器文本中完成每次指针选区后运行一次，此时浏览器和编辑器已完成对其的写入。它接收最终的 range。它不是 DOM 处理器，因此没有事件对象且无法取消任何操作。
 
@@ -199,7 +199,7 @@ export const SelectionLogPlugin = definePlugin({
 });
 ```
 
-## 归属关系
+## 归属关系 [#ownership]
 
 | 层面 | 所有者 | 作用 |
 | --- | --- | --- |
@@ -209,7 +209,7 @@ export const SelectionLogPlugin = definePlugin({
 | `FormatPainterKit` | Registry kit | 添加 `FormatPainterPlugin`。 |
 | `FormatPainterToolbarButton` | Registry UI | 激活格式刷并在激活时显示为按下状态的格式刷按钮。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ export const SelectionLogPlugin = definePlugin({
 | `tx.formatting.apply(format, options?)` | `platejs` | 用于更大规模原子更新的事务形式。 |
 | `on.pointerSelectionEnd` | `platejs/react` | 针对每次完成的指针选区运行一次的插件处理器。 |
 
-## 选项
+## 选项 [#options]
 
 | 选项 | 层面 | 用途 |
 | --- | --- | --- |

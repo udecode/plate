@@ -171,6 +171,7 @@ export const steps = [
     land: true,
     lane: 'packages',
     preflight: true,
+    private: true,
     quick: true,
     run: 'bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',
     fix: 'Eliminate O(n) document scans or uncached plugin rebuilds in packages/platejs/src and rerun bun test packages/platejs/src/core/__tests__/perf-work-counts.spec.ts',

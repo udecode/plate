@@ -5,7 +5,7 @@ description: 绘制瞬态范围并保留应用拥有的范围标识。
 
 使用装饰（decorations）进行瞬态文本绘制，使用标注（annotations）处理具有持久标识的范围。
 
-## 装饰文本
+## 装饰文本 [#decorate-text]
 
 [Find 插件](/docs/find)提供搜索范围，并在查询或文档更改时刷新它们。在其所属插件上配置其外观：
 
@@ -32,7 +32,7 @@ Plate 通过 `decoration(...)` 从已安装的插件收集装饰源。请将视�
 
 [Live Markdown 插件](/docs/live-markdown)使用非原子的行内 `replace` 部件（`atomic: false`）和 `mark` 部件，在光标移动时隐藏和显示 Markdown 语法定界符。[Preview Markdown 演示](/blocks/preview-markdown-demo)展示了一个保持标记可见的更小自定义源。[Linting 插件](/docs/lint)使用 `HighlightPart` 绘制规则检查结果，并在延迟的服务端响应更改结果时刷新受影响的块。
 
-## 自定义源
+## 自定义源 [#custom-sources]
 
 在 `definePlugin({ build })` 中使用 `decoration({ pluginKey, ... })` 注册 `DecorationSource`。根据源读取的内容选择尽可能狭窄的通道（lane）：
 
@@ -86,7 +86,7 @@ export const TodoHighlightPlugin = definePlugin({
 
 `DOMPart` 支持四种结构类型：`mark`（`{ kind: 'mark', from, to, spec, all? }`）、`node`（`{ kind: 'node', class?, attrs? }`）、`widget`（`{ kind: 'widget', at, key, block? }`）和 `replace`（`{ kind: 'replace', from, to, key, atomic?, block? }`）。块级小部件（`block: true`）通过 `at: 0`（前）或 `at: 1`（后）附加到顶层块。
 
-### 设置高亮样式
+### 设置高亮样式 [#styling-highlights]
 
 `HighlightPart` 和 `RangeLayer` 通过 CSS Custom Highlights 进行绘制，而无需插入 DOM 元素。使用 `::highlight(editor-<channel>)`（如 `editor-find`、`editor-find-active`、`editor-comment`、`editor-lint-error`、`editor-secondary` 等）设置通道样式。默认样式位于 `@layer platejs` 中，因此任何未分层的规则都会覆盖它们。
 
@@ -96,7 +96,7 @@ export const TodoHighlightPlugin = definePlugin({
 
 整元素响应式绘制使用 `reactRenderFacet`（`useAttributes`）。请确保每个节点的 `inject(...)` 和属性回调中不包含 Hook。
 
-## 标注
+## 标注 [#annotations]
 
 将持久 ID 和应用数据附加到保留锚点（`editor.anchor`）或通过插件的 `ranges` 通道提供的 `RangeLayer<HighlightLook>`。在 `editor.subscribeCommit` 中通过 `commit.changed.anchors()` 跟踪移动的锚点，或使用 [Comments 插件](/docs/comment)管理会话串与附件。
 
@@ -119,7 +119,7 @@ export const TodoHighlightPlugin = definePlugin({
 
 文档内容保留在节点、命名根和文档元数据中。装饰范围和选区几何结构属于视图数据。将标注保留在应用自有的存储中，并通过具体已挂载视图中的每个锚点解析其范围。有关基于 `TextQuoteAnchor`、`editor.anchor`、`RangeLayer` 和 `decoration` 构建的带外（out-of-band）阅读高亮与智能体引用工具包，请参阅 [Pins 演示](/blocks/pins-demo)；有关精确的 Hook 规范，请参阅 [React Hooks](/docs/api/react-hooks)。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 生产级审阅与引用工作流建立在这些 MIT 原语之上：
 

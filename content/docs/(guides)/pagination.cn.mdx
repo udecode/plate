@@ -7,7 +7,7 @@ description: 在精确测量的页面上渲染 Plate 编辑器，支持无缝切
 
 <ComponentPreview name="pagination-demo" defaultTab="pages" caption="Toggle between Pageless and Paged modes and type across page boundaries to see live reflow." />
 
-## 安装
+## 安装 [#installation]
 
 `PaginationPlugin` 随 `platejs/pagination/react` 提供，无需额外的文本排版依赖项：
 
@@ -15,7 +15,7 @@ description: 在精确测量的页面上渲染 Plate 编辑器，支持无缝切
 npm install platejs
 ```
 
-## 渲染分页编辑器
+## 渲染分页编辑器 [#render-a-paged-editor]
 
 在 `useCreateEditor` 中引入来自 `platejs/pagination/react` 的 `PaginationPlugin`，并渲染常规的 `<PlateView />` 或 `<Editor />`。可在 `<EditorRoot>` 内的任意位置使用 `usePageLayout()` 读取页数，并通过 `paginationToggle(editor)` 在无分页（Pageless）与分页（Paged）模式之间切换，而无需卸载可编辑宿主元素。
 
@@ -75,7 +75,7 @@ export function DocumentEditor() {
 
 在工具栏切换按钮上保留 `onMouseDown={(event) => event.preventDefault()}` 和 `data-editor-keep-selection-visible=""`，以便在无分页与分页模式之间切换点击时保持编辑器的焦点和光标位置。
 
-## 自定义页面外框 (Page Chrome)
+## 自定义页面外框 (Page Chrome) [#customize-page-chrome]
 
 将 `PaginationContent` 提供给 `slotFacet` 以自定义页面纸张、页眉和页脚：
 
@@ -115,7 +115,7 @@ npx shadcn@latest add @plate/page-chrome @plate/page-chrome-static
 
 页面外框的 headless 部分位于 `platejs/page-chrome`：水印、行号、题注、交叉引用、分节符及其打印 CSS。仅引入 `platejs/pagination` 或 `platejs/pagination/react` 的应用不会加载此部分。
 
-## 页面设置与持久化
+## 页面设置与持久化 [#page-settings-and-persistence]
 
 `PaginationPlugin` 使用来自 `platejs/pagination` 的 `pageSettingsCodec` 将 `page`（`preset`、`margins`、`orientation`，包含 `position`、`showOnFirstPage` 和 `startAt` 的 `pageNumbering`，以及可选的每节 `sections`）持久化在共享且支持撤销的 `layout.page` 状态字段中。内置预设为 `"letter"` 和 `"a4"`；`margins` 接受统一的像素数值或 `{ top, right, bottom, left }`。
 
@@ -147,7 +147,7 @@ paginationSetPage(editor, {
 
 当两节具有相同的页面尺寸、页边距和分栏设置时，`"continuous"` 类型的分节会在上一节结束的位置继续排列；若这些属性不同，则从下一页开始。
 
-## 分页与断页规则
+## 分页与断页规则 [#page-breaks]
 
 块元素在 DOM 中保持完整。当页面在段落内截断时，其余行会移至下一页，但该段落仍然是同一个 DOM 元素，因此选区、撤销和输入法均可跨页工作。段落的末尾和开头至少保留两行在一起（孤行控制）。
 
@@ -163,7 +163,7 @@ paginationSetPage(editor, {
 
 该插件还支持这些属性在 HTML 和 DOCX 之间的往返转换。
 
-### 分栏
+### 分栏 [#columns]
 
 `page.columns` 和 `page.sections[i].columns` 接受 `{ count, spacePx, separator }`：
 
@@ -173,7 +173,7 @@ paginationSetPage(editor, {
 
 文本从左到右填充各栏。每个 `PageLayoutPage` 均列出了其 `columns` 和 `columnSeparators`。
 
-### 表格
+### 表格 [#tables]
 
 表格会在行之间进行拆分，而高度超过一页的单行会在其单元格的各行文本之间拆分。带有 `<thead>` 或在 `<table>` 上设置了 `data-editor-repeat-header-rows` 的表格，会在其延伸至的每一页顶部重复显示表头行。高度超过半页的表头不会重复。重复的表头行只是真实表头的绘制副本，独立于文档内容和剪贴板之外。它们能实时同步表头的每次编辑，点击副本可聚焦到底层对应的文本。
 
@@ -190,15 +190,15 @@ paginationSetPage(editor, {
 
 来自 `@plate/table` 复制的 `TableElement` 已经内置了此处理逻辑。
 
-### 脚注
+### 脚注 [#footnotes]
 
 配合 `FootnotePlugin`，每个脚注定义都会放置在引用它的页面底部。当前页放不下的脚注会延续到下一页底部。未被任何地方引用的定义则保留在文档中的原始位置。
 
-### 文档内的页码
+### 文档内的页码 [#page-numbers-in-the-document]
 
 `useLayoutIntrospector()` 返回用于获取块、点和页面所在位置的工具方法：`getPageOfBlock(key)`、`pageOfPoint(point)`、`rectOf(pageIndex)`、`getDisplayPageNumber(pageIndex)` 以及 `getRunningMarker(pageIndex, kind)`。当组件仅需要单一查询结果时，可使用 `usePageOfBlock(key)` 或 `usePageOfPoint(point)`：仅在该结果发生变化时才会重新渲染。
 
-### 打印
+### 打印 [#printing]
 
 添加 `pagedPrint()` 可将屏幕上的页面直接输出到纸张上，并保持完全一致的分页、页眉、页脚、分栏和脚注：
 
@@ -218,13 +218,13 @@ export const PrintablePagesKit = [PaginationPlugin, pagedPrint()];
 }
 ```
 
-### 双页并排 (跨页显示)
+### 双页并排 (跨页显示) [#pages-side-by-side]
 
 在 `PaginationContent` 上设置 `spread` 可将两页并排显示。搭配使用或在分栏中使用时，将 `spreadKeys()` 添加到插件列表中，这样向上和向下键即可从当前页的最后一行移动到相邻页或栏的第一行。`PageChromeKit` 已内置此插件。
 
 当设置 `spread="cover"` 时，第一页如同书籍封面一样单独置于右侧，第 2 页与第 3 页左右对开。两页均支持点击、拖动及打字操作。
 
-## 大规模长分页文档扩展
+## 大规模长分页文档扩展 [#scaling-long-paged-documents]
 
 对于 500 到 2,000+ 个块的长分页文档，请结合使用 Plate 的全部四个扩展维度，而不是为每个块挂载急切渲染（eager）的 React 组件：
 
@@ -286,7 +286,7 @@ export function LargePagedEditor({
 }
 ```
 
-## 嵌套根节点与 SSR
+## 嵌套根节点与 SSR [#nested-roots-and-ssr]
 
 `PaginationContent` 仅将文档的主根节点（main root）进行分页排版。其他根节点（如评论、画板或弹出框）保持原样。可传入 `matchRoot` 来指定其他根节点。
 
@@ -325,7 +325,7 @@ export function LargePagedEditor({
 
 针对水印、行号、题注、交叉引用和分节符的类型、规范化器（normalizers）及打印 CSS。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="pagination" />
 

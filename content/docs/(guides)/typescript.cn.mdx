@@ -5,7 +5,7 @@ description: 为打包应用和 Node.js 环境配置 Plate 的 TypeScript 模块
 
 Plate 通过 package `exports` 映射发布 ESM 入口点。请配置 TypeScript 读取该映射，以便像 `platejs/react`、`platejs/static` 和 `platejs/table/react` 这样的子路径能够正确解析到其匹配的类型声明和运行时模块。
 
-## 打包应用
+## 打包应用 [#bundled-apps]
 
 对于 Vite、Next.js 和其他打包工具，请使用 `moduleResolution: "bundler"` 并搭配 ESM 的 `module` 设置：
 
@@ -23,7 +23,7 @@ Plate 通过 package `exports` 映射发布 ESM 入口点。请配置 TypeScript
 
 保留框架提供的其他编译器选项。`bundler` 解析模式需要 TypeScript 5.0 或更高版本。
 
-## Node.js 项目
+## Node.js 项目 [#nodejs-projects]
 
 对于由 Node.js 直接执行的代码，请将 `NodeNext` 模块解析与匹配的 `module` 设置搭配使用：
 
@@ -39,7 +39,7 @@ Plate 通过 package `exports` 映射发布 ESM 入口点。请配置 TypeScript
 
 当从 `.ts` 文件输出 ESM 时，请在应用程序的 `package.json` 中声明 `"type": "module"`。有关服务端安全的 Plate 导入，请参阅 [Node.js 指南](/docs/installation/node)。
 
-## 公共导入
+## 公共导入 [#public-imports]
 
 从与你的运行时匹配的已发布入口点导入：
 
@@ -58,7 +58,7 @@ import { createEditor } from 'platejs';
 
 原生插件元组会在调用处推导插件 API、读取、更新和 store 类型。当应用程序还需要在整个插件图中拥有一个精确的递归 `Value` 类型时，请按照[精确生成的编辑器类型](/docs/editor#exact-generated-editor-types)中所述使用 `plate generate`。
 
-## 诊断解析错误
+## 诊断解析错误 [#diagnose-resolution-errors]
 
 - **未找到包（Package not found）：** 确认导入该包的工作区已安装 `platejs`，且 TypeScript 加载了预期的 `tsconfig.json`。
 - **未找到子路径（Subpath not found）：** 检查 `node_modules/platejs/package.json` 中的 `exports` 映射，并确认 `moduleResolution` 设置为 `"bundler"` 或 `"NodeNext"`。

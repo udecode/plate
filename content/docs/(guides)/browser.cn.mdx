@@ -8,7 +8,7 @@ docs:
 
 结合使用 `@playwright/test` 与 `platejs/test` 中的 `browserHandle` 和 `BROWSER_HANDLE_KEY`，可在真实浏览器中检查模型状态、渲染的 DOM、原生选区、几何物理检查（physics checks）以及崩溃快照（crash capsules）。请勿将 `browserHandle` 引入生产构建入口。
 
-## 安装
+## 安装 [#install]
 
 将 Playwright 安装为开发依赖（`platejs/test` 随 `platejs` 一同发布）：
 
@@ -18,7 +18,7 @@ npm install -D @playwright/test
 
 无头环境 fixtures、JSX 测试构建器、`createDataTransfer` 以及 `createEditorArbitrary` 也位于 `platejs/test` 中。有关这些 API 的详细信息，请参阅 [Plate 单元测试](/docs/unit-testing)。
 
-## 配置
+## 配置 [#setup]
 
 在测试或开发入口中，当视图挂载时附加 `browserHandle(mounted)`，并在卸载时执行其清理函数：
 
@@ -65,7 +65,7 @@ export default defineConfig({
 });
 ```
 
-## 首个测试
+## 首个测试 [#first-test]
 
 通过真实的键盘、指针或剪贴板输入驱动编辑，并读取可编辑容器上的 `BROWSER_HANDLE_KEY` 以断言模型状态、原生选区和几何物理不变量：
 
@@ -103,7 +103,7 @@ test('types through the browser path', async ({ page }) => {
 
 切勿对 contenteditable 行为使用 `locator.fill()`。它会绕过你正试图测试的浏览器输入路径。请改用 `page.keyboard`、指针操作或真实的剪贴板事件。
 
-## 检查状态与物理特性
+## 检查状态与物理特性 [#inspecting-state-and-physics]
 
 `browserHandle(mounted)` 会在可编辑元素上的 `BROWSER_HANDLE_KEY`（`'__EDITOR_BROWSER_HANDLE__'`）下附加一个类型化的 `BrowserHandle`：
 
@@ -117,7 +117,7 @@ test('types through the browser path', async ({ page }) => {
 | `exportCrashCapsule(options?)` / `clearCrashCapsule()` | 导出提交记录、焦点、输入法组合和物理违规的有界追踪快照。 |
 | `flush()` / `waitForIdle()` | 同步刷新挂起的视图任务或等待下一动画帧。 |
 
-## 捕获失败状态
+## 捕获失败状态 [#capturing-failure-state]
 
 在 Playwright 的 `afterEach` 钩子中附加崩溃快照，以便在发生意外失败时，将模型状态、选区以及近期的提交事件与 Playwright 的截图和追踪一同保存：
 
@@ -145,7 +145,7 @@ test.afterEach(async ({ page }, testInfo) => {
 });
 ```
 
-## 验证契约
+## 验证契约 [#proof-contracts]
 
 浏览器测试不仅应断言模型状态：
 
@@ -161,6 +161,6 @@ test.afterEach(async ({ page }, testInfo) => {
 
 Playwright 的移动端视口并不能证实真机行为。真机断言需要真实的设备运行环境，以及记录了设备、操作系统和能力范围的产物。桌面浏览器测试通道仍是有价值的凭证，但无法验证原生的移动端剪贴板、软键盘、滑动输入或语音输入。
 
-## Pro 和 Business
+## Pro 和 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)，这是一套完全由用户掌控源码的 16 个 Playwright 浏览器测试套件，涵盖键入、IME 组合输入、斜杠命令、表格导航、双标签页同步、Ink 笔画以及移动端视口。Plate Business 新增了包含 `browser-editor` 和 `browser-ime` 检查的 [`plate verify`](/docs/business/verify) CI。详见[定价](/pricing)。

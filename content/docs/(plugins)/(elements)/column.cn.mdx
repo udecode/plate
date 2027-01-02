@@ -7,7 +7,7 @@ description: 将内容排列为可调整大小的多栏块布局。
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 向文档中添加双栏和三栏布局，或者通过添加列或并排拖放块来创建最多五栏。
 - 拖动相邻分栏之间的分割线，一步撤销调整其相对弹性权重（flex weights），或从浮动工具栏中选择预设并解散分栏。
@@ -16,11 +16,11 @@ description: 将内容排列为可调整大小的多栏块布局。
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加分栏功能的最快方式是使用 `ColumnKit`，它包含预配置的 `ColumnGroupPlugin` 和 `ColumnItemPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
@@ -29,7 +29,7 @@ description: 将内容排列为可调整大小的多栏块布局。
 - [`ColumnGroupElement`](#components)：渲染分栏组容器。
 - [Column 组件](#components)：渲染单个分栏项。
 
-### 添加 Kit
+### 添加 Kit [#add-kit]
 
 将 Kit 添加到你的插件中：
 
@@ -47,17 +47,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 将 `ColumnGroupPlugin` 添加到编辑器中。它会自动安装作为必需结构依赖的 `ColumnItemPlugin`。
 
@@ -73,7 +73,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
 当你需要替换该依赖项的渲染组件时，配置该组并添加完整的 `ColumnItemPlugin` 描述符。
 
@@ -96,7 +96,7 @@ const editor = createEditor({
 
 - `component`：指定 [`ColumnGroupElement`](#components) 渲染分栏组容器，并使用 [column 组件](#components) 渲染单个分栏。
 
-### 转换为工具栏按钮
+### 转换为工具栏按钮 [#turn-into-toolbar-button]
 
 添加直接调用 `ColumnGroupPlugin` 的结构性操作。仅当选中分栏外恰好一个符合条件的块时才启用它。
 
@@ -118,7 +118,7 @@ const turnIntoItem = {
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `ColumnGroupPlugin`
 
@@ -128,7 +128,7 @@ const turnIntoItem = {
 
 管理由 `ColumnGroupPlugin` 安装的结构性分栏项。仅在需要替换其默认配置或组件时才直接添加它。
 
-## 类型
+## 类型 [#types]
 
 ### `ColumnGroupElement`
 
@@ -144,7 +144,7 @@ const turnIntoItem = {
 | --- | --- | --- |
 | `width` | `number` *(可选)* | 相对于同级分栏的正有限数值弹性权重（默认为 `1`，等于 `1` 时省略）。 |
 
-## 能力
+## 能力 [#capabilities]
 
 组插件管理组操作。项插件管理项操作：
 
@@ -200,7 +200,7 @@ export function manageColumns(
 
 `ColumnGroupPlugin` 还通过 `insertSlice` 构建侧边拖放，因此 `replace(editor, { nodes, to: { key, side: 'end' } })` 可以将块放置在顶层块旁边的新组中，或者放置在分栏内的块旁边作为新列（最多五列）。添加新列会赋予其该组的平均弹性权重，而不会重写同级列的宽度。参见[在块旁构建](/docs/dnd#build-beside-a-block)。
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 

@@ -5,7 +5,7 @@ description: "随着文档编辑引起的位置变动，实时跟踪路径、点
 
 锚点（anchor）可在规范的 `Change` 值变更过程中持续映射 path、point 或 range。你可以根据生命周期选择相应的 API：`editor.anchor` 是持久的，而 `tx.anchor` 仅限于单个事务回调中使用。
 
-## 持久锚点（Persistent anchors）
+## 持久锚点（Persistent anchors） [#persistent-anchors]
 
 #### `editor.anchor(value, options) => Anchor`
 
@@ -59,7 +59,7 @@ export function locateAnchor(
 
 持久锚点适用于应用程序拥有的运行时状态，例如本地批注。当它们的所有者被移除时，请释放它们。
 
-## 事务级锚点跟踪（Transaction-scoped anchor tracking）
+## 事务级锚点跟踪（Transaction-scoped anchor tracking） [#transaction-scoped-anchor-tracking]
 
 在执行变更之前使用 `editor.anchor(value)` 创建锚点，在更新内部解析其映射的 range，并在完成时调用 `release()`。
 
@@ -88,6 +88,6 @@ export function trackRange(editor: Editor, range: Span) {
 
 锚点是运行时值。仅当应用程序拥有持久序列化策略时才持久化已解析的 path、point 或 range；或者使用 `captureTextQuoteAnchor` 捕获弹性 `TextQuoteAnchor`，并使用 `relocateTextQuoteAnchor(editor, anchor, { maxErrorRatio, root })` 进行恢复。将 `maxErrorRatio: 0` 设置为故障关闭的精确匹配（例如 Agent 或法律引用），或者保留默认值（`0.25`）以在微小编辑之间恢复引用。有关基于 `TextQuoteAnchor`、`editor.anchor`、`RangeLayer` 和 `decoration` 的带外引用固定的信息，请参阅 [Pins demo](/blocks/pins-demo)。
 
-## 导出（Exports）
+## 导出（Exports） [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'relocateTextQuoteAnchor', 'TextQuoteAnchor']} />

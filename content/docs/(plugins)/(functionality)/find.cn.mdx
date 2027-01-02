@@ -7,7 +7,7 @@ description: 跨内容根节点搜索并替换文本，支持高亮和快捷键�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 可从 `FixedToolbar` 中的 `<FindToolbarButton>`、未挂载工具栏触发器时的独立查找按钮，或主编辑器及嵌套 Editable（例如白板便签）中的 `Mod+F`（macOS 上为 `Cmd+Shift+H`，其他系统为 `Ctrl+H` 打开替换）打开，并自动使用活动视图的展开选区预填查询内容。
 - 在桌面端悬浮于内容右上角且无布局偏移，在狭窄的移动端视口中吸顶显示，确保首行内容在软键盘上方保持可见。
@@ -21,17 +21,17 @@ description: 跨内容根节点搜索并替换文本，支持高亮和快捷键�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/find
 ```
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将 `FindKit` 与其他编辑器插件一起安装：
 
@@ -54,7 +54,7 @@ const editor = useCreateEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 无需复制 UI 栏，使用 headless 功能进行搜索和替换：
 
@@ -93,7 +93,7 @@ findReplaceAll(editor, 'sample', { preserveCase: true });
 
 `FindPluginState` 保存标量 `query`、`caseSensitive`、`wholeWord`、`regexp`、`activeIndex`、`error` 和 `version`。`count` 和 `activeMatch` 只读 store 选择器读取插件的私有索引。每个 `FindMatch` 包含一个范围和一个不透明的 ID，该 ID 在无关的编辑和块移动中得以保留。如果一次 commit 使所有匹配项、当前结果和 `error` 保持不变，则不会通知任何 store 订阅者。匹配数据是暂时的，绝不作为文档 marks 存储。普通匹配和当前匹配都通过 CSS Custom Highlight API（`::highlight(editor-find)` 和 `::highlight(editor-find-active)`）绘制，无需任何 DOM 包装元素，默认样式位于 `@layer platejs` 中。不支持 CSS Custom Highlight API 的浏览器以及处于审查无障碍模式（Review Accessibility Mode）的视图会回退到 `<mark data-highlight="find">` 和 `<mark data-highlight="find-active" data-highlight-key="...">` 元素，而打印和静态 HTML 渲染（`renderStaticHtml`）会省略暂时的搜索高亮。
 
-## 自定义控件
+## 自定义控件 [#custom-controls]
 
 `FixedToolbarButtons` 包含 `<FindToolbarButton />`，仅在安装 `FindKit` 时渲染，并可在编辑、建议、查看和只读模式下工作。当 presentation 中未挂载 `<FindToolbarButton />` 时，`FindKit` 会改为显示备用角落按钮。
 
@@ -137,7 +137,7 @@ export function FindButton() {
 
 搜索控件调用来自 `platejs` 的独立辅助函数（`findSearch`、`findMove`、`findReplace`、`findReplaceAll`、`findMatches`）。显示结果的控件可以使用 `usePluginStore(FindPlugin, 'count')`、`'activeIndex'` 或 `'error'` 进行订阅。打开控件不需要这些订阅。
 
-## 键盘行为
+## 键盘行为 [#keyboard-behavior]
 
 | 按键 | 行为 |
 | --- | --- |
@@ -149,11 +149,11 @@ export function FindButton() {
 | `Escape` | 在查找栏中或查找栏打开时的聚焦编辑器中，选中当前匹配项（可写时），关闭查找，清除共享查询，并聚焦当前匹配项的根视图或触发的 editable。 |
 
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="find" />
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -162,6 +162,6 @@ npx shadcn@latest add @plate/find
 ```
 
 <ComponentProps name="find" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 文档内查找和替换在 MIT 协议下保持免费。Plate Pro 提供了 `Plate Space` 和 `Paper` 旗舰模板，将 `FindKit` 与工作区搜索结合在一起。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 传输层读取脱敏功能，确保受限章节和文档标签页绝不会传输到未授权的客户端或其文档内查找索引中，并通过 `plate verify` 在 CI 中进行验证。详见[定价](/pricing)。

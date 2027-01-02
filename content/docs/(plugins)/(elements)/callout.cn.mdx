@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 支持包含段落、列表、代码块、引用以及嵌套块的多块级 Callout 容器
 - 中立的可选文档属性：`variant`、`icon`、`backgroundColor` 和 `actions`，搭配复制即用的 UI 样式、背景色色板、Emoji 选择器和可点击的工作流按钮
@@ -21,7 +21,7 @@ docs:
 
 </PackageInfo>
 
-## 文档模型
+## 文档模型 [#document-model]
 
 Callout 节点是一个块级容器（`blockContent`，`min: 1`），包含可选的中立元数据和可选的声明式工作流 `actions`：
 
@@ -56,7 +56,7 @@ const value = [
 
 复制到项目中的 UI（`CalloutElement` 和 `CalloutElementStatic`）负责视觉样式、回退图标以及按钮渲染。HTML 序列化会将合法的 `actions` 存储在 `data-editor-html-callout-actions` 中，并在导入时忽略畸形值。对于 Word 导出，`exportDocx` 默认保持 callout 样式中立；当提供了 `styles.callout.variants`（在 `DOCX_EXPORT_STYLES` 中配置）时，会应用按变体着色的背景阴影和左侧强调边框；并在存在 `actions` 时追加带有 `lossy-content` 诊断信息的易读段落 `Actions: [Label]`。
 
-## Markdown 序列化
+## Markdown 序列化 [#markdown-serialization]
 
 `CalloutPlugin` 注册了两种 Markdown 映射：
 
@@ -65,7 +65,7 @@ const value = [
 
 优先级为 `10` 的自定义 Markdown 映射将覆盖这两个内置映射。
 
-## 工作流操作与运行视图
+## 工作流操作与运行视图 [#workflow-actions-and-run-view]
 
 使用来自 `@/components/editor/callout` 的 `CalloutActionProvider` 包裹编辑器，以处理可点击的工作流按钮、运行时禁用或完成状态以及内联确认提示。设置 `mode="run"` 可以在只读运行视图中隐藏仅供作者使用的变体、颜色、Emoji 和操作编辑控件，同时保持工作流按钮的交互性。
 
@@ -103,11 +103,11 @@ export function CalloutRunWrapper({
 
 <ComponentPreview name="procedure-demo" caption="Switch between Template and Run View, complete the Stop Step, answer the diagnostic field to reveal a branch, and trigger the confirmed workflow callout button without mutating the template." />
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加 callout 插件最快的方式是使用 `CalloutKit`，它包含了预配置的 `CalloutPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
@@ -115,7 +115,7 @@ export function CalloutRunWrapper({
 
 - [`CalloutElement`](#components)：渲染 callout 元素。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将 kit 添加到你的 plugins 中：
 
@@ -133,17 +133,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugin]
 
 在创建编辑器时将 `CalloutPlugin` 包含在 Plate plugins 数组中。
 
@@ -159,7 +159,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 你可以通过自定义组件来配置 `CalloutPlugin` 以渲染 callout 元素。
 
@@ -182,7 +182,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `CalloutPlugin`
 
@@ -224,7 +224,7 @@ Callout 元素插件。
 
 当所有选中的块都在 callout 内部时进行解包；否则将选中的块包裹在 callout 中。
 
-## 类型
+## 类型 [#types]
 
 ### `CalloutElement`
 
@@ -254,7 +254,7 @@ import type { CalloutAction, CalloutElement } from 'platejs';
 | `payload` | `Readonly<Record<string, EditorJsonValue>>` *(可选)* | 可选的纯 JSON 元数据对象（深度最多 6 层，最多 64 个键，不允许原型污染键）。 |
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件的复制即用 UI 组件：
 
@@ -263,6 +263,6 @@ npx shadcn@latest add @plate/callout
 ```
 
 <ComponentProps name="callout" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供 [`@plate-pro/governance`](/docs/pro/slices/governance)，包含规范模板和规则的 SHA-256 修订版本锁定、Stop-Step DAG 强制执行、`platejs/field` 分支门控、工作流 callout 构建器以及人工与 Agent 运行工具。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，提供服务端接管的 `ProcedureRunStore` 持久化（Memory、DO SQLite、Postgres）、WORM 审计恢复、职责分离（SoD）签署以及防 SSRF 的签名 Webhook，均由 `plate verify --suite ai-sandbox` 验证。参见[定价](/pricing)。

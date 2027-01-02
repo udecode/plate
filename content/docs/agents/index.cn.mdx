@@ -5,7 +5,7 @@ description: 使用与版本匹配的包文档、Skills 以及 shadcn MCP 借助
 
 Plate 支持两种 Agent 工作流：根据已安装包版本构建并维护编辑器的编码 Agent，以及在运行中的编辑器内读取内容并起草编辑建议的运行时 AI Agent。
 
-## 使用编码 Agent 构建
+## 使用编码 Agent 构建 [#build-with-a-coding-agent]
 
 复制适合您技术栈的设置提示词。它将安装 Plate、在 `node_modules` 中写入指向版本匹配文档的 `AGENTS.md` 指针、添加 `plate` skill 并验证构建：
 
@@ -17,7 +17,7 @@ Plate 支持两种 Agent 工作流：根据已安装包版本构建并维护编�
 Add an /editor page with headings, bold and italic shortcuts, and a / slash menu using the installed Plate setup. Run the project typecheck and build, then verify in the browser that typing "# Title", toggling bold with Cmd/Ctrl+B, and opening "/" all work.
 ```
 
-### 将 `AGENTS.md` 指向已安装的文档
+### 将 `AGENTS.md` 指向已安装的文档 [#point-agentsmd-at-installed-docs]
 
 每个 `platejs` 发行版都在 `node_modules/platejs/dist/docs/` 中打包了其 Markdown 文档。将以下配置块添加到您应用的 `AGENTS.md` 或编码工具读取的规则文件中：
 
@@ -30,7 +30,7 @@ the installed version.
 
 `llms.txt` 标明了已安装的 `platejs` 版本，并列出了每个打包的页面及其描述。当 `llms.txt` 列出该页面时，页面内的 `/docs/<path>` 链接将解析为 `node_modules/platejs/dist/docs/` 中的 `<path>.md`。在 Monorepo 中，请将该配置块指向您的应用解析 `platejs` 所在的 `node_modules` 文件夹。
 
-### 安装 `plate` skill
+### 安装 `plate` skill [#install-the-plate-skill]
 
 `plate` skill 让编码 Agent 掌握跨越项目设置、自定义插件、复制 UI 同步、AI 工具、浏览器测试和错误报告的 Plate 工作流。可从 GitHub、通过 well-known 站点发现安装，或从 `node_modules/platejs/dist/skills/plate/` 同步：
 
@@ -40,7 +40,7 @@ npx skills add udecode/plate --skill plate
 
 有关 well-known 站点安装和包含的参考指南，请参阅 [Skills](/docs/agents/skills)。
 
-### Registry MCP 与 Markdown 端点
+### Registry MCP 与 Markdown 端点 [#registry-mcp-and-markdown-endpoints]
 
 选择能够满足您任务的最小范围，而不是将整个文档站点加载到上下文中：
 
@@ -56,11 +56,11 @@ npx skills add udecode/plate --skill plate
 
 使用 [MCP Server](/docs/agents/mcp)，通过 shadcn MCP 服务器让编码工具能够直接访问 `@plate`、`@plate-pro` 和 `@plate-business` registry 项、套件和示例。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 所有核心包和公开的 `plate` skill 均保持 MIT 协议。[Plate Pro](/docs/pro) 增加了 20 个 `@plate-pro/*` 模块以及 4 个部署和升级 skill（`plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel`、`plate-upgrade`），而 [Plate Business](/docs/business) 增加了 `@plate-business/{security-kernel,agent-security,records-security,compliance-pdf}`、`plate-security-hardening` 和 `plate verify` CI。可通过 `npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY`（或 `/skills/business`）同步付费 skill，并在 [Pricing](/pricing)（`/pricing.md`）上对比各版本方案。
 
-## 将运行时 Agent 连接到编辑器
+## 将运行时 Agent 连接到编辑器 [#connect-a-runtime-agent-to-your-editor]
 
 Plate 在 `platejs/ai` 中提供了无头（headless）编辑器工具、流式草稿会话、服务端同步 Agent 以及 WebMCP 注册，使 Agent 可以在您的应用内部检查文档并提出可供审查的编辑建议。
 

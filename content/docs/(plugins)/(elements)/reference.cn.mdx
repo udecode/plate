@@ -20,7 +20,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 内联可标记的 void `reference` 节点，包含必填的非空 `ref` 以及可选的 `blockId`、`root`、`label`、`alias`、`revision` 和 `quote`。
 - 通过 `ReferenceWorkspaceProvider` 实现重命名安全的实时标题解析，显式 `alias` 覆盖（`[[Policy|Residency Clause`）在重命名时保持不变。
@@ -30,11 +30,11 @@ docs:
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 添加套件
+### 添加套件 [#add-the-kit]
 
 `ReferenceKit` 将 `ReferencePlugin` 与用于 `ReferenceElement` 的 `nodeView` 以及用于 `ReferenceCombobox`（`[[`）插槽的 `slotView` 组合在一起。将你的编辑器和 `BacklinksPanel` 包裹在 `ReferenceWorkspaceProvider` 中。
 
@@ -55,7 +55,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加静态渲染
+### 添加静态渲染 [#add-static-rendering]
 
 `reference-static` 将 `ReferencePlugin` 与 `ReferenceElementStatic` 配对，用于服务端安全的只读渲染，无需递归嵌入。
 
@@ -63,7 +63,7 @@ export const editor = createEditor({
 
 </Steps>
 
-## 职责划分
+## 职责划分 [#ownership]
 
 | 层级 | 归属 | 作用 |
 |-------|-------|--------------|
@@ -73,17 +73,17 @@ export const editor = createEditor({
 | `reference-static` | Registry UI | 在 `BaseReferenceKit` 中将 `ReferencePlugin` 与 `ReferenceElementStatic` 配置在一起。 |
 | `platejs/markdown` | Package | 以优先级 `11` 将引用序列化为 `ref:` 链接，并与 mention 和普通链接一起解析还原。 |
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装包
+### 安装包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 注册插件
+### 注册插件 [#register-the-plugin]
 
 ```tsx
 import { ReferencePlugin as CoreReferencePlugin } from 'platejs/labs/reference';
@@ -106,7 +106,7 @@ export const editor = createEditor({
 });
 ```
 
-### 插入引用或固定版本引用
+### 插入引用或固定版本引用 [#insert-a-reference-or-pinned-citation]
 
 在事务中调用 `referenceInsert`。当引用位于块末尾时，传入 `{ trailingSpace: true }` 可插入尾随空格。
 
@@ -128,7 +128,7 @@ editor.update((tx) => {
 });
 ```
 
-### 提取反向链接并检查引用漂移
+### 提取反向链接并检查引用漂移 [#extract-backlinks-and-check-citation-drift]
 
 在分离的 `DocumentJSON` 有效负载上使用 `extractDocumentReferences` 和 `evaluateReferenceDrift`，无需构建活动的编辑器实例。
 
@@ -154,7 +154,7 @@ export function checkCitationDrift(
 
 </Steps>
 
-## 值结构
+## 值结构 [#value-shape]
 
 `PLUGINS.reference` 标识该能力，其默认持久化的元素类型为 `reference`。
 
@@ -192,7 +192,7 @@ const value = [
 | `quote` | `string` | 可选的逐字引用，在漂移评估期间独立于 `revision` 的相等性进行验证。 |
 | `children` | `[{ text: '' }]` | Plate 内联 void 节点所需的空子节点。 |
 
-## 格式
+## 格式 [#formats]
 
 ### Markdown
 
@@ -202,11 +202,11 @@ const value = [
 
 序列化为 `<span data-editor-html-reference data-editor-html-reference-ref="..." ...>display</span>`，带有可选的 `block-id`、`root`、`label`、`alias`、`revision` 和 `quote` 属性，外层包裹已安装的标记标签，并支持无损解析还原。
 
-### DOCX 与纯文本
+### DOCX 与纯文本 [#docx-and-plain-text]
 
 导出解析后的显示文本（`alias ?? label ?? ref`），不带前缀。DOCX 导出仅支持编码，直接写入纯显示文本，而不是覆盖 `LinkPlugin` 的超链接解码器。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 |-----|---------|-----|
@@ -220,7 +220,7 @@ const value = [
 | `ReferenceElementStatic`, `BaseReferenceKit` | 复制的 Registry UI（`reference-static`） | 服务端安全的静态引用渲染器和套件。 |
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件的复制版 UI 组件：
 
@@ -229,6 +229,6 @@ npx shadcn@latest add @plate/reference
 ```
 
 <ComponentProps name="reference" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，支持仅存位置的 D1 和内存反向链接索引（具备重命名安全性）、带循环和节点预算的嵌入解析器，以及工作区引用漂移扫描器。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，提供完全原子引用脱敏、鉴权的反向链接和嵌入，以及哈希链式 WORM 引用审计日志，通过 `plate verify --suite sync-security` 验证。详见[定价](/pricing)。

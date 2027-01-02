@@ -6,7 +6,7 @@ description: 使用共享的框架实用工具、节点辅助函数和插件标�
 `platejs` 包含 Plate 的共享框架实用工具和插件标识。
 `platejs/react` 包含仅限 React 的 Hook 和实用工具插件。
 
-## 安装
+## 安装 [#installation]
 
 ```bash
 npm install platejs
@@ -14,14 +14,14 @@ npm install platejs
 
 从 `platejs` 导入无头实用工具，从 `platejs/react` 导入 React 实用工具。
 
-## 导入路径
+## 导入路径 [#import-paths]
 
 | 导入路径 | 导出内容 | 用途 |
 | --- | --- | --- |
 | `platejs` | URL 辅助函数、共享对象类型、`PLUGINS`、实用工具插件 | 框架通用的无头契约和官方标识。 |
 | `platejs/react` | Ref/effect Hook、`useSelectionFragmentProp`、`BlockPlaceholderPlugin` | 仅限 React 的框架和 registry 行为。 |
 
-## 共享实用工具
+## 共享实用工具 [#shared-utilities]
 
 | 导出项 | 约定 |
 | --- | --- |
@@ -32,7 +32,7 @@ npm install platejs
 
 `isUrl` 并不决定编辑器接受哪些链接，这由 [`getLinkHref`](/docs/link#getlinkhref) 决定。当编辑器安装了 `LinkPlugin` 时，请将该插件的 `allowedSchemes` 传递给它。
 
-## 插件标识
+## 插件标识 [#plugin-identities]
 
 `PLUGINS` 是复制的 registry 代码所使用的官方功能名称目录。元素插件分别公开其持久化的 `type`；属性插件公开其持久化的 `key`。两者默认均为插件的 `name`，但插件作者可以在创建时声明不同的值。
 
@@ -61,7 +61,7 @@ export const trailingBlock = TrailingBlockPlugin.configure({
 });
 ```
 
-## Schema 衍生类型
+## Schema 衍生类型 [#schema-derived-types]
 
 功能包拥有自己的持久化类型。它们的可读别名派生自运行时使用的相同插件 schema，因此 `platejs` 不包含集中的 AST 映射表。
 
@@ -83,7 +83,7 @@ export function saveDocument(value: Value, document: Document) {
 }
 ```
 
-## 实用工具插件和套件
+## 实用工具插件和套件 [#utility-plugins-and-kits]
 
 | 导出项 | 名称 | 行为 |
 | --- | --- | --- |
@@ -94,13 +94,13 @@ export function saveDocument(value: Value, document: Document) {
 有关选项和示例，请参阅插件指南页面：
 [Exit Break](/docs/exit-break)、[Schema](/docs/schema#require-a-title)、[Single Block](/docs/single-block) 和 [Trailing Block](/docs/editing-behavior#trailing-block)。
 
-## React Hook
+## React Hook [#react-hooks]
 
 | Hook | 返回值 | 用途 |
 | --- | --- | --- |
 | `useSelectionFragmentProp(options?)` | `unknown` | 从选中文档片段中读取属性。 |
 
-## React 插件
+## React 插件 [#react-plugins]
 
 | 插件 | 名称 | 行为 |
 | --- | --- | --- |
@@ -123,13 +123,13 @@ export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
 
 `platejs/react` 导出了无头的 `Resizable` 和 `ResizeHandle` 组件（以及 `ResizeDirection`、`ResizeLength`、`ResizeEvent`），支持指针、触摸、键盘、RTL 和 ARIA 滑块交互。可向 `Resizable` 传递 `align`、`minWidth`、`maxWidth`、`width` 和 `onResizeEnd`，并在其内部渲染 `<ResizeHandle direction="left" | "right" />`。样式化的 registry 包装器请参阅 [Resize Handle](/docs/components/resize-handle)。
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'getLinkHref', 'transformTextCapitalization', 'createEditor', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
 
 <ApiReference entrypoint="platejs/react" runtimeOnly />
 
-## 相关 API
+## 相关 API [#related-apis]
 
 - [Plate](/docs/api/plate) 介绍了重新导出这些 API 的主集成包。
 - [Plate Core](/docs/api/core) 介绍了编辑器创建、插件契约和 store。

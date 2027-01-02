@@ -12,7 +12,7 @@ Details 添加了语义化的可折叠块（disclosure blocks），包含一个�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 原生 `details` 和 `summary` HTML 序列化。
 - 支持嵌套 Details 及其直接块级子节点。
@@ -22,7 +22,7 @@ Details 添加了语义化的可折叠块（disclosure blocks），包含一个�
 
 </PackageInfo>
 
-## 文档模型
+## 文档模型 [#document-model]
 
 Details 节点始终以恰好一个 Summary 开头。其后的每个子节点都是直接的正文块：
 
@@ -42,7 +42,7 @@ Details schema 严格强制此结构。将标题转换为引用块（Quote）、
 
 `open` 和 `name` 并非文档属性。当应用程序需要展开或折叠 Details 节点时，请使用[展开状态](#open-state) API。
 
-## 标题设置
+## 标题设置 [#heading-titles]
 
 在 Summary 上将 `level` 设置为 `1` 到 `6` 可将其渲染为标题。省略 `level` 则作为普通标题文本。Summary 始终保持为第一个子节点；下列标题命令绝不会将其文本移动到正文中。
 
@@ -57,9 +57,9 @@ editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
 
 `setLevel` 会为所有选中的块设置层级：Summary 保持其类型不变，其他块则变为标题。当 schema 拒绝其中任何一个操作时，它会返回 `false` 且不作任何更改。带有 `unset: ['level']` 的 `reset` 会将每个选中的块转为其父级的默认类型，因此标题仍保持为标题，只是去除了层级。`toggle({ level })` 在选中的块已具备该层级时将其移除，否则进行设置。请使用这些操作，而不是直接修改 Summary 的 `type`。
 
-## Kit 使用方式
+## Kit 使用方式 [#kit-usage]
 
-### 将标题转换为其他块
+### 将标题转换为其他块 [#convert-a-title-to-another-block]
 
 选择标题（Heading）和文本（Text）会保留 Details 结构。选择列表（List）会将选中的标题转为列表项，并将其正文下移一级置于其下。Tab、Shift+Tab、拖拽和剪切操作会将该列表项与其正文一同移动。代码块（Code Block）命令将标题转为代码块，并将正文保留为后续的块。这两种转换都仅移除当前选中的 Details 层级，并保留外层包裹的 Details。
 
@@ -69,7 +69,7 @@ editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 使用 Plate CLI 安装复制的 `DetailsKit`、React 元素和工具栏按钮：
 
@@ -77,7 +77,7 @@ editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
 
 该 kit 包含 `DetailsPlugin`、`DetailsSummaryPlugin`、`DetailsElement` 和 `DetailsSummaryElement`。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将 `DetailsKit` 添加到编辑器插件中：
 
@@ -95,17 +95,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用方式
+## 手动使用方式 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 配置这两个节点组件。`DetailsPlugin` 负责容器行为；`DetailsSummaryPlugin` 负责可编辑的首个子节点。
 
@@ -132,7 +132,7 @@ const editor = createEditor({
 });
 ```
 
-### 添加 headless 支持
+### 添加 headless 支持 [#add-headless-support]
 
 服务端转换和序列化仅需要 `DetailsPlugin`：
 
@@ -146,7 +146,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 转换操作
+## 转换操作 [#transforms]
 
 从 `platejs` 导入独立的 details 辅助函数。
 
@@ -190,7 +190,7 @@ import { detailsToggle } from 'platejs';
 detailsToggle(editor);
 ```
 
-## 展开状态
+## 展开状态 [#open-state]
 
 每个视图维护各自独立的展开状态。在一个视图中展开或折叠 Details 节点不会影响任何其他视图。该状态保存在插件的 [view store](/docs/plugin-context#view-state) 中，并使用 `NodeKey`，而不是序列化的元素属性。
 
@@ -254,7 +254,7 @@ Enter、Backspace、Delete 以及从标题插入的块遵循其运行所在视�
 
 基础编辑器（由 `createEditor` 或 `useCreateEditor` 返回的编辑器）不是视图。它维护自身独立的展开状态，任何已挂载的视图都不会显示该状态。在某个视图中展开的区块，通过基础编辑器以及对其调用的 `detailsIsOpen(editor, key)` 读取时会显示为折叠状态，而在基础编辑器上调用 `detailsSetOpen(editor, key, open)` 也不会改变任何视图。在 React 中，请在 `useEditor()` 返回的编辑器上调用这些辅助函数。在没有视图的 headless 代码中，基础编辑器的状态是唯一的展开状态。
 
-## 序列化
+## 序列化 [#serialization]
 
 HTML 使用固定的 `<details>` 和 `<summary>` 标签。Markdown 使用相同的已注册标签，包括嵌套 Details：
 
@@ -274,11 +274,11 @@ Body text.
 
 HTML 遵循浏览器针对标题的规则。首个 `<summary>` 子节点无论位于何处都会作为标题，而其后的每个 `<summary>` 都会变成保留其格式的正文块：段落或其所包含的标题。Markdown 则会将首个 `<summary>` 子节点移动到索引 0 位置（无论它出现在哪里），并将其余多出的 `<summary>` 转为正文段落，同时附带一条警告诊断信息。
 
-## 工具栏
+## 工具栏 [#toolbar]
 
 使用 [`DetailsToolbarButton`](/docs/components/details-toolbar-button) 包裹当前块或解包当前活动的 Details 节点。
 
-## 行内选项卡
+## 行内选项卡 [#inline-tabs]
 
 当页面需要选项卡式块级区块而不是堆叠折叠块时，请使用 `@plate/inline-tabs` (`InlineTabsKit`)；零 JS 服务端渲染请使用 `@plate/inline-tabs-static` (`InlineTabsStaticKit`)。与 `DetailsPlugin` 类似，活动选项卡存储在每个视图的 store 中（`BaseInlineTabGroupPlugin`），因此两名协作者可以查看不同的选项卡，而不会修改文档状态或撤销历史记录。参见 [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)。
 
@@ -303,7 +303,7 @@ const editor = useCreateEditor({
 - **搜索与审阅时展开：** `BaseInlineTabGroupPlugin.api.reveal(target)` 会在调用视图中切换任何包含目标位置或 `NodeKey` 的处于非活动状态的祖先选项卡。`FindKit` 和 `SuggestionReviewBar` 在跳转到隐藏的匹配项或建议之前会调用 `reveal`。
 - **静态渲染与编解码器：** `InlineTabsStaticKit` 在 SSR 和导出时将每个选项卡堆叠在其标题下方，并提供对称的 HTML（`data-inline-tabs`、`data-inline-tab-title`）和 Markdown 编解码器。
 
-## 插件
+## 插件 [#plugins]
 
 ### `DetailsPlugin`
 
@@ -321,7 +321,7 @@ Details 渲染的 React 适配器。
 
 Summary 渲染的 React 适配器。
 
-## 类型
+## 类型 [#types]
 
 ```ts
 import type {
@@ -333,18 +333,18 @@ import type {
 
 `BaseDetailsViewState` 表示单个视图的展开状态。其 `openKeys` 字段是处于展开状态的 Details 节点的 `Set<NodeKey>`。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 
-## 已验证行为
+## 已验证行为 [#verified-behavior]
 
 <SpecList spec="details" />
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -353,6 +353,6 @@ npx shadcn@latest add @plate/details
 ```
 
 <ComponentProps name="details" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/governance`](/docs/pro/slices/governance)，用于将 `DetailsKit`、`CalloutKit` 和 `FieldKit` 与规范 SHA-256 版本锁定和 Stop-Step DAG 强制执行相结合的可折叠流程分支。参见[定价](/pricing)。

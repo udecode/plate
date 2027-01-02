@@ -9,7 +9,7 @@ Block Placeholder 会在活动的空块上发布临时的 `placeholder` 属性�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 从折叠选区以 O(1) 复杂度解析活动块占位符文本。
 - 通过 `placeholder` 支持静态文案或针对每个块的解析器回调。
@@ -19,11 +19,11 @@ Block Placeholder 会在活动的空块上发布临时的 `placeholder` 属性�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `BlockPlaceholderKit` 为标题、折叠块、待办和列表项、引用块、标注、分栏和根段落配置带有上下文文案的 `BlockPlaceholderPlugin`，同时在表格单元格内保持隐藏。
 
@@ -39,7 +39,7 @@ export const editor = createEditor({
 });
 ```
 
-### 设置占位符样式
+### 设置占位符样式 [#style-the-placeholder]
 
 注册表 kit 使用一个 pointer-inert（忽略指针事件）的 `before:` 伪元素来读取渲染出的 `placeholder` 属性。
 
@@ -56,7 +56,7 @@ BlockPlaceholderPlugin.configure({
 
 </Steps>
 
-## 职责划分
+## 职责划分 [#ownership]
 
 | 层面 | 归属 | 功能说明 |
 | --- | --- | --- |
@@ -67,11 +67,11 @@ BlockPlaceholderPlugin.configure({
 
 活动目标属于每个已挂载的编辑器视图，绝不会进入插件状态或文档数据中。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 `BlockPlaceholderPlugin` 可从 `platejs/react` 中获取。
 
@@ -94,7 +94,7 @@ export const editor = createEditor({
 });
 ```
 
-### 解析上下文块文案
+### 解析上下文块文案 [#resolve-contextual-block-copy]
 
 将解析器回调传递给 `placeholder`，以检查活动块（`node`）、其类型（`type`）、其路径（`path`）以及根作用域的 `editor`。返回 `undefined`、`null` 或 `''` 可在相应块上隐藏占位符。
 
@@ -142,7 +142,7 @@ BlockPlaceholderPlugin.configure({
 
 </Steps>
 
-## 可见性规则
+## 可见性规则 [#visibility-rules]
 
 插件仅在通过所有条件检查时才显示占位符。
 
@@ -155,7 +155,7 @@ BlockPlaceholderPlugin.configure({
 | 整个编辑器 | 当 `PlateView` 具有 `placeholder` 时，单块空编辑器（包括单个空容器，如 blockquote 或 callout）仅显示编辑器占位符。在没有编辑器 `placeholder` 的情况下，任何获得焦点的活动空块都符合条件，包括空编辑器中唯一的空块。 |
 | 解析器 | `placeholder` 解析为非空字符串。 |
 
-## 样式设置
+## 样式设置 [#styling]
 
 该插件会在目标块上发布两个临时属性：
 
@@ -171,7 +171,7 @@ className:
   'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden'
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 | --- | --- | --- |

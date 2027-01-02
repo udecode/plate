@@ -7,7 +7,7 @@ Plate 将文档持久化为主要子节点（children）、可选的额外根节
 
 对于评论正文、权限和审计事件，请使用外部存储；Plate 可以通过批注（annotations）渲染它们的锚点。
 
-## 值结构
+## 值结构 [#value-shape]
 
 完整持久化的值为 `DocumentJSON`。
 
@@ -30,7 +30,7 @@ type DocumentJSON = {
 
 加载时会拒绝任何其他顶级字段，例如 `{ children, title }`；应将其存储为 `{ children, meta: { title } }`。它还会拒绝名为 `__proto__` 的 `meta` 键。
 
-## 保存文档
+## 保存文档 [#save-the-document]
 
 从 `valueOf(editor)` 中读取完整的文档值。
 
@@ -63,7 +63,7 @@ editor.subscribe((receipt) => {
 </EditorRoot>;
 ```
 
-## 加载文档
+## 加载文档 [#load-the-document]
 
 创建编辑器时，将保存的文档值作为 `initialValue` 传入。
 
@@ -88,7 +88,7 @@ const editor = useCreateEditor({
 
 已声明的 Schema 会在发布前验证并对 `initialValue` 生成快照。未知的元素类型、根节点、属性、无效的属性值以及非法的内​​容关系都会导致验证失败（fail closed）。有关显式验证和规范化 API，请参阅 [Schema](/docs/schema#validate-a-document)。
 
-## Schema 标识
+## Schema 标识 [#schema-identity]
 
 文档值本身不嵌入其 Schema。当文档可能在不同的 Schema 部署之间迁移时，请读取已编译的标识。
 
@@ -105,7 +105,7 @@ const persisted = {
 
 `platejs/history` 将此标识存储在 `History.toJSON(editor)` 中，并在解码任何批次前在 `History.fromJSON(editor, json)` 中拒绝不匹配项。应用程序文档存储负责其自身的封装与迁移策略。
 
-## 状态字段
+## 状态字段 [#state-fields]
 
 对于属于编辑器模型的文档元数据和设置，请使用 `pluginStoreFacet`。
 
@@ -183,7 +183,7 @@ export function ImportTitleButton() {
 
 将状态字段用于标题、布局设置、拼写检查、页面设置或文档级模式标志。除非临时 UI 状态需要随文档一起持久化，否则请勿将其存储在状态字段中。
 
-## 持久化与本地字段
+## 持久化与本地字段 [#persistent-and-local-fields]
 
 对于本地运行时字段，可以省略文档记录。Plate 会通过 `getPluginStore(editor, plugin)` 保持该值可用，并将其从 `valueOf(editor)` 中排除。
 
@@ -201,7 +201,7 @@ const SidePanelPlugin = definePlugin({
 
 适用于仅供查看的 UI 状态、临时面板、本地草稿或缓存。
 
-## 协同编辑
+## 协同编辑 [#collaboration]
 
 共享的文档元数据保存在 `records` 中，并通过 `platejs/sync` 使用原子记录步骤（atomic record steps）进行同步：
 
@@ -219,7 +219,7 @@ const receipt = editor.update((tx) => {
 
 在单个事务中，如果最终值等于基准值，Plate 不会发出寄存器步骤，并保留基准字节。当远程对等端的写入到达时，Plate 会采用房间的规范寄存器字节。
 
-## 评论
+## 评论 [#comments]
 
 评论正文、权限、解决状态和审计事件属于应用程序或协同服务。仅当产品需要引用来进行复制、粘贴、序列化或随内容移动时，才存储轻量的评论、会话线程（thread）或批注 ID。
 

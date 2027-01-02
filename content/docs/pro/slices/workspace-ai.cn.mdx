@@ -5,12 +5,12 @@ description: 运行停靠式工作区 AI 伴侣聊天、定时 AI 任务与 AI B
 
 <ProSliceInfo name="workspace-ai" />
 
-## 包含内容
+## 包含内容 [#what-it-includes]
 
 - **伴侣 AI 与定时任务：** 独立的 Cloudflare Worker，具备 D1 原子每日配额和基于租约隔离的 Cron 运行、定时 AI Block 刷新提议与审批流程、Page-as-Instructions 与 Workspace Skills 上下文编译、分享弹窗单页 agent 访问设置，以及经过 SSRF 检查的 BYOK LLM 出站。
 - **上下文标签与命令运行器：** 多源 `@` 上下文注册表、带有不可信数据框架（untrusted-data framing）的服务端 mention 展开器、工作区策略预设，以及搭配 `@plate/prompt-editor` 和 `@plate/command-bar` 的参数化命令运行器。
 
-## 安装与部署
+## 安装与部署 [#install-and-deploy]
 
 ```bash
 npx shadcn@latest add @plate-pro/workspace-ai
@@ -19,15 +19,15 @@ npx @platejs/cli sync @plate-pro/workspace-ai
 
 使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-workspace-ai-worker.mjs` 部署至 Cloudflare Workers。
 
-## 附带的私有参考文档
+## 附带的私有参考文档 [#private-reference-included]
 
 安装或同步时会复制 `@lib/workspace-ai/README.md`，其中包含已安装文件映射、导出的 D1 schema 常量名、Worker 路由前缀（Workspace AI、Composer 和 Agent Policy）、依赖项以及 `deploy-workspace-ai-worker.mjs --check` 命令。
 
-## 搭配使用的 Business 扩展包
+## 搭配使用的 Business 扩展包 [#pairing-business-pack]
 
 - [`@plate-business/agent-security`](/docs/business/agent-security)：`agent-composer` 与 `context-chips` ACL、工具白名单及零回显 DLP。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [AI](/docs/ai)
 - [Prompt Editor](/docs/prompt-editor)

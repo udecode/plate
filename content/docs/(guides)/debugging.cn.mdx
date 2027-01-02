@@ -3,7 +3,7 @@ title: 调试
 description: 通过提交订阅、状态检查以及插件二分法诊断 Plate 编辑器。
 ---
 
-## 检查已提交的变更
+## 检查已提交的变更 [#inspect-committed-changes]
 
 使用 `editor.subscribe(...)` 订阅提交记录，无需打补丁修改编辑器方法即可记录回执、标签和序列化文档状态：
 
@@ -27,7 +27,7 @@ unsubscribe();
 
 调试会话结束时调用 `unsubscribe()`。对于可复用的编辑策略，使用 `override(...)` 注册命令重写或在 `definePlugin` 中贡献 schema，并直接测试该行为。
 
-## 检查当前状态
+## 检查当前状态 [#inspect-current-state]
 
 直接从 `editor.state` 读取实时文档、选区和 schema：
 
@@ -42,14 +42,14 @@ console.debug({
 });
 ```
 
-## 排查可疑插件
+## 排查可疑插件 [#isolate-suspected-plugins]
 
 当问题与插件组合相关时，对传入 `createEditor` 或 `useCreateEditor` 的 `plugins` 数组使用二分法排查。先从能复现文档 schema 的最小插件列表开始，然后成半重新添加插件，直到出现异常交互。
 
-## 检查 React 状态与 DOM
+## 检查 React 状态与 DOM [#inspect-react-state-and-dom]
 
 使用 React DevTools 检查 `<EditorRoot>` 下渲染的节点组件、元素 props 和插件 store 订阅。在浏览器的 Elements 面板中检查渲染的 DOM 节点和 `contenteditable` 结构，以确认问题是出在文档状态还是 DOM 展示层。
 
-## 最小复现
+## 最小复现 [#minimal-reproductions]
 
 从仅包含触发 bug 所需插件和初始值的最小[安装](/docs/installation)开始。先查阅[疑难排解指南](/docs/troubleshooting)。如果 bug 仍然存在，请在 [GitHub 上提交 issue](https://github.com/udecode/plate/issues/new?template=bug.yml) 或在 [Discord](https://discord.gg/mAZRuBzGM3) 上分享最小复现示例。

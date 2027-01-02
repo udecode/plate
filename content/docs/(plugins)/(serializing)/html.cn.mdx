@@ -10,9 +10,9 @@ HTML 转换主要承担两项职责：
 
 在浏览器、Node.js 和 Worker 中均可使用 `platejs/html`。浏览器构建版本会将 `platejs/html` 解析为原生的非活动（inert）`DOMParser` / `<template>`，因此浏览器打包产物中不包含 `parse5`；Node.js 和 Worker 构建版本则将 `platejs/html` 解析为 `parse5`，并附带解析器恢复诊断信息以及 UTF-16 代码单元源位置。静态 React 渲染则是一项单独的展示工作，由 [`platejs/static`](/docs/static) 负责。
 
-## 解析 HTML
+## 解析 HTML [#parse-html]
 
-### 已安装的编辑器
+### 已安装的编辑器 [#installed-editor]
 
 安装 `HtmlPlugin` 以复用编辑器已编译的插件、模式和插件状态。
 
@@ -58,7 +58,7 @@ if (result.ok) {
 
 目标插入上下文会在目标位置就绪后适配该片段。直接解析 HTML 不会凭空构造开放边界（open edges）。
 
-### 独立转换
+### 独立转换 [#detached-conversion]
 
 当没有已配置的编辑器接管该操作时，可脱离编辑器直接使用 `parseHtml`。请传入定义了文档模式和 HTML 映射规则的插件列表。
 
@@ -102,9 +102,9 @@ npm install platejs parse5
 
 浏览器和服务端解析均是非活动的（inert）。Plate 会在内联安全的 `<style>` 规则的同时，杜绝执行脚本、挂载 DOM 树、加载外部资源或安装 DOM 全局对象。安全检查机制会在功能映射运行前，剔除或移除可执行元素、事件属性、不安全 URL、外部资源属性、CSS 资源加载和不安全的外来内容。
 
-## 序列化 HTML
+## 序列化 HTML [#serialize-html]
 
-### 已安装的编辑器
+### 已安装的编辑器 [#installed-editor-1]
 
 ```ts
 import { serializeHtml } from 'platejs/html';
@@ -127,7 +127,7 @@ const document = valueOf(editor);
 const result = serializeHtml(editor, { document, projection: 'accepted' });
 ```
 
-### 独立转换
+### 独立转换 [#detached-conversion-1]
 
 ```ts
 import { serializeHtml } from 'platejs/html';
@@ -142,7 +142,7 @@ const result = serializeHtml(document, {
 
 `lossPolicy` 默认为 `'reject'`。在该策略下，不支持的可见内容将返回 `{ ok: false, diagnostics }` 且不包含 `data`。仅在调用方允许已记录诊断的丢弃、替换或拆解展开（unwrap）时，才使用 `lossPolicy: 'allow'`。
 
-## 编写内容
+## 编写内容 [#authored-content]
 
 语义化 HTML 支持可见的 `accepted` 和 `proposed` 投影。它不会在 HTML 中嵌入隐藏的 Plate 文档，也不会从 HTML 中恢复审阅状态。
 
@@ -155,7 +155,7 @@ const accepted = serializeHtml(editor, { projection: 'accepted' });
 
 若需持久化精确的建议提案、决议、根节点及元数据，请使用编写时的 JSON 格式。当需要 Word 修订记录时，请使用 DOCX 审阅导出。详见[编写变更（Authored Changes）](/docs/authored-changes#export-explicit-projections)。
 
-## 定义 HTML 映射规则
+## 定义 HTML 映射规则 [#define-html-mappings]
 
 在拥有节点或标记（mark）的插件内部，使用 `build()` 中的 `htmlRule`（`formatFacet`）声明功能映射。映射回调函数会接收冻结的操作状态、注册表与模式视图，以及特定格式的 `report` 函数；它们不会接收活动的编辑器实例或 store。
 
@@ -195,7 +195,7 @@ const NotePlugin = definePlugin({
 
 如果某种浏览器传输格式独占了完整的 `text/html` 有效载荷，可通过 `dataTransferFormats` 注册一个 `DataTransferFormat`。该所有者可以检查并预处理整个有效载荷，然后使用 `parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })` 进行读取。返回结果中的 `slice` 即可认领该粘贴操作，返回 `null` 则允许下一个格式尝试处理。详见[剪贴板（Clipboard）](/docs/clipboard#custom-datatransfer-formats)。
 
-### 内容根节点
+### 内容根节点 [#content-roots]
 
 拥有[内容根节点（content root）](/docs/roots#content-roots)的元素使用 `contentRoot(slot)` 放置该根节点的块，并通过 `decode` 结果的 `contentRoots` 将其读回。
 
@@ -227,7 +227,7 @@ const AsidePlugin = definePlugin({
 - 每个解码出的根节点都会获得一个新名称。`parse` 将其块返回到文档的 `roots` 中，而 `parseSlice` 则返回到片段的 `roots` 中。
 - 序列化过程中，任何未被映射放置的命名根节点都会报告为 `html-unsupported-root` 警告。
 
-## 结果与诊断信息
+## 结果与诊断信息 [#results-and-diagnostics]
 
 解析成功的结果包含警告诊断信息以及恰好一个载体：
 
@@ -266,7 +266,7 @@ type Diagnostic = HtmlDiagnostic;
 
 可通过 `limits` 覆盖这些配置。每个覆盖项必须是正安全整数；无效值会抛出 `TypeError`。Plate 在解析前就会强制执行字节大小限制。Node 和 Worker 构建版本在 `parse5` 构建树的过程中强制执行节点数和深度限制；浏览器构建版本则在非活动 DOM 树构建完成后通过后续遍历进行限制检查。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 导入路径 | 用途 |
 | --- | --- | --- |
@@ -276,6 +276,6 @@ type Diagnostic = HtmlDiagnostic;
 
 直接调用解析选项必须提供 `plugins`，并支持配置 `schema`、`limits`、`lossPolicy` 和 `collapseWhitespace`。直接调用序列化选项必须提供 `plugins`，并支持配置 `schema`、`projection` 和 `lossPolicy`。已安装的编辑器方法中可省略 `plugins` 和 `schema`，因为插件会自动从编辑器中获取这些配置。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 欢迎在在线 [Export 演示](/blocks/export-demo) 中体验语义化 HTML 导出和复制功能。Plate Pro 提供了用于 CSS `@page` 打印样式表、自托管 PDF worker 以及单一数据源 Web、RSS 和邮件客户端 HTML 通讯的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)；用于批量 HTML 及 Notion/Confluence 工作区导入的 [`@plate-pro/connectors`](/docs/pro/slices/connectors)；以及用于面向特定读者导出整洁 HTML 的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)。Plate Business 则进一步提供了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，支持零网络依赖、经 AST 脱敏的 HTML 转 PDF 渲染，并附带数字取证水印和 SHA-256 签名证明；此外还包含用于 HTML 转换安全性、迁移隔离区和脱敏证明的 [`plate verify`](/docs/business/verify) CI 套件。详见[定价页面](/pricing)。

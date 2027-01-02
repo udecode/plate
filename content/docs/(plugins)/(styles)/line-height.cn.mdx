@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 块级 `lineHeight` 存储为正数，段落间距 `spaceBefore` 与 `spaceAfter` 以 CSS 像素存储。
 - 官方第一方 `PageFlowPlugin` 支持 `keepWithNext`、`keepLinesTogether`、`pageBreakBefore` 和 `widowControl`，并带有 `@media print` 分页提示和实时 `PaginationContent` 属性。
@@ -23,11 +23,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 在实时和静态 Plate UI 配置中使用 `LineHeightKit`。该服务端安全的 kit 打包了以段落和所有标题级别为目标的 `LineHeightPlugin` 以及 `PageFlowPlugin`。
 
@@ -43,7 +43,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏控件
+### 添加工具栏控件 [#add-the-toolbar-control]
 
 当编辑器需要行高控件时，单独安装 `LineHeightToolbarButton`。
 
@@ -63,17 +63,17 @@ export function LineHeightControls() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装依赖包
+### 安装依赖包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 配置可以存储行高和段落间距的块，并引入 `PageFlowPlugin`（或来自 `platejs/react` 的 `PageFlowPlugin`）以支持分页流标志。
 
@@ -94,7 +94,7 @@ export const editor = createEditor({
 });
 ```
 
-### 设置行高、间距与分页流
+### 设置行高、间距与分页流 [#set-line-height-spacing-and-page-flow]
 
 使用来自 `platejs`（或 `platejs/react`）的独立辅助函数。在 `lineHeightSetSpacing` 中将 `before` 或 `after` 传入 `null` 可清除该侧间距；`lineHeightClear` 移除 `lineHeight`，而 `lineHeightClearSpacing` 则同时移除 `spaceBefore` 和 `spaceAfter`。
 
@@ -122,7 +122,7 @@ pageFlowClear(editor);
 
 </Steps>
 
-## 职责归属
+## 职责归属 [#ownership]
 
 | 层面 | 归属 | 功能说明 |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ pageFlowClear(editor);
 
 该包负责存储、样式和编解码器。Registry 负责下拉菜单 UI 及其预设。
 
-## 行为
+## 行为 [#behavior]
 
 | 行为 | 来源 |
 | --- | --- |
@@ -169,7 +169,7 @@ pageFlowClear(editor);
 
 该警告会与粘贴操作的其他 [HTML 诊断信息](/docs/html#results-and-diagnostics) 一同输出。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ pageFlowClear(editor);
 | `pageFlowSetWidowControl(editor, value, options?)` | `platejs` | 设置或清除 `widowControl`（`boolean \| null`）。 |
 | `pageFlowClear(editor, options?)` | `platejs` | 从匹配的块中清除所有四个分页流标志。 |
 
-## 选项
+## 选项 [#options]
 
 | 选项 | 层面 | 用途 |
 | --- | --- | --- |

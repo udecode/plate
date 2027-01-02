@@ -13,7 +13,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - **权威同步房间：** 来自 `platejs/sync/server` 的 `createSyncServer`、`createRoom` 和 `openRoom` 会根据房间 schema 验证提交的更改，强制执行 `'read' | 'suggest' | 'edit'` 权限，并对每个房间的编辑操作进行排序。
 - **可插拔存储与 Cloudflare Durable Objects：** 使用来自 `platejs/sync` 的 `memoryStore()` 或 `browserStore()`，或者使用来自 `platejs/sync/server` 的 `SyncRoomHost`、`BlindRelayRoomHost`、`sqliteStore` 和 `sqliteRelayStore`。
@@ -23,11 +23,11 @@ docs:
 
 </PackageInfo>
 
-## 安装与配置
+## 安装与配置 [#setup]
 
 <Steps>
 
-### 安装
+### 安装 [#install]
 
 ```bash
 npm install platejs
@@ -39,7 +39,7 @@ npm install platejs
 npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review @plate/sync-status-indicator
 ```
 
-### 添加同步服务端
+### 添加同步服务端 [#add-the-sync-server]
 
 使用 `platejs/sync/server` 中的 `createSyncServer` 创建权威房间主机。提供一个返回 `SyncGrant`（或返回 `null` 表示拒绝）的 `authorize` 回调、房间插件列表以及一个 `store` 工厂。
 
@@ -89,7 +89,7 @@ export function buildSyncServer(
 
 使用 `await syncServer.open(room)` 直接在服务端打开房间以读取或提交服务端更新，并在空闲时使用 `await syncServer.close(room)` 关闭房间。
 
-### 连接 React 编辑器
+### 连接 React 编辑器 [#connect-the-react-editor]
 
 传入复制的 `remote-cursor-overlay` 组件中的 `CollaborationPlugin.create(...)`（或 `platejs/sync/react` 中的 `SyncReactPlugin.configure(...)`），并指定传输方式和房间名称。将每位协作者的 `userId` 传入 `createEditor`。
 
@@ -130,7 +130,7 @@ export function createCollaborativeEditor({
 }
 ```
 
-### 控制初始加载并渲染保留的冲突
+### 控制初始加载并渲染保留的冲突 [#gate-initial-loading-and-render-kept-conflicts]
 
 使用 `useSyncStatus(editor)` 订阅连接、访问权限和发件箱状态。`SyncPlugin` 会在 `connection === 'loading'`、终止状态 `connection === 'stopped'` 以及 `access === 'read'` 时强制执行只读状态。临时的 `'joining'` 和 `'offline'` 状态保持可写，以便本地编辑排队等待重连。
 
@@ -157,7 +157,7 @@ function CollaborativeEditor({ editor }: { editor: PlateEditor }) {
 }
 ```
 
-### 控制连接状态与恢复
+### 控制连接状态与恢复 [#control-connection-state-and-recovery]
 
 使用 `platejs/sync` 中的辅助函数切换离线/在线状态、等待数据收敛、在停止后重新启动，或关闭保留的冲突项：
 
@@ -203,7 +203,7 @@ export function createRoomHost(
 }
 ```
 
-## 自定义光标 UI
+## 自定义光标 UI [#custom-cursor-ui]
 
 `CollaborationPlugin` 将 `SyncReactPlugin` 与选区高亮以及 `afterEditable` 的 `RemoteCursorOverlay` 搭配使用。编辑 `remote-cursor-overlay.tsx` 即可调整颜色、不透明度或对端标签。
 
@@ -214,7 +214,7 @@ export function createRoomHost(
 - `useSyncSelection(peer, { editableRef, editor? })` 测量 `editableRef` 内部的 DOM 光标和选区几何信息，与 [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks) 保持一致。
 - `PeerCaret` 渲染远程对端的光标和标签。
 
-## 本地持久化与多标签页同步
+## 本地持久化与多标签页同步 [#local-persistence-and-multi-tab-sync]
 
 传入 `platejs/sync` 中的 `browserStore(...)` 将房间状态和离线编辑持久化到 IndexedDB 中，使重新加载的会话在重新连接时能无缝追赶最新状态：
 
@@ -239,9 +239,9 @@ export function createPersistentSyncPlugin(
 }
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
-### `SyncPlugin` 与 `SyncReactPlugin`
+### `SyncPlugin` 与 `SyncReactPlugin` [#syncplugin-and-syncreactplugin]
 
 针对无头（headless）编辑器从 `platejs/sync` 导入 `SyncPlugin`，针对 React 编辑器从 `platejs/sync/react` 导入 `SyncReactPlugin`。
 
@@ -251,7 +251,7 @@ export function createPersistentSyncPlugin(
 | `transport` | `Transport`   | 将此编辑器连接到服务端的传输协议（`webSocketTransport` 或 `loopbackTransport`）。 |
 | `store`     | `StoreOpener` | 可选的本地存储（`memoryStore()` 或 `browserStore()`）。 |
 
-### 同步函数（`platejs/sync`）
+### 同步函数（`platejs/sync`） [#sync-functions-platejssync]
 
 | 函数 | 描述 |
 | -------------------------------- | ----------------------------------------------------------------------------------- |
@@ -264,7 +264,7 @@ export function createPersistentSyncPlugin(
 | `syncPeerSelection(editor, peer)` | 将远程对端的选区解析到当前文档上。 |
 | `userColorOf(userId)`            | 将用户 ID 确定性地映射到 `USER_COLOR_COUNT` 调色板槽位之一。 |
 
-### React Hook（`platejs/sync/react`）
+### React Hook（`platejs/sync/react`） [#react-hooks-platejssyncreact]
 
 | Hook | 返回值 |
 | -------------------------------------------------- | ------------------------------ |
@@ -273,7 +273,7 @@ export function createPersistentSyncPlugin(
 | `useSyncPeers(editor?)`                            | `readonly SyncPeer[]`          |
 | `useSyncSelection(peer, { editableRef, editor? })` | `RangeGeometry \| null`        |
 
-### 服务端导出（`platejs/sync/server`）
+### 服务端导出（`platejs/sync/server`） [#server-exports-platejssyncserver]
 
 | 导出项 | 描述 |
 | -------------------- | -------------------------------------------------------------------------- |
@@ -284,7 +284,7 @@ export function createPersistentSyncPlugin(
 | `BlindRelayRoomHost` | 基于 `sqliteRelayStore` 的加密盲中继 Durable Object 主机。 |
 | `SyncRefusalError`   | 当房间连接或写入被拒绝时抛出的错误。 |
 
-## 职责划分
+## 职责划分 [#ownership]
 
 | 关注点 | 归属模块 |
 | ------------------------------- | ------------------------------------------------- |

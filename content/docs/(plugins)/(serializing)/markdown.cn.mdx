@@ -10,9 +10,9 @@ Markdown 转换有两个入口：
 
 在绑定编辑器的场景下，使用 `MarkdownPlugin` 转换为丰富的 Plate AST。在独立的浏览器、服务器、Worker 和 CLI 工作环境中，使用来自 `platejs/markdown` 的独立函数。若需像 Bear 2 或 Obsidian 那样使用光标显示分隔符的纯文本 Markdown 编辑模式，请使用 [Live Markdown](/docs/live-markdown)（`LiveMarkdownPlugin`）。
 
-## 解析 Markdown
+## 解析 Markdown [#parse-markdown]
 
-### 已安装的编辑器
+### 已安装的编辑器 [#installed-editor]
 
 ```ts
 import {
@@ -75,7 +75,7 @@ if (inline.ok) {
 
 `mode: 'inline'` 仅接受一个段落的内容；若包含块级内容则会失败并报错 `markdown-inline-blocks`。直接语法解析不会保留任意未闭合边缘或游离的 root。这些是归属于 `DataTransferFormat` 的原生传输属性。
 
-### 独立转换
+### 独立转换 [#detached-conversion]
 
 ```ts
 import { BoldPlugin, HeadingPlugin } from 'platejs';
@@ -89,9 +89,9 @@ const result = parseMarkdown(source, { plugins });
 
 独立调用会为单次操作编译传入的插件声明。它们不会激活编辑器运行时、处理程序、副作用或 React hooks。
 
-## 序列化 Markdown
+## 序列化 Markdown [#serialize-markdown]
 
-### 已安装的编辑器
+### 已安装的编辑器 [#installed-editor-1]
 
 ```ts
 import { serializeMarkdown } from 'platejs/markdown';
@@ -116,7 +116,7 @@ const result = serializeMarkdown(editor, {
 });
 ```
 
-### 独立转换
+### 独立转换 [#detached-conversion-1]
 
 ```ts
 import { serializeMarkdown } from 'platejs/markdown';
@@ -133,11 +133,11 @@ const result = serializeMarkdown(doc, {
 
 `lossPolicy` 默认为 `'reject'`。不受支持的可见内容会返回 `{ ok: false, diagnostics }` 且不包含 `data`。`lossPolicy: 'allow'` 仅允许发布格式报告为警告的丢弃、替换或拆解（unwrap）。保留内容但产生结构损失（例如在[表格单元格](#table-cells)中折叠为 `<br/>` 的段落边界）在所有策略下都会发出警告。
 
-## 语法
+## 语法 [#syntax]
 
 Plate 支持读写 CommonMark 语法，以及在开头的 [front matter](#front-matter) 块之后、由已安装功能插件注册的标签。`MarkdownPlugin` 的 [`syntax` 选项](#syntax-options) 可添加 GFM、数学公式、emoji、[CJK 强调强调符](#cjk-emphasis) 和 [MDX](#mdx)。已注册标签的外观类似 HTML，但只有已注册的名称才会被当作标签处理，且不会执行任何代码求值。其他 HTML 仍保留为纯文本。
 
-### 语法选项
+### 语法选项 [#syntax-options]
 
 在 `MarkdownPlugin` 上统一设置 `syntax` 一次，该编辑器的所有解析、流式传输和序列化操作都将使用它。`MarkdownKit` 默认启用了 GFM、数学公式、emoji 和 CJK 强调符：
 
@@ -166,7 +166,7 @@ const plugins = [
 
 所有选项默认为关闭，设置未知选项会抛出异常。独立函数会从 `plugins` 中读取配置的 `MarkdownPlugin`。
 
-### 已注册标签
+### 已注册标签 [#registered-tags]
 
 | 标签 | 功能 |
 | --- | --- |
@@ -182,7 +182,7 @@ const plugins = [
 
 仅当对应的功能插件已安装时，标签才会被注册。元素标签使用 schema 类型命名，因此重命名类型的应用程序也会同步重命名其标签。
 
-### 写入器输出
+### 写入器输出 [#writer-output]
 
 ```md
 <callout icon="💡">Remember to save.</callout>
@@ -204,7 +204,7 @@ Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
 - CommonMark 可能会合并的脚注标签（例如 `A` 和 `a`）会被写入为不同的标签。
 - 对于没有 front matter 且开头几行可能被误读为块（例如使用 `rule: '-'` 写入的两条 `---` 分割线）的文件，会在开头写入换行符，以确保读取回的内容与写入一致。
 
-### 读取规则
+### 读取规则 [#reading-rules]
 
 - 任何字符串均可解析。没有映射接受的原始 HTML 将保留为字面文本，并在所有策略下报告无损的 `markdown-unsupported-node` 警告。
 - 仅包含闭合注释的 HTML 块会被丢弃并附带无损警告。
@@ -233,7 +233,7 @@ Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
 - 标签必须位于文档能够容纳的位置。文本行内的块级组件会切断该行文本，这在 `'reject'` 策略下会报错。
 - 序列化时会将组件内容缩进两格空格，并对文本中的 `<` 和 `{` 进行转义。
 
-### 表格单元格
+### 表格单元格 [#table-cells]
 
 GFM 表格的行为单行展示，因此 Plate 会将表格单元格内的块内联写在该行中：
 
@@ -249,7 +249,7 @@ GFM 表格的行为单行展示，因此 Plate 会将表格单元格内的块内
 - Plate 将合并单元格写入其第一个位置，并在其跨越的其他位置写入空单元格。每个跨度均会报告 `markdown-property-omitted`。
 - 换行符或 `|` 不会提前终止单元格。在行内公式中，序列化将 `|` 写入为 `\vert`，将 `\|` 写入为 `\Vert`，将文本模式分组（如 `\text{…}`）中的 `|` 写入为 `\textbar{}`，并为 `\verb` 指定除 `|` 以外的分隔符。无法正确定位的包含 `|` 或 `\|` 的行内公式（如位于另一命令的参数、数组列规范或 `\verb` 文本中）将降级为普通文本。包含 `|` 的链接会写入带转义管道符的显式资源链接语法；序列化在原始 HTML 中将 `|` 写入为 `&#124;`，将行内公式或原始 HTML 中的换行符转为空格，并将包含 `\|` 的行内代码写入为普通文本。每种重写方式每个单元格最多报告一条有损警告。
 
-### Mention
+### Mention [#mentions]
 
 Mention 是包含 `mention:` URL 的链接。裸露的 `@jane` 文本仍保留为文本。
 
@@ -259,7 +259,7 @@ Hello [Jane Smith](mention:user_123).
 
 参见 [Mention](/docs/mention#markdown)。
 
-### 双链（Wikilink）与嵌入（Embed）
+### 双链（Wikilink）与嵌入（Embed） [#wikilinks-and-embeds]
 
 当安装了来自 `platejs/labs/reference` 的 `ReferencePlugin` 时，Markdown 会同时解析 `ref:` 链接和 Obsidian 原生双链及嵌入语法：
 
@@ -287,7 +287,7 @@ const WikilinkReferencePlugin = ReferencePlugin.configure({
 
 参见 [Reference](/docs/reference)。
 
-### 块 ID
+### 块 ID [#block-ids]
 
 Markdown 本身不携带元素 ID，序列化也不会写入 ID。解析时会读取单个块外部包裹的 `<block id="…">`，并将该非空 `id` 保留在块上；包裹其他内容或带有空 `id` 的包装标签会被移除，并报告 `markdown-unsupported-node` 警告。自定义映射不能占用 `block` 标签。
 
@@ -377,7 +377,7 @@ export function serializeWithUpdatedFrontmatter(
 
 包裹文本的两条分割线，如果它们之间首个非空非注释行可被解析为 YAML 设置，则会被读取为 front matter。这包括包含 `: ` 的文本行（如 `_Note_: read this`）以及以 `{` 开头的行。导出时会将这些行原样写回。仅包含空行或注释的块会按 CommonMark 解析。
 
-## 流式预览
+## 流式预览 [#streaming-previews]
 
 使用 `markdownStream(editor)` 创建有状态流，使用 `append()` 提供到达的分块（或使用 `set()` 传入完整前缀），并在流结束或用户停止时调用 `finish()`：
 
@@ -448,11 +448,11 @@ AI 对话预览遵循相同规则；参见 [AI 流式传输](/docs/ai#streaming)
 
 <ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
 
-## 列表标识（List identity）
+## 列表标识（List identity） [#list-identity]
 
 Markdown 没有列表标识的概念，因此每次解析都会为每个 Markdown 列表赋予一个新的 `listId`。同一源内容的两次解析结果除了列表 ID 外完全相同。`MarkdownStream` 在跨 chunk 和调用 `finish()` 时会复用已提交块的列表 ID，并为任何重新转换的列表生成新 ID。若要对比两次解析结果，请按首次出现的顺序重命名各个 `listId`。关于 Plate 读写列表的机制，请参阅 [List](/docs/list#html-and-markdown)。
 
-## 审阅内容（Authored content）
+## 审阅内容（Authored content） [#authored-content]
 
 Markdown 仅能表示可见的 `accepted`（已接受）或 `proposed`（建议中）内容。它不会追加隐藏的 Plate 文档，也无法还原精确的审阅状态。
 
@@ -463,7 +463,7 @@ const accepted = serializeMarkdown(editor, { projection: 'accepted' });
 
 若需保留精确的建议、决策、root 和元数据，请使用审阅 JSON。若需 Word 修订，请使用 DOCX 审阅导出。参见 [Authored Changes](/docs/authored-changes#export-explicit-projections)。
 
-## 保留 Span 的往返处理
+## 保留 Span 的往返处理 [#span-preserving-round-trip]
 
 在编辑现有的 `.md` 文件，且必须在磁盘上原样保留未修改块、YAML/TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符以及 UTF-8 BOM 字节时，请使用 `parseMarkdownWithSpans` 和 `serializeMarkdownPreservingSpans`。
 
@@ -520,7 +520,7 @@ export function roundtripMarkdownFile(
 - `serializeMarkdownPreservingSpans` 仅修改被编辑触及的行，并沿用文件原有的风格：项目符号类型、强调符号、代码围栏样式、标题形式以及表格内边距填充。其他所有内容（包括注释、链接定义和 front matter）均保持原有字节。
 - 在返回之前，它会将修改部分与相邻块一起读回，并将结果与 `nextDoc` 进行比较（仅要求列表 ID 保持一致）。当定义或未闭合标签可能影响更广范围时，它会读取完整输出。如果修改处在原位读回结果不一致，它会连同重写相邻块，最终若仍不匹配则重写整个文档（`fellBackToFresh: true`, `preservedSpanCount: 0`），同时未改动的 front matter 仍按字面保留。
 
-## 定义 Markdown 映射
+## 定义 Markdown 映射 [#define-markdown-mappings]
 
 在持有该节点或标记的插件上声明映射。大多数映射属于声明式：Plate 会根据插件的 schema 构建节点、转换其属性并读写其子节点。
 
@@ -560,7 +560,7 @@ const imageFormat = {
 
 - 属性值会根据其属性类型进行解码，并由其 schema 校验器进行检查。无效值会被剔除，并发出 `markdown-property-omitted` 警告。当必需属性值无效时（例如不安全的 `src`），该元素会被移除并保留其内容。脚本 URL 则会报告无损的 `markdown-unsafe-content` 警告。
 
-### 标记（Mark）
+### 标记（Mark） [#marks]
 
 schema 中声明了 `mark` 的插件负责映射一个标记。其声明指定了标记的来源以及写入方式：
 
@@ -588,7 +588,7 @@ const colorMark = { markdown: { tag: 'span', style: 'color' } };
 - 同一标签上的每个标记映射都会生效，因此 `<span style="color: red; background-color: yellow;">` 会同时设置两个标记。没有标记映射能读取的标签会保留其源码文本。
 - 没有映射负责写入的文本属性会保留其文本，并报告一条 `markdown-property-omitted` 警告。
 
-### 自定义回调
+### 自定义回调 [#custom-callbacks]
 
 针对实质性的格式差异，请使用 `decode` 和 `encode`。例如 Image 在 `![alt](src)`、`<img>` 和 `<figure>` 之间抉择；Date 将无法规范化的值写为纯文本。
 
@@ -645,7 +645,7 @@ const headingFormat = {
 
 在 `definePlugin({ build })` 中使用来自 `platejs` 的 `markdownRule(key, codec, isMark?)` 注册 Markdown 编解码规则（传入规则条目数组可为一个插件声明多个映射）。设置 `priority` 可以覆盖内置的元素编码器、标记解码器或标记 `wrap` 写入器：数值越高优先级越高，返回 `undefined` 会将控制权交给下一个较低优先级的映射，返回 `refuse(message)` 会直接终止而不继续向下传递；若同一元素编码器或跨所有者重叠标记写入器存在相同优先级，则会抛出异常。格式编解码器使用 `htmlRule`、`markdownRule`、`plainTextRule` 和 `docxRule`；MIME 载荷归属于 `dataTransferFormatFacet`。
 
-### 内容根（Content roots）
+### 内容根（Content roots） [#content-roots]
 
 拥有[内容根](/docs/roots#content-roots)的元素会通过 `contentRoot(slot)` 写入该根的块。它按存储顺序返回节点上名为 `slot` 的根中的块。`encode` 可以返回一组 Markdown 节点，这些节点会作为兄弟节点写入该元素的位置。
 
@@ -672,7 +672,7 @@ const AsidePlugin = definePlugin({
 
 Markdown 没有用于表示独立根的语法，因此解析此输出时会将这些块读为文档的普通块。序列化会将未通过 `contentRoot` 读取的每个具名根报告为 `markdown-unsupported-root`。读取节点不拥有的插槽会抛出异常。
 
-### CJK 强调符
+### CJK 强调符 [#cjk-emphasis]
 
 CommonMark 在标点符号紧接粗体文本末尾且其后紧跟字母时，会将 `**` 视为字面字符，因此 `这是**重点。**然后继续` 会保持为纯文本。启用 `syntax: { cjk: true }` 后，中日韩文本旁的粗体、删除线和 `*` 斜体都会被正确识别为标记。不含 CJK 字符的源码则按 CommonMark 原生规则读取。`MarkdownKit` 默认启用了该选项：
 
@@ -684,7 +684,7 @@ MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
 
 序列化遵循相同规则，因此在 CJK 文本旁的粗体、斜体和删除线会使用纯 `**`、`*` 和 `~~` 写入，无需使用 HTML 字符实体。在 CJK 标点位于闭合分隔符之前时，其他 CommonMark 阅读器可能会将 `*` 和 `**` 保留为字面文本。若希望改用下划线写入斜体，请传入 `format: { emphasis: '_' }`。
 
-## 结果与诊断
+## 结果与诊断 [#results-and-diagnostics]
 
 解析成功会包含警告信息以及且仅包含一个有效载荷（carrier）。解析失败会包含以错误排在首位的非空诊断元组，且不包含载荷。序列化在 `data` 上遵循同样的规则。
 
@@ -724,11 +724,11 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 
 默认限制为 5 MiB UTF-8 源码大小、100,000 个解析节点以及 256 级深度。`limits` 中的每个覆盖项都必须是正安全整数；无效值会抛出 `TypeError`。Markdown 在解析前校验字节数，在解析过程中校验深度，在转换 AST 前校验节点数量。
 
-## API 参考
+## API 参考 [#api-reference]
 
 <ApiReference entrypoint="platejs/markdown" runtimeOnly />
 
-### 编辑器方法与共享选项
+### 编辑器方法与共享选项 [#editor-methods-and-shared-options]
 
 当安装了 `MarkdownPlugin` 后，来自 `platejs/markdown` 的 `parseMarkdown`、`serializeMarkdown` 和 `markdownStream` 接受一个编辑器实例，并基于其安装的 `plugins` 和 `schema` 运行。独立调用时传入 `{ plugins, schema? }` 代替编辑器。
 
@@ -737,10 +737,10 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 - **Serialize：** `document`（仅编辑器调用时）、`lossPolicy`、`projection`（`'accepted'` 或 `'proposed'`，存在未决修改建议时必填）、`plainMarks`、`preserveEmptyParagraphs`（默认为 `true`）、`format` 以及 `spread`（默认为 `false`）。
 - **Plugin state：** `MarkdownPlugin` 存储 `syntax`、`format` 和 `plainMarks`。`format` 用于配置分隔符和表格格式（`tablePipeAlign: false` 会输出不带填充对齐的新表格）。
 
-## Git/MDX 同步工作台
+## Git/MDX 同步工作台 [#gitmdx-sync-workbench]
 
 若要在 Git `.md` 和 `.mdx` 仓库上进行可视化编辑，同时不重新格式化未触及的块、YAML/TOML 注释、引用定义或 MDX 孤岛（islands），可安装以 MIT 许可复制的工作台（`npx shadcn@latest add @plate/gitsync`），或在 [Git/MDX Sync & Living RFCs](/blocks/gitsync-demo) 体验在线演示。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) 用于支持 `llmstxt.org` v2.1 `/llms.txt`、单页 `.md` 和 `Accept: text/markdown` 内容协商；提供了 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) 用于导出清晰的受众 Markdown；以及 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) 用于生成差异极小的 GitHub 和 GitLab `.md`/`.mdx` PR、保留 front matter 以及配合 `plate-deploy-cloudflare` 部署动态 RFC 检查清单。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于脱敏 `/llms.txt` 订阅源、合并前机密扫描、内部章节脱敏、离线链接/锚点校验、`pgs1.` 签名印章以及 `plate verify` CI 探测。详情请参阅[定价](/pricing)。

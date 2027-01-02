@@ -5,7 +5,7 @@ description: "为节点、文本、Mark、选区和 Root 运行原子事务变�
 
 Transform 是在 `editor.update(...)` 内部使用的事务辅助函数。
 
-## 基本用法
+## 基本用法 [#basic-usage]
 
 ```typescript
 import { insertText } from "platejs";
@@ -15,7 +15,7 @@ editor.update((tx) => {
 });
 ```
 
-## 本页内容
+## 本页内容 [#on-this-page]
 
 - [文本方法](/docs/api/editor-transforms#text-methods)
 - [块与节点方法](/docs/api/editor-transforms#block-and-node-methods)
@@ -26,7 +26,7 @@ editor.update((tx) => {
 - [Record 方法](/docs/api/editor-transforms#record-methods)
 - [可覆盖命令](/docs/api/editor-transforms#overridable-commands)
 
-## 文本方法
+## 文本方法 [#text-methods]
 
 从 `platejs` 导入文本动词操作，并将 `tx` 作为第一个参数传入。
 
@@ -58,7 +58,7 @@ editor.update((tx) => {
 });
 ```
 
-## 块与节点方法
+## 块与节点方法 [#block-and-node-methods]
 
 #### `insertBlocks(tx, nodes: readonly NodeJSON[], beside: NodeKey | Point, side?: 'before' | 'after')`
 
@@ -142,7 +142,7 @@ export function setCalloutIcon(editor: Editor, key: NodeKey) {
 
 将 `block` 从其直接容器父级中提升出来。
 
-## Mark 方法
+## Mark 方法 [#mark-methods]
 
 #### `setMark(tx, name: string, value: Json, target?: Span)`
 
@@ -168,7 +168,7 @@ editor.update((tx) => {
 });
 ```
 
-## 选区方法
+## 选区方法 [#selection-methods]
 
 #### `select(tx, target: Selection | Span | Point | null)`
 
@@ -201,7 +201,7 @@ export function selectBlocks(editor: { update: (fn: (tx: any) => void) => void }
 }
 ```
 
-## 切片方法
+## 切片方法 [#slice-methods]
 
 #### `insertSlice(tx, content: Slice, target?: Span)`
 
@@ -217,7 +217,7 @@ export function pasteSlice(editor: { update: (fn: (tx: any) => void) => void }, 
 }
 ```
 
-## 值与 Root 方法
+## 值与 Root 方法 [#value-and-root-methods]
 
 #### `rootsReplace(tx, name: string | undefined, children: readonly NodeJSON[])`
 
@@ -241,7 +241,7 @@ editor.update((tx) => {
 
 删除命名辅助 root。
 
-## Record 方法
+## Record 方法 [#record-methods]
 
 #### `recordSet(tx, collection: string, id: string, value: Props)`
 
@@ -255,7 +255,7 @@ editor.update((tx) => {
 
 从 `collection` 中删除一条记录。
 
-## 可覆盖命令
+## 可覆盖命令 [#overridable-commands]
 
 当已安装的插件覆盖必须在默认变换前运行时，使用 `tx.run(Command, input)`：
 

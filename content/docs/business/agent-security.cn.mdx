@@ -7,7 +7,7 @@ description: 将 withAgentSecurity(policy) 组合到 Security Kernel 上，以�
 
 `@plate-business/agent-security` 安装到 `src/server/plate-security/agent-security/`，并通过 `withAgentSecurity(policy)` 扩展 `@plate-business/security-kernel`。**Plate Agent** 内置打包了 Core 以及此扩展包。
 
-## 包含的策略模块
+## 包含的策略模块 [#included-policy-modules]
 
 - **入门模板与拓扑（`agent-starter`、`starter-topology`）：** 跨租户线程、工件及同步隔离，服务端派生的问卷与 WebMCP 仅建议（suggest-only）防护，零回显提示词与附件 DLP，部署拓扑白名单，以及签名交接凭据。
 - **工作区与工件（`agent-workspace`、`agent-artifact-workspace`）：** 故障闭锁（Fail-closed）托管工作区策略；agent 作用域写入上限与令牌重放检查；涵盖编辑、重新排序、标题拆分、嵌套根节点及回滚的服务端小节锁；设计令牌锁；零预言机（zero-oracle）Share 与 Remix 分支；子 agent 非越权及签名检查点凭据。
@@ -16,7 +16,7 @@ description: 将 withAgentSecurity(policy) 组合到 Security Kernel 上，以�
 - **深度研究出站（`deep-research`）：** 双通道提供商与网络抓取（web-fetch）出站白名单、逐跳 SSRF 与 DNS 重新绑定防护、机密污点 POST 正文与 URL DLP、CSPRNG 聚光标记（spotlighting）、代码片段验证的引用，以及仅建议准入。
 - **交互式 UI 块与小组件（`live-blocks`、`mcp-apps`）：** 故障闭锁服务端目录、跨主根与嵌套根的解析后 URL 和公式准入、零预言机实时块与记录元数据脱敏、组织不可放宽的 MCP Apps CSP 请求头、SHA-256 `ui://` 模板固定、应用可见性与跨服务器工具调用防火墙，以及安全链接打开。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 从安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity`，并从 `@/server/plate-security/agent-security` 中导入 `withAgentSecurity`，然后将它们与策略组合：
 
@@ -41,11 +41,11 @@ export const kernel = createPlateSecurity(
 );
 ```
 
-## 搭配 Pro 扩展包
+## 搭配 Pro 扩展包 [#pairing-pro-packs]
 
 与 `@plate-pro/agent-starter`、`@plate-pro/agent-runtime`、`@plate-pro/workspace-ai`、`@plate-pro/deep-research`、`@plate-pro/live-blocks` 和 `@plate-pro/mcp-apps` 配合使用。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Plate Business](/docs/business)
 - [Security Kernel](/docs/business/security-kernel)

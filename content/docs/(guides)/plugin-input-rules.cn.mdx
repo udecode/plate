@@ -7,20 +7,20 @@ Plugin Input Rules 负责转换编辑器中输入的模式：Markdown 前缀变�
 对于节点行为策略（例如 `Enter` 或 `Backspace` 在块内部的行为方式），请使用 [Plugin Rules](/docs/plugin-rules)。
 本页涵盖内置的 Markdown 规则、本地文本替换、自定义编写、执行顺序以及辅助函数参考。
 
-## 本页导览
+## 本页导览 [#on-this-page]
 
-- [什么是 Plugin Input Rules](#什么是-plugin-input-rules)
-- [快速开始](#快速开始)
-- [功能专属 Markdown 规则](#功能专属-markdown-规则)
-- [本地复制的快捷方式](#本地复制的快捷方式)
-- [自定义规则](#自定义规则)
-- [规则执行机制](#规则执行机制)
-- [API 参考](#api-参考)
+- [什么是 Plugin Input Rules](#what-plugin-input-rules-are)
+- [快速开始](#quick-start)
+- [功能专属 Markdown 规则](#feature-owned-markdown-rules)
+- [本地复制的快捷方式](#local-copied-shortcuts)
+- [自定义规则](#custom-rules)
+- [规则执行机制](#how-rule-execution-works)
+- [API 参考](#api-reference)
 
-## 什么是 plugin input rules
+## 什么是 plugin input rules [#what-plugin-input-rules-are]
 
 当您键入字符、按下 Enter 键或粘贴数据时，Plate 会在运行默认转换之前询问每个已注册的输入规则“是否触发？”。
-每个规则声明一个目标（`insertText`、`insertBreak` 或 `insertData`）、一个可选的 `enabled` 门禁、一个检查当前选区并返回匹配载荷的 `resolve` 函数，以及一个执行转换的 `apply` 函数。第一个其 `resolve` 返回非 undefined 载荷的规则将获得执行机会；如果没有任何匹配，默认转换将照常运行。`insertData` 规则可以声明 `followUp` 而不是 `apply`，以便在粘贴落地后运行，详见[后续粘贴规则](#后续粘贴规则)。
+每个规则声明一个目标（`insertText`、`insertBreak` 或 `insertData`）、一个可选的 `enabled` 门禁、一个检查当前选区并返回匹配载荷的 `resolve` 函数，以及一个执行转换的 `apply` 函数。第一个其 `resolve` 返回非 undefined 载荷的规则将获得执行机会；如果没有任何匹配，默认转换将照常运行。`insertData` 规则可以声明 `followUp` 而不是 `apply`，以便在粘贴落地后运行，详见[后续粘贴规则](#follow-up-paste-rules)。
 
 职责清晰划分为三个层级：
 
@@ -39,7 +39,7 @@ Plugin Input Rules 负责转换编辑器中输入的模式：Markdown 前缀变�
 **输入规则始终是显式的。** 注册插件不会激活任何规则；您必须将它们传递给 `inputRules`。没有隐藏的默认集合，也没有基于字符串键的激活层。
 </Callout>
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 输入规则作为具体的实例提供，您可以将它们传递到插件的 `inputRules` 数组中。最快的两种设置方式是：
 
@@ -48,7 +48,7 @@ Plugin Input Rules 负责转换编辑器中输入的模式：Markdown 前缀变�
 
 您可以选择使用其中一个、两者兼用，或者都不使用。
 
-### 添加功能专属 Markdown 规则
+### 添加功能专属 Markdown 规则 [#add-feature-owned-markdown-rules]
 
 使用您已用于节点和标记的相同 kit。每个 kit 都会在对应的插件上注册自己的 Markdown 规则，因此无需手动连接：
 
@@ -76,7 +76,7 @@ const editor = createEditor({
 
 键入 `# ` 会创建 H1，`**bold**` 启用加粗标记，三个反引号围栏创建代码块，`- ` 开始无序列表，`[label](url)` 创建链接，依此类推。每个 kit 管理自己的规则连接；kit 源代码中精确展示了它注册了哪些规则以及注册在哪些插件上。
 
-### 添加本地文本替换
+### 添加本地文本替换 [#add-local-text-substitutions]
 
 `AutoformatKit` 是复制到您应用中的注册表代码，底层使用 `createTextSubstitutionInputRule`。您拥有该代码并可以编辑这些模式。
 
@@ -96,15 +96,15 @@ const editor = createEditor({
 **功能专属规则与文本替换属于不同层级。** Markdown 快捷方式存在于拥有语义的功能包中（`platejs`、`platejs`、……）。文本替换则是存在于您应用中的字形替换。
 </Callout>
 
-Kit 是快捷途径。如果您更倾向于手动连接规则（挑选激活哪些 Markdown 变体、覆盖优先级，或按应用限制规则门禁），请跳至[功能专属 Markdown 规则](#功能专属-markdown-规则)了解手动配置方式。
+Kit 是快捷途径。如果您更倾向于手动连接规则（挑选激活哪些 Markdown 变体、覆盖优先级，或按应用限制规则门禁），请跳至[功能专属 Markdown 规则](#feature-owned-markdown-rules)了解手动配置方式。
 
 不到一分钟即可掌握全部接口。输入 `# `，输入 `->`，亲眼见证效果落地。
 
-## 功能专属 Markdown 规则
+## 功能专属 Markdown 规则 [#feature-owned-markdown-rules]
 
 功能包导出了语义规则系列。每个系列公开一个或多个工厂函数，返回具体的规则供您传递到对应插件的 `inputRules` 中。
 
-### 基础块
+### 基础块 [#basic-blocks]
 
 基础块规则随 `platejs` 一起提供。按插件分别注册它们。
 
@@ -143,7 +143,7 @@ export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
 
 `---`、`___ ` 和 `*** ` 各自创建一条水平分割线。传递 `{ variants: ['-'] }`（或 `['-', '_', '*']` 的任意子集）以仅启用所需的标记。
 
-### 基础标记
+### 基础标记 [#basic-marks]
 
 标记规则位于相同的包中。每个工厂函数返回一个单独的规则，因此请为您想要支持的每个触发器注册一个。
 
@@ -228,7 +228,7 @@ export const AdditionalMarkInputRulesKit = [
 
 行内代码使用 `` `x` ``。删除线使用 `~~x~~`。下标为 `~x~`，上标为 `^x^`，且中间的文本需要包含字母或数字，因此 `^_^` 保持为纯文本。与其他标记规则不同，这两个规则也支持在单词内部开启，如 `H~2~O` 和 `X^2^`。在这些情况下，开定界符必须跟在 ASCII 字母、数字或 `)` 之后，且中间的文本必须是 ASCII 字母或数字，任一端可带有可选的正负符号。安装 `CodePlugin` 时，行内输入规则不会在行内代码内生效。启用像 `CodeRules.markdown()` 这样的字面量标记规则时，在行内代码外部存在可能被 `` `x` `` 简写闭合的未闭合反引号之后，标记规则也会保持为字面量。高亮使用 `==x==`，或带有 `variant: '≡'` 的 `≡x≡`。
 
-### 代码块
+### 代码块 [#code-blocks]
 
 代码块使用围栏（fence），这使得它们不同于简单的标记或块前缀。传递 `on` 以选择围栏何时提交：`'space'`、`'break'` 或 `'match'`。
 
@@ -273,7 +273,7 @@ const codeBlockRule = CodeBlockRules.markdown({
 });
 ```
 
-### 列表
+### 列表 [#lists]
 
 列表规则位于 `platejs` 中，并在单一的 `ListPlugin` 上注册。每个工厂函数对应一种形式。
 
@@ -301,7 +301,7 @@ export const ListInputRulesPlugin = ListPlugin.configure({
 - `OrderedListRules.markdown({ variant })` 接受 `'.'` 或 `')'`。规则会解析前导数字并从该数字开始列表，因此 `3. ` 创建从 3 开始的列表。
 - `TaskListRules.markdown({ checked })` 将 `[]` 映射为未选中的任务，将 `[x]` 映射为选中的任务。
 
-### 数学公式
+### 数学公式 [#math]
 
 数学公式有两种形式：行内 `$x$` 和块级 `$$x$$`。它们特意分开设计，以便应用可以仅启用其中一种而无需启用另一种。
 
@@ -320,7 +320,7 @@ export const MathInputRulesKit = [
 
 `variant: '$'` 是行内公式（带定界符的标记规则）。`variant: '$$'` 是块围栏，因此它接受 `on: 'match' | 'break'`。该示例使用了 `on: 'break'`，它会在围栏后按下 Enter 键时提交块级公式。
 
-### 链接
+### 链接 [#links]
 
 链接规则是将文本包装在链接节点中，而不是替换字符。自动链接规则会链接 `LinkPlugin` 的 `parseUrl` 识别且 `allowedSchemes` 允许的标记；参见 [Link](/docs/link)。
 
@@ -349,7 +349,7 @@ export const LinkInputRulesPlugin = LinkPlugin.configure({
 
 这就是完整的内置功能规则目录。您添加的每个包都会提供它自己的规则；编辑器在您注册它们的瞬间就会采用。
 
-## 本地复制的快捷方式
+## 本地复制的快捷方式 [#local-copied-shortcuts]
 
 有时您需要一些不属于任何功能包的小型文本替换（弯引号、箭头、分数、商标符号）。对此请使用 `createTextSubstitutionInputRule`。
 
@@ -383,7 +383,7 @@ export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', buil
 - `trigger` 默认为每个匹配项的最后一个字符，这几乎总是符合预期的。仅当需要不同的提交字符时才覆盖它。
 - `enabled` 控制整个规则的门禁，因此您不必单独保护每个模式。
 
-### 以 AutoformatKit 为起点
+### 以 AutoformatKit 为起点 [#use-autoformatkit-as-a-starting-point]
 
 Plate 注册表中的 `autoformat.tsx` 文件接入了一整套替换：箭头、比较符号、等式符号、分数、法律符号、弯引号和度数符号。它们都不会在代码块内部运行，因为没有任何输入规则会在那里运行。将其复制到您的应用中并编辑这些模式。
 
@@ -418,11 +418,11 @@ export const AutoformatKit = [AutoformatShortcutsPlugin];
 **对本地替换使用复制的代码。** 在复制的注册表代码或您自己的本地 kit 中，使用功能专属的 `inputRules` 编写项目特定的替换，以便规则保持可见且可编辑。
 </Callout>
 
-### 何时使用 defineInputRule
+### 何时使用 defineInputRule [#when-to-reach-for-defineinputrule]
 
 文本替换涵盖了字形对字形的场景。当您需要更多功能时（读取当前块、分发更丰富的转换，或检测不是简单字符匹配的模式），请降级到 `defineInputRule` 或底层构建器之一。
 
-## 自定义规则
+## 自定义规则 [#custom-rules]
 
 以上所有内容都是基于两个底层编写接口构建的：
 
@@ -431,7 +431,7 @@ export const AutoformatKit = [AutoformatShortcutsPlugin];
 
 当现成的规则系列均不满足您的需求，或者您正在编写自己的可复用规则系列时，请参考本节。
 
-### 注册显式规则实例
+### 注册显式规则实例 [#register-explicit-rule-instances]
 
 规则是具体对象。您将它们原样传递给 `inputRules`。要覆盖已完成实例上的字段（如 `priority` 或 `enabled`），请展开规则并替换该字段：
 
@@ -468,7 +468,7 @@ const gatedBlockquoteRule = {
 };
 ```
 
-### 编写规则系列
+### 编写规则系列 [#author-a-rule-family]
 
 当您发布包时，通常需要一个像 `MyNodeRules.markdown(...)` 这样的公共工厂，它接受一个精简的选项对象并隐藏底层规则管道。编写一个普通函数，并在 `apply` 需要所有者的具类型事务组时返回 `defineInputRule(owner, rule)`。
 
@@ -502,11 +502,11 @@ export const CustomBulletedListRules = {
 
 该函数使用常规 TypeScript 管理公共选项和默认值。绑定所有者的重载会推断出 `tx.list` 和匹配载荷，无需回调注解。当规则只需要核心事务命令时，请使用单参数的 `defineInputRule(rule)`。
 
-## 规则执行机制
+## 规则执行机制 [#how-rule-execution-works]
 
 输入规则在 `insertText`、`insertBreak` 和 `insertData` 转换中运行。对于每次调用，运行时都会按优先级顺序遍历该目标的所有已注册规则，第一个通过 `enabled` 并生成非 undefined 的 `resolve` 的规则将调用 `apply`。
 
-### 规则在何处运行
+### 规则在何处运行 [#where-rules-run]
 
 当选区位于代码块内部时，不运行任何规则。键入 `# `、`**x**` 或 `->`、在 `$$` 后按 Enter 键以及粘贴 URL 都会保留原样文本。这同样适用于键入文本、Enter 和粘贴数据，并且规则无法通过 `enabled` 或 `resolve` 重新选择生效。
 
@@ -534,7 +534,7 @@ export const LiteralPlugin = definePlugin({
 
 将元素类型字符串或标记键传递给 `inputRuleVeto.of(...)`（或者在动态匹配时读取 `pluginElementType(editor, Plugin)`）。
 
-### 目标 (Targets)
+### 目标 (Targets) [#targets]
 
 规则的 `target` 字段决定了它在哪一个通道中运行。
 
@@ -552,7 +552,7 @@ export const LiteralPlugin = definePlugin({
 
 `defineInputRule` 允许您通过直接设置 `target` 字段来选择任何目标。
 
-### 选区上下文
+### 选区上下文 [#selection-context]
 
 `enabled` 和 `resolve` 接收只读上下文。`apply` 接收相同的快照派生值，以及已接受的事务和具类型的延续函数。匹配过程不能变更编辑器。
 
@@ -574,7 +574,7 @@ export const LiteralPlugin = definePlugin({
 
 已被接受的规则的 `apply` 上下文会添加 `tx`、`next` 和 `decline`。只能通过 `tx` 进行变更。当匹配的转换无法应用时，返回 `decline()`；草稿更改将被丢弃，原始输入照常运行。返回 `next()` 可以在规则的前缀操作后运行原始命令，或者将替换的文本/数据传递给特定于目标的 `next(...)` 重载。
 
-### 生命周期
+### 生命周期 [#lifecycle]
 
 对于每次转换调用，运行时都会按优先级顺序（最高优先）遍历规则：
 
@@ -598,7 +598,7 @@ export const LiteralPlugin = definePlugin({
 **将 `enabled` 用于策略，而不是 `match`。** 匹配器应该只关注规则的*语法*（哪种模式算作命中）。门禁控制（“不要在 callout 内部触发”、“仅在此插件处于活动状态时触发”）属于 `enabled`。仅为了抑制规则而从 `resolve` 返回 `undefined` 虽然有效，但它掩盖了意图，使规则难以组合。
 </Callout>
 
-### 后续粘贴规则
+### 后续粘贴规则 [#follow-up-paste-rules]
 
 `insertData` 规则可以声明 `followUp` 而不是 `apply`。后续规则不会改动粘贴本身，并在粘贴之后作为独立的撤销步骤运行。一次撤销会退回后续规则所做的更改并保留粘贴内容。在两次操作之间历史记录未保存任何内容的前提下，第二次撤销会退回粘贴内容。来自 `platejs/media` 的 `MediaEmbedRules.autoEmbed` 就是其中之一；参见 [Media](/docs/media#mediaembedrulesautoembed)。
 
@@ -631,11 +631,11 @@ const spaceAfterTypedLink = defineInputRule({
 - `resolve` 和 `followUp` 必须是同步的。返回 Promise 的 `resolve` 会在粘贴落地之前抛出异常，返回 Promise 的 `followUp` 也会抛出异常，并且编辑器会报告每个 Promise 的 rejection。
 - 通过 `defineInputRule` 声明后续规则。它会检查 `followUp` 是否接受 `resolve` 返回的内容，并且 `inputRules` 会拒绝写为普通对象的后续规则。
 
-## API 参考
+## API 参考 [#api-reference]
 
 底层接口。当高阶工厂函数无法满足您的用例时使用。以下所有内容均从 `platejs` 导出。
 
-### 规则目标 (Rule targets)
+### 规则目标 (Rule targets) [#rule-targets]
 
 ```ts
 type InputRuleTarget = 'insertText' | 'insertBreak' | 'insertData';
@@ -667,7 +667,7 @@ const copyrightRule = defineInputRule({
 });
 ```
 
-将其用于原始的 `insertText`、`insertBreak` 或 `insertData` 规则。匹配载荷类型从 `resolve` 流向 `apply`，或在[后续粘贴规则](#后续粘贴规则)中流向 `followUp`，而 `inputRules` 仅接受来自 `defineInputRule` 的后续粘贴规则。绑定所有者的重载还会暴露所有者的具类型 `tx` 组，无需显式的回调注解。
+将其用于原始的 `insertText`、`insertBreak` 或 `insertData` 规则。匹配载荷类型从 `resolve` 流向 `apply`，或在[后续粘贴规则](#follow-up-paste-rules)中流向 `followUp`，而 `inputRules` 仅接受来自 `defineInputRule` 的后续粘贴规则。绑定所有者的重载还会暴露所有者的具类型 `tx` 组，无需显式的回调注解。
 
 ### createMarkInputRule
 
@@ -800,7 +800,7 @@ export const VetoExamplesPlugin = definePlugin({
 });
 ```
 
-贡献它的自定义元素示例请参见[规则在何处运行](#规则在何处运行)。
+贡献它的自定义元素示例请参见[规则在何处运行](#where-rules-run)。
 
 ### defineInputRule
 
@@ -845,7 +845,7 @@ export const quoteStartRule = createBlockInputRule({
 });
 ```
 
-### 功能包规则系列
+### 功能包规则系列 [#package-rule-families]
 
 以下每个系列都是其所在包的单独导出项。每次调用 `.markdown()`（或 `.autolink()`）都会返回一个具体规则，供您传递到对应插件的 `inputRules` 中。
 
@@ -871,7 +871,7 @@ export const quoteStartRule = createBlockInputRule({
 
 每个系列的工厂函数都接受一个精简的选项对象；具体格式请参见上面的各节示例。
 
-## 自动格式化套件 (Autoformat kit)
+## 自动格式化套件 (Autoformat kit) [#autoformat-kit]
 
 安装 `@plate/autoformat`，以在功能专属的 Markdown 快捷方式之上，叠加现成的文本替换（箭头、破折号、弯引号、分数）：
 
@@ -893,6 +893,6 @@ const editor = createEditor({
 });
 ```
 
-## 已验证行为
+## 已验证行为 [#verified-behavior]
 
 <SpecList spec="autoformat" />

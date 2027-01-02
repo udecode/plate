@@ -7,7 +7,7 @@ Plate 编辑器提供了纯读取辅助函数、原子级 `editor.update(...)` �
 
 [Editor 参考](/docs/api/core/plate-editor)涵盖了 React hooks 和编辑器配置。本页面主要介绍无头编辑器和挂载编辑器通用的核心文档操作。
 
-## 创建编辑器
+## 创建编辑器 [#creating-an-editor]
 
 #### `createEditor(options?) => Editor`
 
@@ -22,7 +22,7 @@ const editor = createEditor({
 });
 ```
 
-## 读取状态
+## 读取状态 [#reading-state]
 
 将 `editor`、`editor.state` 或事务 `tx` 传递给来自 `platejs` 的纯读取函数：
 
@@ -66,7 +66,7 @@ export function inspectEditor(editor: Editor) {
 }
 ```
 
-### 核心读取辅助函数
+### 核心读取辅助函数 [#core-read-helpers]
 
 | 辅助函数 | 描述 |
 | --- | --- |
@@ -88,7 +88,7 @@ export function inspectEditor(editor: Editor) {
 | `isInline(state, node)` | 检查 `node` 是否为 `state.schema` 中的文本或内联元素。 |
 | `isTextblock(state, type)` | 检查 `type` 是否为 `state.schema` 中的文本块。 |
 
-## 定位节点
+## 定位节点 [#locating-nodes]
 
 `editor.doc` 用于在扁平整数位置、树路径和稳定的 `NodeKey` 句柄之间进行映射：
 
@@ -107,7 +107,7 @@ export function locateHeading(editor: Editor, id: string) {
 }
 ```
 
-## 更新状态
+## 更新状态 [#updating-state]
 
 #### `editor.update(fn, meta?) => Receipt`
 
@@ -164,7 +164,7 @@ if (receipt && hasEdits(receipt)) {
 }
 ```
 
-## 订阅与历史记录
+## 订阅与历史记录 [#subscriptions-and-history]
 
 使用 `editor.subscribe(listener)` 订阅已提交的更新：
 
@@ -189,7 +189,7 @@ if (history?.canUndo) history.undo();
 if (history?.canRedo) history.redo();
 ```
 
-## 根节点与记录
+## 根节点与记录 [#roots-and-records]
 
 在事务内部读取和更新次级根节点或无根记录：
 
@@ -224,6 +224,6 @@ editor.update((tx) => {
 });
 ```
 
-## Schema 行为
+## Schema 行为 [#schema-behavior]
 
 使用 `getPluginStore(editor, plugin)` 读取插件状态，并使用 `hasPlugin(editor, plugin)` 检查插件是否存在。从 `editor.state.schema` 中读取编译后的节点和标记定义，并使用 `isInline(editor.state, node)`、`isTextblock(editor.state, type)`、`isTextOnly(editor.state, type)` 和 `allowsMark(editor.state, type, name)` 检查元素角色。

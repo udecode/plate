@@ -14,7 +14,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 针对常见标记键的叶子节点插件。
 - 通过各个标记插件提供切换（Toggle）转换能力。
@@ -25,11 +25,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `BasicMarksKit` 是完整的客户端 Registry Kit。它包含标记插件、输入规则、`CodeLeaf`、`HighlightLeaf` 以及 `KbdLeaf`。
 
@@ -45,7 +45,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-buttons]
 
 使用 `MarkToolbarButton` 直接切换标记状态。
 
@@ -66,7 +66,7 @@ export function BoldToolbarButton() {
 
 </Steps>
 
-## 职责划分
+## 职责划分 [#ownership]
 
 | 层面 | 归属 | 功能说明 |
 |---------|-------|--------------|
@@ -77,7 +77,7 @@ export function BoldToolbarButton() {
 
 该包独立导出各项标记功能，Registry 则提供可编辑与静态标记预设。
 
-## 标记集
+## 标记集 [#mark-set]
 
 | 标记 | 插件 | 默认属性 | 快捷键 | 渲染标签 | 说明 |
 |------|--------|-----|----------|--------|-------|
@@ -97,7 +97,7 @@ export function BoldToolbarButton() {
 
 [清除格式](/docs/clear-formatting) 可一次性移除集合中的所有标记。
 
-## 输入规则
+## 输入规则 [#input-rules]
 
 `BasicMarksKit` 会显式注册输入规则。核心包中的插件默认不启用它们。
 
@@ -113,7 +113,7 @@ export function BoldToolbarButton() {
 
 关于运行时模型，请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
 
-## 手动使用
+## 手动使用 [#manual-usage]
 
 当你需要自行组合标记时，请安装该包。
 
@@ -139,7 +139,7 @@ export const markPlugins = [
 ];
 ```
 
-## 组件
+## 组件 [#components]
 
 安装用于行内代码、高亮和键盘输入标记的叶子节点组件：
 
@@ -153,7 +153,7 @@ npx shadcn@latest add @plate/code @plate/highlight @plate/kbd
 
 <ComponentProps name="kbd" />
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 |-----|---------|-----|

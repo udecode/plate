@@ -10,7 +10,7 @@ Block Menu 是通过复制代码使用的 UI 组件。它仅在 React 中维护�
 
 <ComponentPreview name="block-menu-demo" caption="Right-click any block or click its handle to open the block context menu for turn-into, duplicate, and delete." />
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 `BlockMenuKit` 在可编辑区域上方渲染 `BlockContextMenu`；当同时安装了两个 kit 时，它还会为 `DndKit` 拖拽手柄菜单扩展 Ask AI、Turn into、Indent/Outdent、列表编号以及 Align 功能。复制的 `Editor` 组件负责渲染节点选区外观。
 
@@ -31,7 +31,7 @@ export function MyEditor() {
 
 仅在菜单保留 Ask AI 操作时才需要安装 `platejs/ai`。
 
-## 选区与键盘行为
+## 选区与键盘行为 [#selection-and-keyboard-behavior]
 
 在任何可编辑块或多块选区中按下 `Cmd+/`（Windows 和 Linux 上为 `Ctrl+/`）即可打开拖拽手柄操作菜单，并自动聚焦搜索输入框（`DndKit` 绑定了此快捷键，并在代码块内部让渡给 CodeMirror）。输入关键词可筛选快捷操作、`Turn into` 格式（包括简写，如 `h2`、`ul`、`todo` 和 `quote`）、`Color` 文本与背景色板（如 `blue` 或 `yellow bg`）以及 `Layout` 操作，按 `Enter` 键即可执行第一个匹配项。
 
@@ -53,7 +53,7 @@ export function StaticBlockElement(props: EditorElementProps) {
 }
 ```
 
-## 操作
+## 操作 [#actions]
 
 注册组件会读取精确的块选区，并将每次变更发送给对应的功能所有者：
 
@@ -77,6 +77,6 @@ export function StaticBlockElement(props: EditorElementProps) {
 
 <ComponentProps name="block-menu" />
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供 `Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板，以及用于浏览器 UI 与 IME 验证的 `@plate-pro/playwright-suite`（[Playwright Suite](/docs/pro/slices/playwright-suite)）。Plate Business 增加了包含 `browser-editor` 和 `browser-ime` CI 门禁的 `plate verify`（[Plate Verify](/docs/business/verify)）。详见[定价](/pricing)。

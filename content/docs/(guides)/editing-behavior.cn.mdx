@@ -5,7 +5,7 @@ description: 处理 Plate 插件中的 Enter、Backspace、合并、规范化和
 
 编辑行为是指从按键或事务命令到最终文档结构的执行路径。使用 [Plugin Rules](/docs/plugin-rules) 声明节点策略，并在需要显式 `editor.update(...)` 时使用 [Editor Methods](/docs/editor-methods)。本指南展示换行、删除、合并、规范化以及选区行为如何协同工作。
 
-## 本页导览
+## 本页导览 [#on-this-page]
 
 - [选择合适的实现层面](#choose-the-right-surface)
 - [运行时流水线](#runtime-pipeline)
@@ -17,7 +17,7 @@ description: 处理 Plate 插件中的 Enter、Backspace、合并、规范化和
 - [方案配方](#recipes)
 - [API 参考](#api-reference)
 
-## 选择合适的实现层面
+## 选择合适的实现层面 [#choose-the-right-surface]
 
 大多数编辑行为都应归于 `plugin.rules`。仅在规则表无法表达所需行为时，才使用显式事务命令或 Plate 插件。
 
@@ -34,7 +34,7 @@ description: 处理 Plate 插件中的 Enter、Backspace、合并、规范化和
 
 规则使通用的编辑器策略紧贴拥有该节点的插件。事务命令则是用于工具栏操作以及依赖应用状态行为的正确工具。
 
-## 运行时流水线
+## 运行时流水线 [#runtime-pipeline]
 
 Plate 首先解析插件，然后安装由这些插件贡献的 Plate 模式 (schema) 和插件片段。
 
@@ -61,7 +61,7 @@ key press or command
 
 每个结构规则叶节点都可以是直接值或解析器 (resolver)。解析器接收所属插件的上下文以及当前的 `node` 和 `path`。返回一个 action 来决定该叶节点的行为，或返回 `undefined` 进行委托。布尔值 `false` 是最终决定；它不会向下委托。这可以防止条件合并策略遮蔽不相关的换行或删除行为。
 
-## 换行行为
+## 换行行为 [#break-behavior]
 
 `rules.break` 控制由 `Enter` 调用的换行事务。
 
@@ -127,7 +127,7 @@ export const AppCalloutPlugin = definePlugin({
 
 该标注将普通 Enter 保留在标注内部，将空标注重置为段落，并在末尾出现空行后退出标注。
 
-## 删除行为
+## 删除行为 [#delete-behavior]
 
 `rules.delete` 控制折叠状态下的 `Backspace` 行为。展开的选区仍通过普通片段路径删除，除非整个编辑器都被选中。
 
@@ -208,7 +208,7 @@ export const QuoteItemPlugin = definePlugin({
 
 当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `replace(tx, ...)`。这意味着跨块删除仍会进入下方的合并流水线。
 
-## 合并行为
+## 合并行为 [#merge-behavior]
 
 合并行为决定两个节点是否可以连接，以及边界处的空节点是否会消失。
 
@@ -248,7 +248,7 @@ export const StableCalloutPlugin = definePlugin({
   合并规则不是单元格合并命令。`rules.merge` 在节点连接期间保护文档结构。表格单元格合并和拆分命令是来自 `platejs/table` 的 `tableMerge(tx)` 和 `tableSplit(tx)`（配合来自 `platejs/table/react` 的 `TablePlugin`）。
 </Callout>
 
-## 规范化行为
+## 规范化行为 [#normalize-behavior]
 
 `rules.normalize` 在 Plate 规范化期间运行。
 
@@ -272,7 +272,7 @@ export const AppLinkPlugin = definePlugin({
 
 尽量保持规范化规则简单直观。如果某个节点需要更复杂的结构修复，请编写收敛的 Plate 修正 (correction)，并通过构造函数的根 `corrections` 字段进行提供，以确保行为明确且可测试。
 
-## 选区行为
+## 选区行为 [#selection-behavior]
 
 `rules.selection` 控制在键入、删除和移动光标时标记及内联类边界的行为。
 
@@ -285,7 +285,7 @@ export const AppLinkPlugin = definePlugin({
 
 元素行为也会影响编辑。Plate 会在选区和事务逻辑运行之前，将 `schema.element.inline`、`schema.element.void`、`schema.element.selectable` 以及可标记内联 void 类型编译到 Plate 的模式中。
 
-## 方案配方
+## 方案配方 [#recipes]
 
 | 行为 | 配置 |
 | --- | --- |
@@ -301,7 +301,7 @@ export const AppLinkPlugin = definePlugin({
 
 对于列表元数据和代码块子节点，请将断言放在确切需要的叶节点上。例如，`rules.merge.removeEmpty: ({ node }) => isListItem(node) ? false : undefined` 允许列表功能保护列表项，同时将其他合并规则留给其标准所有者。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | 交互面 | 所有者 | 参考文档 |
 | --- | --- | --- |
@@ -314,7 +314,7 @@ export const AppLinkPlugin = definePlugin({
 | `commandFacet` | 收集声明式换行、合并、规范化和选区规则的 Facet | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
 | `tableMerge(tx)` | 表格功能包 | [Table](/docs/table#editing-behavior) |
 
-## 修正时机
+## 修正时机 [#correction-timing]
 
 命令会读取自身草稿写入的内容。在再次读取之前，请先构造预期的有效结构；修正操作会在事务收尾时运行。相关的写入共享同一个 `editor.update(...)` 并发布一次不可变提交。
 
@@ -322,7 +322,7 @@ export const AppLinkPlugin = definePlugin({
 
 使用 `setProps(tx, 'url', { at })` 删除可选字段。有效的属性值由已安装的模式决定。导入的 `Change` 值必须符合该模式的校验；系统不接受留待后续修复的无效值。
 
-### 全文档修复
+### 全文档修复 [#whole-document-repair]
 
 ```ts
 import { rootsReplace, valueOf } from 'platejs';
@@ -334,7 +334,7 @@ editor.update((tx) => {
 
 当加载的数据或已安装的修正需要进行全根维护遍历时调用此方法。它会启动一个跳过历史记录的更新，扫描主文档和命名根，并且对于已经规范的值不发布任何内容。它不能在另一个更新内部运行。常规功能命令使用变更范围收尾。
 
-## 尾部块
+## 尾部块 [#trailing-block]
 
 `TrailingBlockPlugin` (`platejs`) 作为规范化器运行，用于在活动根的末尾保留一个必需块（默认为 `ParagraphPlugin`），以确保用户在表格、媒体、标题或多列之后始终有一个可以输入内容的安全段落：
 

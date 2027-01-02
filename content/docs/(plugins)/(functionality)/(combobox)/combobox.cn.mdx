@@ -24,7 +24,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 基于普通编辑器文本的自动补全，触发符和查询词均输入在文档中。
 - 仅在用户于当前编辑器中输入触发符时打开弹窗。
@@ -34,18 +34,18 @@ docs:
 
 </PackageInfo>
 
-## 创建组合框插件
+## 创建组合框插件 [#create-a-combobox-plugin]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npm install platejs
 npx shadcn@latest add @plate/inline-combobox
 ```
 
-### 创建插件
+### 创建插件 [#create-the-plugin]
 
 在插件 schema 中保留插入的节点：
 
@@ -70,7 +70,7 @@ export const HashtagPlugin = definePlugin({
 });
 ```
 
-### 创建弹窗
+### 创建弹窗 [#create-the-popup]
 
 弹窗在编辑器旁边渲染，并控制触发策略。将它们放在同一个模块中（或从 `hashtag-plugin.tsx` 导入 `HashtagPlugin`）。其内容读取在触发符后输入的查询词，并使用 `rankOptions` 对标签进行排序，最佳匹配排在最前面：
 
@@ -159,7 +159,7 @@ export function HashtagElement(props: EditorElementProps) {
 }
 ```
 
-### 添加到编辑器
+### 添加到编辑器 [#add-to-editor]
 
 将弹窗挂载到 `afterEditable` 插槽中，该插槽接收 `SlotProps` (`{ editor, mounted, children }`)：
 
@@ -178,13 +178,13 @@ const editor = createEditor({
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
 <ComponentPreview name="mention-demo" caption="Type @ to filter people from the inline combobox and press Enter to insert a mention chip." />
 <ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
 <ComponentPreview name="emoji-demo" caption="Type : followed by a keyword to filter and insert an emoji from the inline combobox." />
 
-## 交互行为
+## 交互行为 [#behavior]
 
 - 弹窗在用户输入触发符时打开。将光标移动到已存在的触发符文本后、撤销、粘贴以及远程编辑均不会打开弹窗。
 - 声明了 `inputRuleVeto` 的元素和标记（例如代码块和行内代码）会将键入的触发符保留为纯文本。跨越 veto 标记的触发符永远不会打开，将打开的查询转换为 veto 块会关闭弹窗并拒绝补全。

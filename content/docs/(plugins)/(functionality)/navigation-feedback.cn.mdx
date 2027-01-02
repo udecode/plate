@@ -7,7 +7,7 @@ description: 高亮显示目录、脚注、搜索或自定义导航跳转的目�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 在调用的已挂载视图（包括只读视图）中闪烁显示实时元素或行内文本范围。
 - 当目标元素或文本片段在文档中的位置发生变化时，保持高亮效果跟随。
@@ -18,9 +18,9 @@ description: 高亮显示目录、脚注、搜索或自定义导航跳转的目�
 
 Navigation Feedback 负责临时的视觉呈现。执行跳转的功能负责选择、聚焦和滚动。有关完整的脚注导航，请参阅 [Footnote API](/docs/footnote#navigate-between-reference-and-definition)。
 
-## 用法
+## 用法 [#usage]
 
-### React 插件
+### React 插件 [#react-plugin]
 
 `NavigationFeedbackPlugin` 已包含在 React 编辑器的默认配置中。要修改默认持续时间，请在 `plugins` 中配置该插件。配置后的插件将替换默认插件：
 
@@ -37,7 +37,7 @@ const editor = createEditor({
 
 默认持续时间为 `1600` 毫秒。传入 `NavigationFeedbackPlugin.configure({ enabled: false })` 可禁用该插件。
 
-### 闪烁高亮目标
+### 闪烁高亮目标 [#flash-a-target]
 
 在 `useEditor()` 返回的已挂载编辑器上调用来自 `platejs/react` 的 `navigationFeedbackFlashTarget(editor, options)`。解析该视图中元素的 `NodeKey` 并传入本次操作的呈现样式：
 
@@ -96,7 +96,7 @@ if (range) {
 
 对于已删除的 key、文本节点 key、折叠或越界的范围、来自其他编辑器或内容根节点的目标、不支持的范围装饰属性或未挂载的视图，该 API 会返回 `false`。无效的目标会保持当前的闪烁状态不变。传入负数、`NaN` 或非有限数值的 `duration` 会抛出 `RangeError`。
 
-### 设置目标样式
+### 设置目标样式 [#style-the-target]
 
 对于元素目标（`key`），`attributes` 接收渲染安全的整元素呈现属性（`ViewElementAttributes`），包括 `className`、`style`（包含 CSS 自定义属性 `--*`）、`placeholder` 以及 `data-*` 或 `aria-*` 属性。对于行内范围目标（`range`），`attributes` 接收 `className`、`style`（包含 `--*`）以及 `data-*` 或 `aria-*`。两者均排除了事件处理函数、ref 和 HTML 注入。插件会在每次闪烁时复制这些属性和样式对象。
 
@@ -136,7 +136,7 @@ export function FootnoteReferenceElement(props: EditorElementProps) {
 }
 ```
 
-### 清除反馈
+### 清除反馈 [#clear-feedback]
 
 ```tsx
 import { navigationFeedbackClear } from 'platejs/react';
@@ -146,7 +146,7 @@ navigationFeedbackClear(editor);
 
 清除操作会取消计时器，并返回此视图此前是否存在活动目标。
 
-## 插件
+## 插件 [#plugins]
 
 ### `NavigationFeedbackPlugin`
 
@@ -154,7 +154,7 @@ navigationFeedbackClear(editor);
 
 - `initialState.duration` (`number` *(可选)*): 默认反馈持续时间（以毫秒为单位）。**默认值：** `1600`。
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs/react` 导入独立的导航反馈辅助函数。
 
@@ -188,7 +188,7 @@ navigationFeedbackClear(editor);
 | --- | --- | --- |
 | `return` | `boolean` | 该已挂载视图此前是否存在需要清除的活动目标。 |
 
-## 相关文档
+## 相关文档 [#related-docs]
 
 - [Table of Contents](/docs/toc)
 - [Footnote](/docs/footnote)

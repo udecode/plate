@@ -17,7 +17,7 @@ interface ElementNode {
 }
 ```
 
-## 本页内容
+## 本页内容 [#on-this-page]
 
 - [行为类型](/docs/api/element#element-behavior-types)
   - [块级与行内](/docs/api/element#block-vs-inline)
@@ -26,26 +26,26 @@ interface ElementNode {
 - [静态方法](/docs/api/element#static-methods)
   - [检查方法](/docs/api/element#check-methods)
 
-## 元素行为类型
+## 元素行为类型 [#element-behavior-types]
 
 元素节点的行为根据 [Plate 编辑器的 Schema](/docs/api/editor-api#schema-behavior) 而有所不同。一个元素可以是：
 
 - 由 `state.schema.isInline(element)` 定义的“块级（block）”或“行内（inline）”
 - 由 `state.schema.isVoid(element)` 定义的“Void”或“非 Void”
 
-### 块级与行内
+### 块级与行内 [#block-vs-inline]
 
 “块级”元素只能与其他“块级”元素作为兄弟节点。“行内”节点可以与 `TextNode` 叶子节点或其他“行内”元素作为兄弟节点。
 
-### Void 与非 Void
+### Void 与非 Void [#void-vs-not-void]
 
 在非“Void”元素中，Plate 负责渲染其 `children`（例如，段落中的 `TextNode` 和行内子元素由 Plate 渲染）。而在“Void”元素中，Plate 管理 DOM 外壳和选区锚点，应用代码仅渲染可见内容。
 
-#### 支持 Mark 的 Void 元素
+#### 支持 Mark 的 Void 元素 [#voids-that-support-marks]
 
 某些 Void 元素实际上充当了文本的替身，例如 [Mention](/docs/mention) 示例，其中提及元素渲染了角色的名称。用户可能希望为此类 Void 元素设置加粗格式，或指定字体和字号，因此 `state.schema.isMarkableVoid(element)` 用于告知 Plate 是否对 Void 元素的文本子节点应用 Mark。
 
-#### 渲染 Void 元素
+#### 渲染 Void 元素 [#rendering-void-elements]
 
 在文档中保留空的文本子节点。将组件绑定到所属插件，并在渲染 `EditorElement` 时传入其 `children`，以便 Plate 保留可编辑外壳和选区锚点。
 
@@ -53,16 +53,16 @@ interface ElementNode {
 
 Markable Void 元素的文本子节点上的 Mark 可以控制其可见样式。Schema 的 `isMarkableVoid` 策略决定了编辑器是否应用这些 Mark。
 
-## 静态方法
+## 静态方法 [#static-methods]
 
 直接从 `platejs` 导入扁平化的元素辅助函数。
 
-### 检查方法
+### 检查方法 [#check-methods]
 
 #### `isElementNode(value: unknown) => value is ElementNode`
 
 检查 `value` 是否实现了 `ElementNode` 接口。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['isElementNode', 'ElementNode', 'Block']} />

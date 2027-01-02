@@ -8,7 +8,7 @@ docs:
 
 `platejs/test` 在 `platejs` 内部直接内置了无头编辑器 fixture、hyperscript JSX 辅助工具、`createDataTransfer`、`createEditorArbitrary` 以及 `browserHandle`，零额外运行时依赖或 peer 依赖。无需安装额外的包即可在原生 Node、Bun 或 Vitest 中使用。
 
-## 安装
+## 安装 [#installation]
 
 `platejs/test` 已内置于 `platejs`：
 
@@ -22,7 +22,7 @@ npm install platejs
 | `@testing-library/react` | 在 React 组件测试中挂载 `<EditorRoot>` 和 `<PlateView>` |
 | `@playwright/test` | 真实浏览器环境下的 Playwright 测试，配合 `platejs/test` 中的 `browserHandle` 和 `BROWSER_HANDLE_KEY` 使用（参见 [Browser](/docs/browser)） |
 
-## 搭建测试环境
+## 搭建测试环境 [#setting-up-tests]
 
 从 `platejs/test` 导入 `jsx` 和 `projectTestSelectionRange`，在纯 `.ts` 文件中使用 Node 内置测试运行器（`node:test`）、Vitest 或 Bun 构建类型安全的编辑器 fixture：
 
@@ -48,7 +48,7 @@ const stripIds = (nodes: readonly NodeJSON[]): unknown[] =>
 
 在配置了经典 JSX pragma（`/** @jsxRuntime classic */` 和 `/** @jsx jsx */`）的 `.tsx` 文件中，你也可以使用 JSX 标签（`<editor>`、`<hp>`、`<hh1>`、`<cursor />`、`<anchor />`、`<focus />`）编写相同的 fixture。
 
-## 测试 React 组件
+## 测试 React 组件 [#testing-react-components]
 
 当测试需要 React 组件渲染时，可直接使用 `@testing-library/react` 挂载 `<EditorRoot>` 和 `<PlateView>`：
 
@@ -72,9 +72,9 @@ const { getByRole } = render(
 assert.equal(getByRole('textbox').textContent, 'Hello');
 ```
 
-## 创建测试用例
+## 创建测试用例 [#creating-test-cases]
 
-### 编辑器状态表示
+### 编辑器状态表示 [#editor-state-representation]
 
 使用 `jsx` 声明编辑器树和选区点：
 
@@ -88,7 +88,7 @@ const input: TestEditorFixture = jsx(
 
 形如 `'hp'`、`'hh1'`..`'hh6'`、`'hheading'` 和 `'htable'` 的节点标签表示文档节点。特殊标签 `'cursor'`、`'anchor'` 和 `'focus'` 则表示选区端点。可以直接将 fixture 传递给 `createEditorFromFixture(input)`，或将 `input.children` 和 `input.selection` 传递给 `createEditor(...)`。
 
-### 测试 transform
+### 测试 transform [#testing-transforms]
 
 1. 定义输入 fixture 和预期的输出 fixture。
 2. 使用待测试的插件创建编辑器。
@@ -124,7 +124,7 @@ it('applies bold formatting', () => {
 });
 ```
 
-### 测试选区
+### 测试选区 [#testing-selection]
 
 将 `projectTestSelectionRange(selectionOf(editor))` 与 `projectTestSelectionRange(output.selection)` 进行对比：
 
@@ -162,7 +162,7 @@ it('collapses selection on backward delete', () => {
 });
 ```
 
-## 测试复杂场景
+## 测试复杂场景 [#testing-complex-scenarios]
 
 对于诸如表格等多节点插件，同时断言生成的文档树和投影后的选区：
 
@@ -217,7 +217,7 @@ describe('Table plugin', () => {
 });
 ```
 
-## 测试插件状态
+## 测试插件状态 [#testing-plugin-state]
 
 在测试配置了插件状态的剪贴板粘贴行为时，使用来自 `platejs/test` 的 `createDataTransfer`：
 
@@ -287,11 +287,11 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
 });
 ```
 
-## Mock 与真实 transform 对比
+## Mock 与真实 transform 对比 [#mocking-vs-real-transforms]
 
 Mock 有助于隔离回调，但 Plate 测试主要断言 transform 后真实的编辑器子节点和选区。运行真实的事务可验证插件是否与 schema 规则以及完整的编辑器状态干净地组合。
 
-## 自定义 fixture 词汇表
+## 自定义 fixture 词汇表 [#custom-fixture-vocabulary]
 
 使用来自 `platejs/test` 的 `createHyperscript` 创建领域专用的 fixture 工厂。它会生成普通节点值和选区标记；请仅在测试和 fixture 中保留使用。
 
@@ -307,7 +307,7 @@ const paragraph = h('paragraph', {}, 'Hello');
 
 内置的 `editor`、`fragment`、`element` 和 `text` 标签用于构建节点；`cursor`、`anchor` 和 `focus` 用于放置选区端点。`selection` 标签则用于构建选区范围。
 
-## 基于 Schema 的文档生成
+## 基于 Schema 的文档生成 [#schema-derived-document-generation]
 
 结合使用来自 `platejs/test` 的 `createEditorArbitrary` 与来自 `@platejs/cli/compiler` 的已编译 `EditorSchemaContract`，即可在无需额外依赖的情况下为基于属性的测试生成确定性且符合 schema 规范的文档。
 
@@ -332,6 +332,6 @@ assert.deepEqual(errors, []);
 
 当自定义插件声明了带有运行时 `validate` 函数且无法仅从 JSON 契约推断出的必选属性时，在选项中传入 `propertyValues`。调用 `arbitrary.next(random)` 可从自定义 PRNG 中抽取，或使用 `fc.integer().map(arbitrary.generate)` 与 `fast-check` 结合使用。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)，这是一套客户可自主运行的 Playwright 浏览器验证套件，涵盖键入、输入法组合输入（IME composition）、斜杠命令、表格导航、双标签页同步、Ink 笔触以及移动端视口。Plate Business 增加了 [`plate verify`](/docs/business/verify) CI，用于基于属性的编辑器模糊测试、多达 37 项可用安全检查的对抗性漏洞探测、收缩反例（shrunk counterexamples）以及零 PII 的 PR 验证。参见[定价](/pricing)。

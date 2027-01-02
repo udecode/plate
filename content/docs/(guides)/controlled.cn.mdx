@@ -5,7 +5,7 @@ description: 控制初始值、持久化、替换以及外部加载。
 
 Plate 与普通的受控文本输入框不同。编辑器掌控内容、选区、历史记录、插件状态和规范化（normalization）。本指南将介绍安全的控制节点：同步初始值、更改持久化、显式替换、重置以及由外部掌控的加载。
 
-## 值的所有权
+## 值的所有权 [#value-ownership]
 
 <Callout type="warning" title="请勿控制每次击键">
   不要将 `valueOf(editor)` 镜像到 React state 中并在每次更改时传回。这会与 Plate 的选区/历史记录机制产生冲突，并将正常的打字操作变成全文档替换循环。
@@ -21,7 +21,7 @@ Plate 与普通的受控文本输入框不同。编辑器掌控内容、选区�
 
 <Steps>
 
-### 设置初始值
+### 设置初始值 [#set-the-initial-value]
 
 将 `Value` 或同步初始化器传递给 `initialValue`。同步初始化器在解码 HTML 或其他模型感知格式时可以读取已编译的编辑器。
 
@@ -53,7 +53,7 @@ export function MyEditor() {
 }
 ```
 
-### 持久化更改
+### 持久化更改 [#persist-changes]
 
 当只需文档值时，使用 `onValueChange`。
 
@@ -163,7 +163,7 @@ export function PlainTextEditor({
 
 从 `platejs` 或 `platejs/react` 导入 `serializePlainText`。它返回 `{ data, diagnostics }`，而不是单纯的字符串。对于活跃的编辑器，使用 `serializePlainText(editor).data`；对于挂载编辑器之外的分离文档，使用 `serializePlainText(document, { plugins }).data`。请勿单独传递 `value`。如果需要增量字数、字符数和阅读时间统计，而无需在每次更改时重新序列化，请使用 `platejs/react` 中的 `useDocumentStats`。参见[导入与导出](/docs/serializing#serialize-plain-text)。
 
-### 替换或重置内容
+### 替换或重置内容 [#replace-or-reset-content]
 
 对外部更改使用事务组（transaction group）。`tx.value.replace(input, options?)` 接受 `DocumentJSON` 信封（`{ document, schema, selection? }`）或包含 `children`、`roots`、`meta`、`records` 和可选 `selection` 的快照对象，并拒绝任何其他字段。传入 `{ records: 'replace' }` 以替换存储的插件 records；默认情况下（`'merge'`），省略 `records` 会保留现有的 records。
 
@@ -221,7 +221,7 @@ export function ReplaceControls() {
 
 <ComponentPreview name="controlled-demo" caption="Load the published release to replace the whole document, edit it, then reset to the draft." />
 
-### 加载初始内容
+### 加载初始内容 [#load-initial-content]
 
 在构建编辑器之前加载远程内容。加载器负责处理中止、陈旧响应、重试和错误；编辑器接收单个同步的初始文档。
 
@@ -270,7 +270,7 @@ export function AsyncEditor() {
 }
 ```
 
-### 手动初始化
+### 手动初始化 [#initialize-manually]
 
 当启动后由其他系统掌控文档时（例如协同编辑或多步骤加载器），省略 `initialValue`。完整替换会针对当前输入运行配置的 schema 拟合。在替换事务之前，使用 `migrateDocument` 转换历史持久化数据。
 

@@ -14,7 +14,7 @@ docs:
 
 在编写代码前，可以通过[交互式文档迁移转换器](/blocks/document-migration?mode=import)在浏览器中测试你自己的 JSON，或者在[编辑器对比](/compare)中对比架构、功能与延迟。
 
-## 选择迁移路径
+## 选择迁移路径 [#choose-a-migration-path]
 
 选择与你的源格式匹配的入口点：
 
@@ -33,7 +33,7 @@ docs:
 | Markdown 文件与编辑器 | 来自 `platejs/markdown` 的 `parseMarkdown` | [Markdown](/docs/markdown) |
 | Word 与 Google Docs `.docx` 导出文件 | 来自 `platejs/docx` 的 `importDocx` | [DOCX](/docs/docx) |
 
-## 安装
+## 安装 [#install]
 
 安装一次 `platejs` 即可。所有七个 JSON 导入器以及 `detectDocumentFormat` 均内置于 `platejs/migrations` 中，无需额外的对等依赖包：
 
@@ -41,7 +41,7 @@ docs:
 npm install platejs
 ```
 
-## 快速入门
+## 快速入门 [#quick-start]
 
 每个导入器都接收原始 JSON 以及可选的 `ImportExternalDocumentOptions` 对象，并返回一个可区分联合的 `ImportExternalDocumentResult`。在将 `result.document` 传递给 `createEditor` 或存储到数据库之前，请先检查 `result.ok`：
 
@@ -78,11 +78,11 @@ export function openTiptapInPlate(rawJson: unknown) {
 }
 ```
 
-## 共享导入器约定
+## 共享导入器约定 [#shared-importer-contract]
 
 所有七个导入器共享相同的管线、结果类型、诊断目录、自定义映射器协议、URL 清理器和资源限额。
 
-### 损耗策略与诊断
+### 损耗策略与诊断 [#loss-policy-and-diagnostics]
 
 每次调用在成功时返回 `{ ok: true, document, diagnostics }`，失败时返回 `{ ok: false, diagnostics }`。每个 `ImportDiagnostic` 条目包含五个字段：
 
@@ -114,7 +114,7 @@ export function openTiptapInPlate(rawJson: unknown) {
 - `'allow'`（默认）：即使存在 `lossy` 诊断也返回 `{ ok: true, document, diagnostics }`，除非包裹层无效、超出限制或 `schema.assertDocument` 失败。
 - `'reject'`：只要有任何诊断的 `impact: 'lossy'`，就返回 `{ ok: false, diagnostics }`。安全清理（`javascript:` URL、危险的 CSS `url(...)`、原型污染键）和 schema 默认值均被标记为 `lossless`，因此不会导致严格迁移失败。
 
-### 自定义节点与自定义标记
+### 自定义节点与自定义标记 [#custom-nodes-and-custom-marks]
 
 传入 `customNodes` 和 `customMarks` 即可转换特定于应用的扩展，无需单独 fork 导入器：
 
@@ -184,7 +184,7 @@ export function importWithCustomExtensions(rawDoc: unknown) {
 
 `customNodes` 会接收原始源节点的属性跟踪视图。如果映射器从未读取某个非空字段（根 `id`、`type`、`version` 除外）或嵌套子数组，且未将其传递给 `ctx.convertChildren(...)`，就会触发一个 `lossy` 的 `custom-node` 诊断（`Unread field "..."` 或 `Unconsumed children`）。这样可以在 `lossPolicy: 'reject'` 迁移期间捕获隐式数据损耗。当你有意丢弃某个字段并希望发出特定诊断而非未读字段跟踪时，请调用 `ctx.warn({ code, impact, message, sourceType })`。
 
-### Schema 验证与修复
+### Schema 验证与修复 [#schema-validation-and-repair]
 
 传入 `schema`（`facet(editor.state, schemaFacet)`），以根据具体的编辑器 schema 对导入的树进行验证和修复：
 
@@ -215,7 +215,7 @@ export function importStrictComment(rawDoc: unknown) {
 
 在版本化 schema 包裹层中存储导入的文档时，请将导入器（`lossPolicy: 'reject'`）与 `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` 及 `migrateDocument` 配合使用，从而使未迁移的结构直接报错失败，而不是回退到命名 schema 的 `'preserve'` 默认行为（请参见[升级到 v54](/docs/migration-v54) 和[编辑器配置](/docs/editor#document-migrations)）。
 
-### URL、CSS 与资源限制
+### URL、CSS 与资源限制 [#url-css-and-resource-bounds]
 
 每个 URL（包括由 `customNodes` 和 `customMarks` 生成的 URL）都会通过 Plate 的互操作 URL 策略：
 
@@ -226,7 +226,7 @@ export function importStrictComment(rawDoc: unknown) {
 - `maxNodes`：默认为 `50_000`。
 - 诊断上限：每次调用最多 `500` 条诊断；超过 `500`、超出 `maxDepth`、超出 `maxNodes` 或遇到循环对象引用时，将以 `limit-exceeded` 中止并返回 `{ ok: false, diagnostics }`。
 
-### 自动检测外部格式
+### 自动检测外部格式 [#auto-detecting-external-formats]
 
 `detectDocumentFormat(input)` 可以检查未知的 JSON 值并返回 `'blocknote' | 'editorjs' | 'lexical' | 'quill' | null`：
 
@@ -262,7 +262,7 @@ export function autoImportUnambiguous(
 
 `detectDocumentFormat` 对 **Tiptap**、**ProseMirror** 和 **Slate** 会返回 `null`。Tiptap 与 ProseMirror 共享 `{ type: 'doc', content }` 包裹层，而 Slate 使用通用的 `NodeJSON[]` 数组，这与 Plate 及任意 JSON 数组存在冲突。在交互式 UI 中，只要 `detectDocumentFormat` 返回 `null`，就应当提示用户选择源编辑器。
 
-### 与 `migrateDocument` 组合使用
+### 与 `migrateDocument` 组合使用 [#composing-with-migratedocument]
 
 切勿将外部编辑器 JSON 直接传入 `defineDocumentMigrations` 步骤中。`migrateDocument` 在执行版本化步骤前会先验证 Plate `DocumentJSON` 容器。请始终先运行外部导入器，检查 `result.ok`，然后将 `result.document` 传入 `migrateDocument`：
 
@@ -306,7 +306,7 @@ export function importAndMigrateLexical(rawLexicalJson: unknown) {
 }
 ```
 
-## 格式指南
+## 格式指南 [#format-guides]
 
 <Cards>
   <Card
@@ -346,7 +346,7 @@ export function importAndMigrateLexical(rawLexicalJson: unknown) {
   />
 </Cards>
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 - **批量工作区迁移：**[`@plate-pro/connectors`](/docs/pro/slices/connectors) 提供了开箱即用的 Notion、Confluence、GitBook 和 Mintlify 工作区迁移工具，均基于 Plate 的 MIT 迁移管线构建。
 - **CI 回归验证：**[`plate verify`](/docs/business/verify) 可在 CI 中验证迁移后的 schema、未知元素策略、编解码器往返以及视图约束。请参见[价格](/pricing)。

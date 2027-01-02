@@ -11,7 +11,7 @@ description: 安装和配置 Plate，以便在 Node.js 中进行转换和文档�
 
 <Steps>
 
-### 安装依赖包
+### 安装依赖包 [#install-packages]
 
 ```bash
 npm install platejs
@@ -31,7 +31,7 @@ npm install parse5
 
 两者均为 `platejs` 的可选 peer 依赖。浏览器本身具备解码实体和解析 HTML 的能力，因此这两个包都不会进入浏览器 bundle。
 
-### 创建无头（headless）编辑器
+### 创建无头（headless）编辑器 [#create-a-headless-editor]
 
 ```ts title="scripts/process-content.ts"
 import {
@@ -56,7 +56,7 @@ const document = valueOf(editor);
 
 `valueOf(editor)` 会返回完整的文档，包括具名根（named roots）和持久化元数据。使用 `editor.update(...)` 可执行原子级转换。
 
-### 解析与序列化 Markdown
+### 解析与序列化 Markdown [#parse-and-serialize-markdown]
 
 当无需利用编辑器生命周期时，可直接使用独立函数：
 
@@ -96,7 +96,7 @@ const parsed = parseMarkdown(source, editor);
 const output = serializeMarkdown(editor, { projection: 'proposed' });
 ```
 
-### 解析与序列化 HTML
+### 解析与序列化 HTML [#parse-and-serialize-html]
 
 ```ts title="scripts/html-import.ts"
 import { BoldPlugin, HeadingPlugin } from 'platejs';
@@ -116,7 +116,7 @@ const output = serializeHtml(result.document, {
 
 Node.js 构建版本使用 `parse5`，并具备与浏览器构建版本相同的 CSS 内联、安全性及限制。服务端适配器不会安装任何全局 DOM 变量、执行脚本或加载外部资源。
 
-### 导入 DOCX
+### 导入 DOCX [#import-docx]
 
 DOCX 导入是独立的且仅支持浏览器/客户端。请在 `options` 中提供完整的插件目标；切勿传入编辑器实例。
 
@@ -136,7 +136,7 @@ export async function parseDocxFile(file: File, signal?: AbortSignal) {
 
 </Steps>
 
-## 运行时边界
+## 运行时边界 [#runtime-boundaries]
 
 | 运行时 | 导入路径 | 用途 |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ export async function parseDocxFile(file: File, signal?: AbortSignal) {
 | 静态渲染 | `platejs/static` | 渲染服务端安全的静态组件。 |
 | React 编辑器 | `platejs/react`，功能模块 `/react` 路径 | 挂载编辑 UI 和 hooks。 |
 
-## 相关文档
+## 相关文档 [#related-docs]
 
 - [HTML](/docs/html)
 - [Markdown](/docs/markdown)

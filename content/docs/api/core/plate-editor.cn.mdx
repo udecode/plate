@@ -5,7 +5,7 @@ description: 检查 Editor 实例结构、运行时状态、类型化插件访�
 
 `Editor` 是 `createEditor` 和 `useCreateEditor` 返回的编辑器类型。选择的导入路径决定了实例是无头模式还是支持 React 的模式。两种形式都会暴露 `editor.state`、`editor.update()` 事务、facet 查询以及编辑器局部的插件 store。
 
-## 所有权
+## 所有权 [#ownership]
 
 | 导入 | 构造函数 | 说明 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ description: 检查 Editor 实例结构、运行时状态、类型化插件访�
 
 从与构造函数相同的入口点导入相匹配的 `Editor` 类型。
 
-## Editor 结构
+## Editor 结构 [#editor-shape]
 
 编辑器拥有文档读取、事务、类型化插件访问、DOM 服务和生命周期状态。
 
@@ -29,7 +29,7 @@ description: 检查 Editor 实例结构、运行时状态、类型化插件访�
 | `subscribe` | `Editor['subscribe']` | 订阅已发布的 `Commit` 快照并获取退订函数。 |
 | `userId` | `string` | 此编辑器以此用户的身份进行写入和评论。它是 `createEditor` 的 `userId`，若未提供则为本地用户 `'local'`，且在编辑器的生命周期内保持固定。在由 `createEditor(editor, { authorId })` 创建的视图上，它读取该作者信息。 |
 
-## 运行时状态
+## 运行时状态 [#runtime-state]
 
 React 和 DOM 运行时状态通过 Plate 运行时 API 读取。编译后的插件注册表属于私有实现数据。
 
@@ -38,7 +38,7 @@ React 和 DOM 运行时状态通过 Plate 运行时 API 读取。编译后的插
 | focus | `isEditorFocused(editor)` | Plate React 焦点运行时。 |
 | read-only | `editor.readOnly` | `createEditor`、`<EditorRoot>` 和 `<PlateView>`。 |
 
-## 插件访问
+## 插件访问 [#plugin-access]
 
 通过从 `platejs` 导入的独立函数检查已安装的插件、合并后的选项、元素类型、响应式 store 和 facet 输出。
 
@@ -87,11 +87,11 @@ if (hasPlugin(editor, PanelPlugin)) {
 
 在 React 中，将 `useEditor()` 传递给这些辅助函数，或者直接使用 `usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` 和 `useViewStore(Plugin, key)` 进行订阅。
 
-### 动态插件查找
+### 动态插件查找 [#dynamic-plugin-lookup]
 
 每个查找辅助函数都接受 `PluginHandle` 或其字符串 `key`。当应用程序数据在运行时选择某项能力时，应根据应用程序持有的插件 handle 白名单对其进行验证；在缺失属于有效情况时检查 `hasPlugin(editor, handle)`，并从解析出的 handle 读取 `pluginElementType(editor, handle)` 或 `pluginOptions(editor, handle)`。
 
-## 初始化
+## 初始化 [#initialization]
 
 `useCreateEditor` 会对 React 的 `createEditor` 构造函数进行记忆化（memoize）。React 入口点会根据 `initialState` 为每个插件创建编辑器局部的 store，并在用户插件之前安装 React 核心插件。
 
@@ -124,7 +124,7 @@ export function useBasicEditor() {
 
 `initialValue` 接受 Plate 格式的值或返回该值的同步函数。请在构建编辑器之前加载远程数据。当解码器需要已编译的插件模型时，请使用回调函数形式。
 
-## 核心 API
+## 核心 API [#core-apis]
 
 核心插件会在用户插件之前解析。Navigation Feedback 是 React 编辑器的默认功能，可以通过在 `plugins` 中传入 `NavigationFeedbackPlugin.configure({ enabled: false })` 来禁用它。其 API 使用由 `useEditor()` 返回的挂载编辑器。
 
@@ -137,7 +137,7 @@ export function useBasicEditor() {
 | `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | 在调用的已挂载 React 视图中闪烁显示实时元素或非折叠行内范围，而不会更改文档或选区。 |
 | `navigationFeedbackClear` | `() => boolean` | 清除当前挂载视图的反馈状态，并返回是否有目标处于活动状态。 |
 
-## 核心事务
+## 核心事务 [#core-transactions]
 
 变更通过 `editor.update` 运行。Plate 核心命令位于事务对象上，插件通过 `definePlugin` 的 `update` 字段贡献带键（keyed）的命令。
 
@@ -151,7 +151,7 @@ export function useBasicEditor() {
 | `editor.update((tx) => marksToggle(tx, key, value))` | `(tx: Transaction, key: string, value?: unknown) => void` | 在 Plate 事务内切换行内 mark。 |
 | `editor.update((tx) => selectionSelect(tx, location))` | `(tx: Transaction, location: Location) => void` | 在 Plate 事务内更新当前选区。 |
 
-## 插件管线效应
+## 插件管线效应 [#plugin-pipeline-effects]
 
 一些核心行为是通过将浏览器/编辑器事件路由到 Plate 事务运行时中公开的，而不是通过添加公共编辑器方法。
 
@@ -163,7 +163,7 @@ export function useBasicEditor() {
 | `HtmlPlugin` | 注册由 `parseHtml` 和 `serializeHtml` 使用的 HTML 编解码器解析与序列化功能。完整的 `text/html` 浏览器载荷策略保留在 `DataTransferFormat` 中。 |
 | `ParagraphPlugin` | 在名称 `paragraph` 下注册默认段落元素，并映射 HTML `<p>` 元素（排除代码字体的段落）。 |
 
-## 类型辅助工具
+## 类型辅助工具 [#type-helpers]
 
 当其他模块需要编辑器工厂函数返回的确切类型时，请使用 `ReturnType<typeof createBasicEditor>`。其插件 API 来自安装的插件元组，其文档类型为 `Value`。
 
@@ -183,11 +183,11 @@ type BasicEditor = ReturnType<typeof createBasicEditor>;
 | `ReturnType<typeof createBasicEditor>` | 从工厂函数的插件元组推断出的确切编辑器类型。 |
 | `Value` | 每个 Plate 编辑器的文档类型。 |
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet']} />
 
-## 相关 API
+## 相关 API [#related-apis]
 
 - [Plate 组件](/docs/api/core/plate-components) 涵盖 `EditorRoot`、`PlateView`、`EditorPreview` 以及组件层运行时效应。
 - [EditorRoot](/docs/api/core#controller-editorroot-and-plate) 涵盖活动、主编辑器和回退编辑器的查找机制。

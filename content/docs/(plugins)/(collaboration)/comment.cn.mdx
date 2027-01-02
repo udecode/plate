@@ -14,7 +14,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 富文本评论、回复及已解决的会话
 - 高亮区域随着编辑、撤销、重做、移动和剪切粘贴始终附着在对应文本上
@@ -29,11 +29,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/comment-toolbar-button
@@ -43,7 +43,7 @@ npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/c
 
 <ComponentSource name="discussion" internal />
 
-### 添加 Kit
+### 添加 Kit [#add-kit]
 
 从您的数据表中加载会话数据行，以及随匹配文档版本一起保存的锚点：
 
@@ -106,9 +106,9 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
-### 重叠与撤销
+### 重叠与撤销 [#overlaps-and-undo]
 
 点击 "up to 24 hours" 可同时打开两个会话。编辑高亮文本，然后执行撤销和重做。使用工具栏评论计数器（例如 **7 open**）打开 **全部评论**，即使被引用的文本已消失，仍可找到已发布的会话。
 
@@ -118,7 +118,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 拖动一个块，其上的评论会随之移动，并支持撤销和重做。剪切包含评论的文本并粘贴到同一个编辑器中，评论会移动到粘贴的文本上。当仅移动部分文本时，评论会同时覆盖两处位置。对同一次剪切内容的第二次粘贴、粘贴复制的内容，以及粘贴到另一个编辑器中均不会携带评论。
 
-### 保存与重新加载
+### 保存与重新加载 [#save-and-reload]
 
 保存快照，修改文档或添加评论，然后重新加载。新创建的编辑器会加载已保存的文档及其锚点以及当前的会话，并初始化一个空的本地撤销栈。在快照之后创建的会话没有保存的锚点，因此加载时显示为不可用。打开工具栏评论计数器（**全部评论**）以查看已解决或不可用的会话。
 
@@ -128,7 +128,7 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 
 在 `CommentComposer` 的 `onSubmit` 中等待评论操作完成，并且仅将 `status: 'applied'` 视为成功。在被拒绝、中止或出错时保留富文本输入内容，并在等待期间阻止重复提交。
 
-### 只读与静态渲染
+### 只读与静态渲染 [#read-only-and-static]
 
 在 **仅评论** 模式下，打开工具栏评论计数器（**全部评论**）或选择文本并点击 **评论**，即可阅读、导航、创建会话和回复。文档只读状态可防止文本编辑。会话操作仍会记录编辑器的 `userId`，并且 store 依然会决定是否接受这些操作。切换到 **静态快照** 可在没有会话控件的情况下绘制相同的初始锚点。
 
@@ -144,9 +144,9 @@ export function CommentsEditor({ value, anchors, threads, users, userId }: {
 npx shadcn@latest add @plate/editor-static
 ```
 
-## 集成
+## 集成 [#integration]
 
-### 应用程序数据
+### 应用程序数据 [#application-data]
 
 `CommentThread` 包含会话数据和一个语义定位目标：`{ type: 'range' }` 或 `{ type: 'change', id, incarnation?, members? }`。它从不包含映射后的 `Range`。它的 `id` 来自 store，同时也是其首条消息的 ID。消息主体使用 Plate `Value`；时间戳使用 ISO 8601 字符串。对于未解决的会话，`resolution` 为 `null`，对于已解决的会话，为 `{ resolvedAt: string | null, userId: string | null }`。
 
@@ -189,11 +189,11 @@ export function selectCommentThread(threadId: string) {
 
 会话可以存在于具名 root 中，例如[看板](/docs/board)便签的文本。页面的视图读取它时，其选区两端均指向该便签的 root。便签视图读取任何其他 root（包括页面的 root）中的会话时，均视其为不可用。
 
-#### 回应消息
+#### 回应消息 [#react-to-a-message]
 
 `commentsReact(editor, threadId, messageId, emoji)` 会以编辑器当前用户的身份添加一个表情回应，带有相同参数的 `commentsUnreact` 则会将其撤回。`message.reactions` 列出每个表情符号及其对应的 `userIds`，按表情符号首次添加的顺序排列。两个人同时添加表情都会计入，同一个人无论点击多少次只计入一次。
 
-#### 附加应用数据
+#### 附加应用数据 [#attach-app-data]
 
 会话及其每条消息均可携带 `data`，这是由您的应用程序所有的 JSON 对象，例如优先级或撰写评论的模型。Comments 会检查它是否为 JSON，存储一份冻结副本，且从不读取其字段键。在创建会话或回复时设置它，并通过 `commentsSetData` 进行修改：
 
@@ -226,7 +226,7 @@ export async function attachCommentData(
 
 传给 `commentsCreateThread` 的 `data` 属于会话本身；其首条消息不会获得该数据。`commentsSetData` 会替换会话的数据，如果传入了 `messageId`，则替换单条消息的数据，传入 `null` 则将其移除。当两个人同时设置它时，以 store 最后接收的为准。回复、编辑消息和解决会话均会保留记录已有的数据。非 JSON 对象的值会返回 `invalid`。保存的数据行若带有 `data: null`，读取时等同于没有数据（类似于可空的 JSON 列）。保存的数据行的 `data` 如果是任何其他非 JSON 对象的值，将因 `'invalid-thread'` 问题被丢弃。
 
-### 发现会话
+### 发现会话 [#discover-conversations]
 
 只要编辑器安装了 Comments，就应在工具栏中渲染 `AllCommentsButton`。它会在已发布记录之上打开一个延迟加载的分页对话框，无需文档选区，支持只读视图，且不需要 Suggestions。**全部**、**待处理**、**我的** 和 **已解决** 过滤器显示实时计数，并与针对引用摘录、消息文本和作者姓名的即时搜索相结合；目标的可用性不会将记录从这些过滤器中移除。**批注** 过滤器按阅读顺序列出所有活动的评论、建议和诊断信息（按 `Enter` 跳转并激活目标；按 `Escape` 关闭并将焦点返回到编辑器光标），并提供一个 **审查无障碍模式** 开关，可按需为屏幕阅读器渲染语义化的 `<mark>` 元素。
 
@@ -236,7 +236,7 @@ export async function attachCommentData(
 
 只有已挂载的页面才能解析定位目标。**在文档中显示** 仅对已附着的目标有效。点击时以及在下一帧中，它会重新读取目标，然后选中并滚动到当前视图中的确切选区范围。对于看板便签中的会话，它会选中便签文本，使便签获得焦点，并在便签部分超出视图时平移看板。未保存的回复或编辑输入以及挂起的操作会保持对应页面处于挂载状态，并阻止关闭、筛选、分页、导航和破坏性删除，直到操作成功或用户取消。
 
-### 保存与加载
+### 保存与加载 [#save-and-load]
 
 当使用 `store` 管理评论时，请跳过此节。其会话自带位置信息。
 
@@ -339,7 +339,7 @@ export function openImport(
 
 当架构迁移升级文档时，将该版本的锚点作为 `anchors` 传入同一个 `migrateDocument` 调用，并同时保存 `output` 和 `anchors`，如[迁移评论锚点](/docs/editor#migrate-comment-anchors)所示。
 
-#### 加载问题
+#### 加载问题 [#load-issues]
 
 Comments 会独立接纳每一行数据。格式错误的会话、重复的会话 ID 以及无效的锚点都会被单独丢弃。`commentsGetSnapshot(editor).issues` 将它们列为 `CommentsLoadIssue` 值（`{ code, id }`）：
 
@@ -350,7 +350,7 @@ Comments 会独立接纳每一行数据。格式错误的会话、重复的会�
 | `'invalid-anchor'` | 锚点格式错误 |
 | `'orphan-anchor'` | 保存的锚点没有对应的已加载会话，已被忽略 |
 
-#### 变更时保存
+#### 变更时保存 [#save-on-change]
 
 创建评论不会改变任何文档值，因此仅依靠 `EditorRoot` 的 `onValueChange` 会遗漏该操作。实现自动保存的应用还应通过 `commentsSubscribeAnchors(editor, listener)`（在会话增删以及有人编辑带评论的文本时触发）调度保存，并通过 `commentsSubscribeThreads(editor, listener)` 监听用户编写的内容：
 
@@ -373,7 +373,7 @@ export function useAutosaveComments(scheduleSave: () => void) {
 
 `scheduleSave` 是您应用程序的保存函数。
 
-### 连接服务器
+### 连接服务器 [#connect-a-server]
 
 `CommentStore` 在文档之外保存单个文档的评论。编辑器从其中读取数据，向其发送用户的操作，并在它通知内容变更时重新查询：
 
@@ -437,7 +437,7 @@ export function openRoom(
 
 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) 提供了针对 Cloudflare Workers 的基于 HTTP 并通过同步房间进行唤醒的该 store 实现。
 
-#### 在服务器端做出决断
+#### 在服务器端做出决断 [#decide-on-the-server]
 
 `reduceComment` 是内存 store 用于处理每条命令的函数。它在没有编辑器或文档的情况下运行。为其传入保存的会话数据行、命令、发送者信息以及 store 迄今为止接收到的状态。它会返回下一个数据行，或者返回 `null` 表示拒绝该命令：
 
@@ -486,13 +486,13 @@ export function decide(
 
 当某人不再被允许阅读评论时，向 `pull` 响应 `withdrawn: true`。其页面随后会丢弃所有会话。要移除单个会话，请在 `removed` 中指明。
 
-#### 加密评论
+#### 加密评论 [#encrypt-comments]
 
 `createEncryptedCommentStore` 将评论保存在无法读取其内容的中继服务上，采用 `platejs/sync/e2ee` 的设备密钥和 epoch 机制。它解析为 `{ store, principal, checkpoint, rotate, closed }`。使用 `remoteComments(store, principal)` 包装该 store 并将 `principal.actor` 作为 `actorId` 传入。角色来自签名的 epoch，因此角色为读取的设备无法写入，而丢失密钥的设备无法读取后续内容。在中继服务器上，`createCommentRelay` 只接受来自管理员的 checkpoint。在 checkpoint 之后加入的设备会信任签署该检查点的管理员对之前所有内容的背书。
 
 `rotate` 用于更改成员及其角色。管理员可在同一次调用中转让该角色。新密钥随后会覆盖日志中的所有内容，下一任管理员在其设备开启时签署 checkpoint。在该调用中新加入的设备此后便可读取早先的评论。
 
-### 以其他作者的身份评论
+### 以其他作者的身份评论 [#comment-as-another-author]
 
 Comments 会将每次创建会话、回复、编辑和解决操作记录为执行该操作的编辑器或视图的作者。若要以编辑器当前用户以外的身份（例如 AI）发表评论，请通过指定该作者的视图执行操作：
 
@@ -514,7 +514,7 @@ export async function commentAsAi(body: CommentBodyValue, range: Span) {
 
 若要保持当前登录用户为发送者并指定另一个作者，请向 `commentsCreateThread`、`commentsCreate` 或 `commentsReply` 传入 `userId`。此时命令会在发送用户的同时携带该作者信息，且仅当 principal 的 `canSpeakFor(author)` 允许时，服务器才会接受该命令。
 
-### 文档历史与版本
+### 文档历史与版本 [#document-history-and-versions]
 
 文档撤销和重做绝不会影响会话。创建会话、回复、编辑、表情回应、解决、重新打开和删除均独立于文档历史。撤销文本删除可恢复高亮，而撤销评论所依附的文本会使会话保持 `detached` 状态，直至重做。
 
@@ -540,7 +540,7 @@ export function buildVersionComments(
 
 恢复版本会在文档头校验下创建一个新的应用程序版本。保留当前会话，仅加载所选版本的锚点，并打开一个具有空白本地历史的全新编辑器。有关本地撤销的详情，请参阅[历史记录](/docs/history)。
 
-### 职责归属
+### 职责归属 [#ownership]
 
 | 归属者 | 职责 |
 | --- | --- |
@@ -551,7 +551,7 @@ export function buildVersionComments(
 
 评论与文档节点、Mark 和记录是完全分离的。编辑消息仅通知该会话的订阅者，无需解析锚点或刷新编辑器装饰层。作者信息存储在挂载于 `EditorRoot` 之上的复制版 `UserDirectoryProvider` 中；使用 `useUser(id)` 或 `useUserDirectory()` 读取它们，并在 `writable` 为 `true` 时通过 `mergeUsers` 在运行时合并信息。会话、回复和解决操作记录执行操作的视图对应的作者，否则记录编辑器的 `userId`，当编辑器未设置时记录本地用户 `'local'`。
 
-## 纯代码用法
+## 纯代码用法 [#manual-usage]
 
 无需 React，headless 插件即可提供完全相同的数据和附着定位 API。本示例加载一个仅包含段落的版本及来自数据表的会话数据行；对于更丰富的文档，请安装匹配的内容插件：
 
@@ -590,7 +590,7 @@ export function createHeadlessCommentEditor(
 
 对于包含内联评论属性的已存储文档，请参阅[导入评论批注](/docs/editor#import-comment-annotations)。
 
-## 遗留文档
+## 遗留文档 [#legacy-documents]
 
 在加载包含 `comment`、`comment_*`、`comment_draft` 或 `commentTransient` 属性的文档之前，运行 `extractLegacyCommentRanges` 并将其返回的文档和选区传入同一个 `migrateDocument` 调用：
 
@@ -627,17 +627,17 @@ export function migrateLegacyComments(
 
 检查报告中的每一行，然后将 `migrated.output` 连同 `migrated.anchors` 的非空条目一起作为其 `CommentAnchors` 保存。被未带 mark 的可见文本分隔开的会话不会生成选区，而是生成一个列出各部分选区的 `split-group` 行。提取器绝不会凭空生成缺失的会话 ID。请离线运行该迁移；运行时插件不包含向下兼容逻辑。请参阅[迁移评论锚点](/docs/editor#migrate-comment-anchors)。
 
-## API 参考
+## API 参考 [#api-reference]
 
-### Headless 导出 (`platejs/comments`)
+### Headless 导出 (`platejs/comments`) [#headless-exports-platejscomments]
 
 <ApiReference entrypoint="platejs/comments" runtimeOnly />
 
-### React 导出 (`platejs/comments/react`)
+### React 导出 (`platejs/comments/react`) [#react-exports-platejscommentsreact]
 
 <ApiReference entrypoint="platejs/comments/react" runtimeOnly />
 
-### 独立辅助函数 (`platejs/comments`)
+### 独立辅助函数 (`platejs/comments`) [#standalone-helpers-platejscomments]
 
 | 分组 | 辅助函数 |
 | --- | --- |
@@ -652,17 +652,17 @@ export function migrateLegacyComments(
 - 将来自调用视图的选区范围传给 `commentsBegin` 和 `commentsCreateThread`，并通过使用它们的具体视图来读取 `commentsPendingRange(editor)`、`commentsAttachment(editor, id)` 和 `commentsSubscribeAttachments(editor, fn)`。
 - `commentsSubscribeThread` 和 `commentsSubscribeThreads` 观察用户撰写的内容；`commentsSubscribeAttachments` 观察会话所在的位置，对于仅发生位置偏移的编辑不会触发回调；`commentsSubscribeAnchors` 观察 `commentsAnchors(editor)` 的变更。
 
-### 复制的 UI 与浮动边距列
+### 复制的 UI 与浮动边距列 [#copied-ui-and-floating-margin-column]
 
 - `CommentKit` (`@plate/comment`) 安装 `CommentsPlugin`（高亮通过 `::highlight(editor-comment*)` 绘制，默认样式位于 `@layer platejs`）；`DiscussionKit` (`@plate/discussion`) 添加块级触发器、弹窗会话、`Alt+F8` / `Shift+Alt+F8` / `Alt+C` / `Escape` 导航和 `announceAnnotations`；`UserDirectoryProvider` (`@plate/user-directory`) 在 `EditorRoot` 之上提供 `UserProfile` 记录。
 - 安装 `npx shadcn@latest add @plate/floating-discussion` 以使用 `FloatingDiscussionKit` 替换 `DiscussionKit`，从而获得无重叠的右侧边距评论和建议列，在窄屏幕上自动回退为弹窗形式。
 - 自定义覆盖层可以将 `useRangeAnchorGeometry` / `useLineBoxAnchors` (`platejs/react`) 与 `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` (`platejs`) 结合使用。
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="comment" />
 
-## 组件
+## 组件 [#components]
 
 为此插件安装复制版 UI 组件：
 
@@ -672,7 +672,7 @@ npx shadcn@latest add @plate/comment
 
 <ComponentProps name="comment" />
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="comment" />
 

@@ -15,6 +15,7 @@ import {
   REGISTRY_EXAMPLES_FILE,
   REPO_ROOT,
 } from './check-demo-craft-catalog-parsers.mjs';
+import { hasPrivateHalf } from './private-files.mjs';
 
 export {
   BLOCKS_CATALOG_FILE,
@@ -206,6 +207,10 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
   const registeredByStem = registrySource
     ? parseRegisteredNamesByExampleStem(registrySource)
     : new Map();
+
+  // Private pro-workbench and browser test suites own several demo references;
+  // skip orphan checks on public-only checkouts where .git-private is absent.
+  if (!hasPrivateHalf(root)) return findings;
 
   for (const fileName of demoFiles) {
     const stem = fileName.slice(0, -'.tsx'.length);

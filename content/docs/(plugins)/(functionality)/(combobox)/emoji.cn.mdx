@@ -14,7 +14,7 @@ Emoji 提供了两种插入方式。键入 `:` 会打开一个弹出菜单，搜
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 通过 [Combobox](/docs/combobox) 在输入 `:` 后的 shortcode 上方弹出提示，显示每个匹配项的 `:shortcode:`。
 - 对精确匹配的 shortcode（如 `:smile:`、`:fire:` 和 `:+1:`）进行即时闭合冒号转换，支持单步撤销。
@@ -27,11 +27,11 @@ Emoji 提供了两种插入方式。键入 `:` 会打开一个弹出菜单，搜
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `EmojiKit` 会安装 `EmojiPlugin` 并挂载 emoji 弹出层。
 
@@ -47,13 +47,13 @@ export const editor = createEditor({
 });
 ```
 
-### 加载 emoji 数据
+### 加载 emoji 数据 [#load-emoji-data]
 
 `emoji-data` 通过 frimousse 加载 Emojibase，关联 GitHub shortcode，对搜索结果进行排序，并在浏览器本地存储常用选项和肤色偏好。弹出层与所有选择器共享这单次加载。
 
 <ComponentSource name="emoji-data" />
 
-### 添加工具栏选择器
+### 添加工具栏选择器 [#add-toolbar-picking]
 
 `emoji-picker` 负责管理选择器 popover、分类标签、搜索、肤色选择器和常用项。`emoji-toolbar-button` 在当前选区插入选中的 emoji。
 
@@ -62,7 +62,7 @@ export const editor = createEditor({
 
 </Steps>
 
-## 归属与职责
+## 归属与职责 [#ownership]
 
 | 层级 | 所有者 | 作用 |
 |------|-------|------|
@@ -76,17 +76,17 @@ export const editor = createEditor({
 
 `EmojiPlugin` 仅用于编辑态。弹出层补全和闭合冒号转换都可以在一步撤销操作中将键入的 `:` 和 shortcode 替换为 emoji。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装依赖包
+### 安装依赖包 [#install-packages]
 
 ```bash
 npm install platejs frimousse@0.4.0
 ```
 
-### 添加 Registry 组件
+### 添加 Registry 组件 [#add-the-registry-items]
 
 将弹出层、数据加载器和选择器复制到您的应用中。
 
@@ -94,7 +94,7 @@ npm install platejs frimousse@0.4.0
 npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-button
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 在 `EmojiPlugin` 的 `afterEditable` 插槽中挂载 `EmojiCombobox`。`EmojiCombobox` 将 `:` 触发策略传递给 `InlineCombobox`，而 `EmojiPlugin` 注册闭合冒号 shortcode 输入规则。
 
@@ -109,7 +109,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-a-toolbar-button]
 
 当用户需要无需键入 `:` 即可浏览 emoji 时，在工具栏中渲染 `EmojiToolbarButton`。
 
@@ -123,7 +123,7 @@ export function EditorToolbar() {
 
 </Steps>
 
-## 行内流程
+## 行内流程 [#inline-flow]
 
 行内路径将 [combobox](/docs/combobox) 流程与闭合冒号输入规则结合。
 
@@ -141,7 +141,7 @@ export function EditorToolbar() {
 
 `EmojiCombobox` 设置了 `hideWhenNoValue`，因此在用户于 `:` 后键入内容之前弹出层保持关闭。数据加载期间，弹出层显示加载行并拦截 Enter 键，这样按下 Enter 时保留键入的 shortcode。当数据加载失败时，弹出层会给出提示，并在下一次击键时重试。
 
-## 工具栏选择器
+## 工具栏选择器 [#toolbar-picker]
 
 `EmojiPicker` 将触发器作为子元素，并将选取的 emoji 传递给 `onEmojiSelect`。它既可以在编辑器内部使用（选择后将焦点返回到编辑器选区），也可以在编辑器外部使用。`EmojiToolbarButton` 负责插入选取的 emoji；其他组件（如 callout）可以按任意方式使用该 emoji。
 
@@ -165,7 +165,7 @@ export function IconPicker() {
 
 页脚会预览当前高亮 emoji 的标签和 `:shortcode:`，并附带肤色选择器。常用选项（`emoji-frequent:v1`，同时从选择器和 `:` 弹出层记录）与选定的肤色（`emoji-skin-tone:v1`）按浏览器持久化保存在 `window.localStorage` 中。
 
-## Emoji 数据
+## Emoji 数据 [#emoji-data]
 
 当弹出层或选择器首次需要数据时，`emoji-data` 会从 jsDelivr CDN 获取 `emojibase-data@17.0.0`。frimousse 会将 emoji 缓存到 `localStorage` 中并剔除设备无法渲染的 emoji，GitHub shortcode 也会与其并存，因此后续页面加载同样支持离线工作。
 
@@ -185,7 +185,7 @@ Launch :fire: soon
 Launch 🔥 soon
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 来源 | 用途 |
 |-----|------|------|
@@ -201,7 +201,7 @@ Launch 🔥 soon
 | `EmojiPicker` | `emoji-picker` registry UI | Popover 选择器；props 为触发器子元素和 `onEmojiSelect(emoji)`。 |
 | `EmojiToolbarButton` | `emoji-toolbar-button` registry UI | 工具栏触发按钮，在选区处插入选取的 emoji。 |
 
-## 组件
+## 组件 [#components]
 
 安装此插件所需的已复制代码 UI 组件：
 

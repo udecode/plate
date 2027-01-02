@@ -16,7 +16,7 @@ type Selection =
   | Readonly<{ kind: "record"; collection: string; ids: readonly string[] }>;
 ```
 
-## 读取选区
+## 读取选区 [#reading-selection]
 
 #### `selectionOf(reader) => Selection | null`
 
@@ -62,7 +62,7 @@ if (range) {
 
 按文档顺序返回由 `range` 或当前选区覆盖的所有文本块。
 
-## 写入选区
+## 写入选区 [#writing-selection]
 
 #### `select(tx, target: Selection | Span | Point | null)`
 
@@ -91,7 +91,7 @@ export function collapseAtStart(editor: Editor) {
 }
 ```
 
-## 跨编辑操作的锚点
+## 跨编辑操作的锚点 [#anchors-across-edits]
 
 使用 `doc.anchor(target)` 和 `doc.locate(anchor)` 在后续编辑、同步更新或历史步骤中固定 `Point` 或 `Span`：
 
@@ -107,6 +107,6 @@ export function pinCurrentRange(editor: Editor) {
 }
 ```
 
-## React 选区组件
+## React 选区组件 [#react-selection-components]
 
 在 Plate React 中，`node`、`grid` 和 `record` 选区仅存在于模型层。可以使用 `platejs/react` 提供的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` 渲染选中文本块的高亮与拖拽选择，并使用 `useSelectionGeometry` 测量 DOM 选区几何信息。

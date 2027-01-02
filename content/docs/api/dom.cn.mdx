@@ -5,7 +5,7 @@ description: "将编辑器挂载到 DOM 并读取已挂载视图的焦点、几�
 
 从 `platejs/dom` 导入 DOM 挂载、焦点、几何属性和快捷键辅助工具。对于 React 应用，请使用 `platejs/react` 中的 `EditorRoot` 和 `PlateView`。
 
-## 最简用法
+## 最简用法 [#minimal-usage]
 
 ```typescript
 import { createEditor } from "platejs";
@@ -17,7 +17,7 @@ const editor = createEditor();
 focusEditor(editor);
 ```
 
-## 无框架 DOM 挂载
+## 无框架 DOM 挂载 [#framework-free-dom-mount]
 
 使用 `platejs/dom` 中的 `mountEditor` 将无头编辑器直接挂载到 DOM 容器中：
 
@@ -51,11 +51,11 @@ if (host) {
 
 在销毁宿主元素时调用 `mounted.destroy()`，以释放 DOM 监听器并注销已挂载视图。
 
-## 视图
+## 视图 [#views]
 
 每次挂载 `PlateView` 或调用 `mountEditor` 都会在编辑器上注册一个 `Mounted` 视图句柄。当编辑器渲染多个视图时，可向 `focusEditor`、`blurEditor`、`getEditableElement`、`resolveDOMNode`、`resolveCaretRect` 和 `resolveRangeRect` 传入可选的 `ViewChoice`（`root` 或 `mounted`）。
 
-## 焦点与视图查找
+## 焦点与视图查找 [#focus-and-view-lookups]
 
 #### `focusEditor(editor, choice?) => boolean`
 
@@ -93,7 +93,7 @@ if (host) {
 
 在挂载编辑器的滚动容器内将当前选区滚动到可视区域。
 
-## DOM 转换与几何属性
+## DOM 转换与几何属性 [#dom-translation-and-geometry]
 
 #### `resolveDOMNode(editor, key: NodeKey, choice?) => HTMLElement | null`
 
@@ -107,7 +107,7 @@ if (host) {
 
 测量文档 `Span` 的外接客户端 `DOMRect`。
 
-## 覆盖层与批注
+## 覆盖层与批注 [#overlays-and-annotations]
 
 #### `mounted.drawOver(items: () => Iterable<OverItem>) => () => void`
 
@@ -145,7 +145,7 @@ if (host) {
 
 在 `mounted` 上实时切换审阅无障碍模式（Review Accessibility Mode），在零 DOM 开销的 CSS Custom Highlights 与携带 `data-highlight` 和 `data-highlight-key` 的语义化 `<mark>` / `<ins>` / `<del>` 元素之间切换。
 
-## 事件与快捷键
+## 事件与快捷键 [#events-and-hotkeys]
 
 #### `domEvents(handlers)`
 
@@ -167,10 +167,10 @@ if (host) {
 
 将序列化的 HTML 和纯文本写入浏览器 `DataTransfer`。
 
-## 拖放
+## 拖放 [#drag-and-drop]
 
 使用 `writeDataTransferFragment(dataTransfer, html, text)` 填充拖拽或剪贴板载荷，并使用 `platejs/react` 中的 `useDropIndicator` / `NodeSelectionDrag` 实现交互式块放置目标。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs/dom" symbols={['mountEditor', 'mountedOf', 'mountsOf', 'focusEditor', 'blurEditor', 'isEditorFocused', 'getEditableElement', 'getActiveElement', 'resolveDOMNode', 'resolveCaretRect', 'resolveRangeRect', 'resolveWindow', 'scrollEditorIntoView', 'annotationsAt', 'hitTest', 'observeAnnotationHover', 'listAnnotations', 'nextAnnotation', 'announceAnnotations', 'isReviewAccessibilityMode', 'setReviewAccessibilityMode', 'domEvents', 'viewFacet', 'isHotkey', 'isComposingKeyEvent', 'ariaKeyShortcuts', 'combosOf', 'usesAppleDOMHotkeys', 'writeDataTransferFragment']} />

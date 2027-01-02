@@ -11,7 +11,7 @@ description: 自建跨域 Cloudflare Worker 双 iframe 沙箱代理，用于支�
 
 <ProSliceInfo name="mcp-apps" />
 
-## 解决的问题
+## 解决的问题 [#what-it-solves]
 
 - 在专属的独立沙箱子域名上隔离不可信的 HTML、SVG 以及 SEP-1865 MCP Apps 微件，无需 Plate 生产托管，也无需 WebContainers。
 - 编译严格的单资源 HTTP Content-Security-Policy 标头，并将每次沙箱加载与短期签名的启动令牌（launch token）绑定，使服务器策略与挂载的微件保持一致。
@@ -19,7 +19,7 @@ description: 自建跨域 Cloudflare Worker 双 iframe 沙箱代理，用于支�
 - 以 Web 标准 TypeScript 提供，Worker 中无 React 或 DOM 编辑器打包开销，并与 `@plate-pro/playwright-suite` 中的跨浏览器 Playwright 隔离证明套件协同工作。
 - 可与 `@plate-business/agent-security`（组合在 `@plate-business/security-kernel` 之上）及 `plate verify --suite ai-sandbox` CI 配合使用，实现组织级 CSP 允许列表、模板固定、应用可见性与跨服务工具调用防火墙、Spotlit 上下文更新以及已签名的仅追加审计凭证。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 ```ts
 import {
@@ -46,15 +46,15 @@ export function createMcpAppsFetch(
 }
 ```
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 运行 `npx shadcn@latest add @plate-pro/mcp-apps` 或 `npx @platejs/cli sync @plate-pro/mcp-apps` 还会将 `@lib/mcp-apps/README.md` 复制到您的仓库中，其中包含完整的路由文档、签名启动令牌流程以及 Business 安全接入说明。
 
-## 部署与 Business 软件包
+## 部署与 Business 软件包 [#deploy-and-business-pack]
 
 使用 `plate-deploy-cloudflare` 中的 `deploy-mcp-apps-sandbox-worker.mjs` 部署在 Cloudflare Workers（`sandbox.<domain>`）上。如需 CSP 固定和工具调用防火墙功能，请将 [`@plate-business/agent-security`](/docs/business/agent-security)（`mcp-apps`）组合到 [`@plate-business/security-kernel`](/docs/business/security-kernel) 上。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [AI](/docs/ai)
 - [Security Kernel](/docs/business/security-kernel)

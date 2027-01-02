@@ -5,7 +5,7 @@ description: 了解 platejs 中的插件描述符构建器、阶段和生命周�
 
 Plate 插件是可组合的 `PluginHandle` 描述符，通过 `definePlugin({ key, options?, requires?, conflicts?, build })` 构建，并在 `createEditor` 或 `useCreateEditor` 的 `plugins` 数组中传入。在运行时，可以通过 `hasPlugin(editor, MyPlugin)`、`pluginOptions(editor, MyPlugin)`、`pluginElementType(editor, MyPlugin)`、`getPluginStore(editor, MyPlugin)`、`getPluginViewStore(editor, MyPlugin)` 和 `facet(editor, MyFacet)` 查询已安装的插件。React 组件可通过 `usePluginStore` 和 `useViewStore` 进行订阅。
 
-## 编写插件
+## 编写插件 [#authoring-a-plugin]
 
 `definePlugin` 将 `{ options }` 传递给 `build()`，后者返回一个 `Plugin` 项数组：通过 `provide(...)` 提供的 facet 贡献、模式辅助方法（`schemaContribution`、`nodeSchema`、`markSchema`）、通过 `override(...)` 进行的命令覆盖，或嵌套插件。将插件与独立的查询和事务函数搭配使用：
 
@@ -75,7 +75,7 @@ export const insertUpload = (tx: Transaction) => {
 
 通过 `getPluginStore(editor, Plugin)`、`getPluginViewStore(editor, Plugin)`、`pluginOptions(editor, Plugin)`、`pluginElementType(editor, Plugin)`、`hasPlugin(editor, Plugin)` 和 `facet(editor, Facet)` 读取插件状态与模式标识。
 
-## 插件规范与 Facet
+## 插件规范与 Facet [#plugin-specification-and-facets]
 
 **`definePlugin(spec)` 字段 (`PluginSpec<O>`)**
 
@@ -349,7 +349,7 @@ export const insertUpload = (tx: Transaction) => {
   }
   ```
 
-## 插件方法
+## 插件方法 [#plugin-methods]
 
 **方法**
 
@@ -371,7 +371,7 @@ export const insertUpload = (tx: Transaction) => {
 
   向通过 `defineFacet` 创建的 `Facet`（或任何内置 facet，例如 `schemaFacet`、`pluginStoreFacet`、`keyFacet`、`lifecycleFacet`、`correctionFacet`、`invariantFacet`、`keymapFacet`、`inputRuleFacet`、`formatFacet`、`contributionFacet`、`componentFacet`、`injectFacet`、`decorationFacet` 或 `slotFacet`）提供值。
 
-### 参数化插件工厂
+### 参数化插件工厂 [#parameterized-plugin-factories]
 
 插件工厂（如 `SyncPlugin`）根据每个编辑器的选项实例化描述符，而不会修改共享插件：
 
@@ -379,7 +379,7 @@ export const insertUpload = (tx: Transaction) => {
 - `.require(...keys)`：返回一个工厂，当 `.create(options)` 运行时，如果任何指定的选项 key 为 `null` 或 `undefined`，则抛出异常。
 - `.map(stage)`：返回一个工厂，对每个创建的描述符应用额外的配置阶段。
 
-## 运行时插件访问
+## 运行时插件访问 [#runtime-plugin-access]
 
 **辅助方法 (`platejs`)**
 
@@ -394,7 +394,7 @@ export const insertUpload = (tx: Transaction) => {
 
 有关 Plate 插件特定方面的更详细信息，请参阅各个独立指南：[插件配置](/docs/plugin)、[插件方法](/docs/plugin-methods)、[插件上下文](/docs/plugin-context)、[插件组件](/docs/plugin-components)以及[插件快捷键](/docs/plugin-shortcuts)。
 
-## 泛型类型
+## 泛型类型 [#generic-types]
 
 `PluginSpec<O>` 和 `PluginHandle<O>` 参数化了从 `definePlugin({ key, options?, build })` 推断出的选项对象 `O`。
 
@@ -442,11 +442,11 @@ export const runMyPlugin = (tx: Transaction) => {
 };
 ```
 
-## Pro 和 Business
+## Pro 和 Business [#pro-and-business]
 
 在您自己的 CI 流水线中运行 [`Plate Verify CI`](/docs/business/verify)，针对编译后的编辑器模式模糊测试自定义插件。有关 Plate Pro 和 Plate Business 方案，请参见[定价](/pricing)。
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'schemaContribution', 'nodeSchema', 'markSchema', 'defineCommand', 'pluginStoreFacet']} />
 

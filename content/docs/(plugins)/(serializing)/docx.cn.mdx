@@ -9,7 +9,7 @@ description: 粘贴 Word 内容，导入有界 DOCX 文件，并导出明确的�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 规范化从 Microsoft Word 粘贴的 HTML 和 RTF
 - 将有界 DOCX 包导入为一份完整的编辑器文档
@@ -22,19 +22,19 @@ description: 粘贴 Word 内容，导入有界 DOCX 文件，并导出明确的�
   剪贴板粘贴（`WordPastePlugin`）和浏览器文件下载使用浏览器 API。请将这些操作保留在客户端代码中。`importDocx` 和 `exportDocx` 均直接读写 OOXML，无需 React 或浏览器 DOM，因此两者既可在服务端运行，也可在浏览器中运行。
 </Callout>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 应用本地的 `DocxKit` 会安装 `WordPastePlugin`。文件导入和导出为独立函数。
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npm install platejs
 ```
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 <ComponentSource name="docx" />
 
@@ -49,7 +49,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 从 Word 粘贴
+## 从 Word 粘贴 [#paste-from-word]
 
 在已安装的 Plate 格式映射解码内容之前，`WordPastePlugin` 会内联粘贴的 CSS 并规范化 Word HTML 与 RTF。
 
@@ -68,7 +68,7 @@ Word 粘贴会忽略隐藏文本（`display: none` 和 `mso-hide: all`）、从 
 
 配置了 `upload` 处理程序后，如[粘贴图片](/docs/upload#pasted-pictures)所示，以 `data` 地址载入的每个 Word 图片都会像拖拽文件一样上传；一旦粘贴读取到字节数据，带有 `blob` 地址的图片也会如此处理。带有 `http` 或 `https` 地址的图片则保留该地址。Word 和 Excel 表格粘贴会规范化长度单位（`pt`、`in`、`cm`、`mm`）、`windowtext` 和单元格边框简写，从而使 `TablePlugin` 保留列宽、行高、正值表格缩进、单元格底纹和显式单元格边框，同时舍弃 Word 的负左边距偏移和非正数长度。
 
-## 导入 DOCX 文件
+## 导入 DOCX 文件 [#import-a-docx-file]
 
 `importDocx` 读取 `Blob` 或 `ArrayBuffer` 而不修改编辑器。成功时，请替换完整的编辑器值，以确保文档元数据、命名根（named roots）和创作的审阅状态保持一致。
 
@@ -110,7 +110,7 @@ export async function importFile(file: File) {
 
 预期的文件、数据包、限制或解码失败会返回 `{ ok: false, diagnostics }` 且不包含文档。被中止的导入会以信号原因 reject。无效选项和内部不变量失败则会抛出异常。
 
-### 有损文件
+### 有损文件 [#lossy-files]
 
 `importDocx` 默认拒绝内容丢失。导入通过 Open Packaging Conventions 关系解析包部件（与部件文件名无关），并直接通过已安装的 `formats.docx` 插件映射解码 WordprocessingML。
 
@@ -151,7 +151,7 @@ Word 目录（标记为 `editor:toc` 的 `w:sdt` 内容控件、包裹 `TOC` 域
 
 通过文档的 `footnotes` 关系解析的 Word 脚注在两个脚注插件均已安装时会导入为 `footnoteReference` 和 `footnoteDefinition` 节点；当插件缺失或存在未引用的脚注内容时，会报告有损的 `unsupported-content` 诊断（`feature: "footnote"`）。尾注（包括悬空的 `<w:endnoteReference>` 元素）始终报告为已舍弃内容，除非尾注部件仅包含空的 Word 分隔符注释。空的书眉或页脚段落若设置了边框、底纹或编号，则计为内容。
 
-### 保留源以便后续导出
+### 保留源以便后续导出 [#retain-the-source-for-later-export]
 
 当同一个编辑器需要导入、编辑并导出 Word 文件时，请设置 `retainSource: true`。成功导入后将包含 `source`。当数据包通过被动许可检查以供精确复用或源感知信封修补时，它是一个 `DocxSource`。否则为 `null`，并伴随一个指出首个被拒绝部件的 `source-unavailable` 警告。请将源保存在应用状态中，传递给 `exportDocx`，并在文档关闭或被另一文件替换时将其释放（dispose）。
 
@@ -203,7 +203,7 @@ export async function roundtripDocx(
 
 `DocxSource` 在编辑器 JSON 模型之外保留了许可的压缩包以及不可变的原子正文单元来源、批注、schema 和限制对应关系。它不保留展开的 ZIP 条目或编辑器引用。`dispose()` 是幂等的。已获取源的导出在释放后仍可完成；后续导出将报告 `source-unavailable` 并生成全新的 DOCX。
 
-### 导入批注
+### 导入批注 [#import-comments]
 
 导入器返回批注格式信息，而不会写入应用批注存储。每个 `DocxComment` 可包含富文本 Plate `body`（安装 `MentionPlugin` 时包含行内 `@mention` 节点）、指向返回文档的精确 `target.range`、Word 作者和日期元数据、持久 ID、父 ID、已解决状态以及 `w16cex` `reactions`。导入会读取现代 Word 的全部五个批注部件（`word/comments.xml`、`word/commentsExtended.xml`、`word/commentsIds.xml`、`word/commentsExtensible.xml` 和 `word/people.xml`），优先使用真实的 UTC `w16cex:dateUtc` 而非 Word 的本地时间 `w:date`，解析多段落 `w14:paraId` 回复链，解码原生 Word `mailto:` 批注 `@mentions`，并将非空文本块内以点锚定或仅引用的批注吸附到包围的单词或字符跨度上。
 
@@ -231,7 +231,7 @@ export async function openDocxWithComments(file: File) {
 }
 ```
 
-### 导入修订
+### 导入修订 [#import-tracked-revisions]
 
 在 `plugins` 中包含来自 `platejs/authored` 的 `AuthoredPlugin` 以保留 Word 修订。受支持的插入、删除、成对移动（在单个原子 `docx-move-<name>` 变更 ID 下分组的 `w:moveFromRangeStart`/`w:moveToRangeStart`）、表格行插入和删除（`w:trPr/w:ins` 和 `w:trPr/w:del`，包含单个表格中的多行修订和合并表格中的非交叉行）、整列插入和删除（`w:cellIns`、`w:cellDel` 和 `w:tblGridChange`）、表格/行/单元格属性修订（`w:tblPrChange`、`w:trPrChange`、`w:tcPrChange` 以及用于单元格底纹、边框、垂直对齐、行高、表格左边距和列宽的独立 `w:tblGridChange`）、段落标记拆分/合并标红，以及非隐藏的 `w:rPrChange` 或兼容的 `w:pPrChange` 格式变更，都会转换为原生待处理创作变更（`insert`、`delete`、`format`、`split`、`join`）。每个独立变更采用其 Word 修订的 ID（形如 `docx-<id>`）及其作者和日期。缺少作者或日期无效会报告 `lossy-content`（在默认的 `lossPolicy: "reject"` 下失败，或在 `lossPolicy: "allow"` 下警告），无效日期将作为时间戳 0 导入。
 
@@ -239,11 +239,11 @@ export async function openDocxWithComments(file: File) {
 
 由 Plate 导出用于审阅的文件还会包含 Plate 的审阅部件。导入器仅恢复 `AuthoredPlugin` 拥有的记录集以及自导出以来 Word 段落未发生变化的每个被审阅块，同时验证建议和接受的可见文本是否均与 Word 文档匹配，并拒绝被 DOCX 舍弃的属性（例如 `locked`）或被禁止的链接/图像 URL。当 `exportDocx` 将用户 ID 解析为显示名称时，请在 `importDocx` 上传入 `getAuthor`：验证会检查 `(getAuthor(claimedUserId)?.name.trim() || claimedUserId)` 是否与可见的 Word `w:author` 名称匹配，而不轻信 `word/people.xml`，从而确保 Word 桌面端 `Windows Live` 保存保留规范的用户 ID，同时使伪造的审阅声明快速失败。若块的段落在 Word 中被编辑过、数据包包含多个审阅部件，或审阅部件未通过验证，则会回退到原生 Word 修订并报告警告。
 
-### 导入列表编号
+### 导入列表编号 [#import-list-numbering]
 
 带编号和项目符号的 Word 段落会转换为列表项，每个列表项加入其 Word 编号定义的列表中。Word 会在每个层级的一个序列中对定义的每个实例进行计数。因此，列表会跨越其他段落和多个实例继续编号，交叉的不同定义列表则保留各自的编号。层级会在其 `lvlRestart` 指定的层级或更浅层级的段落之后重新开始，默认情况下是其紧邻的上一层级。实例的起始覆盖会在该实例处于该层级的首个段落处重置该层级一次。该项导入时带有名为 `listRestart` 的覆盖，其后的项从该项继续计数，因此插入的项会像 Word 那样对后续项重新编号。每个项的 `listLevels` 保存其定义的层级起始、`lvlRestart` 规则和层级文本，并应用其实例的格式和层级文本覆盖。Word 会忽略层级覆盖内部的起始值或 `lvlRestart`，导入同样如此。实例将其层级显示为项目符号的段落会导入为项目符号项，不参与计数。
 
-## 导出 DOCX 文件
+## 导出 DOCX 文件 [#export-a-docx-file]
 
 `exportDocx` 可直接针对实时编辑器或带有 `plugins` 的已存储 `DocumentJSON` 运行。它在异步序列化之前同步捕获文档和选项。请显式传入可见投影。
 
@@ -307,7 +307,7 @@ export async function exportStoredDocx(document: DocumentJSON) {
 
 审阅文件包含 Word 所显示的内容：文本、批注以及带有作者信息的修订。当主根顶层块在自身单独编译时无需与外来根或另一主块共享包含它的表格或容器时，审阅文件还会将包含待处理变更的该块连同文档审阅记录存储在自定义 XML 部件中，并使用书签将每个块与其 Word 段落绑定（无法安全绑定的块将回退到 Word 修订）。导入该文件可恢复 Word 未修改的绑定块，如[导入修订](#import-tracked-revisions)所述。由插件的 `formats.docx` 编码器（使用 `contentRoot(slot)` 和 `encodeBlocks`）输出的命名根会将其文本、批注和修订导出到 Word，而未渲染的命名根和文档元数据则会被忽略。若要在往返过程中保持命名根和文档元数据完好无损，请将 `valueOf(editor)` 作为 JSON 保存到文件旁，如[序列化](/docs/serializing)所述。
 
-### 定义 DOCX 映射
+### 定义 DOCX 映射 [#define-docx-mappings]
 
 插件在 `definePlugin({ build })` 内部通过来自 `platejs` 的 `docxRule(key, codec)` 自行管理其 Word 导出和导入。声明 `{ encode }` 可输出类型化的 OOXML 块、行内元素、run mark 或块属性；声明 `{ decode }`（元素使用 `node`，mark 使用 `mark`）可将 WordprocessingML 中间表示（IR）读回 Plate 节点；当插件没有原生 Word 对应形式时声明 `{ dropped }`：
 
@@ -351,7 +351,7 @@ const LockPlugin = definePlugin({
 - 针对相同元素、mark 或 `(plugin, property)` 的重复 DOCX 声明会抛出异常。
 - `exportDocx` 会为每个舍弃的映射输出一个 `property-dropped` 警告，统计主正文、输出的命名根和锚定批注正文中的匹配项。
 
-### 内容丢失
+### 内容丢失 [#content-loss]
 
 `exportDocx` 默认拒绝有损内容舍弃。每个由策略判定的诊断（`lossy-content`、`resource-omitted`、`unsupported-content` 和 `schema-repair`）都会声明 `impact: "lossy" | "lossless"`。当图像因 `impact: "lossy"` 无法嵌入、提供的批注没有可表示的范围，或者元素/mark 插件没有 `formats.docx` 映射时，结果为 `ok: false`，并将该丢失作为错误诊断返回。设置 `lossPolicy: "allow"` 可下载文件并将相同的丢失作为警告接收：
 
@@ -373,13 +373,13 @@ export async function exportAllowingLoss(comments: readonly DocxComment[]) {
 
 块引用内的标题、列表、表格或其他块会在其原位置导出，但脱离引用块。块引用内的块引用会合并到外部引用中。当两个连续的块引用中，前一个引用的结尾段落和后一个引用的起始段落均不是列表项时，从 Word 读回时会变为一个引用块。在两种策略下，上述每种情况均会报告 `quote-structure` 警告。
 
-### 列表
+### 列表 [#lists]
 
 每个 Plate 列表对应为一个 Word 列表。其 `listLevels` 提供列表的层级起始、`lvlRestart` 规则和层级文本。带有 `listRestart` 的项，或者 Word 无法自增到达其编号的项，会获得其自有的编号实例以覆盖该层级的起始值，其写入形式与 Word 的“重新开始编号”一致。其后的项在列表自身的实例中据此继续计数。随后 Word 和重新导入时就会显示编辑器中所显示的编号，且重新开始标记仍保留在该项上。超过 9,007,199,254,740,991（JavaScript 能精确计数的最大整数）后，项可能会在应当重新开始的地方继续其 Word 列表，从而导致 Word 显示的编号比编辑器显示的编号大 1。Word 对每个列表层级绘制一种标记样式，因此 `listStyle` 与其所在层级首项不同的项会保留首项的样式，并在两种策略下均报告 `list-marker` 警告。Word 列表层级由其首项决定是有序还是无序，导出器为每个列表写入一组层级规则。项目符号和待办事项共享无序层级，每个待办事项采用文档共享的待办事项编号。因此，无序层级中的有序项（或反之）在 Word 中不属于其列表的一部分，且 `listLevels` 与其列表首项不同的项会采用首项的规则。类型不一致会报告 `list-structure` 警告，有序项或任务项的 `listLevels` 与其列表中首个有序或任务项不同时也会报告该警告；`lossPolicy: 'reject'` 将导致导出失败。没有 `listId` 的项目符号（如 Markdown 和 AI 输出写入的那样）不参与类型检查，因为 Markdown 项目符号列表绝不会与有序列表共享同一个列表。Word 没有仅在项开启其层级时生效的起始值，它从列表的首项获取每个层级的起始值（默认为 1）。有序项或任务项的 `listStart` 若与其列表首个有序或任务项为该层级设定的起始值不同，则会导出其显示的编号并在两种策略下均报告 `list-start` 警告。项目符号不参与层级规则和起始值检查，因此作为列表开头的项目符号会为 Word 提供其层级规则和起始值，而不会产生警告。
 
 列表插件所针对的块（如标题、块引用、图像、折叠块或代码块）可以作为列表项，导出时会从文档中读取其列表项属性。该块的首个 Word 段落带有该项的标记，并在其列表中计数一次。该块写入的后续每个段落（如图像题注、折叠正文或块引用的第二段）位于该项的文本缩进处，不带标记。标题保留其标题样式和书签，块引用或折叠块在其每个段落上保留各自的样式。以表格开头的列表块引用会在表格上方的空段落上写入其编号，而不写入任何段落的列表块会在空段落上保留其编号。列表块引用会收到与普通块引用相同的 `quote-structure` 警告。列表项中的图像适应项的文本宽度。表格单元格像正文一样导出其块，嵌套表格及其图像适应容纳它们的单元格（减去单元格的内边距）。
 
-### 链接与图像
+### 链接与图像 [#links-and-images]
 
 仅当链接目标为绝对地址且满足导航底线（如 `https:` 或 `mailto:`）时，导出才会写入该目标。它会将书签链接（如 `#introduction`）写入为 Word 锚点。不安全的目标或在 Word 文件中没有文档基准的相对链接会保留其文本但去除目标，并在两种策略下均发出警告；移除支持脚本的目标（如 `javascript:`）会报告 `impact: "lossless"`，而相对路径或非脚本的禁用目标则报告 `impact: "lossy"`。
 
@@ -392,7 +392,7 @@ export async function exportAllowingLoss(comments: readonly DocxComment[]) {
 
 在返回生成的文件之前，导出会根据保留源所使用的相同被动词汇表检查写入的数据包。超出该范围的输出会被扣留并报错 `invalid-package`。未修改的源感知导出会直接返回保留的文件，该文件在导入时已通过了相同的检查。
 
-### 源感知导出
+### 源感知导出 [#source-aware-export]
 
 在拥有有效 `source` 的情况下，未修改的 `review` 导出会逐字节返回许可的文件。精确复用需要相同的已编译 schema、未修改的审阅文档、未修改且解析出的 `getAuthor` 显示名称、未修改或省略的批注、未设置 `title`、`margins`、`orientation`、`pageSize`、`styles`、`fontFamily`、启用的 `lineNumbers` 或激活的 `watermark` 选项，且未设置 `pageNumber: true`。
 
@@ -410,7 +410,7 @@ Strict Open XML 源在未修改时支持精确字节复用，编辑时则重新�
 
 当重新生成或修补运行时，省略 `comments` 意味着不生成任何批注。编辑后请显式传入当前应用拥有的批注集以保留批注。导入的批注范围不会自动重定位。
 
-### 导出批注
+### 导出批注 [#export-comments]
 
 传入的批注其范围必须指向编辑器的存储文档（即 `valueOf(editor)` 返回的值）。导出会先将这些范围映射到已接受或建议的输出中，然后再进行编译。使用 `platejs/docx` 中的 `toDocxComments(editor, { getAuthor, originals, projection })` 可将实时的 `CommentsPlugin` 讨论串转换为存储坐标下的 `DocxComment[]`：
 
@@ -450,7 +450,7 @@ export async function exportReviewDocx(
 
 同一个 `formats.docx` 编译器负责处理主文档、可编辑的 `header:*`/`footer:*` 故事根以及富文本批注正文。当存在批注时，导出会使用官方 MS-DOCX 关系 URI 和内容类型写入现代 Word 的全部五个批注部件（包含 `CommentText`、`CommentReference`、`<w:annotationRef/>` 以及用于批注 `@mention` 原生 `mailto:` 超链接的 `word/comments.xml`、`word/commentsExtended.xml`、`word/commentsIds.xml`、带有 UTC `w16cex:dateUtc` 和 `w16cex` 批注反应的 `word/commentsExtensible.xml`，以及用于批注和修订作者的 `word/people.xml`）。批注可以针对主文档或任何已输出命名根（包括 `header:*` 和 `footer:*` 故事）中的范围，多个共享同一个文本宿主的批注会保留各自的精确范围。在默认的 `lossPolicy` 下，在单个已输出项中缺少完整范围的批注会导致导出失败；在 `lossPolicy: "allow"` 下，导出会忽略该批注并发出警告。
 
-### 样式处理
+### 样式处理 [#styling]
 
 第一方插件通过其 `formats.docx` 映射直接编译为 OOXML。当省略 `styles` 时，`exportDocx` 会写入中立的 Word 默认值，除各节点自身的属性值（如标注底色）外，不包含任何应用特定的颜色或字体。
 
@@ -466,7 +466,7 @@ export async function exportReviewDocx(
 
 <ComponentSource name="docx-export" />
 
-## 格式支持
+## 格式支持 [#format-support]
 
 | 内容 | 行为 |
 | --- | --- |
@@ -485,9 +485,9 @@ export async function exportReviewDocx(
 | 任务列表 | 根据待办项的 `checked` 值为其赋予 ☑ 或 ☐ 列表标记；将绘制为 ☐、☑ 或 ☒ 的项目符号层级读取为带有勾选状态的任务项 |
 | 自定义 Plate、表情符号和媒体节点 | 通过已安装的 `formats.docx` 映射导出（`encode` 或 `{ dropped, text }`）；未映射的元素和 mark 会产生 `unsupported-content` 诊断 |
 
-## API 参考
+## API 参考 [#api-reference]
 
-### 入口点
+### 入口点 [#entrypoints]
 
 <ApiReference entrypoint="platejs/docx/paste" runtimeOnly />
 
@@ -495,19 +495,19 @@ export async function exportReviewDocx(
 
 <ApiReference entrypoint="platejs/docx" runtimeOnly />
 
-### 导入默认值与 `DocxSource`
+### 导入默认值与 `DocxSource` [#import-defaults-and-docxsource]
 
 `importDocx(source, options)` 必须传入 `plugins`，并接受 `getAuthor`、`blobs`（`DocxBlobSink`）、`blobInlineThresholdBytes`、`signal`、`lossPolicy`、部分 `limits` 和 `retainSource`。默认限制：`maxInputBytes: 32 MiB`、`maxEntries: 1,024`、`maxEntryBytes: 32 MiB`、`maxExpandedBytes: 128 MiB`、`maxImageBytes: 5 MiB`、`maxTotalImageBytes: 20 MiB`、`maxRelationships: 4,096`、`maxRevisions: 2,000`、`maxComments: 5,000`、`maxXmlDepth: 128`、`maxXmlNodes: 500,000`。
 
 仅当 `importDocx` 显式设置 `retainSource: true` 时才会返回进程本地的 `DocxSource`（使用完毕后调用 `source.dispose()`）。请保留原始文件以便在重新加载后重新导入。
 
-### 导出选项
+### 导出选项 [#export-options]
 
 `exportDocx(editorOrDocument, options)` 必须传入 `projection: 'accepted' | 'proposed' | 'review'`（传入分离的 `DocumentJSON` 时还必须包含 `plugins`）。关键可选字段：`schema`、`comments`、`getAuthor`、`allowRemoteImages`（默认 `false`）、`blobs`（`DocxBlobSource`）、`fontFamily`、`lineNumbers`、`lossPolicy`（默认 `'reject'`）、`margins`、`orientation`、`pageNumber`、`pageSize`、`signal`、`source`、`styles`、`title` 和 `watermark`。
 
 成功的结果（`ok: true`）返回 `{ blob, diagnostics }`（仅包含警告）；失败的结果（`ok: false`）返回错误优先的 `diagnostics` 且无 `blob`。若要在导出前调整块的顺序（例如将所有文档标签页合并到一个文件中），可提取 `projectDocxDocument(editor, { comments, projection })` 的 `document` 和 `comments`，重新排列后再传递给 `exportDocx`。有关已接受、建议和审阅投影的详细信息，请参见[创作变更](/docs/authored-changes)。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="docx" />
 

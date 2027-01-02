@@ -13,7 +13,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 插入、复制、清空和删除表格、行与列，包括行列之间的悬停 `+` 插入按钮，以及底部/右侧支持点击添加或拖拽添加并裁剪空白轴的 `+` 扩展条。
 - 支持指针、`Shift+Arrow`、3 阶段 `Cmd+A`（单元格文本 -> 表格 -> 全文档）或编程式 `update.select` 选择单元格。
@@ -26,11 +26,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 使用方式
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 `TableKit` 包含 `TablePlugin`、`TableRowPlugin` 和 `TableCellPlugin` 及其 [Plate UI](/docs/installation/plate-ui) 组件。复制的行拖拽手柄来自 `dnd` 组件，而 `DndKit` 负责绘制其放置指示器。
 
@@ -45,7 +45,7 @@ pnpm dlx shadcn@latest add @plate/table @plate/dnd
 - [`TableCellElement`](#components)：将 `tableCell` 节点渲染为 `<td>`，或者在 `header: true` 时渲染为 `<th>`。
 - [`TableActiveOverlay`](#components)：为当前活动表格挂载列宽 `<colgroup>` 同步、悬停调整大小/行/列手柄、`+` 扩展条以及浮动工具栏。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -60,9 +60,9 @@ const editor = createEditor({
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
-### 计算工作簿、关联汇总与多视图图表
+### 计算工作簿、关联汇总与多视图图表 [#calculated-workbooks-relational-rollups-and-multi-view-charts]
 
 安装复制的 `@plate/records` 注册表 bundle，即可添加高精度十进制单表和跨工作表的工作簿公式计算（`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`、`=INDEX(...)`、`=MATCH(...)`、`=PMT(...)`、`=SUM(line_total)`）、带有从标题推断的工作表徽章的实时底部汇总行、用于强类型关系、双向反向链接以及有界汇总（`SUM`、`COUNT`、`UNIQUE`、`MIN`、`MAX`、`AVG`、`LIST`）的 `RelationalWorkspaceView`、经安全清理的 CSV 导出，以及基于工作区 frontmatter 或已计算分类账表格的 Obsidian-Bases 风格 ` ```base ` 实时查询视图（`table`、`board`、`cards`、`list`、`timeline`、`calendar`、`gallery`、`pivot`、`chart`），无需引入运行时依赖或修改表格核心代码。`@plate/records`、`@plate/records-portal`、`@plate/records-tableio` 与 `@plate/records-autofill-views` 共享边缘安全（edge-safe）的 `platejs/database/records` 子路径（`evaluateFormula`、`evaluateLedgerTable`、`evaluateRelationalWorkspace`、`evaluateWorkbook`、`evaluateBasesQuery`、`projectTimelineView`、`projectCalendarView`、`projectGalleryView`、`projectPivotView`、`projectChartView`、`renderChartSvg`、`parseCsvSource`、`parseXlsxSource`、`parseAirtableSource`、`planTableMerge`、`applyTableMerge`、`exportStyledXlsxWorkbook`、`projectPortalView`、`evaluatePortalMutation`、`planAutofillColumn`、`runAutofillColumn`、`resolveLinkedView`、`projectDashboardView`、`projectFeedView`、`projectMapView`）。
 
@@ -95,7 +95,7 @@ const editor = createEditor({
   caption="Edit a Rate Card price or Qty cell to recalculate cross-sheet XLOOKUP, INDEX/MATCH, PMT, and footer sums live, relink a deal in the Accounts/Deals relational workspace, export sanitized CSV, or switch between Table, Board, Timeline, Calendar, Gallery, Pivot, and Bar, Line, and Donut charts."
 />
 
-### 行自动化、操作按钮与更新请求
+### 行自动化、操作按钮与更新请求 [#row-automations-action-buttons-and-update-requests]
 
 安装 `@plate/row-automations`，为实时 Plate 表格添加 Coda 风格的行操作按钮（`DisableIf` 表达式、多步单元格更新、基于 `LockPlugin` 的原子化审批并锁定）、状态变更与字段变更触发器、UTC Vixie cron 规则，以及 Smartsheet 风格的作用域更新请求（Update Request）抽屉。其无头自动化逻辑打包在边缘安全的 `platejs/labs/database/automations` 子路径中（`evaluateRowCondition`、`evaluateRowTriggers`、`executeRowButton`、`evaluateCronRules`、`createRowUpdateRequest`、`submitRowUpdateRequest`、`unlockApprovedRow`、`checkRowApprovalSod`）。
 
@@ -109,7 +109,7 @@ pnpm dlx shadcn@latest add @plate/row-automations
   caption="Click a row button to submit, approve, and lock a row in the table, trigger a status cascade or due UTC cron slot, or open an external Update Request drawer that shows only its allowed fields."
 />
 
-## 用法
+## 用法 [#usage]
 
 使用已安装的表格描述符进行插入、选区读取与更新：
 
@@ -134,7 +134,7 @@ if (tableCanMerge(editor)) {
 
 如需以无头（headless）方式使用，从 `platejs` 导入 `createEditor`，并从 `platejs/table` 导入 `TablePlugin`。
 
-### 定位单元格
+### 定位单元格 [#target-a-cell]
 
 省略 `at` 将使用当前调用编辑器视图的选区。传入 `at` 可独立于该选区定位指定目标：
 
@@ -162,7 +162,7 @@ if (selected) {
 
 `read.cell` 接受单元格目标，只有在解析到单个单元格时才返回非 `null`。多单元格选区请使用 `read.selection`。其 `cells` 包含选中的确切条目；`bounds` 不会为非矩形选区填补空隙。
 
-### 设置选中单元格的格式
+### 设置选中单元格的格式 [#format-selected-cells]
 
 将相关更改合并到单次更新中：
 
@@ -182,17 +182,17 @@ editor.update((tx) => {
 
 `read.borders()` 为每个边框断言返回 `true`、`false` 或 `'mixed'`。在控件中请显式检查 `'mixed'`。`toggleBorders` 会隐藏完全可见的边框并显示原本关闭或混合状态的边框；`border: 'none'` 则用于切换无边框状态。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
 `TablePlugin` 会将行和单元格描述符作为必需的依赖项一并安装。在配置其组件时可直接添加这些描述符。添加 `DndKit` 以绘制复制的行拖拽手柄的放置指示器。
 
@@ -230,13 +230,13 @@ const editor = createEditor({
 });
 ```
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-button]
 
 将 [`TableToolbarButton`](/docs/components/table-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar) 中以插入表格。
 
 </Steps>
 
-### 禁用合并与拆分
+### 禁用合并与拆分 [#disable-merging-and-splitting]
 
 将 `initialState.allowCellSpanEditing` 设置为 `false` 可同时禁用这两种操作。现有的跨度仍可正常显示和粘贴。
 
@@ -248,7 +248,7 @@ const NoMergeTablePlugin = TablePlugin.configure({
 });
 ```
 
-## 编辑交互行为
+## 编辑交互行为 [#editing-behavior]
 
 `TablePlugin` 负责处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格之间移动；在最后一个单元格按 `Tab` 可插入新行。在多单元格选区（`GridCellSelection` 或 `Selection`）中，`Escape` 会折叠到焦点单元格末端，`Enter` 折叠到锚点单元格末端，`ArrowUp` 和 `ArrowDown` 退出到表格上方或下方，`Tab` 或 `Shift+Tab` 从锚点单元格开始移动。`Cmd+A` 分三阶段升级作用域：当前单元格的文本 -> 表格内的所有单元格 -> 全文档。同一单元格内的文本拖拽保留原生文本选区。清除结构化单元格选区会保留其确切的成员与方向。
 
@@ -260,11 +260,11 @@ const NoMergeTablePlugin = TablePlugin.configure({
 
 结构化单元格的复制和剪切要求选区为完全覆盖其跨度的矩形。非矩形选区仍支持删除、格式设置以及普通内容粘贴。剪切操作仅在成功写入剪贴板后才会清空单元格。精确切片会保留富文本内容和可访问的持有根节点。`text/plain` 复制格式为制表符分隔的文本：每行一行，每单元格一列，单元格内的块通过换行符连接。当字段包含制表符、换行符或以引号开头时，复制操作会用引号包裹该字段并对内部引号进行转义双写。
 
-### 粘贴制表符分隔文本
+### 粘贴制表符分隔文本 [#paste-tab-separated-text]
 
 将制表符分隔文本粘贴到两个或更多单元格的矩形选区上时，会按每单元格一个字段的方式填充它们，保留能容纳的行和列并丢弃溢出的字段。在多单元格选区之外，粘贴至少两行两列（最多 100 列和 1,000 个单元格）的均匀矩形制表符分隔网格会在文档主体中创建一个表格，或者从单个表格单元格开始填充（仅在 `expandOnPaste` 为 `true` 时扩展；在建议模式下或网格锁定的表格中，单单元格 TSV 会回退为纯文本）。带引号字段中的每一行都会成为该单元格内的一个段落。单行制表符、逗号分隔文本、缩进代码、Markdown 块、代码块粘贴目标、纯文本粘贴（`Cmd+Shift+V`）以及携带 HTML、Markdown 或 VS Code Markdown 元数据的剪贴板均作为普通内容粘贴。
 
-## 自定义尺寸调整
+## 自定义尺寸调整 [#custom-resizing]
 
 表格宽度存储在 `columnWidths` 中；`null` 表示未知的导入宽度。`api.columnWidths(table)` 会将每个逻辑列解析为一个数值，而不会持久化回退值。渲染器拥有临时尺寸覆盖的所有权。每行存储自己的 `height`。
 
@@ -292,7 +292,7 @@ if (selected) {
 
 列尺寸调整提交包含非空的 `{ colIndex, width }` 组成的 `columns` 数组。行尺寸调整提交包含 `rowIndex` 和 `height`。`TableActiveOverlay` 挂载了一个表格级别的活动边缘调整遮罩层，带有支持键盘聚焦的 `role="separator"` 手柄、行拖拽手柄，以及一个用于选择、菜单操作和列重新排序的顶边缘列手柄。
 
-## 插件
+## 插件 [#plugins]
 
 ### TablePlugin
 
@@ -315,7 +315,7 @@ if (selected) {
 
 所有单元格必需的结构描述符。表头单元格使用 `type: 'tableCell'` 和 `header: true`。跨度使用正安全整数 `colSpan` 和 `rowSpan` 值；省略的跨度默认为 1。
 
-## API 参考
+## API 参考 [#api-reference]
 
 可直接从 `platejs/table` 导入独立的表格查询、转换方法和类型。
 
@@ -422,7 +422,7 @@ function ColumnResizer() {
 
 在自定义表格组件的 `<table>` 的 `ref` 中调用 `bindPassiveTableElement(editor, element, tableEl)`。它会应用列宽并让 `useTableSurface` 能够找到该表格。
 
-### `useTableToolbarState` 与 `useTableFloatingToolbar`
+### `useTableToolbarState` 与 `useTableFloatingToolbar` [#usetabletoolbarstate-and-usetablefloatingtoolbar]
 
 `useTableToolbarState` 会告诉工具栏它可以对选区周围的表格执行哪些操作。其 `can*` 属性涵盖了选区状态、锁定情况以及只读视图限制。
 
@@ -451,18 +451,18 @@ function MergeCellsButton() {
 
 `useTableFloatingToolbar(table, cellCount)` 接收来自 `useTableSurface` 的 `selected` 和 `cellCount`。它返回 `isOpen`、`showContent`、`singleCell` 和 `dismiss`。适用于多单元格的工具栏会在 150 毫秒后打开，而被关闭的工具栏会在下一次点击表格时重新打开。
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs/table" runtimeOnly />
 
 <ApiReference entrypoint="platejs/table/react" runtimeOnly />
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="table" />
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -471,6 +471,6 @@ npx shadcn@latest add @plate/table
 ```
 
 <ComponentProps name="table" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 如需客户端角色作用域视图，请安装 `@plate/records-portal`（服务端渲染需安装 `@plate/records-portal-static`）或体验交互式 [Database Portal 演示](/blocks/records-demo)。如需绑定到实时表格的行操作按钮、状态触发器、UTC cron 调度以及作用域受限的外部更新请求（Update Requests），请安装 `@plate/row-automations`（以及 `@plate/row-automations-static`）或试用 [Row Automations 演示](/blocks/records-demo)。如需支持模式映射的 `.csv`、`.xlsx` 和 Airtable 导入、基于主键的 Merge with CSV 预演差异对比以及带样式的多工作表 `.xlsx` 工作簿导出，请安装 `@plate/records-tableio`（服务端合并报告需安装 `@plate/records-tableio-static`）或打开 [Table Import & Export 演示](/blocks/records-demo)。如需响应式 BYOK AI 自动填充列（`Summarize`、`Translate`、`Custom prompt`）、跨页面的多源关联视图（Linked Views）、12 列表盘多小部件布局、动态流（Feed）和地图（`Place`）视图、条件着色规则以及单调自增 ID，请安装 `@plate/records-autofill-views`（服务端渲染需安装 `@plate/records-autofill-views-static`）或打开 [AI Autofill & Linked Views 演示](/blocks/records-demo)。Plate Pro 提供 [`@plate-pro/database-block`](/docs/pro/slices/database-block)，支持结构化数据库、时间线、日历、画廊、透视表和图表视图，包含列模式校验、租户级关联 D1 持久化（`relational-store.ts`）、`/records/relations/evaluate`、`/records/workbook/evaluate`、`/records/dataviz/project`、`/records/chart.svg` CSP 沙箱隔离 SVG、`/records/io/preview`、`/records/io/import` 和 `/records/io/export.xlsx` Worker 路由（`tableio-handler.ts`）、带签名访问令牌的外部数据库门户（`portal-handler.ts`）、具备 D1 CAS 状态的行自动化、UTC cron 追补和一次性 `pur1.` 更新请求链接（`row-automations-worker.ts`）、条件录入表单、CSV 导出端点以及 D1 或 Postgres 行持久化，另外包含用于跨浏览器表格导航验证的 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.recordsAccess` 行/字段级 ACL 脱敏、两世界关系连接/汇总无干扰隔离、`pwb1.` 签名多工作表工作簿证明凭证、`AggregateOracleGuard` 贡献者级 `k`-匿名性、`(1, k)`/`p%` 优势度，以及通过 `evaluateSecureAggregateQuery` 实现的二维互补透视抑制、`policy.recordsAccess.portals` 行所有者网络传输投影、单元格条件流转、职责分离审批检查、严格模式锁、WORM 审计的“视作（View As）”模拟、签名 `ppt1.` 门户凭证、`policy.recordsAccess.tableIo` 隔离式 `.csv`/`.xlsx`/Airtable 导入网关与 ZIP 炸弹/XXE/DLP/列级 ACL 强制校验、带公式/DDE 中和的零预言机脱敏多工作表 `.xlsx` 导出、签名 `pti1.`/`ptx1.` 凭证、`exportSecureRecordsCsv` OWASP CSV 注入中和，以及阻止自身审批与管理员锁定绕过的 `policy.rowAutomations` SoD 行审批锁、循环/跳数上限、更新请求字段防火墙、SSRF 固定签名 Webhook 与 `pra1.` WORM 审计凭证），配合 `plate verify --suite sync-security` CI（`RECORDS-CSV-INJECTION`、`RECORDS-AGGREGATE-*`、`RELATIONS-TRANSITIVE-ROLLUP-LEAK`、`RELATIONS-CYCLE-OR-DEPTH-DOS`、`WORKBOOK-CROSS-SHEET-TAMPER`、`WORKBOOK-ATTESTATION-RECEIPT-TAMPER`、`PORTAL-ROW-OWNER-WIRE-LEAK`、`PORTAL-CELL-CONDITION-TRANSITION-BYPASS`、`PORTAL-SCHEMA-LOCK-OR-VIEW-AS-BYPASS`、`PORTAL-INTAKE-SPOOF-OR-RECEIPT-TAMPER`、`ROWAUTO-SOD-OR-LOCK-BYPASS`、`ROWAUTO-LOOP-OR-REPLAY-BYPASS`、`ROWAUTO-UPDATE-REQUEST-SCOPE-BYPASS`、`ROWAUTO-WEBHOOK-SSRF-OR-LEDGER-TAMPER`、`TABLEIO-ZIP-BOMB-OR-XXE-BYPASS`、`TABLEIO-PII-OR-COLUMN-ACL-BYPASS`、`TABLEIO-XLSX-ZERO-ORACLE-REDACTION-LEAK`、`TABLEIO-XLSX-FORMULA-DDE-OR-RECEIPT-TAMPER`）。详见[价格页面](/pricing)。

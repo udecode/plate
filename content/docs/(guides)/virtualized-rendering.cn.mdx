@@ -5,7 +5,7 @@ description: "在长文档的 DOM 中仅保留视口附近的块。"
 
 将 `platejs/dom` 中的 `virtual()` 传递给 `<PlateView>`，即可仅挂载视口附近的顶层块。常规流中的空白占位其余块。当文档的完整 DOM 超出产品的已测试交互或内存预算时，请使用该功能。如果不传此 prop，`PlateView` 会挂载每一个块，虚拟化器也不会打包进你的 bundle 中。
 
-## 使用方式
+## 使用方式 [#usage]
 
 在 React 项目中安装 `platejs`：
 
@@ -49,11 +49,11 @@ export function VirtualizedEditor({
 
 Plate 会测量页面上的各个块，并在其上方高度发生变化时保持第一个可见块的位置不变。包含选区、焦点或正在输入拼音/输入法组合状态的块，无论如何滚动都会保留在页面上。
 
-## DOM 省略
+## DOM 省略 [#dom-omission]
 
 未挂载的内容仍保留在 Plate 值、历史记录和协同状态中。模型选区和剪贴板序列化可以跨越被省略的范围。`beforeprint` 和 `matchMedia('print')` 会挂载所有块，打印完成后视口及其滚动位置将恢复原样。
 
-## 被省略块的浏览器功能支持
+## 被省略块的浏览器功能支持 [#browser-features-for-omitted-blocks]
 
 浏览器只能查找、链接和读屏播报 DOM 中实际存在的内容。根据产品需求添加相应的插件即可。每个插件都是独立的模块，不导入就不会产生任何打包体积成本。
 
@@ -115,7 +115,7 @@ export function LongDocument({
 
 `headingOutline` 和 `announceViewportJump` 接收 `PlateView` 的 `onMount` 回调所提供的 mounted view。
 
-## 2D 虚拟化网格与表格
+## 2D 虚拟化网格与表格 [#2d-virtualized-grids-and-tables]
 
 使用来自 `platejs/virtualized` 的 `useGridWindow`，
 跨可见行与列窗口虚拟化 2D 表格及工作表单元格，
@@ -160,7 +160,7 @@ export function useVirtualizedTable({
 - `measureRow(key, height)` 和 `measureCol(key, width)`
   按 key 更新测得的轨道尺寸，从而忽略拼接（splice）后的失效测量值。
 
-## 原生行为限制
+## 原生行为限制 [#native-behavior-limits]
 
 | 领域 | 表现 |
 | --- | --- |
@@ -174,7 +174,7 @@ export function useVirtualizedTable({
 
 关于未挂载范围的选区、复制、实体化（materialization）及原生查找限制，请参见 [DOM 覆盖边界](/docs/dom-coverage)。
 
-## 4 轴扩展架构
+## 4 轴扩展架构 [#4-axis-scaling-architecture]
 
 大规模 Plate 应用通过调节四个独立的维度进行优化，而非依赖单一开关：
 
@@ -185,7 +185,7 @@ export function useVirtualizedTable({
 | **3. 大文档 DOM 视窗化** | 500 块以下不使用 `virtual` prop：所有块均保留在页面上 | 500 块及以上的可滚动文档在 `<PlateView>` 或复制的 `<Editor>` 上配置 `virtual={virtual({ estimate: 32, overscan: 4 })}`，分页文档配置 `virtual={pagedRows()}` | [使用方式](#usage)、[分页](/docs/pagination#scaling-long-paged-documents) |
 | **4. React 订阅** | `useEditorSelector(fn, { dependsOn })` 与 `useNodeSelection({ mode })` | 将 `usePluginStore`（`initialState`）与 `useViewStore`（`initialViewState`）及 `pluginStoreFacet` 分离 | [React Hooks](/docs/api/react-hooks) |
 
-## 多编辑器与性能基准
+## 多编辑器与性能基准 [#multiple-editors-and-benchmarks]
 
 当页面挂载许多独立编辑器而非单个长文档时，请保持每个实例的轻量化，并参阅[编辑器基准测试](/bench)，了解多编辑器在单文档、表格和跨编辑器场景下的实测延迟。
 

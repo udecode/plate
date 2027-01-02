@@ -5,7 +5,7 @@ description: "从 React 中读取编辑器状态、Root 状态、选区几何位
 
 从 `platejs/react` 导入这些 Hook。当 React UI 需要读取编辑器事实时，在 `EditorRoot` Provider 内部使用它们。推荐使用与 UI 匹配的最窄作用域 Hook：工具栏使用整个编辑器级别的 Hook，已渲染节点使用元素 Hook，锚定浮动 UI 使用几何 Hook。
 
-## 本页内容
+## 本页内容 [#on-this-page]
 
 - [编辑器 Hook](/docs/api/react-hooks#editor-hooks)
 - [运行时与 Root Hook](/docs/api/react-hooks#runtime-and-root-hooks)
@@ -14,7 +14,7 @@ description: "从 React 中读取编辑器状态、Root 状态、选区几何位
 - [Selector 结果](/docs/api/react-hooks#selector-results)
 - [功能子路径 Hook](/docs/api/react-hooks#feature-subpath-hooks)
 
-## 编辑器 Hook
+## 编辑器 Hook [#editor-hooks]
 
 #### `useCreateEditor(options?, deps?): Editor`
 
@@ -323,7 +323,7 @@ export function HistorySurface() {
 
 `useGlobalHistoryShortcuts` 会跳过原生文本控件（`input`、`textarea`）、IME 输入法合成事件、只读编辑器和已打开的模态浮层（除非传入了 `allowInOverlay: true`）。传入 `target` 可将快捷键路由到自定义的 `GlobalHistoryTarget`（例如 `HistoryCoordinator`）。
 
-## 运行时与 Root Hook
+## 运行时与 Root Hook [#runtime-and-root-hooks]
 
 当单个编辑器拥有多个 Root 或外部界面时，使用这些 Hook。
 
@@ -403,7 +403,7 @@ export function BodyChrome({ children }: { children: ReactNode }) {
 
 当子 Root 是文档数据的一部分时，推荐使用持久化的 `childRoots[slot]`。运行时回退机制适用于临时的编辑器孤岛（island）。
 
-## 元素与节点 Hook
+## 元素与节点 Hook [#element-and-node-hooks]
 
 在已渲染的编辑器内容或节点局部 UI 内部使用这些 Hook。
 
@@ -464,7 +464,7 @@ export function useCurrentElementKey() {
 
 不传 Selector 时，Hook 使用 `samePoint` 比对路径。传入 Selector 时，它按 [Selector 结果](/docs/api/react-hooks#selector-results)所述比对结果，且 `options.equalityFn` 可替换该比对逻辑。
 
-## 几何 Hook
+## 几何 Hook [#geometry-hooks]
 
 #### `useSelectionGeometry({ editableRef }): RangeGeometry | null`
 
@@ -534,7 +534,7 @@ export function useIsElementHidden(
 
 在块拖拽悬停在受允许的边缘时，订阅活动视图的块放置指示器。返回目标 key、边缘、轴以及要绘制的视口线条；若无有效的放置目标，则返回 `null`。
 
-## Selector 结果
+## Selector 结果 [#selector-results]
 
 Selector Hook 在其读取的状态发生变化时重新运行其 Selector。当调用未传入 `equalityFn` 时，Hook 会将新结果与先前的结果进行比对。当两者内容相同时，它返回先前的结果，组件不会重新渲染。因此 Selector 可以返回对象或列表。这适用于 `useEditorSelector`、`usePluginStore`、`useElementSelector`、带有 Selector 的 `useNodeKey`、`usePluginStore` 以及 `useViewStore`。
 
@@ -566,7 +566,7 @@ export function useLatestEditorState() {
 }
 ```
 
-## 功能子路径 Hook
+## 功能子路径 Hook [#feature-subpath-hooks]
 
 特定领域的 Hook 从其对应功能的 React 子路径导出，而非 `platejs/react`：
 
@@ -581,6 +581,6 @@ export function useLatestEditorState() {
 | `useCombobox` | `platejs/react` | [Combobox](/docs/combobox) |
 | `usePageLayout`, `usePageOfBlock`, `useVisiblePageNumber` | `platejs/pagination/react` | [分页](/docs/pagination) |
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs/react" prefix="use" runtimeOnly />

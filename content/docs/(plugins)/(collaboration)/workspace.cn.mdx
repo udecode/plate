@@ -15,7 +15,7 @@ docs:
 
 单个房间的实时协同请使用 [Sync](/docs/sync)，单文档的离线存储和端到端加密请使用 [Local Sync](/docs/local-sync)。
 
-## 特性
+## 特性 [#features]
 
 - **宿主自持的 `DocSource` 与 `DocCatalog`：** 将文档生命周期、缓存和逐出逻辑保留在应用中，同时直接接入 `readDocGraph`、`createWorkspaceTransclusion`、`openWorkspaceFilesystemBridge` 和 `WorkspaceProvider`。
 - **感知 Plate 结构的链接与反向链接图谱：** `createPlateDocProjection()` 与 `extractPlateDocProjection()` 可在主 `children` 和具名 `roots` 中提取 `doc://` 链接与嵌入、`mention` 的 `/<docId>` 目标、`ReferencePlugin` 的 `ref:` 和 `[[wikilink]]`/`![[embed]]` 引用、frontmatter 的 `title`、`tags`、`aliases` 与 `properties`、一级标题以及行内标签。
@@ -27,7 +27,7 @@ docs:
 - **边缘运行时安全的工作区引擎：** 从 `platejs/labs/workspace/branch-inbox`、`platejs/labs/workspace/document-tabs`、`platejs/labs/workspace/gitsync`、`platejs/labs/workspace/migrator`、`platejs/labs/workspace/supertags` 和 `platejs/labs/workspace` 直接导入零 Node、零外部依赖的工作区引擎，跨浏览器、Worker 和服务端运行时通用。
 - **可直接复制的 MIT 协议工作区 UI 组件：** 添加 `<WorkspaceBranchInbox>`（`@plate/workspace-branch-inbox`，包含纯静态零 JS 的 `<WorkspaceBranchInboxStatic>`）用于多文档 Agent 分支审查和原子级工作区重构预览；添加 `<WorkspaceQueryPalette>`（`@plate/workspace-query-bar`）用于即时 SQLite FTS5 BM25 搜索和类型化记录汇总。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 安装 `platejs`，使用 `createPlateDocProjection()` 投影文档元数据，并使用 `readDocGraph()` 从 `DocCatalog` 读取反向链接：
 
@@ -121,7 +121,7 @@ if (specId && indexId) {
 }
 ```
 
-## 文档 ID、`DocSource` 与 `DocCatalog`
+## 文档 ID、`DocSource` 与 `DocCatalog` [#document-ids-docsource-and-doccatalog]
 
 每个文档均通过带类型标记的 `DocId`（`parseDocId` / `isValidDocId`）或规范的 `doc://<id>[?root=<root>][#<blockId>]` URL（`parseDocUrl` / `formatDocUrl`）进行寻址。
 
@@ -129,7 +129,7 @@ if (specId && indexId) {
 - 实现 `DocCatalog`（继承 `DocSource` 并扩展 `list()`）为 `readDocGraph(catalog)` 提供已打开和已关闭文档的摘要。
 - 调用 `readDocGraph(catalog)` 针对实时打开的编辑器检查 `backlinks(id, kind?)`、`outgoing(id, kind?)`、`reaches(from, to, kind)` 和 `cyclic(kind)`，无需等待保存。
 
-## Shape 部分同步
+## Shape 部分同步 [#shape-partial-sync]
 
 `platejs/labs/workspace/server` 提供权威的多文档同步服务，仅流式传输符合每个客户端 `ShapeFilter` 和 `WorkspaceGrant` 的文档。
 
@@ -177,7 +177,7 @@ export async function syncDesignDocs(grant: WorkspaceGrant) {
 - **脱敏后过滤：** `projectSummary` 和任何授权的 `lens` 均在评估 `ShapeFilter` 之前执行，因此探测被脱敏的字段将返回零匹配。
 - **受限过滤表达式：** `ShapeFilter` 支持对 `'aliases' | 'collection' | 'id' | 'tags' | 'title'` 和 `'properties.<key>'` 使用 `eq`、`neq`、`gt`、`gte`、`lt`、`lte`、`contains`、`exists`、`in`、`linksTo`、`and`、`or` 和 `not`，限制最大深度为 `8` 且节点数上限为 `64`。
 
-## Markdown 知识库桥接
+## Markdown 知识库桥接 [#markdown-vault-bridge]
 
 将 `openWorkspaceFilesystemBridge` 与 [`parseMarkdownWithSpans` 及 `serializeMarkdownPreservingSpans`](/docs/markdown#span-preserving-round-trip) 配合使用，通过无损的磁盘 vs CRDT 三向对齐将纯 `.md` 文件夹与任何 `WorkspaceBridgeDocuments` 存储同步，无需将块 ID 写入 Markdown 文件。
 
@@ -279,7 +279,7 @@ if (opened.ok) {
 - **保留非 Markdown 状态与跨度切片拼接：** Markdown 范围之外的具名 `roots` 与非 frontmatter 的 `meta` 在三向合并后完整保留。传入 `oplogForDoc` 可将合并后的磁盘修改写回单文档本地同步存储。回写时，`serializeMarkdownPreservingSpans` 会原样保留未修改的块、frontmatter 注释、HTML 注释、CRLF 换行符以及 UTF-8 BOM 字节。
 - **崩溃安全 WAL、回显抑制与删除防护：** 在修改磁盘或 CRDT 状态之前，桥接会在 `storage` 中持久化预写意图，从而在中断恢复时避免重复文档。自身写入触发的重新读取会被丢弃并标记 `echoDropped: true`（`verifyDigestOnEcho` 默认为 `true`）。默认配置可防止外部破坏性同步异常：`conflictPolicy: 'conflict-file'`（`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`，`conflictWinner: 'crdt'`）、`deletePolicy: 'keep-crdt'`（`'delete' | 'keep-crdt'`）、`massAbsenceThreshold: 0.5`（当追踪的 4 个及以上文件中至少有 50% 同时消失时，中止 `reconcileAll` 并返回 `abortedReason: 'mass-absence'`）、`includeExtensions: ['.md']`、`namespace: 'fs-bridge'`、`pathToDocId`（`md-<sha24>`）以及 `docIdToPath`（`<docId>.md`）。
 
-## 单一权威目录锁
+## 单一权威目录锁 [#single-authority-folder-lock]
 
 `openWorkspaceFilesystemBridge` 会在 `CANONICAL_AUTHORITY_LOCK_PATH`（`'.workspace/authority.lock'`）自动获取单一权威租约，或者你也可以使用 `acquireFolderAuthorityLock(fs, options)` 显式获取并传入：
 
@@ -301,7 +301,7 @@ if (acquired.ok) {
 - **租约隔离防护：** 每次获取都会生成唯一的 `leaseToken`（`lease-...`）。过期的持有者调用 `release()` 绝不会删除新持有者的锁。并发的 `renew()` 调用会合并为单次飞行 CAS 写入，并接受 `{ reclaimUncontested?: boolean }`。
 - **安全失败冲突检测：** 当遇到活跃租约（`already-locked`）、损坏的锁文件（`foreign-lock`）或检测到第三方同步哨兵文件（`foreign-sync-detected`，包括 `.obsidian/plugins/relay/data.json`、`.obsidian/sync.json`、`.obsidian/plugins/peerdraft/data.json`、`.peerdraft.json`、`.com.apple.bird.*`、`*.sync-conflict-*` 和 `*conflicted copy*`）时，`acquireFolderAuthorityLock` 返回 `{ ok: false, conflict }`。未物化的 `.icloud` 占位文件不会触发第三方同步冲突。
 
-## CloudSafe frontmatter 门禁
+## CloudSafe frontmatter 门禁 [#cloudsafe-frontmatter-gate]
 
 使用安全失败的 `CloudSafe` frontmatter 门禁，防止仅限本地或私有的知识库笔记泄露到云端同步传输通道或 AI API。
 
@@ -346,7 +346,7 @@ export async function uploadIfCloudSafe(
 - **不可伪造的凭据（Receipts）：** `CloudSafeReceipt<T>` 实例存储在模块私有的 `WeakSet` 中。通过对象展开复制（`{ ...receipt }`）和类型断言无法通过 `isCloudSafeReceipt(value)` 检查，并在 `assertCloudSafeReceipt(value)` 中抛出异常。将 `liveDocument` 传给 `verifyCloudSafeFile` 会同时校验磁盘字节和内存元数据（`inspectDocumentMetaCloudSafe`），只要有一方拒绝即行拒绝。
 - **自动工作区传输拦截：** `blockPrivateOnTransport` 默认为 `true`，因此任何 frontmatter 或有效敏感度（`maxSensitivity`，超限返回 `'sensitivity-exceeded'`）未能通过 `CloudSafe`（或格式损坏，或在 `maxSensitivity` 上限下未加载）的文档，在 `importCold` 和提交队列期间都会被阻止通过 `WorkspaceTransport` 发送。
 
-## 本地 SQLite 查询存储 (`platejs/labs/workspace/query`)
+## 本地 SQLite 查询存储 (`platejs/labs/workspace/query`) [#local-sqlite-query-store-platejslabsworkspacequery]
 
 使用 `platejs/labs/workspace/query` 为工作区搜索、过滤文档列表和类型化记录汇总提供支持，基于可随用即弃的 SQLite 缓存，该缓存能从 `WorkspaceQuerySource` 干净重建，无需修改文档的事实源。
 
@@ -402,7 +402,7 @@ export async function openQueryStore(
 
 在销毁阶段调用 `detach()` 和 `await store.close()`。
 
-### 查询存储契约
+### 查询存储契约 [#query-store-contracts]
 
 - **随用即弃的 SQLite 缓存：** `createWorkspaceQueryStore` 校验 UTF-8 `PRAGMA encoding`、SQLite `>= 3.31.0`（使用 `tokenizer: 'trigram'` 时需 `>= 3.34.0`）以及原子的 `driver.batch` 方法。它在 `tablePrefix`（默认 `'wq_'`）下存储 SHA-256 的 `schema_fingerprint` 和 `index_generation`。在模式不匹配或重建中断时，它仅删除并重新创建 `tablePrefix` 所拥有的表和触发器；调用 `store.rebuild(source)` 重新填充，调用 `store.verifyIntegrity()` 运行 FTS5 完整性检查。
 - **FTS5 BM25 搜索与安全摘要分段：** `searchDocs` 使用 `compileFts5Query`（默认 `prefix: true`；`tokenizer` 接受默认的 `'unicode61'`、`'porter'` 或 `'trigram'`）查询外部内容 FTS5 表。`compileFts5Query` 支持 `"带引号词组"`、带前置空格的 `-term` / `-"phrase"` 排除项，并在 `'unicode61'` 和 `'porter'` 索引上自动通过 `Intl.Segmenter` 对中文/日文/韩文/泰文进行分词。传入 `ftsFilterFields`（`properties.<path>` 条目，最多 32 个，需 `fts: true` 且非 `'trigram'` 分词器）可将范围/租户过滤值哈希到 FTS5 中，使 `searchDocs({ where })` 在 FTS5 倒排索引内求交支持的 `eq`、`in`、`contains`、`and` 和 `or` 谓词，然后再连接文档，同时保留精确的 SQL `WHERE` 强制校验。默认 BM25 权重为 `{ title: 10, tags: 4, aliases: 4, body: 1 }`。每个结果均返回 `snippet`（`maxTokens` 默认 `16`，整数 `1..64`）和 XSS 安全的 `snippetSegments`（`{ highlight: boolean; text: string }[]`）。将 `fts: false` 设置为假将禁用 FTS5 触发器，并使 `searchDocs` 抛出 `WorkspaceQueryError('invalid-query')`。
@@ -411,7 +411,7 @@ export async function openQueryStore(
 - **类型化记录聚合：** `aggregateRecords` 支持对多键 `groupBy` 数组（`readonly string[]`，最多 8 维）执行 `count`、`countDistinct`、`sum`、`avg`、`min` 和 `max`，配合 `grouping: 'flat' | 'rollup' | 'cube'` 或显式 `GROUPING SETS`，返回 JSON 安全的 `{ key, groupKeys, groupingMask, missingMask, count, metrics }`。分组会区分不同的 JSON 类型，`sum` / `avg` 对数值型 JSON 值使用精确数值累加，指标别名（`as`）不能与 `'count'`、`'groupKeys'`、`'groupingMask'`、`'missingMask'` 或 `'key'` 冲突。
 - **敏感度许可隔离：** 在 `createWorkspaceQueryStore`（存储级默认）或单次查询（`searchDocs`、`queryDocs`、`queryRecords`、`aggregateRecords`）中传入 `clearance` 和可选的 `sensitivityLattice`。许可级别会预先过滤 SQL 和 FTS5 摘要，并根据每个父文档的敏感度标签对记录可见性设限。
 
-## 内容寻址 Blob 存储 (`platejs/labs/workspace`)
+## 内容寻址 Blob 存储 (`platejs/labs/workspace`) [#content-addressed-blob-store-platejslabsworkspace]
 
 使用 `platejs/labs/workspace` 将二进制资源排除在 CRDT 文档之外，同时通过不可变的内容寻址 `blob:<sha256>` URI 进行引用。
 
@@ -471,14 +471,14 @@ export async function setupWorkspaceBlobs(
 
 在销毁阶段调用 `urls.clear()`。可将 `createBlobUploadHandler(store)` 直接与 [`UploadPlugin`](/docs/upload#content-addressed-workspace-blobs) 配对，以将拖入或选取的文持久化为 `blob:<sha256>` 句柄。
 
-### Blob 存储契约
+### Blob 存储契约 [#blob-store-contracts]
 
 - **存储适配器与远程端：** `createBlobStore({ remote?, hash?, storage? })` 在远程获取时校验 SHA-256 摘要，可在测试中搭配 `fileSystemBlobStorageAdapter` 或 `createMemoryBlobRemote()` 使用。
 - **规范 URI：** `isBlobUri` 校验 `blob:<sha256>` 句柄，`scanDocumentBlobRefs(doc)` 遍历 `children`、`roots`、`records` 和 `meta` 以收集所有被引用的 blob URI。
 - **缓存的对象 URL：** `createBlobUrlCache(store)` 按 blob URI 缓存解析出的 URL，并在 `release(uri)` 或 `clear()` 时释放它们。
 - **同步与垃圾回收：** `syncWorkspaceBlobs(uris, source, target)` 将被引用的 blob 上传到远程并报告 `synced` 和 `missing` 哈希；`collectWorkspaceBlobGarbage(referencedUris, storedHashes, remove)` 删除未被引用的哈希。
 
-## React 绑定 (`platejs/labs/workspace/react`)
+## React 绑定 (`platejs/labs/workspace/react`) [#react-bindings-platejslabsworkspacereact]
 
 使用 `<WorkspaceProvider source={source}>` 包裹应用，为后代组件提供 `DocSource`，并通过 `useWorkspaceTransclusion` 跟随嵌入引用：
 
@@ -523,11 +523,11 @@ export function WorkspaceShell({
 }
 ```
 
-## 工作区 UI 组件
+## 工作区 UI 组件 [#workspace-ui-components]
 
 从 Plate 注册表中安装可直接复制的 MIT 协议工作区 UI 组件，将 `DocumentBranch` 审查工作流和 `platejs/labs/workspace/query` 存储与 React 组件结合使用。
 
-### 分支审查收件箱 (`<WorkspaceBranchInbox>`)
+### 分支审查收件箱 (`<WorkspaceBranchInbox>`) [#branch-review-inbox-]
 
 使用 `<WorkspaceBranchInbox>` 审查和编辑多文档 Agent 分支，提供原子级 `DocumentBranch` 提交、文件夹树、写入集防护（`BranchWriteSetPolicy`）、锁定块透视、单文件 `<DocumentDiff>` 检查以及跨文档审查评论。它还支持暂存原子级工作区查找和替换重构（跳过锁定子句和 `CloudSafe` 私有文档），并在单次原子提交中合并或变基已批准的文件。可在 [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo) 体验在线演示。
 
@@ -600,7 +600,7 @@ export function BranchReviewPanel({
 - **包含的辅助函数：** `@plate/workspace-branch-inbox` 复制代码到 `@/components/editor/workspace-branch-inbox`（`WorkspaceBranchInbox`、`useWorkspaceBranchInbox`、`readBranchInboxSnapshots`、`executeSelectiveBranchMerge`、`rebaseApprovedBranchFiles`）和 `@/components/editor/workspace-branch-inbox-static`（`WorkspaceBranchInboxStatic`），并从 `platejs/labs/workspace/branch-inbox` 导入边缘安全引擎（`buildBranchFolderTree`、`evaluateBranchWriteSet`、`planWorkspaceRefactor`、`triageBranchComments`、`formatBranchReviewFeedback`、`inspectLockedBlockIntegrity`）。
 - **零 JS 服务端渲染：** 当你只需要在 React Server Components 中渲染分支文件夹树、写入集策略徽章和待处理审查评论且无需客户端 JavaScript 时，请安装 `@plate/workspace-branch-inbox-static`。
 
-### 查询面板 (`<WorkspaceQueryPalette>`)
+### 查询面板 (`<WorkspaceQueryPalette>`) [#query-palette-]
 
 将 `<WorkspaceQueryPalette>` 与 `WorkspaceQueryStore`（`platejs/labs/workspace/query`）结合使用，实现即时 SQLite FTS5 BM25 搜索，支持 XSS 安全的高亮 `snippetSegments`、`ShapeFilter` 刻面胶囊、基于键集的游标分页、实时类型化记录汇总（`recordAggregate`）、缓存完整性状态以及一键索引重建。可在 [/blocks/vault-bridge-workbench-demo](/blocks/vault-bridge-workbench-demo) 体验在线演示。
 
@@ -652,15 +652,15 @@ export function WorkspaceSearch({
 }
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
-### 核心与 React 导出
+### 核心与 React 导出 [#core-and-react-exports]
 
 <ApiReference entrypoint="platejs/labs/workspace" runtimeOnly />
 
 <ApiReference entrypoint="platejs/labs/workspace/react" runtimeOnly />
 
-### 其他工作区子路径
+### 其他工作区子路径 [#additional-workspace-subpaths]
 
 | 子路径 | 职责 |
 | --- | --- |
@@ -674,7 +674,7 @@ export function WorkspaceSearch({
 | `platejs/labs/workspace/server` | 工作区同步服务端、多路复用 socket 与环回传输通道。 |
 | `platejs/labs/workspace/supertags` | Supertag 模式、YAML Base 视图、公式与查看者脱敏。 |
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Markdown](/docs/markdown)
 - [Sync](/docs/sync)
@@ -682,6 +682,6 @@ export function WorkspaceSearch({
 - [Collaboration](/docs/collaboration)
 - [Reference](/docs/reference)
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供用于 D1 持久化的多文档分支审查会话、跨文档评论分流以及 MCP `2025-11-25` 编码 Agent 钩子的 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，以及用于 D1 持久化反向链接索引、有界循环嵌入引用解析器、工作区引用漂移扫描和跨文档双向同步组件的 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)。Plate Business 在 [`@plate-business/security-kernel`](/docs/business/security-kernel) 与 [`plate verify`](/docs/business/verify) CI 中强制执行服务端权威的分支写入集隔离防护、重构锁以及零预言机反向链接与嵌入引用脱敏。详见[定价页面](/pricing)。

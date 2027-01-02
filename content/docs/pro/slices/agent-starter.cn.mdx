@@ -11,14 +11,14 @@ description: 快速交付完整的自托管 Next.js 16、AI SDK v7 与 @shadcn/r
 
 <ProSliceInfo name="agent-starter" />
 
-## 解决的问题
+## 解决的问题 [#what-it-solves]
 
 - 将普通的 `<textarea>` 和静态 Markdown 聊天机器人模板（`shadcn-ui/chatbot-template`）升级为基于 `@plate/agent-starter` 构建的双栏 Agent 工作区。
 - 在 D1 或 Postgres 中持久化多租户、所有者作用域的线程、服务端托管的对话记录、带单调修订检查点的单所有者 Docs、Board、Ink 和 Table 工件，以及多问题 `ask_user` HITL（人机协同）决策。
 - 在 Next.js 16 App Router（`/api/agent/[...route]`）和 Cloudflare Workers 上运行同一个采用故障关闭（fail-closed）机制的身份验证与限流 Web-Standard API 处理程序，并支持与 `@plate-pro/collab-do` 兼容的租户作用域房间令牌。
 - 生成确定性的 Next.js 16 入门模板以及受保护的原位升级文件以替换未鉴权的 `/api/chat` 路由，并与 `plate-deploy-cloudflare`、`plate-deploy-vercel` 及 `plate-upgrade` 中的部署和升级脚本协同工作。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 ```ts
 import {
@@ -53,15 +53,15 @@ export function buildAgentStarterHandler(deps: {
 }
 ```
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 使用 `npx shadcn@latest add @plate-pro/agent-starter` 安装或使用 `npx @platejs/cli sync @plate-pro/agent-starter` 更新时，还会将 `@lib/agent-starter/README.md` 复制到您的代码仓库中。该私有参考文档列出了已安装的文件以及 `plate-deploy-cloudflare`、`plate-deploy-vercel` 和 `plate-upgrade` 的检查命令。
 
-## 部署与 Business 扩展包
+## 部署与 Business 扩展包 [#deploy-and-business-pack]
 
 使用来自 `plate-deploy-cloudflare` 的 `deploy-agent-starter-worker.mjs` 部署到 Cloudflare Workers（或配合 `plate-deploy-vercel` 使用）。针对服务器信任边界，可在 [`@plate-business/security-kernel`](/docs/business/security-kernel) 基础上组合使用 [`@plate-business/agent-security`](/docs/business/agent-security)。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Pro 模板](/docs/pro/templates)
 - [安全内核](/docs/business/security-kernel)

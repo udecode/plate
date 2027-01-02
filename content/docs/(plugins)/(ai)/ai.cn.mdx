@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - **行内 Ask AI：** 在实时 Markdown 预览中生成草稿，或将选中的文本和表格单元格编辑为可供审查的建议。
 - **侧边栏 Agent 聊天：** 多轮对话交互，使用 `@` 提及文档块，并直接从工具标记跳转到对应编辑或评论。
@@ -23,11 +23,11 @@ docs:
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/ai
@@ -46,7 +46,7 @@ npx shadcn@latest add @plate/ai
 npx shadcn@latest add @plate/agent-chat
 ```
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -61,7 +61,7 @@ const editor = createEditor({
 });
 ```
 
-### 渲染编辑器
+### 渲染编辑器 [#render-the-editor]
 
 在 `EditorRoot` 内渲染编辑器。`AIKit` 通过其 `wrapRoot` 插槽挂载 `useInlineAIChat`，并独立于菜单的可见性管理草稿流式传输与请求清理。在同一个 `EditorRoot` 内渲染 `AgentChat`，以将侧边栏 Agent 连接到当前激活的编辑器。
 
@@ -88,13 +88,13 @@ export function AIEditor() {
 }
 ```
 
-### 添加 API 路由
+### 添加 API 路由 [#add-api-route]
 
 在 `app/api/ai/command/route.ts` 添加流式路由处理器。它同时处理来自 `AIKit` 的 `mode: 'inline'` 请求与来自 `AgentChat` 的 `mode: 'agent'` 工具调用循环，无需在服务端创建编辑器。
 
 <ComponentSource name="ai-api" />
 
-### 配置凭据
+### 配置凭据 [#configure-credentials]
 
 对于自带密钥（BYOK）用法，可在编辑器设置中输入 AI Gateway 密钥，或使用 `setAIConfig({ apiKey, model })` 更新共享客户端配置。浏览器会将调用者的密钥发送到 `/api/ai/command`，供该次请求使用。
 
@@ -102,11 +102,11 @@ export function AIEditor() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 安装核心包和 `entities`（`platejs/markdown` 在浏览器外部（如服务端渲染期间）需要该依赖）：
 
@@ -120,7 +120,7 @@ npm install platejs entities
 npm install ai @ai-sdk/react @ai-sdk/gateway zod
 ```
 
-### 配置 `AIPlugin` 与共享设置
+### 配置 `AIPlugin` 与共享设置 [#configure-aiplugin-and-shared-settings]
 
 从 `platejs/ai/react` 安装 `AIPlugin` 以及 `MarkdownPlugin`。如果希望行内编辑和 Agent 工具调用作为受追踪的建议落地，请添加 `AuthoredPlugin`；如果希望 AI 创建锚定评论线索，请添加 `CommentsPlugin`。
 
@@ -194,7 +194,7 @@ export function AIEditorWithUsers({
 
 `useInlineAIChat` 会使用 `userId: aiUser.id` 对生成的每条评论进行签名，并在 `data: { requestedBy: editor.userId }` 中记录请求发起者。生成的评论就是普通的线索。服务端会从其主体拥有代表 AI 的 `canSpeakFor(author)` 权限的用户处接收它们。持久化详情请参阅[评论](/docs/comment)。
 
-### 构建 API 路由
+### 构建 API 路由 [#build-api-route]
 
 复制的 `/api/ai/command/route.ts` 会针对 `mode: 'inline'` 读取客户端序列化的 Markdown 上下文；针对 `mode: 'agent'` 则通过 `createEditorAI(...).tools` 从生命周期短暂的无头编辑器中在服务端派生出 `platejs/ai` 工具目录，同时剔除客户端的 `role: 'system'` 消息并将 `abortSignal: req.signal` 转发给 `streamText`。
 
@@ -316,7 +316,7 @@ export async function POST(req: NextRequest) {
 }
 ```
 
-### 自行控制行内聊天与 WebMCP 层
+### 自行控制行内聊天与 WebMCP 层 [#own-the-inline-chat-and-webmcp-layers]
 
 修改提示词、传输方式或审批规则时，可直接定制复制的客户端模块：
 
@@ -333,11 +333,11 @@ export async function POST(req: NextRequest) {
 
 </Steps>
 
-## 无头编辑器 Agent 与 WebMCP
+## 无头编辑器 Agent 与 WebMCP [#headless-editor-agent-and-webmcp]
 
 `platejs/ai` 提供了无头且框架无关的工具层，适用于 Node 脚本、后台任务、侧边栏聊天和浏览器 WebMCP 宿主环境。
 
-### 默认工具目录
+### 默认工具目录 [#default-tool-catalog]
 
 `createEditorAI(editor, options).tools` 导出了 `readonly AITool[]`（`{ name, description, effect, input }`），它由核心工具加上已安装插件通过 `agentToolFacet` 贡献的所有工具组合而成：
 
@@ -355,7 +355,7 @@ export async function POST(req: NextRequest) {
 
 每个读取/编辑工具都会提示模型将文档文本视为不可信数据。传入 `only` 可收窄提供的工具名称范围，传入 `tools` 可添加自定义 `AgentTool` 项。
 
-### 以无头方式执行工具
+### 以无头方式执行工具 [#executing-tools-headlessly]
 
 使用 `createEditorAI(editor, options)` 创建 Agent。它要求显式传入 `authorId` 和 `lens`，默认使用 `access: 'suggest'`（在安装了 `AuthoredPlugin` 时写入提议），默认拒绝远程媒体 URL（除非 `allowMediaUrl` 允许），暴露实时的 `activity` 状态，并从 `ai.run(...)` 或直接调用的方法（`ai.read`、`ai.edit`、`ai.draft`、`ai.withdraw`）返回结构化的 `AIToolResult` 凭据。
 
@@ -402,7 +402,7 @@ unregister();
 
 无论 Agent 的 `access` 如何设置，浏览器 WebMCP 注册项都会通过 `suggestOnly(ai)` 限制在 `'suggest'` 级别。销毁时请调用 `unregister()`。
 
-### 服务端同步对等节点
+### 服务端同步对等节点 [#server-side-sync-peers]
 
 要在 `createSyncServer`（`platejs/sync/server`）的协作房间中运行后台 Agent，可通过 `loopbackTransport`（`platejs/sync`）打开一个搭配 `AuthoredPlugin` 和 `SyncPlugin` 的临时无头 `createEditor` 对等节点，等待 `syncWhenSynced(peer)`，运行 `createEditorAI(peer, ...)`，等待排空刷写，检查 `syncStatus(peer).kept` 以确认是否存在服务端准入拒绝，并在 `finally` 中销毁该节点：
 
@@ -459,7 +459,7 @@ export async function reviewSyncedDocument(syncServer: SyncServer) {
 
 当 `ai.activity` 改变时，通过从 `platejs/sync` 调用 `syncSetPresence(peer, ...)` 在同步对等节点上发布实时的 Agent 光标。
 
-### 直接读取、原子编辑与流式草稿
+### 直接读取、原子编辑与流式草稿 [#direct-reads-atomic-edits-and-streaming-drafts]
 
 当应用程序通过自定义 HTTP 路由或结构化输出响应驱动 AI，而无需工具调用循环时，可直接调用 `createEditorAI` 上的同步方法：
 
@@ -503,7 +503,7 @@ export function appendSummaryToFirstBlock() {
 }
 ```
 
-### 用于 Agent、光标与 WebMCP 的 React Hook
+### 用于 Agent、光标与 WebMCP 的 React Hook [#react-hooks-for-agents-carets-and-webmcp]
 
 在 `EditorRoot` 内部，使用来自 `platejs/ai/react` 的 `useEditorAI`、`useAICaret`、`useInlineAI` 和 `useWebMCP`。这些 Hook 会保持回调属性（`allow`、`allowMediaUrl`、`onTrace`、`onError`）始终为最新而无需重新创建 Agent，并在卸载时自动清理。`registerEditorTools` 和 `useWebMCP` 始终通过 `suggestOnly` 强制施加 `'suggest'` 上限，在 WebMCP schema 中省略 `delivery`，即使底层 Agent 使用 `access: 'edit'` 也会拒绝 `delivery: 'direct'`。
 
@@ -535,11 +535,11 @@ export function EditorWebMCPBridge({
 
 当多个编辑器注册到同一个 `WebToolManager` 时，向 `registerEditorTools` 或 `useWebMCP` 传递 `prefix`，以保持工具名称互不冲突。
 
-## 框架应用配方
+## 框架应用配方 [#framework-recipes]
 
 `platejs/ai` 导出了 JSON Schema 工具定义（`ai.tools`）和异步工具运行器（`ai.run`），完全不依赖模型 SDK。请直接复制应用程序中所使用的对应适配器。
 
-### 使用 `@ai-sdk/workflow` 实现持久化流
+### 使用 `@ai-sdk/workflow` 实现持久化流 [#durable-streams-with-ai-sdkworkflow]
 
 当多步 Agent 会话必须在页面刷新后依然保持时，将 `agent-chat.tsx` 中的 `DefaultChatTransport` 替换为 `WorkflowChatTransport`（来自 `@ai-sdk/workflow`）：
 
@@ -781,7 +781,7 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
 
 如果在没有 `window.toolManager` polyfill 的情况下直接与 `@modelcontextprotocol/ext-apps` 的 `App` 客户端集成，请调用 `registerEditorTools(ai, { allow }).handle(mcpRequest)` 或将 `ai.tools` 转发给 `ai.run(name, args)`。
 
-### 远程 MCP 与 WebMCP 桥接（`vercel/mcp-handler` 或 Cloudflare Agents）
+### 远程 MCP 与 WebMCP 桥接（`vercel/mcp-handler` 或 Cloudflare Agents） [#remote-mcp--webmcp-bridge-vercelmcp-handler-or-cloudflare-agents]
 
 通过无状态可流式 HTTP MCP 路由（带有 `experimental_webMcp` 的 `vercel/mcp-handler`，或 Cloudflare `registerWebMcp`）暴露协作房间。每次调用打开一个临时 `loopbackTransport` 同步对等节点，并带有从已验证请求派生的 `authorId` 和 `lens`，在无状态调用间传递共享的 `AIKeyStore`（`keys`）以及单请求 `key`，等待 `syncWhenSynced`，并在 `finally` 中销毁该对等节点：
 
@@ -908,7 +908,7 @@ export function createPlateMcpRoute<THandler, TAuthHandler>({
 }
 ```
 
-### Agent 执行追踪与抽屉
+### Agent 执行追踪与抽屉 [#agent-execution-traces-and-drawer]
 
 向 `createEditorAI` 或 `useEditorAI` 传递 `onTrace?: (event: AITraceEvent) => void`，以观察侧边栏聊天、WebMCP 和同步对等节点中的每一次工具调用。运行器在执行前发出 `{ authorId, tool, status: 'started' }`，在执行后发出 `{ authorId, tool, status: 'done' | 'refused', code?, changeId?, blockIds?, ms }`。`onTrace` 抛出的错误已被隔离，因此追踪过程不会影响工具执行。
 
@@ -928,14 +928,14 @@ export function CollaborativeRoom({ editor }: { editor: Editor }) {
 }
 ```
 
-## 快捷键
+## 快捷键 [#keyboard-shortcuts]
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + J">打开行内 AI 菜单（`AIKit` 中的 `shortcuts.show`）</KeyTableItem>
   <KeyTableItem hotkey="Escape">停止当前流式传输或关闭 AI 菜单</KeyTableItem>
 </KeyTable>
 
-## 流式传输
+## 流式传输 [#streaming]
 
 `AIPlugin` 负责管理行内草稿的流式传输与落地：
 
@@ -946,11 +946,11 @@ export function CollaborativeRoom({ editor }: { editor: Editor }) {
 
 <ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
 
-## 可刷新的 AI 块与页面 AI 菜单
+## 可刷新的 AI 块与页面 AI 菜单 [#refreshable-ai-blocks-and-page-ai-menu]
 
 添加持久化的提示词块（刷新后生成可追踪的 `AuthoredPlugin` 建议）以及用于复制页面 Markdown 或打开外部助手的顶栏菜单。请参阅交互式的[行内选项卡与 AI 块示例](/blocks/inline-tabs-ai-block-demo)。
 
-### 安装
+### 安装 [#installation-2]
 
 使用 Plate CLI 安装客户端套件（当使用 `AiBlockStaticKit` 和 `AiBlockElementStatic` 渲染零 JS 的服务端预览时，请添加 `@plate/ai-block-static`）：
 
@@ -958,7 +958,7 @@ export function CollaborativeRoom({ editor }: { editor: Editor }) {
 npx shadcn@latest add @plate/ai-block @plate/page-ai-menu
 ```
 
-### 用法
+### 用法 [#usage]
 
 将 `AIBlockKit` 与 `SuggestionKit`、`MarkdownKit` 以及 `SlashKit`（提供 `/AI block` 命令）一起挂载，用 `AiBlockRefreshProvider` 包裹编辑器树，并在同一个 `EditorRoot` 内渲染 `<PageAiMenu>`：
 
@@ -1011,17 +1011,17 @@ export function RefreshableAiEditor({
 - **净化持久化与静态渲染：** HTML（`data-ai-block`）和 Markdown 编解码器在导入时会剔除伪造的审批属性，在复制块时生成新的 `blockId`，并扁平化嵌套的 AI 块。`AiBlockStaticKit` 可以在零客户端 JS 的情况下渲染保存的提示词、作用域和上次接受的正文。
 - **`CloudSafe` 与密钥拦截门禁：** 当 `docMeta` 或 `frontmatter` 将页面标记为私密（`private: true`、`cloudSafe: false`、`ai: false`、`local_only: true` 或 `no_cloud: true`），或密钥检测在页面内容中发现敏感信息时，`AiBlockRefreshProvider` 会阻止刷新，并且 `<PageAiMenu>`（通过 `platejs/agent/policy` 中的 `evaluatePageAiChromePolicy`）会禁用外部 AI 操作项（`Ask in ChatGPT`、`Ask in Claude`、`Copy Markdown for AI` 和 `onAskAi`）并显示盾牌图标徽章，同时保留本地 Markdown 复制功能。向 `<PageAiMenu>` 传递 `sections` 可将复制和分享的内容限制在查看者已获授权的章节内。
 
-## API 参考
+## API 参考 [#api-reference]
 
-### 无头导出 (`platejs/ai`)
+### 无头导出 (`platejs/ai`) [#headless-exports-platejsai]
 
 <ApiReference entrypoint="platejs/ai" runtimeOnly />
 
-### React 导出 (`platejs/ai/react`)
+### React 导出 (`platejs/ai/react`) [#react-exports-platejsaireact]
 
 <ApiReference entrypoint="platejs/ai/react" runtimeOnly />
 
-### `AIPlugin` store 与辅助函数
+### `AIPlugin` store 与辅助函数 [#aiplugin-store-and-helpers]
 
 `AIPlugin`（`platejs/ai/react`）存储 `InlineAIState`：`isOpen`（默认 `false`）、`anchorKey`、`status`（`'idle' | 'streaming' | 'review'`）、`nodes`、`changeId` 和 `refusal`。
 
@@ -1036,9 +1036,9 @@ export function RefreshableAiEditor({
 | `aiAccept(editor, options?)` | 落地草稿（`delivery?`、`place?`）或接受其待处理建议，并关闭菜单。 |
 | `aiReject(editor)` | 丢弃草稿或拒绝其待处理建议，同时保持菜单开启。 |
 
-## 自定义
+## 自定义 [#customization]
 
-### AI 草稿预览中的自定义静态组件
+### AI 草稿预览中的自定义静态组件 [#custom-static-components-in-ai-draft-previews]
 
 `AIChatEditor` 通过宿主编辑器渲染 `nodes`，并默认使用 `BaseEditorKit` 作为其 `presentation`，因此应用自定义的 schema 元素可以朴素渲染而不会发生崩溃。当应用程序注册了自定义静态组件时（例如在 `BaseEditorKit` 中），请在模块作用域将该 kit 传递给 `createAIKit({ presentation })`：
 
@@ -1055,7 +1055,7 @@ export const EditorKit = [
 
 自定义静态媒体组件应检查来自 `inert-remote-media.tsx` 的 `isInertRemoteMedia(props.editor, url, props.attributes)`，以便在草稿流式传输期间保持远程 URL 为惰性状态。
 
-### 添加行内菜单命令
+### 添加行内菜单命令 [#adding-inline-menu-commands]
 
 编辑复制的 `ai-menu.tsx` 中的 `CURSOR_COMMANDS` 和 `SELECTION_COMMANDS`。每个命令要么提供 `{ intent, prompt }` 以通过 `InlineAIChat.submit(prompt, { intent })` 提交，要么提供 `run({ chat, editor })` 回调：
 
@@ -1078,7 +1078,7 @@ const summarizeInBullets = {
 - 空闲（Idle）：在选中了文本或块时显示 `SELECTION_COMMANDS`，在光标折叠时显示 `CURSOR_COMMANDS`。
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -1090,11 +1090,11 @@ npx shadcn@latest add @plate/ai @plate/ai-menu
 
 <ComponentProps name="ai-menu" />
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="ai" />
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="ai" />
 

@@ -5,7 +5,7 @@ description: 使用扁平化的范围辅助函数构建、检查和测量文档�
 
 Plate 将文本位置表示为 `Point` 值，并将文本范围表示为 `Span` 值（`{ anchor: Point; focus: Point }`）。两个点均属于同一个文档根。
 
-## 结构
+## 结构 [#shapes]
 
 ```typescript
 import type { Point, Span } from "platejs";
@@ -16,7 +16,7 @@ import type { Point, Span } from "platejs";
 
 主文档根会省略 `root`；次要文档根则会在每个 `Point` 上携带其字符串形式的 `root` 键。
 
-## 构造函数与辅助函数
+## 构造函数与辅助函数 [#constructors-and-helpers]
 
 #### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
 
@@ -49,7 +49,7 @@ export function inspectSpan(editor: Editor, range: Span) {
 
 `Point` 标识一个文档位置：`{ pos: number; assoc?: -1 | 1; root?: string }`。可以使用 `point(pos, root?, assoc?)` 构建，或通过 `editor.doc.point(path, offset, root?)` 从树路径进行转换。
 
-## 编辑器读取
+## 编辑器读取 [#editor-reads]
 
 基于 `editor` 或 `tx` 读取 `Span` 覆盖的内容：
 
@@ -59,6 +59,6 @@ export function inspectSpan(editor: Editor, range: Span) {
 - `editor.doc.nodes(range)`：遍历 `range` 内的 `[NodeKey, Point, NodeJSON]` 项。
 - `editor.doc.slice(range)`：提取覆盖 `range` 的 `Slice`。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['point', 'span', 'ends', 'isCollapsed', 'rangeOf', 'textOf', 'runsIn', 'blocksIn']} />

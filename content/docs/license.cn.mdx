@@ -5,14 +5,14 @@ description: 查阅 MIT 开源条款、Plate Pro 与 Business 商业许可证以
 
 Plate 将其开源编辑器核心与其商业模板、源码专有模块、部署技能、服务端安全模块以及 CI 工具解耦。所有核心包和复制的 shadcn UI 组件均保持 MIT 开源。本商业许可证已纳入[服务条款](/terms)；如有冲突，以英文版本为准。
 
-## MIT 开源核心
+## MIT 开源核心 [#mit-open-source-core]
 
 所有 `platejs` 软件包、插件、编解码器（`Markdown`、`HTML`、`DOCX`）、实时同步引擎（`platejs/sync`）、署名修订跟踪（`platejs/authored`）、批注（`platejs/comments`）以及复制的 `@plate/*` shadcn UI 组件库均基于 MIT 许可证授权。
 
 - 在个人、商业和开源项目中免费使用、修改和分发 MIT 软件包及 `@plate/*` 组件，无席位费用，无需供应商托管。
 - 付费方案严格基于公开的 MIT API 构建，绝不会限制核心编辑器 Hook 或 Bug 修复。
 
-## 商业方案
+## 商业方案 [#commercial-plans]
 
 商业许可证由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，RPM Bruxelles / RPR Brussel，增值税号 `BE0775.660.203`）授予。价格以美元计，不包含适用的增值税、商品及服务税（GST）和销售税。
 
@@ -25,7 +25,7 @@ Plate 将其开源编辑器核心与其商业模板、源码专有模块、部�
 
 产品目录会持续演进。UDECODE SRL 可能会添加、修改、调整层级、弃用或开源（包括在 MIT 许可下）模板、模块、技能或 CLI 功能，且不予退款或抵扣；并可根据[服务条款](/terms)的规定，提前 30 天通知调整未来计费周期的续费价格或条款。
 
-### Founding Plus 既有权益保障
+### Founding Plus 既有权益保障 [#founding-plus-grandfathering]
 
 现有的 Plate Plus 终身买家（`€299` 个人版与 `€799` 团队版）在 **Founding Plus** 徽章下保留终身 Pro 访问权限（在 Plate Pro 产品线的商业生命周期内有效）：
 
@@ -35,17 +35,17 @@ Plate 将其开源编辑器核心与其商业模板、源码专有模块、部�
 - 历史 Plate v53 Plus 资源仍可在 `https://pro.platejs.org` 访问。UDECODE SRL 可能会提前 90 天通知停用历史 Plate v53 门户，同时在 [/account](/account) 保留 Founding Plus Pro 的访问权限。
 - Founding Plus 持有者在升级至 Plate Business 时享受 20% 的忠诚度折扣。
 
-## 组织范围与永久回退条款
+## 组织范围与永久回退条款 [#organization-scope-and-perpetual-fallback]
 
 当您订阅 Plate Pro 或 Plate Business 时，UDECODE SRL 授予您的**组织**（单个法人实体，不包括母公司、兄弟实体、子公司及外部客户，除非 Enterprise / OEM 另有规定）一项非排他、不可转让的全球许可证，允许在您的产品中安装、修改和发布商业源码。
 
-### 允许的用途
+### 允许的用途 [#permitted-uses]
 
 - **正常取消订阅时保留已安装代码：** 如果您在良好信誉状态下（无退款、拒付或违约）取消付费订阅，已安装在您的代码仓库中的所有模板、`@plate-pro/*` 模块和 `@plate-business/*` 模块仍永久获得许可，供您的组织在生产环境中使用。取消订阅只会终止后续更新、新下载、`plate-pro` GitHub 组织访问权限以及 `plate verify` CI 运行。
 - **不限内部开发者数量及自有应用：** 按组织计费的固定年费涵盖专门为您组织的内部工具和自有 SaaS 应用工作的员工与承包商。承包商在合作终止时必须删除未编译商业源码的本地副本。自助 `plate-pro` GitHub 邀请默认限制为 25 个活跃席位（滚动 30 天内 50 次授予）作为防滥用控制机制；如需免费提高您组织的上限，请发送邮件至 `zbeyens@udecode.dev`。
 - **自由调整与移植复制的源码：** 您可以在组织内部修改、重构或移植任何复制的模板、切片或安全模块，以适配您自有的框架、数据库或云基础设施。商业源码的衍生作品仍受本许可证约束。
 
-### 禁止的用途
+### 禁止的用途 [#prohibited-uses]
 
 - **禁止构建竞争性工具包或模板：** 您不得将 Plate Pro 或 Business 模板、`@plate-pro/*` 模块、`@plate-business/*` 模块或衍生作品作为独立模板、入门套件、UI 组件库、编辑器 SDK 或任何允许最终用户使用 Plate 商业源码构建自身产品的产品进行重新分发。
 - **禁止公开商业源码仓库：** 您不得在任何公开代码仓库中提交、发布或暴露 Plate Pro 或 Business 商业源文件。（MIT `platejs` 软件包和 `@plate/*` 组件保持 MIT 授权，可在公开仓库中使用。）
@@ -54,7 +54,7 @@ Plate 将其开源编辑器核心与其商业模板、源码专有模块、部�
 - **禁止用于 AI 模型训练或自动化提取：** 您不得使用 Plate 商业源码、模块或技能来训练、微调或提炼 AI/ML 模型，也不得将其输入自动化改写或提取管线以重新复刻商业产品。
 - **禁止绕过验证控制机制：** 您不得篡改、伪造或规避 `plate verify` 的 Ed25519 许可证验证或权限控制机制。
 
-## 交付、退款与撤销
+## 交付、退款与撤销 [#delivery-refunds-and-revocation]
 
 - **文档支持的技术栈：** 付费方案提供对源码专有代码、模块、技能和 CLI 工具的即时访问权限，而非托管服务。文档明确支持的技术栈为：`platejs@54`、`React >=19.2`、`Tailwind v4`、`Node 22+`、`Next.js 16` 或 `TanStack Start`、`Cloudflare Workers / D1 / Durable Objects` 或 `Vercel`（搭配 Cloudflare 或 Postgres 同步服务器），以及用于 Space 移动端或 `@plate-pro/mobile-sync` 的 `Expo SDK 58`。您可以在组织内将复制的代码移植至其他技术栈，但非文档记载的自定义技术栈移植不在退款保障范围内；请先通过 MIT 核心版和线上演示进行评估。
 - **即时交付、不可退款原则及 14 天支持技术栈保障：** 交付通过 `https://api.platejs.org` 以及 [/account](/account) 中的 `plate-pro` GitHub 组织邀请即时完成。Pro 和 Business 仅限按年授权（无月付方案），且**一旦开通即不可退款**，仅以下两项特定保障例外：

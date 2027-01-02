@@ -5,7 +5,7 @@ description: "在树路径、扁平文档位置与稳定节点键之间进行转
 
 Plate 通过整数偏移量（`Point`）和稳定的元素句柄（`NodeKey`）来定位文档位置。树索引数组（`readonly number[]`）可以通过 `doc.point(...)` 和 `doc.path(...)` 与文档位置相互转换。
 
-## 在路径与位置之间转换
+## 在路径与位置之间转换 [#converting-between-paths-and-positions]
 
 #### `doc.point(path: readonly number[], offset: number, root?: string, assoc?: -1 | 1) => Point | null`
 
@@ -37,7 +37,7 @@ export function getCaretPath(editor: Editor) {
 }
 ```
 
-## 解析祖先与键
+## 解析祖先与键 [#resolving-ancestors-and-keys]
 
 #### `doc.resolve(at: Point)`
 
@@ -59,10 +59,10 @@ export function ancestorTypesAt(editor: Editor, pos: number) {
 
 通过稳定的 `NodeKey` 查找节点的当前起始 `Point` 和 `NodeJSON`，即使后续编辑导致同级索引发生改变也能准确获取。
 
-#### `doc.anchor(target: Span | Point) => Anchor` 与 `doc.locate(anchor: Anchor) => Mapping`
+#### `doc.anchor(target: Span | Point) => Anchor` 与 `doc.locate(anchor: Anchor) => Mapping` [#docanchortarget-span--point--anchor-and-doclocateanchor-anchor--mapping]
 
 在经历编辑变更时固定某个位置或范围，而无需依赖易变的树路径。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['point', 'span', 'chainAt', 'blockOf', 'elementOf', 'nodeOf', 'byId']} />

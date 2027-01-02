@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - **CSP 安全的声明式渲染：** 通过复制的 shadcn/ui 原语和 `defineRegistry` 渲染经过清理的 [`@json-render/core`](https://github.com/vercel-labs/json-render) 规范，完全零 `eval`、零 `new Function`、零 iframe 以及零运行时 JSX 编译。
 - **协同与个人 CRDT 状态：** 将交互式控件状态持久化在类型化文档记录中（`liveBlockDocStateSet`，在对等端之间共享并支持一步撤销）或会话记录中（`liveBlockSessionStateSet`，仅对查看者本地可见），在锁定的块上自动回退到会话状态，并在待处理的建议上呈现惰性展示。
@@ -23,7 +23,7 @@ docs:
 
 </PackageInfo>
 
-## 数据绑定的交互式解释器
+## 数据绑定的交互式解释器 [#data-bound-interactive-explainers]
 
 <ComponentPreview name="live-explainer-demo" caption="Drag the Seats or Unit Price sliders to update exact-decimal Records formulas, live SVG charts, and KaTeX math in one undoable step, switch to Reader What-If mode, step through the architecture diagram, or click Sync to Board." />
 
@@ -35,7 +35,7 @@ docs:
 - **响应式 KaTeX 公式：** `Formula` 使用 `interpolateExplainerLatex` 验证 LaTeX 模板和标量 `{{param}}` 值，在以 `trust: false, maxExpand: 100, maxSize: 10` 渲染的同时阻止原始命令注入。
 - **无头边缘安全引擎（`platejs/labs/explainer`）：** 直接在浏览器、Workers 或服务器中导入 `validateExplainerDiagramSource`、`sanitizeExplainerSvg`、`svgToSafeDataUrl`、`parseMermaidFlowchart`、`serializeMermaidFlowchart`、`renderMermaidFlowchartSvg`、`applyRecordsStatusToMermaid`、`syncMermaidToBoardGraph`、`syncBoardGraphToMermaid`、`resolveExplainerRecordBindings`、`diffExplainerRecordMutations`、`computeSensitivityMatrix`、`interpolateExplainerLatex`、`sanitizeStatePath`、`isSafeLiveBlockUrl`、`LIVE_BLOCK_COMPUTED_FUNCTIONS`、`sanitizeLiveBlockSpecCore`、`sanitizeSpecPatch`、`mergeLiveBlockState`、`buildExplainerWorkbookSnapshot`、`evaluateExplainerWhatIfWorkbook` 和 `explainerChartPointsToProjection`，完全零 Node 或外部依赖。
 
-## 安装
+## 安装 [#installation]
 
 <ComponentInstallation name="live-block" inline />
 
@@ -45,9 +45,9 @@ docs:
 - `components/editor/live-block.tsx`：绑定到你复制的 shadcn/ui 组件的客户端 `LiveBlockElement`、`LiveBlockPlugin`、`LiveBlockKit` 和 `applyLiveBlockSpecStreamLine`。
 - `components/editor/live-block-shell.tsx`：仅限服务器端的 `LiveBlockStatic` 和 `BaseLiveBlockKit`，针对 React Server Components 和 `renderStaticHtml` 零客户端 bundle 导入。
 
-## 用法
+## 用法 [#usage]
 
-### 向编辑器添加 `LiveBlockKit`
+### 向编辑器添加 `LiveBlockKit` [#add-liveblockkit-to-your-editor]
 
 ```tsx
 'use client';
@@ -134,7 +134,7 @@ export function LiveBlockEditor() {
 }
 ```
 
-### 插入块并填充初始协同状态
+### 插入块并填充初始协同状态 [#insert-a-block-and-seed-collaborative-state]
 
 使用 `insertLiveBlock` 清理规范、插入 `liveBlock` void 节点，并在一次可撤销的事务中填充初始 `liveBlockDocStateSet`：
 
@@ -163,7 +163,7 @@ const spec: LiveBlockSpec = {
 const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
 ```
 
-## 协同状态与个人状态
+## 协同状态与个人状态 [#collaborative-vs-personal-state]
 
 每个 `liveBlock` 将其静态布局树存储在 `element.spec` 中，并将其动态控件值存储在类型化编辑器记录的扁平化 JSON Pointer 键（`'/billing'`、`'/seats'`、`'/status_t1'`）中：
 
@@ -171,7 +171,7 @@ const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
 - **个人（`stateMode: 'local'`）：** 写入到 `liveBlockSessionStateSet`（`scope: 'session'`）。查看者可以私下测试计算器输入或过滤列表，而不会修改共享文档。
 - **锁定、只读和待处理建议：** 锁定的块会自动回退到会话状态，因此查看者仍可以安全地交互而不会触发锁定错误。只读和仅提议视图将更改保留在本地内存中。带有待处理插入建议的块将呈现为惰性，直到被接受。
 
-## 统一的 AI Agent 集成
+## 统一的 AI Agent 集成 [#unified-ai-agent-integration]
 
 将 `blocks` 传递给 `createEditorAI` 或 `useEditorAI`，使 agent 可以通过内置的 `editor_edit` 和 `editor_read` 工具插入、更新和读取 `liveBlock` 节点，而无需添加单独的工具定义：
 
@@ -207,7 +207,7 @@ const tools = ai.tools;
 
 当 agent 更新现有的 `liveBlock` 时，`editor_edit` 会就地更新节点的属性，以便其 `id` 和协同记录状态在 `suggest`、`accept` 和 `reject` 期间得以保留。`spec` 中的远程媒体 URL 会经过 `allowMediaUrl`（默认拒绝）。
 
-## 流式 SpecStream 补丁
+## 流式 SpecStream 补丁 [#streaming-specstream-patches]
 
 使用 `applyLiveBlockSpecStreamLine` 从流式端点应用以换行符分隔的 RFC 6902 JSON 补丁。无效补丁、原型污染段（`__proto__`、`constructor`、`prototype`）、稀疏数组索引、未知组件和不安全 URL 都会返回 `null`，以便先前的有效规范保持渲染状态：
 
@@ -224,7 +224,7 @@ export function applyPatchLine(
 }
 ```
 
-## 零 JS React Server Components 与静态导出
+## 零 JS React Server Components 与静态导出 [#zero-js-react-server-components-and-static-export]
 
 在 React Server Components、静态页面或路由处理程序中从 `@/components/editor/live-block-shell` 导入 `BaseLiveBlockKit`。它仅依赖于 `@json-render/core` 和 `platejs/static`，绝不导入 `@json-render/react`：
 
@@ -248,7 +248,7 @@ export function StaticDocument() {
 const { data: html } = await renderStaticHtml(editor);
 ```
 
-## 安全模型
+## 安全模型 [#security-model]
 
 `sanitizeLiveBlockSpec` 在写入时、流式传输时和渲染时验证每个规范：
 
@@ -257,7 +257,7 @@ const { data: html } = await renderStaticHtml(editor);
 - **解析后 URL 白名单：** 在检查 URL 属性（`href`、`src`、`poster`、`url`、`action`、`formAction`）之前评估 `$state`、`$template`、`$cond` 和 `$computed` 表达式。阻止 `javascript:`、`vbscript:`、`data:text/html` 和 `data:image/svg+xml`；远程媒体 URL 默认拒绝，除非经 `allowMediaUrl` 允许。
 - **无动态处理程序或观察器：** 去除 `watch`、`pattern`（ReDoS 防护）和导航操作（`navigate`、`push`、`replace`、`openUrl`）。基础目录内仅执行 `setState`、`toggleState`、`stepState`、`cycleState` 和 `resetState`。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="live-block" />
 

@@ -8,9 +8,9 @@ Plate 插件各自负责一项能力：schema、行为、状态、服务、读�
 - [快速入门：组件](/docs/installation/plate-ui)：向编辑器添加插件的说明
 - [插件 API](/docs/api/core/plate-plugin)：创建插件的完整 API 参考
 
-## 基础插件配置
+## 基础插件配置 [#basic-plugin-configuration]
 
-### 新插件
+### 新插件 [#new-plugin]
 
 最精简的插件只需要一个 `key` 和一个 `build` 函数：
 
@@ -30,7 +30,7 @@ const MyPlugin = definePlugin({
 });
 ```
 
-### 现有插件
+### 现有插件 [#existing-plugin]
 
 调用 `.configure()` 来覆盖现有插件已声明默认值的子集：
 
@@ -42,11 +42,11 @@ const ConfiguredPlugin = MyPlugin.configure({
 });
 ```
 
-## Schema 插件
+## Schema 插件 [#schema-plugins]
 
 Schema 插件在 `schema` 下声明持久化的文档标识与结构。React 组件保留在插件根层级。
 
-### 元素
+### 元素 [#elements]
 
 使用 `schema.element` 声明一个新元素：
 
@@ -94,7 +94,7 @@ const NoticePlugin = definePlugin({
 });
 ```
 
-### 块级内容 (Block content)
+### 块级内容 (Block content) [#block-content]
 
 Plate 将每个非内联元素视为正常流块级内容，除非其 schema 声明了 `blockContent: false`。该标志用于结构内部组件，而非应保持可选择的块。
 
@@ -130,7 +130,7 @@ if (entry) {
 
 此分类独立于 `nodesIsSelectable(editor, element)`。内容容器在声明其接受哪些正常流块时会使用 `plugins.blockContent(...)`。
 
-### 内联、void 与文本属性
+### 内联、void 与文本属性 [#inline-void-and-text-properties]
 
 元素行为位于 `schema.element` 内部。在 `schema.mark` 下使用属性描述符声明布尔文本标记：
 
@@ -165,11 +165,11 @@ const CustomBoldPlugin = definePlugin({
 });
 ```
 
-## 行为插件
+## 行为插件 [#behavioral-plugins]
 
 插件可以在不声明新元素或标记的情况下自定义编辑器行为。
 
-### 插件规则
+### 插件规则 [#plugin-rules]
 
 `rules` 属性用于配置编辑行为（如换行、删除和合并节点），而无需覆盖编辑器方法。
 
@@ -202,7 +202,7 @@ const ResetEmptyHeadingPlugin = definePlugin({
 
 有关所有可用规则和操作，请参阅[插件规则](/docs/plugin-rules)。
 
-### 事件处理器
+### 事件处理器 [#event-handlers]
 
 `keyFacet` facet 用于注册 DOM 和编辑器事件处理器。DOM 处理器接收 `{ editor, event, store }`（而通过 `lifecycleFacet` 的生命周期钩子接收 `{ editor, commit }`）。
 
@@ -231,7 +231,7 @@ const ExamplePlugin = definePlugin({
 
 当插件处理了该按键并必须阻止 Plate 的默认编辑行为、快捷键或后续按键处理器时，从 `on.keyDown` 返回 `true`。返回 `undefined` 或 `false` 则允许编辑器继续处理。
 
-### 注入属性 (Inject props)
+### 注入属性 (Inject props) [#inject-props]
 
 在带有声明属性的任何节点上注入 class 名或 CSS 属性。此示例将 `textAlign` 样式和双向 HTML 序列化应用于段落：
 
@@ -273,7 +273,7 @@ const paragraph = {
 };
 ```
 
-### 添加插件辅助函数与事务
+### 添加插件辅助函数与事务 [#add-plugin-helpers-and-transactions]
 
 将插件状态与独立的辅助函数结合使用，这些函数读取 `getPluginStore(editor, Plugin)` 并在 `editor.update(...)` 内执行文档变更。
 
@@ -317,7 +317,7 @@ getCustomPrefix(editor);
 insertCustomPrefix(editor);
 ```
 
-### 编辑器能力
+### 编辑器能力 [#editor-capabilities]
 
 Plate 插件通过 `build()` 提供运行时能力，使用的是 facets (`schemaContribution`、`nodeSchema`、`markSchema`、`correctionFacet`、`invariantFacet`、`lifecycleFacet`、`keyFacet`、`keymap`、`inputRuleFacet`、`pluginStoreFacet`、`contributionFacet`)、`provide(...)`、`override(...)`、`pluginStoreFacet(...)` 和 `pluginStoreFacet(...)`。
 
@@ -352,9 +352,9 @@ const CustomStatePlugin = definePlugin({
 
 独立可复用的 headless 描述符使用来自 `platejs` 的 `definePlugin`。参见[插件方法](/docs/plugin-methods#commands)。
 
-## 高级插件配置
+## 高级插件配置 [#advanced-plugin-configuration]
 
-### 插件 Store
+### 插件 Store [#plugin-store]
 
 每个插件都拥有一个由 `initialState` 初始化的编辑器共享 store（以及一个可选的由 `initialViewState` 初始化并通过 `useViewStore` 读取的单视图 store）：
 
@@ -423,7 +423,7 @@ const CounterView = () => {
 
 有关完整的 store 辅助函数，请参阅[插件上下文](/docs/plugin-context)和[编辑器方法](/docs/editor-methods)。
 
-### 依赖项
+### 依赖项 [#dependencies]
 
 在 `requires` 中使用插件的 handle 声明所需插件。Plate 会递归安装依赖图，按 `key` 去重插件，并在依赖项的依赖者之前加载它们。
 
@@ -437,7 +437,7 @@ const MyPlugin = definePlugin({
 });
 ```
 
-### 启用标志 (Enabled flag)
+### 启用标志 (Enabled flag) [#enabled-flag]
 
 向 `.configure()` 传递 `{ enabled: false }` 可以在不从共享 kit 中移除插件的情况下禁用该插件：
 
@@ -445,7 +445,7 @@ const MyPlugin = definePlugin({
 const DisabledPlugin = MyPlugin.configure({ enabled: false });
 ```
 
-### 可选能力
+### 可选能力 [#optional-capabilities]
 
 将可选能力保留为使用方插件数组中的普通插件。当增强功能需要宿主时，在 `requires` 中声明宿主：
 
@@ -464,7 +464,7 @@ const plugins = [CodeBlockPlugin, CodeHighlightPlugin];
 
 普通代码块可以省略 `CodeHighlightPlugin`。宿主不会安装可选的增强功能。
 
-### 插件顺序
+### 插件顺序 [#plugin-order]
 
 依赖项会在其依赖者之前加载。独立的插件保持应用程序提供的顺序：
 
@@ -477,7 +477,7 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 
 仅在存在实际安装要求时使用 `requires`。相互竞争的快捷键、输入规则和格式映射各自拥有局部 `priority`；插件注册没有全局优先级。
 
-### 装饰 (Decorations)
+### 装饰 (Decorations) [#decorations]
 
 通过 `build()` 使用 `decoration({ pluginKey, ... })` 提供 `DecorationSource`。使用 `::highlight(editor-<channel>)` CSS 规则为高亮通道设置样式（默认规则位于 `@layer platejs` 中，因此未分层的规则会胜出）。
 
@@ -502,13 +502,13 @@ const TodoHighlightPlugin = definePlugin({
 
 根据源读取的内容使用 `block`（对仅高亮源使用 `isPaint: true`）、`container`、`nodes`、`ranges`、`folds`、`selections`、`overlays` 和 `observe`。避免在共享的 `Editor` 皮肤中包含特性选择器。请参阅 [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate)。
 
-### 视图局部元素属性
+### 视图局部元素属性 [#view-local-element-attributes]
 
 当插件需要在渲染元素上使用响应式属性时，请使用 `reactRenderFacet` (`{ type, useAttributes({ editor, node }) }`)。允许的 key 包含 `className`、`placeholder`、`style`、`aria-*` 和 `data-*`；保留的编辑器宿主属性会被拒绝。
 
 保持 `render.attributes` 和 `inject(...)` 回调为纯函数，因为这些回调会针对每个节点运行。内联范围使用 `decoration(...)`；结构化输出使用组件或插槽。参见 [Plate 插件 API](/docs/api/core/plate-plugin#properties-attrs-render)。
 
-### 声明式 DOM 规范 (DOM specs)
+### 声明式 DOM 规范 (DOM specs) [#declarative-dom-specs]
 
 被动元素和标记可以声明纯 DOM 输出，以便 Plate 的原生 DOM reconciler 直接更新 DOM，而无需为每个节点挂载 React portal，同时与 React 回退和 `EditorStatic` 保持一致。
 
@@ -516,21 +516,21 @@ const TodoHighlightPlugin = definePlugin({
 - 在 React 节点组件上附加 `Component.domSpec`，或在子包装器上附加 `wrapNodeChildren.domSpec`，以便组件在被动节点时渲染纯 DOM，而在交互式节点需要 React 时返回 `null`。提供带有 `render: { domSpec: null }` 的 `reactRenderFacet` 以清除继承的元素规范。
 - 对于静态情况返回冻结的单例规范，以便 Plate 在多次渲染中重用组合规范。保持 `domSpec` 为纯函数，不包含 hook、事件处理器、ref 或保留的 `data-editor-*` 属性。
 
-### HTML 文档准备
+### HTML 文档准备 [#html-document-preparation]
 
 当匹配节点需要对惰性、由操作拥有的 DOM 执行一次清理时，HTML 映射可以定义 `prepareDocument`。该回调接收 `{ document, has, report }`：分离的文档、一个告知编辑器是否拥有某个插件或类型的函数，以及一个报告丢失（loss）的函数。它无法检查浏览器 `DataTransfer` 或活跃的编辑器。如果多个映射共享一个函数，该函数只会运行一次。`report` 接受一条诊断信息，以及可选的与该丢失相关的 `element`。当文档仍包含该元素时，诊断信息会指明首次报告丢失时该元素所在的位置。先前的映射的 `prepareDocument` 可能会先移动节点，因此该位置可能与粘贴的 HTML 有所不同。报告带有相同消息的两个元素会产生两个诊断信息。在移除元素之前报告丢失。
 
 整个有效负载准入、源字符串清理、Word 和 RTF 处理以及解码后切片修复属于 `DataTransferFormat`。该所有者可以准备有效负载，并使用来自 `platejs/html` 的 `parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })` 读取它。空切片表示接管粘贴。否则返回 `null` 以允许下一个格式尝试。
 
-### 创建元素的 HTML 映射
+### 创建元素的 HTML 映射 [#element-creating-html-mappings]
 
 同时代表一个块的元素属性 HTML 映射设置 `createsElement: true`。Plate 会将该元素的子级作为块读取，如果第一个块是段落，则将解码后的属性赋予它，否则赋予它们前面的一个空块。可选的 `continuation({ block, element, preserve })` 回调为后续块返回属性。详情以及如何编写此类属性请参阅[定义 HTML 映射](/docs/html#define-html-mappings)。
 
-## 类型化插件
+## 类型化插件 [#typed-plugins]
 
 `definePlugin` 从作者对象推断出唯一的精确定义。通过类型化的 `initialState` 值或 `satisfies` 保持状态契约显式；不要将调用方泛型传递给工厂函数。
 
-### 使用 definePlugin
+### 使用 definePlugin [#using-defineplugin]
 
 推断出的定义包含插件名称、状态、API、读取和更新：
 
@@ -606,7 +606,7 @@ export function insertCurrentSnippetLanguage(editor: Editor): void {
 }
 ```
 
-### 使用类型化插件
+### 使用类型化插件 [#using-typed-plugins]
 
 类型化插件在整个 store 访问和独立辅助函数中提供完整的类型检查和自动补全：
 
@@ -624,7 +624,7 @@ state.syntax;
 state.syntaxPopularFirst;
 ```
 
-### 参数化插件工厂
+### 参数化插件工厂 [#parameterized-plugin-factories]
 
 资源绑定型插件（如 `SyncPlugin`）暴露 `.create(options)`（和 `.configure(options)`），以便为每个编辑器实例绑定传输、房间和存储：
 
@@ -649,10 +649,10 @@ export function createSyncedEditor(options: {
 }
 ```
 
-### 封闭 key 校验与 `createEditor`
+### 封闭 key 校验与 `createEditor` [#closed-key-validation-and-createeditor]
 
 `definePlugin` 和 `.configure()` 会在运行时通过 `TypeError` 拒绝未知字段。在复制的 kit 和应用代码中，直接在插件数组中通过 3 层 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)` 组合 React 渲染（参见[选择渲染层级](/docs/plugin-components#choose-a-rendering-tier)），或者在可复用的 React 描述符上保留 `.key` 和 `.configure()` 时，使用 `createEditor(base, () => [...])` 包装 headless handle。
 
-## 另请参阅
+## 另请参阅 [#see-also]
 
 请参阅[插件 API](/docs/api/core/plate-plugin) 了解每个插件字段。

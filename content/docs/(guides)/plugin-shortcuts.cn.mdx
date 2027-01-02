@@ -5,7 +5,7 @@ description: 在 Plate 插件上配置键盘快捷键。
 
 插件快捷键将按键组合映射到通过 `definePlugin({ build })` 中的 `keymap(...)` 贡献的处理程序。本指南涵盖快捷键绑定、覆盖、优先级、只读模式启用以及 UI 快捷键标签。
 
-## 文档编辑快捷键
+## 文档编辑快捷键 [#document-edit-shortcuts]
 
 在 `build()` 内部使用 `keymap` 声明快捷键，并在处理程序中执行文档编辑：
 
@@ -32,7 +32,7 @@ export const SignaturePlugin = definePlugin({
 
 按下 `Mod+Shift+S` 会执行 `insertSignature`，该函数通过 `editor.update(...)` 编辑文档。
 
-## 快捷键的解析机制
+## 快捷键的解析机制 [#how-shortcuts-resolve]
 
 Plate 在插件设置期间会编译一个不可变的有序表，并为每个可编辑根安装一个分发器（dispatcher）。从 `build()` 中使用 `keymap(pluginKey, shortcuts)` 贡献按键绑定。在解析时，Plate 会将每个快捷键以 `${pluginKey}.${shortcutName}` 命名空间化。
 
@@ -48,7 +48,7 @@ Plate 在插件设置期间会编译一个不可变的有序表，并为每个�
 
 与 `mod` 绑定的单个数字键会匹配美式键盘布局上的该数字键，无论 Shift 或键盘布局赋予它什么字符。因此，`mod+shift+0` 会在 Windows 上触发（在 Windows 上 Shift 会让该键报告 `)`），而 `mod+1` 会在法语键盘上触发（在该键盘上该键报告 `&`）。在 Windows 和 Linux 上（`mod` 为 Control），添加了 `alt` 的绑定仅在按键实际输入该数字时才匹配。Windows 会将 Control 配合 Alt 识别为 AltGr，这在许多布局上用于输入字符。在 Apple 平台上，当 Option 产生变音符号或特殊字符时，`Cmd+Option+<letter>` 和 `Ctrl+Option+<letter>` 会回退到物理键码；单纯的 `Cmd+<letter>` 和裸 `Option+<letter>` 则绝不会回退，因此 AZERTY 和 QWERTZ 布局能保持无冲突。若要根据物理位置绑定按键（无论其输入什么字符），请编写其键码，例如 `mod+alt+digit1` 或 `mod+alt+keyc`。
 
-## 只读辅助函数快捷键
+## 只读辅助函数快捷键 [#read-only-helper-shortcuts]
 
 在 `keymap` 处理程序中直接调用独立的读取或检查辅助函数，并在快捷键应在只读视图中运行时设置 `readOnly: true`。
 
@@ -87,7 +87,7 @@ export const InspectPlugin = definePlugin({
   导出独立函数（例如 `logEditorText(editor)`），并直接从 `keymap` 处理程序和工具栏按钮中调用它们。
 </Callout>
 
-## 自定义处理程序
+## 自定义处理程序 [#custom-handlers]
 
 当快捷键不适用于当前选区或编辑器状态时，从处理程序返回 `false`，这样 Plate 会尝试下一个匹配的绑定，或让浏览器处理该按键。
 
@@ -122,7 +122,7 @@ export const DraftPlugin = definePlugin({
 
 Plate 在 keydown 时运行快捷键。在插件 `keyFacet` 的 `keyDown` 处理程序中，即使处理程序返回 `undefined`，调用 `event.preventDefault()` 也会阻止内置编辑器的键盘操作；如果在调用 `event.preventDefault()` 之后仍希望后续处理程序和内置键盘操作继续运行，请显式返回 `false`。
 
-## 让浏览器处理按键
+## 让浏览器处理按键 [#let-the-browser-handle-a-key]
 
 已处理的快捷键始终会阻止浏览器自身的默认操作，并且处理程序未返回 `false` 的第一个匹配快捷键将接管该按键。绑定该按键的每个插件都必须允许其穿透。要在每次按键时都保留浏览器的操作，可以通过 `keymap(Plugin.key, { tab: null })` 用 `null` 禁用该快捷键。如果仅希望在某些情况下保留它，请覆盖快捷键处理程序，并在浏览器应该处理该按键时返回 `false`：
 
@@ -157,7 +157,7 @@ export const AppIndentPlugin = definePlugin({
 
 当 `IndentPlugin` 是 Tab 键的唯一拥有者时，第一个块中的 Tab 键将留给浏览器处理，而在任何其他块中的 Tab 键将对其进行缩进。其他插件也会绑定 Tab 键，例如 `ListPlugin`、`TablePlugin` 和 `CodeBlockPlugin`，因此在安装它们时需要以相同的方式包装它们的 Tab 快捷键。
 
-## 只读和查看器快捷键
+## 只读和查看器快捷键 [#read-only-and-viewer-shortcuts]
 
 插件快捷键默认不会在只读、块只读或作者预览视图中运行。对于查看器安全的操作（例如添加评论或复制链接），请在快捷键上设置 `readOnly: true`。
 
@@ -183,7 +183,7 @@ export const ViewerCommentsPlugin = definePlugin({
 - 禁用的编辑器（`<PlateView disabled />`）会阻止所有快捷键和 keydown 处理程序，包括 `readOnly: true` 的快捷键。
 - 未禁用的只读编辑器在编辑器根获得焦点时，以及当焦点在交互控件之外而浏览器选区位于只读编辑器内部时，都会分发查看器快捷键。
 
-## 配置现有快捷键
+## 配置现有快捷键 [#configure-existing-shortcuts]
 
 配置命名快捷键以更改其按键组合。
 
@@ -223,7 +223,7 @@ export const AppItalicPlugin = definePlugin({
 
 `null` 值会从已编译的快捷键集中移除 `italic.toggle`。
 
-## 在 UI 中显示快捷键
+## 在 UI 中显示快捷键 [#show-a-shortcut-in-ui]
 
 从 `pluginShortcuts(editor, plugin)` 读取插件的按键，而不是重新编写它们，这样重新绑定的快捷键会自动更改其标签，而移除的快捷键则不会显示任何内容。
 
@@ -316,7 +316,7 @@ export function BoldButton() {
 
 通过 `hasPlugin(editor, plugin)` 门控 UI 快捷键读取，以便未安装的插件显示禁用控件且不显示快捷键提示（对于未安装的插件，`pluginShortcuts` 返回 `{}`）。服务器端没有平台概念，因此标签会等待浏览器中的首次渲染。[`MarkToolbarButton`](/docs/components/mark-toolbar-button) 为每个 mark 按钮使用 `useShortcutProps`，并在 Apple 设备上将按键显示为 `⇧⌘X`。
 
-## 多个快捷键
+## 多个快捷键 [#multiple-shortcuts]
 
 一个插件可以声明多个快捷键名称。保持每个名称与其应该调用的方法一致。
 
@@ -342,7 +342,7 @@ export const ReviewPlugin = definePlugin({
 
 这将创建编译后的快捷键 ID `review.accept` 和 `review.reject`。
 
-## 优先级
+## 优先级 [#priority]
 
 快捷键优先级默认为 `0`。当两个处理程序使用相同的按键组合且其中一个应该胜出时，请在快捷键上设置优先级。
 
@@ -369,7 +369,7 @@ export const PriorityPlugin = definePlugin({
 
 Plate 按照快捷键优先级、插件应用顺序以及声明顺序对编译表进行排序。匹配输入字符（`event.key`）或显式代码的绑定会优先于数字位置或 Apple Option 回退运行，因此在法语键盘上，当 Control 配合 6 键报告 `-` 时，`mod+-` 胜过 `mod+6`。
 
-## 编辑器级别快捷键
+## 编辑器级别快捷键 [#editor-level-shortcuts]
 
 不属于任何功能插件的编辑器级全局命令可以放在一个小型的应用插件中。
 
@@ -402,7 +402,7 @@ export const editor = createEditor({ plugins: [WordCountPlugin] });
 
 这将创建编译后的快捷键 ID `wordCount.reportWordCount`。
 
-## 默认快捷键
+## 默认快捷键 [#default-shortcuts]
 
 | 插件 | 快捷键名称 | 按键组合 | 只读 |
 | --- | --- | --- | --- |
@@ -419,11 +419,11 @@ export const editor = createEditor({ plugins: [WordCountPlugin] });
 
 其他插件通常提供 `toggle`、`insert` 或特定功能的变换（transforms），但不带默认按键。当这些命令需要支持键盘访问时，可以在你的应用中添加快捷键。
 
-## Pro 和 Business
+## Pro 和 Business [#pro-and-business]
 
 对于在 CI 中强制执行仅查看（viewer-only）和仅建议（suggestion-only）边界的团队，Plate Business 提供了 [`plate verify`](/docs/business/verify)（`plate verify --suite editor`），它会针对 `readOnly`、`proposeOnly` 和 `accepted` 预览视图对已安装的插件 API、事务和 `readOnly: true` 快捷键进行探测，以捕获意外的文档修改。详见[定价](/pricing)。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ```ts title="PluginShortcutSpec type"
 

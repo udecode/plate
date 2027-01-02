@@ -7,7 +7,7 @@ description: 在您自有的基础设施中渲染经过不可逆脱敏、零网�
 
 `@plate-business/compliance-pdf` 会将一个源码自持（copy-owned）的 PDF 导出 Worker 安装到 `src/server/plate-security/compliance-pdf/`。它替代了转发 Cookie 的无头浏览器打印路由和 CSS 黑盒遮罩方案，采用不可逆的 AST 脱敏、零出站浏览器流量以及可验证的加密凭据。
 
-## 强制执行的安全规范
+## 强制执行的安全规范 [#what-it-enforces]
 
 - **渲染前不可逆的 AST 脱敏：** 在生成 HTML 或 Typst 输出之前，从文档树中剥离受限块、分节、标签页、评论以及作者建议，确保隐藏文本绝不会进入 PDF 文件。
 - **零网络浏览器与 Typst 渲染器：** 提供适用于 Cloudflare Browser Rendering 和 Playwright 的离线且禁用 JavaScript 的适配器；同时提供无需浏览器的 Typst 渲染器，支持 PDF/A-2b、PDF/A-2u、PDF/A-3b 和 PDF/UA-1，并具备字节级 PDF 检查能力。
@@ -17,7 +17,7 @@ description: 在您自有的基础设施中渲染经过不可逆脱敏、零网�
 
 **客观的适用范围限制：** `renderCompliancePdf` 会在导出时强制执行您配置的 `RedactionPolicy` 和 `MediaInlineOptions`。请提供您的应用程序 `plugins`（即传递给 `createEditor` 的相同基础插件套件），以确保自定义块能够准确序列化。
 
-## 快速上手
+## 快速上手 [#quickstart]
 
 从已安装的 `@/server/plate-security/compliance-pdf` 源码副本中导入 `createPlaywrightRenderer` 和 `renderCompliancePdf`，并传入您应用程序的 `kernel`、`syncServer` 以及基础 `plugins`：
 
@@ -66,11 +66,11 @@ export async function exportContractPdf(params: {
 }
 ```
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 运行 `npx @platejs/cli sync @plate-business/compliance-pdf` 还会将 `src/server/plate-security/compliance-pdf/README.md` 复制到您的代码仓库中。该私有手册详细记录了每个渲染器适配器、SSRF 与媒体内嵌选项、仅追加导出日志记录、PDF 元数据清理细节以及 `plate-security-hardening` 技能说明。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Plate Business](/docs/business)
 - [安全内核](/docs/business/security-kernel)

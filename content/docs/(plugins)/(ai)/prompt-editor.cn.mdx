@@ -10,13 +10,13 @@ docs:
 
 `PromptEditor` 是聊天表单中的消息输入字段，用于替代普通文本区域（textarea）。输入 `@` 可打开应用的 `items` 菜单，所选项目会转化为一个标签（chip）。传入 `complete` 可渲染由 `CopilotPlugin` 支持的多行内联幽灵文本补全（`Tab` 采纳、`Mod+Right` 采纳下一个单词、`Escape` 关闭、`Ctrl+Space` 手动触发）。直接按 `Enter` 会触发表单的发送按钮，而 `Cmd+Enter`（`Ctrl+Enter` / `Meta+Enter`）和 `Alt+Enter` 可在 `onKeyDown` 中被拦截，以执行诸如引导（steering）流式回复等操作。消息是一个字符串，其中每个标签均写入为 `<mention>` 标签，并可选带有开头的 `<quote>` 标签作为引用上下文。
 
-## 安装
+## 安装 [#installation]
 
 <ComponentInstallation name="prompt-editor" inline />
 
 该注册表项会添加 `prompt-editor.tsx`（包含其模块化 chip、菜单和控制器辅助函数）、`use-prompt-composer.ts`、`prompt-queue.tsx`、`prompt-cite.tsx`、`prompt-token-chip.tsx`，以及其导入的 `mention` 和 `inline-combobox` 项。服务端安全的传输编解码器（`parsePromptMessage`、`formatPromptMention`、`formatPromptCite`、`expandPromptCitations`、`parsePromptTurnMetadata`、`formatPromptTitle`）、插槽（slots）、粘贴折叠（paste folding）以及 Queue & Steer reduction 随 `platejs/agent/prompt` 提供，实时 Markdown 显示（live Markdown reveal）随 `platejs/markdown` 提供。安装 `@plate/agent-composer` 可添加 `prompt-composer-bar.tsx`、`prompt-composer-menus.tsx` 和 `prompt-voice-button.tsx`，或安装 `@plate/chat-viewer` 以获取聊天线程引用弹出框和滚动固定功能。
 
-### Vite 与 TanStack Start
+### Vite 与 TanStack Start [#vite-and-tanstack-start]
 
 `@plate/prompt-editor` 及其他 agent 注册表项（`@plate/agent-chat`、`@plate/agent-artifact-workspace`、`@plate/agent-canvas`、`@plate/agent-starter`）不包含任何 `next/*` 导入。在将 `@plate` 添加到 `components.json` 并运行 `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor` 后，可从 `@/components/editor/prompt-editor` 导入 `PromptEditor`，并直接从 `platejs/agent/prompt` 导入服务端安全的消息编解码器，随后将 `ChatRoute` 连接到路由中（例如在 `@tanstack/react-router` 中使用 `createFileRoute('/chat')({ component: ChatRoute })`）：
 
@@ -62,7 +62,7 @@ export function ChatRoute() {
 }
 ```
 
-## 使用方法
+## 使用方法 [#usage]
 
 ```tsx
 'use client';
@@ -128,15 +128,15 @@ export function ChatForm({ onSend }: { onSend: (message: string) => void }) {
 
 `InputGroup` 会保持单行高度，直到包含块级加载项（block addon）。如果没有块级加载项，请为其设置 `className="h-auto"`，使其能随输入字段的高度自适应扩展。
 
-## 示例
+## 示例 [#examples]
 
-### 多源 `@` 上下文标签、参数化 `/` 命令与 `Cmd+K`
+### 多源 `@` 上下文标签、参数化 `/` 命令与 `Cmd+K` [#multi-source--context-chips-parameterized--commands-and-cmdk]
 
 传入 `sources` 可配置分组的 `@` 类别（`Files`、`Diffs`、`Docs`、`People`），支持层级钻取和异步 `search`；传入 `commands` 可配置带有光标锚定参数弹出框的参数化 `/` 命令；使用 `CommandBar`（`npx shadcn@latest add @plate/command-bar`）可提供统一的 `Cmd+K` 命令面板。点击标签或在选中标签上按下 `Alt+Enter` 会打开其预览弹出框。
 
 <ComponentPreview name="context-chips-demo" caption="Type @ to drill into Files, Diffs, Docs, or People, click a chip to expand its preview, type /review for parameterized arguments, or press Cmd+K to open the command bar." />
 
-### 内联幽灵补全
+### 内联幽灵补全 [#inline-ghost-completion]
 
 传入 `complete` 可在多行草稿和 `<mention>` 标签中启用内联幽灵文本（ghost-text）补全。`complete` 接收异步或流式函数 `({ prefix, suffix, message, signal }) => string | AsyncIterable<string> | null`，或者 `CopilotCompleteOptions`（`{ api: '/api/ai/copilot' }`）：
 
@@ -170,7 +170,7 @@ export function GhostPromptField({
 
 当打开 `@`、`/`、`$` 或 `#` 菜单时、处于代码上下文中或进行受控 `value` 更新期间，幽灵补全会自动受到抑制。按 `Tab` 可采纳完整建议（`Mod+Right` 采纳下一个单词、`Escape` 关闭、`Ctrl+Space` 手动触发）。未采纳的幽灵文本绝不会包含在 `onChange`、`FormData` 或提交的消息中。
 
-### Queue & Steer 与 Cite-to-Composer（引用至输入框）
+### Queue & Steer 与 Cite-to-Composer（引用至输入框） [#queue--steer-and-cite-to-composer]
 
 从 `@/components/editor/use-prompt-composer` 导入 `usePromptComposer`、从 `@/components/editor/prompt-queue` 导入 `PromptQueueRail` 和 `PromptComposerActions`、从 `@/components/editor/prompt-token-chip` 导入 `PromptMessageContent`、从 `@/components/editor/prompt-cite` 导入 `PromptCiteEmbed`、从 `@/components/editor/prompt-cite-dom` 导入 `scrollAndHighlightCite`，以及从 `@/components/editor/chat-cite-reader` 导入 `PromptCiteSelectionPopover` / `PromptCiteReplyButton`，即可为任意聊天表单添加非阻塞排队、流式生成中途引导（mid-stream steering）和内联引用（在 `context-chips-demo`、`AgentChat` 和 `AgentStarter` 中使用）：
 
@@ -179,13 +179,13 @@ export function GhostPromptField({
 - **编辑排队项（Edit queued items）：** 在输入字段开头按 `Alt+Up` 可将最后排队的项拉回输入框（暂存现有草稿，直到按 `Enter` 保存或按 `Escape` 取消）。
 - **引用至输入框（Cite-to-Composer）：** 使用 `data-cite-source="<id>"` 标记消息或 artifact 文本，并挂载 `PromptCiteSelectionPopover`，以便在选中的文本片段上方浮动显示 `Cite` 按钮，或渲染 `PromptCiteReplyButton` 进行一键引用。点击 `Cite` 会调用 `editorRef.current?.cite(cite, { sourceAnchor })`，在 `PromptEditor` 内插入一个内联 chip，通过 CSS Custom Highlights 高亮显示被引用的文本片段，并打开一个锚定的评论弹出框（`Enter` 保存，`Cmd/Ctrl+Enter` 保存并发送，`Escape` 移除新插入的引用）。点击任何输入框内的 chip 或已发送的 `PromptCiteEmbed` 卡片会调用 `scrollAndHighlightCite` 回滚并高亮闪烁被引用的段落。`AgentChat` 还在当前文档选中内容旁添加了 `Cite` 按钮。
 
-### 富文本 Agent Composer（`$` 技能、`#` 引用、插槽、暂存、语音与 Queue/Steer）
+### 富文本 Agent Composer（`$` 技能、`#` 引用、插槽、暂存、语音与 Queue/Steer） [#rich-text-agent-composer--skills--refs-slots-stash-voice--queuesteer]
 
 启用 `markdownReveal` 可获得分隔符弱化的实时 Markdown 样式渲染（零隐藏文本、零布局抖动），传入 `skills` 和 `onPinSkill` 可使用带 `Alt+Enter` 固定自定义模式（Custom Modes）的 `$` 技能，传入 `refSources` 可使用 `#` PR/issue/commit 选择器，传入 `slots` 可实现已声明 `{{slot}}` 的 Tab 填充，并将 `PromptEditor` 与 `usePromptComposer({ enableStash: true })`、`prompt-composer-bar.tsx`、`prompt-composer-menus.tsx` 和 `prompt-voice-button.tsx` 搭配使用，以获得可选的 `Cmd+S` 提示词暂存（Prompt Stash）、`ArrowUp` 保留 chip 的历史记录、粘贴折叠（`Cmd+Shift+V` 原始粘贴）、语音听写以及 Queue & Steer 功能。
 
 <ComponentPreview name="context-chips-demo" defaultMode="skills" caption="Type **bold**, $review (Alt+Enter to pin), #pr, press Tab across {{slot}} placeholders, Cmd+S to stash, or submit during a simulated run to Queue or Steer." />
 
-### AI SDK 聊天
+### AI SDK 聊天 [#ai-sdk-chat]
 
 该示例通过 AI SDK 的 `useChat` 与可中止的本地传输发送消息、内联引用和附件文件。粘贴和拖放的文件会传递给 `onFiles`，大段纯文本粘贴会通过 `onPaste` 折叠为附件，移除附件后会通过其 `ref` 将焦点移回输入框。
 
@@ -247,7 +247,7 @@ export function AiElementsPromptForm({
 
 `PromptInput` 会自动将拖放到表单上的文件添加为附件。对于粘贴的文件，可以在 `PromptInput` 内部的组件中将来自 `usePromptInputAttachments()` 的 `add` 作为 `onFiles` 传入。
 
-### 带有 Provider 的 AI Elements
+### 带有 Provider 的 AI Elements [#ai-elements-with-its-provider]
 
 在 `PromptInputProvider`（来自 `@/components/ai-elements/prompt-input`）下，`PromptInput` 会从 provider 中读取消息，而不是从表单数据中读取。通过 `value` 和 `onChange` 连接该字段：
 
@@ -305,7 +305,7 @@ export function ControlledAiElementsForm({
 }
 ```
 
-## 消息格式
+## 消息格式 [#message]
 
 消息每段占一行，使用 `\n` 拼接。Chip 表示为 `<mention ref="docs/spec.md">Spec</mention>`。其 `ref` 和 label 会转义 `&`、`<` 和 `>`，其 `ref` 还会转义 `"`，两个字段中的换行符均会压缩为空格。标签之外的纯文本保持原始状态。
 
@@ -325,7 +325,7 @@ const parts = parsePromptMessage(
 
 `value` 采用相同的结构回填：每个标签都会转换为一个 chip，每个 `\n` 开启一个新段落。
 
-## 交互行为
+## 交互行为 [#behavior]
 
 - 直接按 Enter 会触发表单的第一个提交按钮。在表单外部或该按钮被禁用时按 Enter 不会发送任何内容并保留草稿。
 - `Ctrl+Enter`、`Meta+Enter` 和 `Alt+Enter`（未打开 `@` 或 `/` 菜单匹配项且没有已选 chip 预览接管 `Alt+Enter` 时）会先固定最新文本并优先调用 `onKeyDown`。调用 `event.preventDefault()` 可仅处理该快捷键而不触发提交；否则表单将如同直接按 Enter 一样提交一次。
@@ -344,7 +344,7 @@ const parts = parsePromptMessage(
 
 在复制的 `prompt-editor.tsx` 中编辑 `PromptEditorPlugin` 配置，或直接从 `platejs/labs/prompt-editor` 导入 `PromptEditorPlugin`，以用于无头（headless）或自定义 composer。
 
-### 无头 `PromptEditorPlugin`
+### 无头 `PromptEditorPlugin` [#headless-prompteditorplugin]
 
 从 `platejs/labs/prompt-editor` 导入 `PromptEditorPlugin` 和 `PROMPT_EDITOR_RECEIVE_TAG`，即可在无头编辑器或自定义 React UI 中复用 prompt-editor 核心，而无需复制完整的 `<PromptEditor>` 组件：
 
@@ -371,12 +371,12 @@ promptEditorSubmit(editor);
 
 `PromptEditorPlugin` 提供保留空行的字面量 `text/plain` 和 `text/markdown` 粘贴规范化、`replaceSlice` 未知 chip 剥离（保留草稿中存在的或被 `isKnownChip` 接受的 chip）、处于活动触发状态时的 `CopilotPlugin` 抑制（无论插件顺序如何）、IME 安全的普通 `Enter` 提交（`shortcuts.send` 与 `promptEditorSubmit(editor)`）以及受控值同步（`promptEditorMessage(editor)`、`promptEditorSetMessage(editor, value)` 和 `promptEditorSyncValue(editor, value)`）。
 
-## 注意事项与限制
+## 注意事项与限制 [#limits]
 
 - 用户键入时该输入框不会触发 `input` 事件，因此表单的 `onInput` 监听器对其无效。请通过 `onChange` 获取变更。
 - 每当 AI Elements 清空自带的文本区域时，也会同时清空该输入框。这包括应用在没有 provider 的情况下拒绝发送，以及带有 provider 时发送失败的情形。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### PromptEditor
 
@@ -430,11 +430,11 @@ promptEditorSubmit(editor);
 | --- | --- | --- |
 | `message` | `string` | 包含纯文本、`<mention ref="…">label</mention>` 标签和 `<cite href="prompt-cite://v1/…"/>` 标签的序列化提示词消息。 |
 
-### expandPromptCitations 与 formatPromptCite
+### expandPromptCitations 与 formatPromptCite [#expandpromptcitations-and-formatpromptcite]
 
 `platejs/agent/prompt` 中的服务端安全辅助函数。`formatPromptCite` 将 `PromptCite` 编码为单行 `<cite href="prompt-cite://v1/…"/>` 标记，内联保存在提示词字符串中。在将消息发送给 LLM 之前，`expandPromptCitations` 会将内联引用标记替换为 `[cite-N]` 标记，并追加一个 `<citations>` JSON 载荷，将引用的参考文本与用户编写的评论分离开来。当消息中不包含引用时，`expandPromptCitations` 会原样返回该消息。
 
-## 组件
+## 组件 [#components]
 
 安装该插件复制的 UI 组件：
 
@@ -443,7 +443,7 @@ npx shadcn@latest add @plate/prompt-editor
 ```
 
 <ComponentProps name="prompt-editor" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 <TemplateSpotlight id="prompt-editor" />
 

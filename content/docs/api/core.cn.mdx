@@ -46,7 +46,7 @@ description: 配置 createEditor、模式迁移、内置核心插件和控制器
 
 有关编辑器配置的更多详细信息，请参阅[编辑器配置](/docs/editor)指南。
 
-### 模式插件 (Schema plugins)
+### 模式插件 (Schema plugins) [#schema-plugins]
 
 在 `plugins` 中通过 `defineEditorSchema` 或 `schemaContribution` 定义应用程序自有的模式规则。
 
@@ -311,7 +311,7 @@ import { useElement } from "platejs/react";
 const element = useElement();
 ```
 
-## 核心插件
+## 核心插件 [#core-plugins]
 
 必需的核心插件（`debug`、`html`、`override` 和 `inputRules`）无法禁用；如果其中任何一个设置为 `enabled: false`，`createEditor` 将抛出异常。Headless 的 `createEditor` 允许禁用 `HistoryPlugin`、`createEditor` 和 `TransferPlugin`；React 的 `createEditor` 需要 `TransferPlugin`，因此只有 `HistoryPlugin` 和 `createEditor` 是可选的。静态禁用的可选核心插件将被卸载，并从具体的 `createEditor` 类型中剔除其命名空间，遵循后胜先的原组顺序。擦除后的 `Editor` 参数、回调 `.configure()` 和 `override` 会保留完整的 `CoreEditorApi`。
 
@@ -321,7 +321,7 @@ const element = useElement();
 
 有关更多详细信息，请参阅[调试](/docs/debugging)。
 
-### 元素 ID
+### 元素 ID [#element-ids]
 
 每个编辑器中的每个块和行内元素都包含一个由编辑器核心管理的持久化字符串 `id`（文本节点除外）。核心通过每个编辑器随机生成的 12 位字符作用域和计数器生成格式为 `<scope>.<counter>` 的 `id`。无需额外插件，且模式不能声明名为 `id` 的元素属性。
 
@@ -370,7 +370,7 @@ if (intro) {
 
 核心在所有根之间强制保证唯一性，因此任何提交或加载都不会留下具有相同 ID 的两个元素。当前文档准入机制会在创建编辑器之前使用确定性的 `fill.<n>` 值填充缺失的 ID，并拒绝空字符串或非字符串 ID。当加载时有两个元素拥有同一个 ID 时，按文档顺序排列的第一个元素保留该 ID，后面的每个元素获取一个新 ID。如果插入或更新操作试图存储一个已被占用的 ID，它将使用新 ID 落地。迁移边界拒绝包含重复 ID 的文档，因此历史迁移步骤必须转换数字 ID、遗留属性名称或重复 ID，并定义应用程序的冲突策略。读取器将每个返回元素的 `id` 类型化为 `string`，而独立输入 (`DocumentJSON`) 和元素保护 (`isElementNode`) 保持 `id` 为可选。
 
-### DOM 操作
+### DOM 操作 [#dom-operations]
 
 使用来自 `platejs/dom` 的独立 DOM 辅助函数（`focusEditor`、`blurEditor`、`resolveDOMNode`、`scrollEditorIntoView`、`mountEditor`）进行 DOM 查询、聚焦和挂载。
 
@@ -390,7 +390,7 @@ if (intro) {
 
 提供段落格式化功能。
 
-## 组件
+## 组件 [#components]
 
 ### `<EditorElement>`
 
@@ -451,11 +451,11 @@ if (intro) {
   要渲染为的组件类型。
   - **默认值:** `'span'`
 
-## 控制器 (`EditorRoot` 和 `Plate`)
+## 控制器 (`EditorRoot` 和 `Plate`) [#controller-editorroot-and-plate]
 
 在 `EditorRoot` (`platejs/react`) 中包装共享的工具栏、面板和多个 `<EditorRoot>` 实例，以便 `useEditor()` 和 `useOptionalEditor()` 跟随最后聚焦或按下的视图（回退到第一个挂载的 `primary` 视图；在次要根上设置 `primary={false}`）。使用 `Plate` (`editor: Editor | null`) 将弹出层 (popover) 或传送门 (portal) 绑定到捕获的编辑器目标，而无需创建可编辑视图。有关 store 订阅，请参阅[编辑器上下文](/docs/api/core/plate-store)。
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'pluginStoreFacet']} />
 

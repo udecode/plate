@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 块级文本对齐。
 - 支持 `start`、`left`、`center`、`right`、`end` 和 `justify` 值。
@@ -23,11 +23,11 @@ docs:
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 添加套件
+### 添加套件 [#add-the-kit]
 
 在动态与静态 Plate UI 配置中使用 `AlignKit`。该服务端安全套件支持标题、段落、图片、媒体嵌入、音频、上传项和视频。
 
@@ -43,7 +43,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏控件
+### 添加工具栏控件 [#add-the-toolbar-control]
 
 当编辑器需要对齐控件时，单独安装 `AlignToolbarButton`。
 
@@ -63,17 +63,17 @@ export function AlignControls() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装依赖包
+### 安装依赖包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 配置可以存储对齐方式的块。
 
@@ -93,7 +93,7 @@ export const editor = createEditor({
 });
 ```
 
-### 设置对齐方式
+### 设置对齐方式 [#set-alignment]
 
 使用绑定的更新方法。`set` 会保存接收到的每个值（包括 `start`），而 `clear` 会移除该属性。
 
@@ -106,7 +106,7 @@ textAlignClear(editor, { at: span(0, editor.doc.size()) });
 
 </Steps>
 
-## 归属划分
+## 归属划分 [#ownership]
 
 | 层面 | 归属 | 作用 |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ textAlignClear(editor, { at: span(0, editor.doc.size()) });
 
 包负责对齐存储和解析。Registry 负责下拉 UI。
 
-## 行为表现
+## 行为表现 [#behavior]
 
 | 行为 | 来源 |
 | --- | --- |
@@ -145,7 +145,7 @@ textAlignClear(editor, { at: span(0, editor.doc.size()) });
 <p style="text-align: center">Centered text</p>
 ```
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ textAlignClear(editor, { at: span(0, editor.doc.size()) });
 | `textAlignSet(editor, value, options?)` | `platejs` | 在匹配的块上设置对齐方式（支持 `editor` 或 `tx`）。 |
 | `textAlignClear(editor, options?)` | `platejs` | 从匹配的块中移除对齐方式（支持 `editor` 或 `tx`）。 |
 
-## 选项
+## 选项 [#options]
 
 | 选项 | 层面 | 用途 |
 | --- | --- | --- |

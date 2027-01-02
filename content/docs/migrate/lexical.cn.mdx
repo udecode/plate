@@ -14,7 +14,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="lexical" />
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 ```ts title="src/migrations/lexical-basic.ts"
 import {
@@ -76,13 +76,13 @@ export function openLexicalDocument(rawLexicalJson: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 当输入是普通对象且满足 `root.type === 'root'` 和 `Array.isArray(root.children)`，并且没有冲突的顶层键（`ops`、`blocks`、`children`、`content`、`type`）时，`detectDocumentFormat` 会自动返回 `'lexical'`。
 
-## 节点与格式映射
+## 节点与格式映射 [#node-and-format-mapping]
 
-### 节点
+### 节点 [#nodes]
 
 | Lexical 节点 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ export function openLexicalDocument(rawLexicalJson: unknown) {
 | `collapsible-container` (`open`) + `collapsible-title` + `collapsible-content` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | 非 title/content 的子节点会转换为 body。 |
 | `linebreak`, `tab` | `'\n'` 或 `'\t'` 文本叶子节点 | 内置文本 | `tab` 上的非空 `format` 或 `style` 会触发 `dropped-property`。 |
 
-### 文本格式位掩码和内联 CSS 样式
+### 文本格式位掩码和内联 CSS 样式 [#text-format-bitmask-and-inline-css-styles]
 
 Lexical 将文本格式存储在数字 `format` 位掩码以及内联 CSS `style` 字符串中：
 
@@ -113,7 +113,7 @@ Lexical 将文本格式存储在数字 `format` 位掩码以及内联 CSS `style
 
 `text` 节点上的非零 `detail` 或非 normal 的 `mode` 会触发 `dropped-property`。
 
-## 映射自定义 Lexical 节点和 CSS 标记
+## 映射自定义 Lexical 节点和 CSS 标记 [#map-custom-lexical-nodes-and-css-marks]
 
 Lexical 自定义节点将字段直接存储在节点的顶层，与 `type` 和 `version` 并列。`customMarks` 既可用于格式位名称（`bold`、`highlight` 等），也可用于来自 `node.style` 的小写 CSS 属性名称（`letter-spacing`、`text-transform` 等）：
 
@@ -173,7 +173,7 @@ export function importCustomLexical(rawState: unknown) {
 }
 ```
 
-## 批量数据库迁移与 `migrateDocument`
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 使用 `lossPolicy: 'reject'` 校验存储的 Lexical JSON 状态，隔离包含未映射自定义节点或不支持 CSS 的文档，并将干净的文档传递给 `migrateDocument`：
 

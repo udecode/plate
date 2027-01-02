@@ -5,7 +5,7 @@ description: 在 Plate root 中使用 path、point、range、节点目标、sele
 
 Locations 用于告诉 Plate 在编辑器 root 内的何处进行读取或写入。核心 location 类型为 `Path`、`Point` 和 `Range`。带有 `at` 选项的公共读取和更新方法还接受活跃节点（live node）、运行时 `NodeKey` 或已存储的元素 ID 目标（`{ id }`）。
 
-## Root 解析
+## Root 解析 [#root-resolution]
 
 无 root 的 location 会针对当前编辑器或视图 root 进行解析。基础编辑器使用主文档，绑定到 root 的视图则使用它们自己的 root。命名 root 中的 location 会在其 point 上携带对应的 root 键。
 
@@ -46,7 +46,7 @@ import { chainAt, point } from 'platejs';
 const ancestors = chainAt(editor, point(1));
 ```
 
-## 节点目标
+## 节点目标 [#node-targets]
 
 通过节点的运行时 `NodeKey`、`Point` 或 `Span` 来定位节点，或者使用 `byId(editor, id)` 查找已存储的 `id`。
 
@@ -218,7 +218,7 @@ const blockSpan = block ? span(block.start, block.end, block.root) : null;
 
 有关选区类型和焦点行为，请参阅 [Selection](/docs/selection)；有关完整辅助函数列表，请参阅 [Path API](/docs/api/path)、[Point API](/docs/api/range#point)、[Range API](/docs/api/range) 以及 [Selection API](/docs/api/selection)。
 
-## Anchor
+## Anchor [#anchors]
 
 将 anchor 用于在规范文档变更中映射的运行时 location。显式选择关联和删除策略。`editor.anchor` 会创建一个必须由所有者释放的持久句柄。
 

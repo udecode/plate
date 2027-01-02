@@ -14,7 +14,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="quill" />
 
-## 快速入门
+## 快速入门 [#quick-start]
 
 ```ts title="src/migrations/quill-basic.ts"
 import {
@@ -68,15 +68,15 @@ export function openQuillDocument(rawDelta: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 当输入是一个普通对象，且包含一个 `ops` 数组，其条目（最多检查 16 个 op）均带有 `insert`、`retain` 或 `delete`，且没有冲突的顶层键（`blocks`、`root`、`children`、`content`、`type`）时，`detectDocumentFormat` 会自动返回 `'quill'`。
 
-## Delta op、属性与嵌入映射
+## Delta op、属性与嵌入映射 [#delta-op-attribute-and-embed-mapping]
 
 `importQuillDelta` 仅导入纯 insert 的文档快照。带有 `retain` 或 `delete` 且不包含 `insert` 的 op 会触发 `unsupported-node`。
 
-### 行属性（附加在 `\n` 上）
+### 行属性（附加在 `\n` 上） [#line-attributes-attached-to-n]
 
 | Quill 行属性 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ export function openQuillDocument(rawDelta: unknown) {
 | `code-block: true \| string` | 具有匹配语言的相邻行合并为 `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | `'plain'` 会清除 `language`；代码行内部的行内标记会触发 `dropped-mark`。 |
 | `table: '<rowId>'` | 按 `rowId` 分组的连续表格行，结构为 `table` -> `tableRow` -> `tableCell` | `TablePlugin` (`platejs/table`) | 表格行上的 `blockquote`、`header`、`indent` 或 `list` 会触发 `dropped-property`。 |
 
-### 行内文本属性
+### 行内文本属性 [#inline-text-attributes]
 
 | Quill 文本属性 | Plate 文本标记 / 行内元素 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -97,7 +97,7 @@ export function openQuillDocument(rawDelta: unknown) {
 | `color`, `background`, `font`, `size` | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | 不安全的 CSS 值会触发 `dropped-property`。 |
 | `link` | `{ type: 'link', url, children }` | `LinkPlugin` (`platejs`) | 具有相同 `url` 的相邻链接会合并；不安全的 URL 会触发 `unsafe-url`。 |
 
-### 嵌入项（`{ insert: { ... } }`）
+### 嵌入项（`{ insert: { ... } }`） [#embeds--insert----]
 
 | Quill 嵌入项 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ export function openQuillDocument(rawDelta: unknown) {
 | `{ video: url }`（`attributes.width`） | `{ type: 'mediaEmbed', url, width?, children: [{ text: '' }] }` | `MediaEmbedPlugin` (`platejs/media`) | 行中嵌入项会拆分该行并触发 `fallback-block`。 |
 | `{ divider: true }` 或 `{ hr: true }` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | 行首的独立分割线会消耗一个可选的尾随 `\n`。 |
 
-## 映射自定义 Quill 嵌入项与 blot
+## 映射自定义 Quill 嵌入项与 blot [#map-custom-quill-embeds-and-blots]
 
 对于对象插入（`{ insert: { mention: { id, value } }, attributes? }`），`customNodes` 以嵌入项名称为键（例如 `'mention'`），并接收完整的 op 对象。返回行内元素或文本叶节点以保持嵌入项行内展示，或返回块级元素将其拆分为块：
 
@@ -186,7 +186,7 @@ export function importCustomQuill(rawDelta: unknown) {
 }
 ```
 
-## 批量数据库迁移与 `migrateDocument`
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 在 `lossPolicy: 'reject'` 下转换存储的 Quill Delta，以便在整合进 `migrateDocument` 之前捕获非 insert 操作（`retain`/`delete`）、行中块拆分或未知的自定义 blot：
 

@@ -9,7 +9,7 @@ description: 为 Plate Pro 添加 4 个自托管安全包，并使用 plate veri
 - **在 CI 中运行 `plate verify`。** 无需将文档发送到 Plate 即可运行多达 37 项可用安全检查。
 - **平滑升级。** 请使用 `plate-upgrade` 技能并关注[发布说明](/docs/releases)。
 
-## 安全包
+## 安全包 [#security-packs]
 
 | 安全包 | 功能说明 |
 | --- | --- |
@@ -30,7 +30,7 @@ npx @platejs/cli sync \
 
 [安装](/docs/pro/installation)涵盖了 API 密钥、registry 以及 `plate-security-hardening` skill。
 
-## 验证器检查的内容
+## 验证器检查的内容 [#what-the-verifier-checks]
 
 [在 GitHub 上查看失败的 PR 和 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)
 
@@ -43,7 +43,7 @@ npx @platejs/cli sync \
 
 每次运行都会报告已执行和跳过的检查。请参阅[完整的 37 项检查覆盖率表](/docs/business/verify#complete-37-check-coverage-table)。
 
-## 在 CI 中运行
+## 在 CI 中运行 [#run-it-in-ci]
 
 ```bash
 env \
@@ -54,7 +54,7 @@ env \
 
 若要发布 PR 摘要并上传 SARIF 结果，请复制[完整的 GitHub Actions 工作流](/docs/business/verify#quickstart)。
 
-## 安全与采购
+## 安全与采购 [#security-and-procurement]
 
 | 需求 | 获取方式/渠道 |
 | --- | --- |

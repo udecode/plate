@@ -14,7 +14,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="editorjs" />
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 ```ts title="src/migrations/editorjs-basic.ts"
 import {
@@ -71,13 +71,13 @@ export function openEditorJsDocument(rawOutput: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 当输入是一个包含 `blocks` 数组的普通对象（且没有 `entityMap` 或冲突键），其中非空块均包含字符串类型的 `type` 和普通对象类型的 `data`，或者空的 `blocks: []` 包含 `time` 或 `version` 时，`detectDocumentFormat` 会自动返回 `'editorjs'`。
 
-## 块级工具与行内 HTML 映射
+## 块级工具与行内 HTML 映射 [#block-tool-and-inline-html-mapping]
 
-### 块级工具
+### 块级工具 [#block-tools]
 
 | Editor.js 工具 (`block.type`) | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ export function openEditorJsDocument(rawOutput: unknown) {
 | `attaches` (`data.file.url` 或 `data.url`, `data.title` 或 `data.file.name`, `data.caption`) | `{ type: 'file', id?, name?, url, children: captionInline }` | `FilePlugin` (`platejs/media`) | 当 `data.title` 与 `data.file.name` 不同时，以 `data.title` 为准，`data.file.name` 会发出 `dropped-property`。 |
 | `warning` (`data.title`, `data.message`) | `{ type: 'callout', id?, variant: 'warning', children: [titleParagraph?, messageParagraph] }` | `CalloutPlugin` (`platejs`) | 解析 `title` 和 `message` 中的行内 HTML。 |
 
-### 行内 HTML 标签
+### 行内 HTML 标签 [#inline-html-tags]
 
 | 行内 HTML 标签 | Plate 文本标记 / 行内元素 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ export function openEditorJsDocument(rawOutput: unknown) {
 
 未映射且具有非空 `data.text` 字符串的块级工具会回退为带有 `fallback-block` 的 `paragraph`；其他未映射的工具则发出 `unsupported-node`。
 
-## 映射自定义 Editor.js 工具和行内标签
+## 映射自定义 Editor.js 工具和行内标签 [#map-custom-editorjs-tools-and-inline-tags]
 
 `customNodes` 接收完整的 Editor.js 块（`{ id?, type, data, tunes? }`）。将字符串数组传入 `ctx.convertChildren([htmlString])` 可解析行内 HTML 字符串，或将嵌套的 Editor.js 块数组传入 `ctx.convertChildren(nestedBlocks)` 以递归处理块级结构。`customMarks` 通过小写标签名及 `{ type: tag, attrs }` 拦截行内 HTML 标签：
 
@@ -167,7 +167,7 @@ export function importCustomEditorJs(rawOutput: unknown) {
 }
 ```
 
-## 批量数据库迁移与 `migrateDocument`
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 在 `lossPolicy: 'reject'` 下转换存储的 Editor.js 记录，以标记未映射的工具或被丢弃的布局标记（`stretched`、`withBorder`、未知的行内标签），然后在合规的记录上运行 `migrateDocument`：
 

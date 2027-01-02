@@ -5,13 +5,13 @@ description: 安装、自定义及同步复制的 Plate UI 组件。
 
 Plate UI 是 Plate 的源码复制组件层。使用 shadcn CLI 可以最快完成配置；如果需要更多控制权，也可以手动安装组件。从 Plate v53 升级？请参阅[升级到 v54](/docs/migration-v54)。
 
-## CLI 安装（推荐）
+## CLI 安装（推荐） [#cli-installation-recommended]
 
 这是集成 Plate UI 核心依赖项和基础样式最快的方式。
 
 <Steps>
 
-### 配置 `@plate` 注册表
+### 配置 `@plate` 注册表 [#configure-the-plate-registry]
 
 在 `components.json` 中添加包含 `{style}` 的 `@plate`，以便 shadcn 解析你的 UI 底座（`ui-sdk`、`base` 或 `radix`）和图标库：
 
@@ -23,7 +23,7 @@ Plate UI 是 Plate 的源码复制组件层。使用 shadcn CLI 可以最快完�
 }
 ```
 
-### 安装 Plate UI
+### 安装 Plate UI [#install-plate-ui]
 
 <Callout type="info">
   如果你没有使用 Next.js，请在继续之前查阅针对你具体框架的官方 [shadcn/ui 安装指南](https://ui.shadcn.com/docs/installation)。
@@ -35,13 +35,13 @@ npx shadcn@latest add @plate/plate-ui
 
 该命令还会将[编辑器颜色](#editor-color)添加到你的全局样式表中。
 
-### 基础用法
+### 基础用法 [#basic-usage]
 
 完成 Plate UI 核心安装后，请参考[安装指南](/docs/installation)在 Next.js、Vite、TanStack Start 或 React Router 中接入 `useCreateEditor`、`<EditorRoot>` 和 `<Editor>`。
 
 </Steps>
 
-## 样式与图标
+## 样式与图标 [#styles-and-icons]
 
 Plate UI 项会与 `components.json` 中的样式和图标库保持匹配，正如 shadcn 自身组件一样。
 
@@ -64,7 +64,7 @@ Plate UI 项会与 `components.json` 中的样式和图标库保持匹配，正�
 
 Plate 不提供针对 shadcn React Aria 底座的文件，因此在 `aria-*` 样式下安装组件项会失败。
 
-## 编辑器颜色
+## 编辑器颜色 [#editor-color]
 
 Plate UI 使用 Tailwind 颜色 `editor-primary` 来渲染编辑器的文本选区、光标、块选区以及放置指示线。安装 `@plate/plate-ui` 会将其添加到全局样式表中：
 
@@ -90,7 +90,7 @@ Plate UI 使用 Tailwind 颜色 `editor-primary` 来渲染编辑器的文本选�
 
 未集成 shadcn 主题的应用没有 `--primary`，因此必须手动设置 `--editor-primary`。
 
-### 审阅与差异对比颜色
+### 审阅与差异对比颜色 [#suggestion-and-diff-colors]
 
 需要审阅颜色的组件会向你的全局样式表安装专属的颜色项：
 
@@ -106,13 +106,13 @@ Plate UI 使用 Tailwind 颜色 `editor-primary` 来渲染编辑器的文本选�
 
 `editor-delete` 沿用 shadcn 的 `--destructive`。如需独立于 `--destructive` 自定义删除颜色，请在 `:root` 和 `.dark` 中设置 `--editor-delete`。如果你的主题在暗色模式下使用了低亮度的 `--destructive`，请在 `.dark` 中设置 `--editor-delete` 以保证 diff 标题清晰可读。单独重新添加 `@plate/suggestion`、`@plate/suggestion-colors`、`@plate/diff` 或 `@plate/diff-colors` 会保留你修改过的数值。
 
-## 手动安装
+## 手动安装 [#manual-installation]
 
 如果你更喜欢逐步配置，或者没有使用 shadcn CLI，请按照以下步骤操作：
 
 <Steps>
 
-### 安装 Plate
+### 安装 Plate [#install-plate]
 
 ```bash
 npm install platejs
@@ -122,7 +122,7 @@ npm install platejs
   Plate 的各项功能位于 `platejs/*` 导入子路径下。请根据所使用的功能安装可选的 peer 依赖库。例如，AI 功能需要 `@ai-sdk/react`、`ai` 以及 Markdown peer 依赖库。每个功能页面都列出了其对应的 peer 依赖；CLI 会随同复制的组件一并安装它们。
 </Callout>
 
-### 添加编辑器颜色
+### 添加编辑器颜色 [#add-the-editor-color]
 
 将编辑器颜色添加到全局样式表中：
 
@@ -134,7 +134,7 @@ npm install platejs
 
 若未使用 shadcn 主题，还需要按照[编辑器颜色](#editor-color)所示设置 `--editor-primary`。
 
-### 添加组件
+### 添加组件 [#add-components]
 
 完成 Plate UI 核心安装后，你就可以添加单个 Plate UI 组件来构建编辑器界面了。例如，添加 `Editor`、`FixedToolbar` 和 `MarkToolbarButton`：
 
@@ -172,13 +172,13 @@ export function MyEditor() {
 
 浏览可用的 [UI 组件](/docs/plugins#ui-primitives)和[插件组件](/docs/plugin-components)来自定义你的编辑器节点（如段落、标题等），并构建功能丰富的编辑体验。
 
-### 基础用法
+### 基础用法 [#basic-usage-1]
 
 完成 Plate UI 核心安装后，请参考[安装指南](/docs/installation)在 Next.js、Vite、TanStack Start 或 React Router 中接入 `useCreateEditor`、`<EditorRoot>` 和 `<Editor>`。
 
 </Steps>
 
-## 同步复制的文件
+## 同步复制的文件 [#sync-copied-files]
 
 安装完成后，Plate UI 组件会保存在你的应用源码中。运行 `plate sync` 可将上游注册表更新合并到本地副本中，同时保留你的本地修改：
 
@@ -195,11 +195,11 @@ npx @platejs/cli sync @plate/<name>
 - [Index JSON](/registry/changelog/index.json)：有序的 Plate UI 更新事件列表。
 - [Components JSON](/registry/changelog/components.json)：按注册表项查找对应事件。
 
-## 组件类型
+## 组件类型 [#component-types]
 
 安装 Plate UI 组件时，你会遇到具有一致命名规则的不同类型组件。其含义如下：
 
-### 功能套件（Feature kits）
+### 功能套件（Feature kits） [#feature-kits]
 
 功能套件将插件的 React 配置、复制的 UI 组件（节点渲染器和工具栏项）、输入规则、快捷键以及 npm 依赖项打包为一个数组，你可以直接将其展开解构到 `useCreateEditor({ plugins })` 中。使用 `npx shadcn@latest add @plate/<name>` 安装任意套件（例如 `basic-blocks`、`basic-marks`、`table`、`code-block`、`list`、`media`、`ai`、`dnd` 或 `editor-basic`），然后直接修改位于 `components/editor/` 下的复制文件即可。静态服务端套件（`*-static`，如 `basic-blocks-static`）接入了不包含 `platejs/react` 导入的基础插件。
 
@@ -215,9 +215,9 @@ npx shadcn@latest add @plate/dnd
   如果无法确定需要哪些独立组件，建议从功能套件开始。它们开箱即用，默认提供完整可用的功能。你随时可以在后续进行自定义或移除不需要的部分。
 </Callout>
 
-### 组件
+### 组件 [#components]
 
-#### 节点组件
+#### 节点组件 [#node-components]
 
 这些组件负责渲染编辑器中的特定内容类型（元素或叶子节点）。如果需要创建自定义组件或修改现有组件，请参阅[插件组件指南](/docs/plugin-components)。
 
@@ -229,7 +229,7 @@ npx shadcn@latest add @plate/blockquote
 npx shadcn@latest add @plate/code
 ```
 
-#### 工具栏组件
+#### 工具栏组件 [#toolbar-components]
 
 工具栏组件用于在编辑器工具栏中添加按钮、下拉菜单等交互控件。
 
@@ -244,7 +244,7 @@ npx shadcn@latest add @plate/ai-toolbar-button
 npx shadcn@latest add @plate/font-color-toolbar-button
 ```
 
-#### 其他组件
+#### 其他组件 [#other-components]
 
 最后，Plate UI 还包含浮层、菜单、块包装器等更高级的编辑器组件。
 
@@ -258,7 +258,7 @@ npx shadcn@latest add @plate/floating-toolbar
 
 这些组件通常已包含在各自的功能套件中，但也可以单独安装以进行高度定制的配置。
 
-### 编辑器模板
+### 编辑器模板 [#editor-templates]
 
 这些是预配置的编辑器方案，针对常见的编辑器场景配置而成，可作为即开即用的起点。你可以探索并自定义现有的[编辑器预设](/create)。
 
@@ -270,7 +270,7 @@ npx shadcn@latest add @plate/editor-ai
 npx shadcn@latest add @plate/editor-basic
 ```
 
-### API 路由
+### API 路由 [#api-routes]
 
 这些项提供了某些功能所需的服务端组件或 API 路由处理程序。
 
@@ -285,10 +285,10 @@ npx shadcn@latest add @plate/upload-s3
 
 选择一个持久化存储方案。每个组件项都会安装 `@plate/upload` 和共享网关策略。在浏览器本地演示中使用 `@plate/upload-browser`，或者在构建自定义存储方案配方时直接安装 `@plate/files-api`。持久化路由需要存储凭据和应用访问策略。在接收上传请求之前，请参阅[文件上传](/docs/upload)。
 
-### 文档
+### 文档 [#documentation]
 
 每个 `platejs` 版本都附带与其版本匹配的文档。请参阅[智能体](/docs/agents)以引导你的编码智能体阅读它们。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供源码归属的 `@plate-pro/*` shadcn 切片、`Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板、`@plate-pro/playwright-suite`（[Playwright Suite](/docs/pro/slices/playwright-suite)），以及无需任何私有 `.npmrc` 包即可跨定制 Plate UI 文件进行可重复升级的 `plate-upgrade` 技能。Plate Business 增加了用于 `editor`、`browser-editor` 和 `browser-ime` CI 检查的 `plate verify`（[Plate Verify](/docs/business/verify)）。详见[价格页面](/pricing)。

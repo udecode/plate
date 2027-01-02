@@ -6,7 +6,7 @@ description: 保存完整的 Plate 文档并将其转换为文本、HTML、Markd
 当另一个 Plate 编辑器需要恢复可编辑文档时，请保存 Plate JSON。
 当内容跨越应用程序边界时，请使用格式解析器或序列化器。
 
-## 选择界面
+## 选择界面 [#choose-a-surface]
 
 | 任务 | 界面 |
 | --- | --- |
@@ -22,7 +22,7 @@ description: 保存完整的 Plate 文档并将其转换为文本、HTML、Markd
 
 不存在通用的文档转换器。每种格式都有自己的语法、诊断信息、丢失策略、限制和保留源。
 
-## 保存 Plate JSON
+## 保存 Plate JSON [#save-plate-json]
 
 `valueOf(editor)` 包含主要子节点、具名根节点（named roots）和持久化元数据。
 
@@ -59,7 +59,7 @@ const accepted = projectAuthoredDocument(editor, 'accepted');
 
 HTML 和 Markdown 不携带审阅信息。导出包含待处理更改的文档为 HTML、Markdown、纯文本和静态 HTML 时，除非 `projection` 为 `'accepted'` 或 `'proposed'`，否则均会抛出 `TypeError`。没有待处理更改的文档不需要投影。
 
-## 序列化纯文本
+## 序列化纯文本 [#serialize-plain-text]
 
 从 `platejs` 或 `platejs/react` 导入 `serializePlainText`。它返回 `{ data, diagnostics }`，其中 `data` 是序列化后的字符串，`diagnostics` 包含所有投影或结构警告。
 
@@ -137,7 +137,7 @@ const MentionPlugin = definePlugin({
 
 `encode` 接收 `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` 并返回字符串，或者返回 `undefined` 以回退到较低优先级的映射（较高的 `priority` 先运行）或默认序列化。仅标记插件（Mark-only plugins）无法声明 `plainText` 映射。
 
-## 转换 HTML
+## 转换 HTML [#convert-html]
 
 对于独立工作，请使用直接函数：
 
@@ -159,7 +159,7 @@ export function convertHtml(source: string) {
 
 当配置好的编辑器需要直接传入 `parseHtml(source, editor)`、`parseHtml(source, editor, { slice: true })` 和 `serializeHtml(editor)` 时，请安装 `HtmlPlugin`。参见 [HTML](/docs/html)。
 
-## 转换 Markdown
+## 转换 Markdown [#convert-markdown]
 
 ```ts
 import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
@@ -177,7 +177,7 @@ export function convertMarkdown(source: string) {
 
 安装 `MarkdownPlugin` 用于 `parseMarkdown`（文档、切片和内联内容）、`serializeMarkdown` 和 `markdownStream`。使用 `markdownStream(editor)` 进行增量 Markdown 预览，并进行严格的最终对齐调和。参见 [Markdown](/docs/markdown)。
 
-## 转换 DOCX
+## 转换 DOCX [#convert-docx]
 
 DOCX 导入是独立的。在操作开始之前提供完整的插件目标，然后显式发布成功的文档。
 
@@ -222,7 +222,7 @@ Word 文件包含可见的 Word 文档、其批注及其修订记录。`review` 
 
 关于取消、打包限制、批注和保留源，请参见 [DOCX](/docs/docx)。
 
-## 渲染静态 HTML
+## 渲染静态 HTML [#render-static-html]
 
 `renderStaticHtml` 可以从独立的 `DocumentJSON`（带有 `plugins` 和可选的 `schema`）或活动编辑器渲染带有组件样式的 HTML：
 
@@ -238,7 +238,7 @@ const detached = await renderStaticHtml(doc, {
 
 独立调用在非活动的单次调用所有者上运行，无需激活插件，并在渲染后将其释放。关于活动编辑器的 `presentation` 覆盖和诊断信息，请参见[静态渲染](/docs/static)。
 
-## 处理结果
+## 处理结果 [#handle-results]
 
 HTML、Markdown 和 DOCX 使用特定格式的诊断结果。成功时会携带警告以及所请求的文档、切片、字符串或 Blob。失败时会携带非空的错误优先诊断元组，且没有可发布的内容载体。
 
@@ -262,13 +262,13 @@ export function exportMarkdownDocument(
 
 预期的源故障和表示性丢失会返回诊断信息。配置错误、映射错误和无效的序列化器模型数据会抛出异常。`lossPolicy` 默认为 `'reject'`；仅在调用方接受所报告的确切丢失时才选择 `'allow'`。
 
-## 定义功能映射
+## 定义功能映射 [#define-feature-mappings]
 
 功能插件使用来自 `platejs` 的 `htmlRule`、`markdownRule`、`plainTextRule` 和 `docxRule`（这些规则作用于 `formatFacet`），在 `definePlugin({ build })` 内部声明语义映射。受限的编解码器回调无法读取活动编辑器或状态存储。
 
 完整的浏览器 MIME 有效负载使用 `DataTransferFormat`，而不是功能映射。剪贴板插入保持对目标感知，并可以保留原生的开放边缘和独立根节点。参见[插件方法](/docs/plugin-methods)和[剪贴板](/docs/clipboard)。
 
-## 文档与切片权威
+## 文档与切片权威 [#document-and-slice-authority]
 
 完整的解析返回 `DocumentJSON`。直接语法切片或内联解析返回封闭的、无根节点的 `Slice`。一旦目标确定，插入所有者就会适配该切片。
 
@@ -296,6 +296,6 @@ export function insertMarkdownSlice(editor: Editor, source: string) {
 
 在替换之前，不要将完整文档转换为 `children`；这会丢弃具名根节点和元数据。在独立解析期间，不要虚构目标位置。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供用于 Word `.docx` 修订吸收和多格式纯净受众导出（DOCX、HTML、Markdown、纯文本和 JSON）的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)，用于在 Cloudflare Workers/D1/R2 上进行基于 API 的 Notion、Confluence、GitBook 和 Mintlify 批量工作区迁移的 [`@plate-pro/connectors`](/docs/pro/slices/connectors)，用于最小化 diff 的 GitHub 和 GitLab `.md`/`.mdx` 同步的 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，以及用于 `/llms.txt`、单页 `.md`、CSS `@page` 和 Typst PDF 发布的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)。Plate Business 增加了用于签名 `pcr1.` 比较收据和合并前机密/遮蔽把关的 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于零网络 AST 遮蔽且带取证水印和签名 SHA-256 认证的合规 PDF 的 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，以及 `plate verify` CI 探测探针。参见[定价](/pricing)。

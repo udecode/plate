@@ -5,7 +5,7 @@ description: 诊断常见的 Plate 配置与运行时问题。
 
 大多数 Plate 问题源于版本不一致、重复的 React/Plate 运行时，或跨越了服务端/客户端的导入边界。建议先对齐包版本，然后检查运行时归属，最后通过 `createEditor` 检查插件解析情况。
 
-## 快速自查
+## 快速自查 [#start-here]
 
 | 症状 | 首要排查项 |
 | --- | --- |
@@ -30,7 +30,7 @@ description: 诊断常见的 Plate 配置与运行时问题。
 | Server Components | [RSC](/docs/static) |
 | 静态渲染 | [Static Rendering](/docs/static) |
 
-## 更新 Plate
+## 更新 Plate [#update-plate]
 
 Plate 编辑器功能均由单一的 `platejs` 包提供。使用 Plate CLI 进行更新，无需手动管理一组功能包的版本。
 
@@ -57,7 +57,7 @@ pnpm why react react-dom
 
 如果依赖树显示多个 Plate 主版本，请先对齐 Plate 包。如果显示多个 React 副本，请修复引入多余副本的包，而不是通过随意的依赖覆盖来掩盖问题。
 
-## 修正运行时边界
+## 修正运行时边界 [#fix-runtime-boundaries]
 
 仅在客户端编辑器代码中使用 React 入口点。
 
@@ -73,7 +73,7 @@ pnpm why react react-dom
 
 如果服务端路由仅需要序列化或转换操作，请参阅 [Node.js](/docs/installation/node) 使用 Node 路径。如果需要渲染只读 React 输出，请参阅 [Static Rendering](/docs/static)。
 
-## 修复未知元素类型错误
+## 修复未知元素类型错误 [#fix-unknown-element-type-errors]
 
 `initialValue` 或已校验文档中的每个元素都必须与已编译 schema 中注册的元素类型相匹配。段落元素使用 `type: 'paragraph'`（在 React 中由 `ParagraphPlugin` 管理，在无头模式下由 `ParagraphPlugin` 管理），而不是 `'p'`。
 
@@ -87,7 +87,7 @@ const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
 
 如果 `Error` 报错未知的 `'paragraph'` 类型，请确认在插件列表或自定义 schema 中已启用 `ParagraphPlugin`（或 `ParagraphPlugin`）。对于使用 `'p'`、`'h1'` 或 `'code_block'` 等旧版类型的已存储 v53 文档，在加载前需运行 `platejs/migrations` 中的 `migrateV54`；详见 [Document Model](/docs/document-model) 和 [Schema](/docs/schema)。
 
-## 检查组件绑定
+## 检查组件绑定 [#check-component-wiring]
 
 当节点显示为纯文本或默认的 `div` 时，请检查组件路径。
 
@@ -111,7 +111,7 @@ export const plugins = [
 | 功能专属套件 | [Feature Kits](/docs/installation/plate-ui#feature-kits) |
 | 手动节点组件 | [Plugin Components](/docs/plugin-components) |
 
-## 检查插件解析
+## 检查插件解析 [#inspect-plugin-resolution]
 
 当插件状态、依赖项或运行时行为与编辑器接收到的内容不一致时，可使用 `createEditor` 进行排查。
 
@@ -132,7 +132,7 @@ export const editor = createEditor({
 
 参阅 [Plugin](/docs/plugin#advanced-plugin-configuration) 了解 `dependencies`、`enabled` 和 `override.*` 的具体行为。
 
-## 重置安装依赖
+## 重置安装依赖 [#reset-the-install]
 
 当依赖树看起来正确，但运行时仍表现为加载了两个 React 或 Plate 副本时，请根据现有的 lockfile 重新安装。
 
@@ -148,7 +148,7 @@ pnpm install
 
 仅当你明确希望重新解析依赖时，才删除 lockfile。那是包管理层面的决策，而非 Plate 本身的修复手段。
 
-## 提交复现用例
+## 提交复现用例 [#report-a-reproduction]
 
 提交 issue 时，请附带能够复现问题的最简编辑器示例：
 

@@ -26,11 +26,11 @@ Agent Memory 添加了四个零核心包依赖的可复制代码原语：
 
 这四个组件均从 `platejs/agent/memory` 导入无头筛选、召回和分支辅助函数。
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 将引擎和 UI 组件安装到你的仓库中：
 
@@ -40,7 +40,7 @@ npx shadcn@latest add @plate/agent-memory @plate/agent-memory-static
 
 <ComponentSource name="agent-memory" />
 
-### 渲染 `<ProjectWorkspaceShell>` 和 `<MemoryPanelSheet>`
+### 渲染 `<ProjectWorkspaceShell>` 和 `<MemoryPanelSheet>` [#render--and]
 
 将本地状态（或 `@plate-pro/agent-runtime` Worker 客户端）连接到 `ProjectWorkspaceShell`、`MemoryPanelSheet` 和 `ThreadBranchTree`：
 
@@ -119,7 +119,7 @@ export function ProjectAgentWorkspace(props: {
 }
 ```
 
-### 渲染服务端静态摘要
+### 渲染服务端静态摘要 [#render-a-static-server-summary]
 
 在 Server Components 中使用 `<AgentMemorySummaryStatic>` 渲染项目指令、文件、活跃记忆和分支血缘关系，无需客户端 JavaScript：
 
@@ -143,13 +143,13 @@ export function ProjectMemorySummary(props: {
 
 </Steps>
 
-## 无痕模式与溯源
+## 无痕模式与溯源 [#incognito-mode-and-provenance]
 
 - **无项目的无痕轮次：** 启用 `incognito` 时，`MemoryPanel` 和 `ThreadBranchTree` 会阻止记忆写入和分支创建，确保临时聊天不会留下任何持久化记录。
 - **不受信任记忆确认：** 由工具提取或外部来源的记忆以 `status: 'pending_confirm'` 进入，在人工确认前不会加入活跃召回。
 - **零导入筛选：** 在记忆进入活跃状态之前，`screenMemoryWrite` 会剥离敏感机密、指令注入尝试和 PII（个人身份信息）。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 - **Plate Pro ([`@plate-pro/agent-runtime`](/docs/pro/slices/agent-runtime))：** 增加零 `platejs` 依赖的 Cloudflare Worker、独立的仅活跃项 FTS5 D1 存储、Postgres `'simple'` `tsvector` GIN 存储、`createAgentMemoryClient`、`deploy-agent-memory-worker.mjs`（`plate-deploy-cloudflare` `v1.42.0+`），以及 `@plate-pro/playwright-suite` 中的 `agent-memory-proof-suite.ts`。
 - **Plate Business（[Agent 安全](/docs/business/agent-security) 与 [Plate Verify CI](/docs/business/verify)）：** 增加服务端派生写入通道、针对不受信任记忆写入的一次性人工确认 Token、严格的项目与租户同步房间隔离、无痕零持久化证明、带签名仅追加回执的加盐两阶段 GDPR 遗忘机制，以及 `plate verify --suite ai-sandbox`。详见[定价](/pricing)。

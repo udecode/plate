@@ -5,7 +5,7 @@ description: 选择 platejs 包子路径、基础/React/静态运行时以及顶
 
 `platejs` 是 Plate 的发布包。其根路径包含无头（headless）Plate 运行时和文档模型。React、静态渲染以及底层运行时适配器使用明确的子路径。
 
-## 安装
+## 安装 [#installation]
 
 ```bash
 npm install platejs
@@ -13,7 +13,7 @@ npm install platejs
 
 仅当下方列出的导入路径需要时，才安装对应可选 peer 依赖。只有 React 和静态路径需要 React。
 
-## 导入路径
+## 导入路径 [#import-paths]
 
 | 导入 | 用途 | 可选 peer 依赖 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ npm install platejs
 
 查看所安装版本中的 `node_modules/platejs/package.json`（`exports`）以获取完整的子路径列表。
 
-## 基础运行时
+## 基础运行时 [#base-runtime]
 
 在非 React 环境下的编辑器任务和共享类型中使用 `platejs`。
 
@@ -51,7 +51,7 @@ export const editor = createEditor({
 });
 ```
 
-## React 运行时
+## React 运行时 [#react-runtime]
 
 在应用程序编辑器中使用 `platejs/react`。
 
@@ -76,7 +76,7 @@ export function BasicEditor() {
 }
 ```
 
-## 静态运行时
+## 静态运行时 [#static-runtime]
 
 如需在无需挂载可编辑 React 编辑器的情况下进行渲染或序列化，使用 `createEditor` 创建编辑器，并使用来自 `platejs/static` 的 `EditorStatic` 或 `renderStaticHtml` 进行渲染。
 
@@ -93,13 +93,13 @@ export const editor = createEditor({
 });
 ```
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'PLUGINS', 'elementOf', 'textOf', 'isElementNode', 'isTextNode', 'samePoint', 'ends']} />
 
 <ApiReference entrypoint="platejs/static" runtimeOnly />
 
-## API 页面
+## API 页面 [#api-pages]
 
 | 页面 | 内容 |
 | --- | --- |

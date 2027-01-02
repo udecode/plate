@@ -15,7 +15,7 @@ List 将支持的块转换为扁平列表项。类型、标记样式、列表标
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - listType 为 bulleted、numbered 或 task。
 - listStyle 可选配置 CSS 标记，或在任务列表上设置为 `'no-strikethrough'` 以保持勾选项目不显示删除线。
@@ -30,17 +30,17 @@ List 将支持的块转换为扁平列表项。类型、标记样式、列表标
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加列表支持最快捷的方式是 `ListKit`，它包含 `IndentKit`、`ListPlugin`、Markdown 列表输入规则、`BlockList`，以及用于右键点击列表标记以切换预设或重新编号的 `ListMarkerContextMenu`。
 
 <ComponentSource name="list" />
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 ~~~tsx
 import { ListKit } from '@/components/editor/list';
@@ -53,7 +53,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 数据值
+## 数据值 [#value]
 
 ~~~ts
 const value = [
@@ -89,7 +89,7 @@ const value = [
 
 第三个块中并未存储 5。Plate 会通过 `listMarker(editor, at)`（或仅获取数字序号的 `listOrdinal(editor, at)`）派生其标记，其中 `at` 为列表项的 path、node 或 key；已知路径的静态渲染器可以直接传入该 path。
 
-### 层级样式与复合标记
+### 层级样式与复合标记 [#level-styles-and-compound-markers]
 
 在 `ListPlugin` 上通过 `initialState.defaultLevelStyles` 配置各嵌套深度的默认样式：
 
@@ -108,7 +108,7 @@ ListPlugin.configure({
 
 标记解析时会优先检查列表项上显式声明的 `listStyle`，然后检查 `listLevels[depth].style` 和 `listLevels[depth].label`，最后检查 `defaultLevelStyles`。像 `'%1.%2.'` 这样的 `label` 模板会根据有效的祖先序号展开 `%N` 标记，而无需向文档中写入派生文本。
 
-### 编号
+### 编号 [#numbering]
 
 Plate 会在文档顺序中独立对每个列表进行编号。不同列表的块以及穿插在其列表项之间的普通块不会中断该列表。有序列表项显示规则如下：
 
@@ -124,7 +124,7 @@ listStart 代表作者潜在的排版意图。Plate 在该项延续其所属列�
 
 两个字段均为有符号安全整数，因此零和负数的有序列表起始值均有效。
 
-## 命令
+## 命令 [#commands]
 
 ~~~ts
 import {
@@ -181,7 +181,7 @@ Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 均会将列
 
 在 Details 标题上执行 `set` 和 `toggle` 会将标题转为列表项，并将正文置于其下一层级。当正文块无法缩进或结果无法容纳在其父级中时，它们会返回 `false` 且不作任何更改。其他选中的块也会保持不变。
 
-## 粘贴列表
+## 粘贴列表 [#pasting-lists]
 
 原生粘贴以及单次调用的 `tx.run(insertSlice, ...)` 方法均应用 List 的深度、编号与空目标规则。回调事务替换和脱离上下文的契合操作（detached fitting）会绕过此命令策略。
 
@@ -189,7 +189,7 @@ Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 均会将列
 
 在 `maxLength` 限制下，粘贴只会置入容纳得下的内容。当限制截断第一个复制项时，剩余项将置入光标所在的深度。包裹在引用块中的列表一旦其文本超出容量限制，将不粘贴任何内容。
 
-## HTML 与 Markdown
+## HTML 与 Markdown [#html-and-markdown]
 
 HTML 的 ul 和 ol 标签映射为 listType。显式 CSS list-style-type 映射为 listStyle。Plate HTML 使用 `data-editor-html-list-id` 标识每个项所属的列表，使用 `data-editor-html-list-levels` 标识其层级规则。每次粘贴或解析都会为每个源列表分配一个全新的 id，因此粘贴的列表绝不会与共享同一 id 的无关列表合并。当类型和标题角色匹配时，第一个顶层粘贴列表将加入目标列表。其根项采用目标标记样式。复制的同级项置于目标项的深度，子项则保持相对于已复制父项的深度。包含多个块或闭合切片的列表粘贴操作会在空段落或标题中保留第一个项的类型，如果 schema 允许，在引用块、表格单元格或分栏内也是如此。兼容列表下方的空行会延续该列表。空目标自有的 start 和 restart 优先级高于复制的值。仅存在于已粘贴表格内部的列表会保留其自身的 id。在其他 HTML 中，每个 ul 或 ol 是一个独立列表。start 值延续同深度上一个 ol 的 ol 将与之合并，项下的第一个嵌套列表将加入该项的列表。Word HTML 保留 Word 的列表标识。在其块内部绘制的列表（例如静态 kit 中的 `<h2><ol data-editor-html-list-id="…"><li>…</li></ol></h2>`）会还原为带有列表字段的该块，且项自有的 `data-editor-html-list-style` 优先级高于其列表的标记。
 
@@ -199,7 +199,7 @@ MDAST 的 `list.ordered` 映射为 `listType`。解析出的每个 Markdown 列�
 
 列表项的后续块（例如第二个段落、代码块或图像）在两种格式中均解析为该项下一层级的块，且不带 listType：缩进 1 的项后面的 `{ type: 'codeBlock', indent: 2 }`。Plate HTML 会将它们写入列表之后。当 HTML 将它们嵌套在 `li` 内时，项的 `margin-inline-start` 或 `margin-left` 计为其层级，在从右到左（RTL）的 HTML 中则计为其 `margin-right`。由 `li` 或包裹元素设置的样式（例如加粗）不会延伸到移出该元素的内容中，解析时会通过 `html-unsupported-content` 诊断信息发出一次警告，指出第一个此类样式。这包括 `white-space`，因此原本由 `pre-wrap` 保留的换行会变成空格。列表项段落内部的图像会保持在 HTML 运行时放置的位置，即位于列表项文本之后、列表之外，其后的文本则成为另一个列表项。当编辑器无法将列表属性应用到块上时（例如 IndentPlugin 不支持的代码块上的 `indent`），该块会保留其类型并丢弃该属性。HTML 将其报告为 `html-unsupported-content`，Markdown 将其报告为 `markdown-property-omitted`（属性名位于 `key` 中），这在任何 `lossPolicy` 下都是一条警告。如果 Markdown 列表项的第一个块无法被列表容纳（例如 ListPlugin 仅支持段落时的标题），则会读取为列表段落。第一个块如果不是文本行（例如分割线或引用块），则保留其类型并脱离列表。解析会报告这两种变更，因此 `lossPolicy: 'reject'` 会拒绝该解析。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 用途 |
 | --- | --- |
@@ -219,11 +219,11 @@ MDAST 的 `list.ordered` 映射为 `listType`。解析出的每个 Markdown 列�
 | `read.marker(at)` | 派生列表项解析后的 `ListMarker`（样式、CSS 样式、序号和展开的复合标签）。 |
 | `read.ordinal(at)` | 派生有序列表项的显示序号；当 `at` 不是编辑器根节点中的有序项时返回 `undefined`。 |
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="list" />
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 

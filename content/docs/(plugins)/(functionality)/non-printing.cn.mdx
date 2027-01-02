@@ -10,7 +10,7 @@ description: 切换空格、制表符和换行符等仅供查看的格式标记�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 为空格（`·`）、不换行空格（`°`）、制表符（`→`）、软换行符（`↵`）、段落末尾（`¶`）以及手动分页符、分栏符或分节符（`pageBreak`、`columnBreak`、`sectionBreak` 和 `pageBreakBefore`）渲染仅供查看的装饰覆盖层。
 - 可通过 `Mod+Shift+P`、`Mod+Shift+8`、`<NonPrintingToolbarButton>` 或 `nonPrintingToggle(editor)` 按编辑器视图切换可见性，且不会更改文档内容、选区、剪贴板复制、打印输出或撤销历史记录。
@@ -20,17 +20,17 @@ description: 切换空格、制表符和换行符等仅供查看的格式标记�
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/non-printing
 ```
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 将 `NonPrintingKit` 注册到编辑器插件中，并在工具栏内渲染 `<NonPrintingToolbarButton />`：
 
@@ -56,7 +56,7 @@ const editor = useCreateEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 安装 `platejs` 并注册 `NonPrintingPlugin`（React）或 `NonPrintingPlugin`（headless）：
 
@@ -90,19 +90,19 @@ nonPrintingToggle(editor);
 
 对于无头编辑器或不使用 React 的自定义装饰渲染器，可从 `platejs` 导入 `NonPrintingPlugin`、`DEFAULT_NON_PRINTING_SYMBOLS` 和 `resolveNonPrintingSymbols`。
 
-### 视图作用域与样式约定
+### 视图作用域与样式约定 [#view-scope-and-styling-contract]
 
 可见性保存在每个挂载视图的 `initialViewState` 中（`enabled: boolean | null`），回退到 `initialState.defaultEnabled`（默认为 `false`）。挂载在同一个编辑器上的两个视图可独立切换。
 
 `NonPrintingPlugin` 在其 `block` 装饰通道内使用 `nonPrintingParts(state, node, symbols)`（来自 `platejs/non-printing`）为行内空白字符生成 `DOMPart` 标记（带有 `data-non-printing-glyph` 的 `data-non-printing="space" | "nbsp" | "tab" | "soft-break"`）、为叶块末尾生成零偏移部件（`data-non-printing="paragraph"`），以及为手动分页/分隔符生成标记（带有 `data-non-printing-label` 的 `data-non-printing="page-break" | "column-break" | "section-break"`）。静态渲染会忽略非打印标记。
 
-## 键盘行为
+## 键盘行为 [#keyboard-behavior]
 
 | 按键 | 行为 |
 | --- | --- |
 | `Mod+Shift+P` / `Mod+Shift+8` | 在当前活动编辑器视图（包括只读视图）中切换非打印字符的显示状态。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs` 导入独立辅助函数（`nonPrintingIsEnabled`、`nonPrintingSetEnabled`、`nonPrintingToggle`）或从 `platejs/react` 导入（`useNonPrinting`）。
 
@@ -113,7 +113,7 @@ nonPrintingToggle(editor);
 | `nonPrintingToggle(editor)` | `boolean` | 切换当前视图中的非打印字符可见性并返回新状态。 |
 | `useNonPrinting()` | `{ enabled, installed, setEnabled, toggle }` | 订阅并控制当前 React 视图的可见性。未安装插件时，`enabled` 和 `installed` 为 `false`，`setEnabled` 和 `toggle` 返回 `false`。 |
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 

@@ -12,7 +12,7 @@ Equation 为 LaTeX 表达式添加了块级和行内 void 节点。这两个节�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 块级 `equation` 元素。
 - 行内 void `inlineEquation` 元素。
@@ -24,11 +24,11 @@ Equation 为 LaTeX 表达式添加了块级和行内 void 节点。这两个节�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `MathKit` 会安装两个公式插件、它们的 registry 组件以及默认的数学公式输入规则。
 
@@ -44,13 +44,13 @@ export const editor = createEditor({
 });
 ```
 
-### 渲染节点
+### 渲染节点 [#render-the-nodes]
 
 `math` 负责管理块级公式、行内公式、可编辑 popover、textarea 输入框以及 KaTeX 渲染目标。
 
 <ComponentSource name="math" />
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-the-toolbar-button]
 
 `equation-toolbar-button` 通过 `inlineEquationInsert(editor)` 插入行内公式。
 
@@ -58,7 +58,7 @@ export const editor = createEditor({
 
 </Steps>
 
-## 归属关系
+## 归属关系 [#ownership]
 
 | 层级 | 归属方 | 功能说明 |
 |-------|-------|--------------|
@@ -74,11 +74,11 @@ export const editor = createEditor({
 
 块级和行内公式共享 `EquationElement` 结构，但它们是具有不同插件名称的不同节点类型。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装包
+### 安装包 [#install-package]
 
 ```bash
 npm install platejs katex@0.19.1 lucide-react react-textarea-autosize
@@ -86,7 +86,7 @@ npm install platejs katex@0.19.1 lucide-react react-textarea-autosize
 
 `math` 和 `math-static` 组件导入了 KaTeX 样式表 `katex/dist/katex.min.css` 以及来自 `lucide-react` 的图标。`math` 还导入了 `react-textarea-autosize` 用于其源码输入框。
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 当编辑器需要同时支持块级和行内公式时，使用这两个 React 插件。
 
@@ -110,7 +110,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加静态渲染
+### 添加静态渲染 [#add-static-rendering]
 
 使用 `platejs/static` 渲染只读输出时，使用基础 kit。
 
@@ -118,7 +118,7 @@ export const editor = createEditor({
 
 `math-static` 会导入 KaTeX 样式表，因此它只能在打包器支持加载 CSS 导入的环境中运行。纯 Node 环境会在该导入处抛出异常。仅转换公式而不进行渲染的 Node 进程请使用 `platejs` 中的 `EquationPlugin` 和 `InlineEquationPlugin`。
 
-### 插入公式
+### 插入公式 [#insert-equations]
 
 使用各个插件的作用域更新接口。
 
@@ -136,7 +136,7 @@ inlineEquationInsert(editor, { latex: 'E = mc^2' }, { select: true });
 
 </Steps>
 
-## 值结构
+## 值结构 [#value-shape]
 
 两个公式节点都在 `latex` 中存储源码。子文本仅是 Plate void 元素所要求的子节点。
 
@@ -168,7 +168,7 @@ const value = [
 | `InlineEquationPlugin` | `inlineEquation` | 行内 void 公式。 |
 | `EquationElement.latex` | `string` | KaTeX 渲染的 LaTeX 源码。 |
 
-## 输入规则
+## 输入规则 [#input-rules]
 
 `MathRules.markdown` 创建编辑器输入规则。它与 Markdown 序列化是分开的。
 
@@ -180,7 +180,7 @@ const value = [
 
 在代码块、块级公式和行内公式内部，数学公式输入规则会被禁用。
 
-## 渲染
+## 渲染 [#rendering]
 
 Registry 组件负责渲染 KaTeX，并在 popover 中进行源码编辑。
 
@@ -241,7 +241,7 @@ $$
 
 如果仅配置了 `InlineEquationPlugin`，所有粘贴的数学公式都会变为 `inlineEquation`。如果仅配置了 `EquationPlugin`，display math 会变为 `equation`。Plate 会丢弃行内数学公式以及列表项或标题中的 display math，并附带诊断信息。丢弃的 KaTeX 公式会将其绘制的字形保留为文本。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | Package | 用途 |
 |-----|---------|-----|
@@ -255,18 +255,18 @@ $$
 | `EquationElement` / `InlineEquationElement` | `math` registry UI | 渲染 KaTeX 并管理可编辑 popover 交互。 |
 | `EquationElement` | `platejs` | 块级和行内公式元素结构的联合类型。 |
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="math" />
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -275,6 +275,6 @@ npx shadcn@latest add @plate/math
 ```
 
 <ComponentProps name="math" />
-## Pro 和 Business
+## Pro 和 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，用于将包含公式的文档发布为 Typst `.typ` 和 CSS `@page` PDF，此外还提供 `Plate Space` 和 `Paper` 旗舰模板。参见[定价](/pricing)。

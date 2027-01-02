@@ -5,7 +5,7 @@ description: 在 React 中渲染可编辑编辑器、静态预览以及自定义
 
 Plate 组件将 `Editor` 连接到 React 渲染。使用 `EditorRoot` 和 `PlateView` 实现可编辑的编辑器，使用 `EditorPreview` 实现只读静态视图，在编写自定义插件组件时使用节点原语。
 
-## 可编辑编辑器
+## 可编辑编辑器 [#editable-editor]
 
 `EditorRoot` 持有一个已挂载的编辑器视图并提供其上下文。`PlateView` 在该视图下渲染可编辑区域。
 
@@ -34,7 +34,7 @@ export function Editor() {
   `PlateView` 必须在 `EditorRoot` 下方渲染。`useEditor()` 要求存在活跃的编辑器，否则会抛出错误。仅在有意处理没有活跃编辑器时 `null` 状态的控制器 UI 中使用 `useOptionalEditor()`。
 </Callout>
 
-### 审阅视图（Authored view）
+### 审阅视图（Authored view） [#authored-view]
 
 对于启用了[审阅变更](/docs/authored-changes)的编辑器，传入 `authored` 以选择其初始视图：
 
@@ -58,7 +58,7 @@ authoredSetView(editor, { intent: 'propose' });
 
 该属性需要安装 authored 功能支持。每个 `EditorRoot` 独立配置自己的视图，因此同一文档的两个视图可以使用不同的值。更改该值会更新相应视图而无需重新挂载。使用等效值重新渲染会保留通过 `AuthoredPlugin` 的 `api.setView` 所做的视图更改。该属性不会更改已保存的文档，也不会接受或拒绝建议。
 
-## 只读视图
+## 只读视图 [#read-only-view]
 
 当需要渲染内容并保留 Plate 复制行为而无需可编辑区域时，使用 `EditorPreview`。
 
@@ -81,7 +81,7 @@ export function ReadOnlyEditor() {
 
 `EditorPreview` 上的默认 `onCopy` 处理函数会将 Plate 片段数据写入剪贴板。传入 `onCopy` 可提供自定义处理函数。
 
-## 编辑器布局
+## 编辑器布局 [#editor-layout]
 
 `EditorFrame` 和编辑器滚动容器是可选的。最小化的编辑器仅需要 `EditorRoot` 和一个可编辑区域：来自 `platejs/react` 的 `PlateView`，或者来自 [Editor registry 项](/docs/components/editor)的带样式的 `Editor`。
 
@@ -93,7 +93,7 @@ export function ReadOnlyEditor() {
 
 所有这三种组合都在 `EditorRoot` 内部渲染。`EditorFrame` 是复制出来的 UI 布局组件，不是 `platejs/react` 的导出项。它提供一个 flex 列布局，可以使用具有相同尺寸调整行为的自定义布局进行替换。
 
-### 最小化编辑器
+### 最小化编辑器 [#minimal-editor]
 
 使用 `variant="none"` 忽略已复制编辑器的文档尺寸内边距和高度样式。该编辑器无需任何包装器即可随内容自适应增高：
 
@@ -118,7 +118,7 @@ export function MessageEditor() {
 }
 ```
 
-### 可滚动编辑器
+### 可滚动编辑器 [#scrollable-editor]
 
 对于没有固定工具栏的有界编辑区域，将 `Editor` 包裹在来自 `@/components/editor/editor` 的复制滚动容器中，并直接在容器上设置高度。不需要使用 `EditorFrame`：
 
@@ -134,7 +134,7 @@ import { Editor, EditorContainer } from '@/components/editor/editor';
 
 复制的滚动容器将 `Editor` 包裹在一个滚动的 `div` 中，并在其周围渲染容器级 UI 修饰。没有滚动容器时，滚动查找会回退到编辑器根节点或可编辑元素。
 
-### 固定工具栏和滚动内容
+### 固定工具栏和滚动内容 [#fixed-toolbar-and-scrolling-content]
 
 对于带有固定工具栏和内部滚动编辑器的场景，使用 `EditorFrame` 共享有界高度。工具栏占据独立一行，滚动容器在剩余空间中滚动：
 
@@ -156,7 +156,7 @@ import {
 
 该组合假设编辑器包含 [FixedToolbarKit](/docs/toolbar)。对于手动配置的工具栏，请在 frame 内部的滚动容器之前直接放置 `FixedToolbar`。设置显式的 frame 高度，或者为其父级赋予明确的高度以便 `h-full` 撑满。Frame 本身不强制设置固定高度。
 
-## 组件映射
+## 组件映射 [#component-map]
 
 | 组件 | 用途 |
 | ------------------------ | ------------------------------------------------------------------------------------------------ |
@@ -169,7 +169,7 @@ import {
 | `EditorLeaf` | 文本分段的默认持久化标记（mark）渲染器。 |
 | `TextNode` | 单个文本节点的所有渲染分段的默认包装器。 |
 
-## 渲染管线
+## 渲染管线 [#render-pipeline]
 
 `PlateView` 通过固有区域属性和已安装插件组合其可编辑行为。结构渲染器和修饰源（Decoration sources）由插件拥有。自由组合公共组件和插件插槽；`PlateView` 自行管理其内部生命周期。
 
@@ -183,7 +183,7 @@ import {
 | 生命周期 | `PlateView` 自动管理快捷键、编辑器 ref、控制器注册和清理工作。 |
 | 只读状态 | `disabled` 强制只读；`PlateView` 可覆盖 `EditorRoot` 提供的 `readOnly` 值。 |
 
-## 节点原语
+## 节点原语 [#node-primitives]
 
 在插件组件内部使用 `EditorElement`、`EditorLeaf` 和 `TextNode`。它们会将 Plate 属性与自定义的 `className`、`style` 和 `ref` 合并。
 
@@ -274,7 +274,7 @@ export function FigureElement(props: EditorElementProps) {
 | `EditorLeaf` | 在文本分段周围渲染持久化标记，并在需要时添加硬亲和占位符（hard-affinity spacers）。 |
 | `TextNode` | 在所有标记和修饰分段周围渲染单个文本节点包装器。 |
 
-## 节点选择（Node selection）
+## 节点选择（Node selection） [#node-selection]
 
 Plate 将节点选区保存在编辑器模型中。Plate React 提供了两个独立的 DOM 原语，分别用于其视觉呈现以及指针和键盘输入。在同一个 `EditorRoot` provider 下，将它们作为兄弟节点组合在 `PlateView` 之后。
 
@@ -348,7 +348,7 @@ export function Page({ cover }: { cover: string }) {
 
 使用[选区 API](/docs/api/selection)进行模型的读取和写入。复制的 Editor 组合方式请参考[节点选择演示](/blocks/node-selection-demo)。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `EditorRoot`
 
@@ -411,13 +411,13 @@ export function Page({ cover }: { cover: string }) {
 | `className` | `string` *(可选)* | 由 `EditorStatic` 与 `editor-editor` 类合并。 |
 | `style` | `React.CSSProperties` *(可选)* | 传递给静态根 `div` 的样式对象。 |
 
-### 渲染原语
+### 渲染原语 [#render-primitives]
 
 | API | 默认元素 | 说明 |
 | -------------- | ------------------ | ------------------------------------------------------------------------------------------------ |
 | `EditorElement` | `div` | 接收 `as`、`className`、`style`、`ref`、`element`、`nodeKey` 和 `editor`。 |
 | `TextNode` | `span` | 渲染文本分段周围的默认包装器。 |
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'PlateView', 'EditorPreview', 'EditorElement', 'TextNode', 'Plate', 'NodeSelectionDrag', 'NodeSelectionHighlight']} />

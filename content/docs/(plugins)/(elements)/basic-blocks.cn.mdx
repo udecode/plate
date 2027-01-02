@@ -12,7 +12,7 @@ Basic Blocks 是用于 Plate 编辑器中常用结构块的 Registry Kit。它�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 段落、H1-H6、引用块以及水平分割线组件。
 - 适用于标题、引用块和水平分割线的 Markdown 快捷输入。
@@ -21,11 +21,11 @@ Basic Blocks 是用于 Plate 编辑器中常用结构块的 Registry Kit。它�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `BasicBlocksKit` 是常规的应用/编辑器 Kit。它会安装 React 插件及对应的 registry UI 组件。
 
@@ -41,7 +41,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加静态渲染
+### 添加静态渲染 [#add-static-rendering]
 
 在静态或服务端安全渲染路径中使用 `BaseBasicBlocksKit`。
 
@@ -67,7 +67,7 @@ export const editor = createEditor({
 
 </Steps>
 
-## 归属划分
+## 归属划分 [#ownership]
 
 | 层级 | 归属 | 功能说明 |
 |-------|-------|--------------|
@@ -79,7 +79,7 @@ export const editor = createEditor({
 
 Package 拥有各项能力。Registry 拥有应用预设，并保持其插件选择、渲染、输入规则和快捷键可自由编辑。
 
-## 包含的插件
+## 包含的插件 [#included-plugins]
 
 | 块类型 | 插件 | Registry 组件 | 备注 |
 |-------|--------|--------------------|-------|
@@ -88,7 +88,7 @@ Package 拥有各项能力。Registry 拥有应用预设，并保持其插件选
 | 引用块 | `BlockquotePlugin` | `BlockquoteElement` | 使用包裹转换和 `mod+shift+period`。 |
 | 水平分割线 | `HorizontalRulePlugin` | `HrElement` | Void 块；支持短横线、下划线和星号的 Markdown 规则。 |
 
-## Markdown 快捷输入
+## Markdown 快捷输入 [#markdown-shortcuts]
 
 | 快捷输入 | 结果 |
 |----------|--------|
@@ -100,7 +100,7 @@ Package 拥有各项能力。Registry 拥有应用预设，并保持其插件选
 
 有关规则引擎和触发器模型的详细信息，请参阅 [`Plugin Input Rules`](/docs/plugin-input-rules)。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 当你需要使用 Package 插件而不使用 Registry Kit 时，请采用手动配置。
 
@@ -177,7 +177,7 @@ export const editor = createEditor({
 });
 ```
 
-## 组件
+## 组件 [#components]
 
 安装复制的块组件：
 
@@ -191,7 +191,7 @@ npx shadcn@latest add @plate/blockquote @plate/heading @plate/horizontal-rule
 
 <ComponentProps name="horizontal-rule" />
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 用途 |
 |-----|-----|

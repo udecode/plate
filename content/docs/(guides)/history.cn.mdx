@@ -7,7 +7,7 @@ Plate 默认通过 `HistoryPlugin` 跟踪撤销与重做。与 `SyncPlugin` 配�
 
 重新加载页面将打开具有空本地堆栈的全新编辑器。应用版本历史与待处理提议具有与本地会话历史分离的生命周期。
 
-## 用法
+## 用法 [#usage]
 
 ```typescript
 import {
@@ -47,7 +47,7 @@ editor.update(
 
 使用 [`useEditorHistory`](/docs/api/react-hooks) 实现工具栏撤销和重做控件。通过 `historyOf(editor)` 检查历史状态（`canUndo`、`canRedo`、`undo()`、`redo()`、`revert(changeId)`、`boundary()`、`clear()`、`save()`、`restore(saved)`）。若要在重新加载后保留本地文档堆栈，请使用 `historyOf(editor)?.save()` 进行序列化，并使用 `historyOf(editor)?.restore(saved)`（或 `createEditor({ history: { saved } })`）重新加载；使用 `platejs` 中的 `stepsOf(saved)` 查看保存的撤销和重做步骤 ID。有关核心更新和 effect 规范，请参阅 [Editor API](/docs/api/editor-api) 和 [Editor Transactions](/docs/api/editor-transforms)。
 
-## 全局快捷键与外部表面（Foreign Surfaces）
+## 全局快捷键与外部表面（Foreign Surfaces） [#global-shortcuts-and-foreign-surfaces]
 
 使用 `useGlobalHistoryShortcuts` 代替手动的 `document` 或 `window` `keydown` 监听器，以便在文档外框（chrome）、工具栏和侧边栏面板中绑定 `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)。在 `EditorRoot` 内部调用它（或传入显式的 `editor` 选项），并使用 `data-editor-history` 以声明方式标记独立的外框或受会话支持的标题输入框：
 
@@ -85,7 +85,7 @@ function DatabaseSurface() {
 
 `useGlobalHistoryShortcuts` 遵循 `useForeignSurface` 边界、原生表单控件（`input`、`textarea`）、输入法（IME）组合过程、只读视图以及打开的模态遮罩层（除非传入了 `allowInOverlay: true`）。传入 `scope`、`enabled`、`target`、`targetDocument` 或 `onReplay` 可自定义路由行为。
 
-## 外部会话历史
+## 外部会话历史 [#external-session-history]
 
 当撤销和重做必须包含文档外部的状态（例如标题重命名、侧边栏移动或外部 API 写入）以及一个或多个挂载的编辑器时，请使用 `platejs/history` 中的 `createHistoryCoordinator`：
 
@@ -128,7 +128,7 @@ export function bindTitleHistory(
 - **合并与乱序撤销：** 在 `coordinator.record(...)` 上传入 `mergeKey`（可选 `mergeWindowMs`，默认为 `500`）和 `scopeKey`，以将快速连续的更新合并为一步。调用 `coordinator.undoAction(id)` 可乱序回滚已记录的操作（例如通过 Toast 提示中的按钮），或调用 `coordinator.remove(id)` 将其丢弃。
 - **生命周期与序列化：** 记录的外部操作仅作用于当前活动会话。文档撤销步骤通过 `historyOf(editor)?.save()` 进行序列化，并通过 `historyOf(editor)?.restore(saved)` 进行恢复（当使用 `preserve: true` 挂载时，跨重新挂载会自动恢复）。
 
-### 文档更新与外部异步写入
+### 文档更新与外部异步写入 [#document-updates-and-external-async-writes]
 
 通过 `editor.update(fn, { group, merge, save, tags })` 提交同步文档更新（块、记录、元数据或具名根节点），使它们直接参与编辑器的撤销流程：
 
@@ -211,17 +211,17 @@ export async function renameCard(
 
 `accept(...)` 使该步骤变为可撤销并丢弃保留的重做步骤。`reject()` 移除该步骤并恢复重做步骤，除非在此期间添加了其他步骤。`unknown()` 用于连接丢失的情况：它会丢弃重做步骤并在该步骤处阻塞撤销，直到后续调用 `accept(...)` 或 `reject()`（保留返回的句柄，或在重新连接时将相同的 `requestId` 传回给 `coordinator.reserve(...)` 以进行结算）。到达未决写入的 `undo()` 调用最多等待其响应 `timeoutMs`（默认为 `10000`），超时后解析为 `{ status: "blocked", entry }`。
 
-## 评论、作者更改与预览
+## 评论、作者更改与预览 [#comments-authored-changes-and-previews]
 
-### 评论
+### 评论 [#comments]
 
 评论存在于文档外部，因此撤销和重做绝不会创建、修改或删除对话。撤销对带评论文本的编辑会恢复其高亮显示。有关修订和版本恢复规则，请参阅 [Comments](/docs/comment#document-history-and-versions)。
 
-### 作者更改
+### 作者更改 [#authored-changes]
 
 从 `platejs/authored` 安装 `AuthoredPlugin`，使 History 与评审提议共享。本地的接受和拒绝决策可以被撤销，同时通过相同的作者更改 ID 保持讨论的关联。请参阅 [Authored Changes](/docs/authored-changes)。
 
-### 受控预览
+### 受控预览 [#controlled-previews]
 
 将瞬态预览状态存储在本地 `pluginStoreFacet` 中（在文档外部），取消时将其清除，并在接受时通过单次更新将其与实际文档编辑一起清除：
 
@@ -260,7 +260,7 @@ export function acceptPreviewReplacement(
 }
 ```
 
-## 作用域撤销、回滚与多文档工作区
+## 作用域撤销、回滚与多文档工作区 [#scoped-undo-revert-and-multi-document-workspaces]
 
 在 `editor.update(...)` 上传入 `group`，将相关的编辑归入单个撤销步骤，并调用 `historyOf(editor)?.undo()` 回滚最近的一批操作：
 
@@ -285,7 +285,7 @@ historyOf(editor)?.undo();
 
 调用 `historyOf(editor)?.revert(changeId)` 可回滚特定的更改 ID；它返回一个 `Turn`（`{ ok: true, receipt }` 或 `{ ok: false, reason, blockers }`）。
 
-### 应用级工作区历史与跨挂载保留
+### 应用级工作区历史与跨挂载保留 [#app-level-workspace-history-and-cross-mount-retention]
 
 若要在挂载的编辑器与应用级工作区操作（如侧边栏移动、重命名或移至回收站）之间协调按时间顺序的撤销/重做，同时在路由切换时保留各个已卸载编辑器的历史记录，请使用 `platejs/history` 中的 `createHistoryCoordinator`，并将其绑定到 `useGlobalHistoryShortcuts({ scope, target })`：
 

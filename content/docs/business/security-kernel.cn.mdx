@@ -7,7 +7,7 @@ description: 运行可组合的 Plate Business 核心安全内核，提供传输
 
 `@plate-business/security-kernel` 是 Plate Business 的核心包（约 0.9 MB 原始 TypeScript 源码，核心同步 Worker 无任何第三方 npm 依赖），安装至 `src/server/plate-security/security-kernel/`。只需实例化一次 `createPlateSecurity(policy, ...extensions)`，并仅为你应用所运行的功能组合可选扩展包（`@plate-business/agent-security` 和 `@plate-business/records-security`）。**Plate Space** 与 **Paper** 仅引入了 Core 核心包。
 
-## 包含的 Core 模块
+## 包含的 Core 模块 [#included-core-modules]
 
 | 子模块 | 执行与约束内容 |
 | --- | --- |
@@ -22,7 +22,7 @@ description: 运行可组合的 Plate Business 核心安全内核，提供传输
 | `sessions`, `legal-hold` | 统一的 `kernel.authorizeRequest(...)` 边界网关、同步准入时的授权撤销、干净导出、工作区搜索及扩展、参与者范围的强制登出水位线、空闲会话超时，以及带签名撤销收据的最大会话生命周期；再加上覆盖历史压缩与 blob 垃圾回收的不可篡改诉讼保留（支持签名保留收据与电子取证 eDiscovery 证据导出）。 |
 | `stores`, `ssrf`, `webhooks`, `canonical` | PostgreSQL 与 Cloudflare D1 仅追加（append-only）SHA-256 审计存储库（带压缩否决权与崩溃对账）、DNS 绑定的 SSRF/3xx 重定向防护、Standard Webhooks 签名辅助函数及规范 JSON 编码。 |
 
-## 组合扩展
+## 组合扩展 [#composing-extensions]
 
 从安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity` 与 `createPostgresWormAuditStore`，并从 `@/server/plate-security/agent-security` 导入 `withAgentSecurity`，然后将 `kernel.syncServerHooks()` 展开到 `createSyncServer` 中：
 
@@ -75,16 +75,16 @@ export function createSecuredSyncServer(params: {
 
 单独运行 Core 时（如在 Space 和 Paper 中），省略 `withAgentSecurity(...)`（以及任何其他扩展参数）。
 
-## 扩展包
+## 扩展包 [#extension-packs]
 
 - [Agent Security (`@plate-business/agent-security`)](/docs/business/agent-security)：用于 Agent 启动器、工作区工件、编写器、上下文标签、记忆、自动化、深度研究、实时区块和 MCP Apps 的 `withAgentSecurity(policy)`。
 - [Records Security (`@plate-business/records-security`)](/docs/business/records-security)：用于记录字段 ACL、关联关系、门户、行自动化、表格 I/O、富集防火墙和超级标签模式的 `withRecordsSecurity(policy)`。
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 运行 `npx @platejs/cli sync @plate-business/security-kernel` 会将 `src/server/plate-security/security-kernel/README.md` 复制到你的仓库中，包含 Core `PlateSecurityPolicy` 配置项、PostgreSQL 和 D1 仅追加存储适配器、子房间和帧速率限制器接入，以及扩展组合说明。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Plate Business](/docs/business)
 - [Compliance PDF](/docs/business/compliance-pdf)

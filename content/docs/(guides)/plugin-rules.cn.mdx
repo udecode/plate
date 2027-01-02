@@ -152,7 +152,7 @@ Plate 标准行为。对于 `rules.break`，拆分当前块。对于 `rules.dele
 
 控制用户在特定块类型内按下 `Enter` 时的行为。
 
-### 配置
+### 配置 [#configuration]
 
 ```tsx
 import {
@@ -209,7 +209,7 @@ const CalloutBreakPlugin = definePlugin({
 
 - `splitReset`：如果为 `true`，在拆分后将新块重置为默认类型。这在跳出标题等格式化块时非常有用。
 
-### 示例
+### 示例 [#examples]
 
 **换行时重置标题：**
 
@@ -303,7 +303,7 @@ const plugins = [
 
 控制用户在特定位置按下 `Backspace` 时的行为。
 
-### 配置
+### 配置 [#configuration-1]
 
 ```tsx
 import {
@@ -350,7 +350,7 @@ const HeadingDeletePlugin = definePlugin({
   - [`'default'`](#default)
   - [`'reset'`](#reset)
 
-### 示例
+### 示例 [#examples-1]
 
 **在起始位置重置 callout：**
 
@@ -489,7 +489,7 @@ const plugins = [
 
 控制块在与前面的块合并时的行为。
 
-### 配置
+### 配置 [#configuration-2]
 
 ```tsx
 import {
@@ -508,7 +508,7 @@ const ParagraphMergePlugin = definePlugin({
 });
 ```
 
-### 示例
+### 示例 [#examples-2]
 
 默认情况下只有段落和标题插件启用了移除。大多数其他插件都使用 `false`：
 
@@ -633,7 +633,7 @@ Plate 对自定义插件的默认值为 `false`，以便结构化块在合并时
 
 控制节点在规范化（normalization）过程中的行为。
 
-### 配置
+### 配置 [#configuration-3]
 
 ```tsx
 import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
@@ -651,7 +651,7 @@ const LinkNormalizePlugin = definePlugin({
 });
 ```
 
-### 示例
+### 示例 [#examples-3]
 
 **移除空链接节点：**
 
@@ -685,7 +685,7 @@ const plugins = [
 </p>
 ```
 
-## 条件规则叶子节点
+## 条件规则叶子节点 [#conditional-rule-leaves]
 
 每个结构化规则叶子节点都可以直接接收 action，也可以接收 resolver 函数。Resolver 接收所属插件的上下文以及当前的 `node` 和 `path`。返回 action 来决定该叶子节点的行为，或返回 `undefined` 让下一个参与者决定。布尔值 `false` 是布尔类型叶子节点的终止值。
 
@@ -721,7 +721,7 @@ const plugins = [
 
 来自其他插件的 resolver 会按照插件优先级和源码顺序执行。如果它们都返回 `undefined`，Plate 会从为该节点持久化类型编译的插件中解析相同的叶子节点。某个叶子节点上的条件不会影响无关的 break、delete、merge 或 normalize 行为。
 
-## 特定功能的重置命令
+## 特定功能的重置命令 [#feature-specific-reset-commands]
 
 `reset` 规则 action 会将当前块转换为 Plate 的默认块类型。如果某项功能需要不同的结构化变更，请将该行为公开为插件事务命令并显式调用它。
 
@@ -748,7 +748,7 @@ editor.update((tx) => {
 });
 ```
 
-## 组合规则
+## 组合规则 [#combining-rules]
 
 你可以组合不同的规则来实现复合块行为：
 
@@ -833,7 +833,7 @@ const plugins = [
 </p>
 ```
 
-## 高级用法
+## 高级用法 [#advanced]
 
 当行为必须与内置的 Enter、Delete 或文本输入命令管线组合时，请使用 Plate 命令处理器。通过构造函数的根 `commands` 字段声明处理器；当插件不负责该命令时返回 `false`。
 
@@ -852,7 +852,7 @@ const SingleLinePlugin = definePlugin({
 
 控制光标定位和文本插入在节点边界处的行为，特别是针对 marks 和行内元素。
 
-### 配置
+### 配置 [#configuration-4]
 
 ```tsx
 import { BoldPlugin, InsertText, definePlugin, override } from 'platejs';
@@ -866,7 +866,7 @@ const BoldAffinityPlugin = definePlugin({
 });
 ```
 
-### Affinity 选项
+### Affinity 选项 [#affinity-options]
 
 `affinity` 属性决定了光标位于不同 marks 或行内元素之间边界时的行为方式：
 

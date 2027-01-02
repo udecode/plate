@@ -7,7 +7,7 @@ description: 使用极简、带记忆化的 RSC 和 SSR 输出来渲染只读 Pl
 
 它是 `renderStaticHtml` 背后的渲染路径，非常适合需要非交互式 Plate 视图的服务端或 RSC 场景。
 
-## 核心优势
+## 核心优势 [#key-advantages]
 
 -   **服务端安全：** 无浏览器 API 依赖；支持 SSR/RSC。
 -   **无 Plate 编辑器开销：** 不包含选区（selection）或事件处理程序等交互功能。
@@ -15,7 +15,7 @@ description: 使用极简、带记忆化的 RSC 和 SSR 输出来渲染只读 Pl
 -   **局部重渲染：** 文档某一部分的变化不会强制触发完整重渲染。
 -   **轻量级：** 省去了交互式编辑器代码，包体积更小。
 
-## 何时使用 `<EditorStatic>`
+## 何时使用 `<EditorStatic>` [#when-to-use]
 
 -   通过 [HTML 序列化](/docs/html) 生成 HTML。
 -   在 Next.js 中展示服务端渲染的预览（尤其是搭配 RSC 时）。
@@ -27,17 +27,17 @@ description: 使用极简、带记忆化的 RSC 和 SSR 输出来渲染只读 Pl
   对于交互式只读功能（例如评论弹出框或选区），请在浏览器中使用标准的 `<EditorRoot>` 组件。对于纯服务端渲染的非交互式内容，推荐使用 `<EditorStatic>`。
 </Callout>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 `BaseEditorKit` 包含了配置用于静态渲染的基础插件。
 
 <ComponentSource name="editor-plugins-static" />
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -58,7 +58,7 @@ export default function MyStaticPage() {
 }
 ```
 
-### 示例
+### 示例 [#example]
 
 查看完整的服务端静态渲染示例：
 
@@ -66,11 +66,11 @@ export default function MyStaticPage() {
 
 </Steps>
 
-## 手动配置用法
+## 手动配置用法 [#manual-usage]
 
 <Steps>
 
-### 创建 Plate 编辑器
+### 创建 Plate 编辑器 [#create-a-plate-editor]
 
 使用 `createEditor` 配合绑定了组件的插件初始化 Plate 编辑器实例。这类似于在交互式 `<EditorRoot>` 组件中使用 `useCreateEditor`。
 
@@ -94,7 +94,7 @@ const editor = createEditor({
 });
 ```
 
-### 定义静态节点组件
+### 定义静态节点组件 [#define-static-node-components]
 
 如果你的交互式编辑器使用了客户端组件（例如带有 `use client` 或事件处理程序），你**必须**创建静态、服务端安全的等效组件。这些组件应该渲染纯 HTML，而不包含任何特定于浏览器的逻辑。
 
@@ -109,7 +109,7 @@ export function ParagraphElementStatic(props: EditorElementProps) {
 ```
 为标题（headings）、图片（images）、链接（links）等创建类似的静态组件。
 
-### 绑定静态组件
+### 绑定静态组件 [#bind-static-components]
 
 在各自所属的基础插件上配置每个服务端安全组件。
 
@@ -130,7 +130,7 @@ export const StaticEditorKit = [
 ];
 ```
 
-### 渲染 `<EditorStatic>`
+### 渲染 `<EditorStatic>` [#render]
 
 将 `<EditorStatic>` 与包含静态组件的插件描述符的编辑器配合使用。
 
@@ -160,7 +160,7 @@ export default async function MyStaticPage() {
 }
 ```
 
-### 记忆化细节
+### 记忆化细节 [#memoization-details]
 
 `<EditorStatic>` 通过记忆化提升性能：
 -   静态元素和叶子节点（leaf）渲染使用 `React.memo`。
@@ -169,7 +169,7 @@ export default async function MyStaticPage() {
 
 </Steps>
 
-## 渲染文档或片段
+## 渲染文档或片段 [#render-a-document-or-fragment]
 
 传入 `document` 即可通过编辑器的插件渲染文档，而无需对编辑器进行编辑：不会产生事务（transaction）、历史记录或选区变更。通过这种方式，单个配置好的编辑器即可渲染已存储的修订版本或预览：
 
@@ -231,11 +231,11 @@ const preview = useMemo(
 
 通过被渲染的编辑器读取的所有内容都会看到该文档：独立读取（如 `valueOf(editor)`）、插件读取（如 `tocHeadings(editor)`）以及插件辅助函数。插件从其 render、decorate 或 helper 上下文中获取该编辑器。在这些 render 或 read 上下文之外捕获的编辑器是你传入的原始编辑器，它仍然持有自己的值。如果在读取、装饰或渲染文档的插件代码中读取该外部编辑器，会抛出带有修复说明的错误。React 在这些代码返回后执行组件体，因此组件应通过其 `editor` prop 进行读取。
 
-## 客户端替代方案：`EditorPreview`
+## 客户端替代方案：`EditorPreview` [#client-side-alternative-editorpreview]
 
 对于需要对静态内容提供**最小交互**的场景，请使用 `<EditorPreview>`。该组件包裹了 `<EditorStatic>`，并添加了用于用户交互的客户端事件处理程序，同时保留了静态渲染的性能优势。
 
-### 示例：包含 EditorPreview 的客户端组件
+### 示例：包含 EditorPreview 的客户端组件 [#example-client-component-with-editorpreview]
 
 ```tsx title="app/document/interactive-viewer.tsx"
 'use client';
@@ -254,7 +254,7 @@ export function InteractiveViewer({ value }: { value: DocumentJSON }) {
 }
 ```
 
-### 示例：包含两种静态视图的服务端组件
+### 示例：包含两种静态视图的服务端组件 [#example-server-component-with-both-static-views]
 
 ```tsx title="app/document/page.tsx"
 import { createEditor } from 'platejs';
@@ -287,7 +287,7 @@ export default async function DocumentPage() {
 }
 ```
 
-### `EditorPreview` 的核心特性
+### `EditorPreview` 的核心特性 [#key-features-of-editorpreview]
 
 - **仅限客户端**：需要 `'use client'` 指令
 - **添加交互能力**：支持用户与内容进行交互（例如文本选择、复制，以及未来的提示框 tooltip、高亮 highlight 等交互）
@@ -311,7 +311,7 @@ export default async function DocumentPage() {
 | **适用场景** | 服务端渲染、HTML 导出 | 带有基础交互的客户端内容 | 具备所有特性的完整只读编辑器 |
 | **建议** | 无需任何交互的 SSR/RSC | 需要轻度交互的客户端内容 | 具有复杂交互需求的客户端场景 |
 
-## RSC/SSR 示例
+## RSC/SSR 示例 [#rscssr-example]
 
 在 Next.js App Router（或类似的 RSC 环境）中，`<EditorStatic>` 可以直接在服务端组件中使用：
 
@@ -342,13 +342,13 @@ export default async function Page() {
 ```
 这会在服务端将内容渲染为 HTML，无需为 `EditorStatic` 本身引入客户端 JavaScript 包。
 
-## 搭配 `renderStaticHtml` 使用
+## 搭配 `renderStaticHtml` 使用 [#pairing-with-renderstatichtml]
 
 使用 `renderStaticHtml` 可以生成带组件样式的 HTML。默认渲染器无需 React 即可运行。如果静态组件调用了 React hook，请从 `react-dom/server` 中导入 `renderToStaticMarkup` 并将其传递给 `renderStaticHtml(editor, { renderToStaticMarkup })`。
 
 `EditorStatic` 会渲染已配置的节点组件和渲染属性。它会忽略编辑界面的插槽（例如 `slots.wrapContent`）；当导出的文档需要外部外壳结构时，请将 `result.data` 包裹在应用展现层中。
 
-### 渲染游离文档
+### 渲染游离文档 [#render-a-detached-document]
 
 传入已存储的 `DocumentJSON` 以及 `plugins`（和可选的 `schema`），即可在无需创建或管理活跃编辑器的情况下进行渲染。每次游离调用都会构建一个休眠的所有者（dormant owner），且不会运行插件的 `activate` hook，并在渲染完成时将其销毁，从而保证跨请求渲染的隔离性：
 
@@ -372,7 +372,7 @@ async function getDocumentAsHtml(document: DocumentJSON) {
 
 `props` 接收根元素的外观属性，例如 `className` 或 `style`。如果传入 `editor`、`document`、`fragment`、`inertRemoteMedia` 或 `presentation`，它会抛出 `TypeError`。请将编辑器或游离文档作为第一个参数传入，并将 `document`（仅限活跃模式）或 `presentation` 作为顶级选项传入。
 
-### 导出活跃编辑器
+### 导出活跃编辑器 [#export-a-live-editor]
 
 活跃编辑器的组件属于编辑界面 UI，需要挂载 Plate 编辑器。传入应用的静态套件作为 `presentation`，以便使用静态组件绘制导出内容，同时让活跃编辑器保留文档和插件设置：
 
@@ -393,7 +393,7 @@ const result = await renderStaticHtml(editor, {
 
 更多详情请参阅 [HTML 序列化指南](/docs/html)。
 
-## Edge 与 Node Worker（零 React 依赖）
+## Edge 与 Node Worker（零 React 依赖） [#edge-and-node-workers-zero-react]
 
 所有服务端序列化子路径（`platejs`、`platejs/static`、`platejs/html`、`platejs/markdown`、`platejs/docx`、`platejs/migrations`）零导入 `react` 模块，可在 Cloudflare Workers、Edge 运行时以及纯 Node.js 中运行。
 
@@ -448,7 +448,7 @@ export async function serializeDocument(value: DocumentJSON) {
 - 使用 `serializeMarkdown` 和 `parseMarkdown` (`platejs/markdown`) 输出 CommonMark/GFM，零 React 导入。
 - 对于同时进行 SSR 的客户端交互式编辑器，在开发环境中 `nodeView` 默认会 fail-closed（报错阻断），除非提供了 `spec`、`renderStatic` 或 `hydrate: 'eager'`（参见 [插件组件](/docs/plugin-components#choose-a-rendering-tier)）。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `<EditorStatic>` props
 
@@ -505,7 +505,7 @@ interface EditorStaticProps<E = Editor>
 - **`inertRemoteMedia`**：为渲染的主元素和子根元素属性标记 `data-editor-inert-media`，以用于惰性静态媒体预览。
 - **`presentation`**：静态插件数组，用于提供元素、标记和函数包装器的绘制定义，同时活跃编辑器保留文档、schema 和插件设置。
 
-### `renderStaticHtml(editor, options?)` 与 `renderStaticHtml(document, options)`
+### `renderStaticHtml(editor, options?)` 与 `renderStaticHtml(document, options)` [#renderstatichtmleditor-options-and-renderstatichtmldocument-options]
 
 将一个文档快照渲染为 HTML 字符串并返回 `{ data, diagnostics }`。可传入活跃编辑器 (`RenderStaticHtmlOptions`) 或带有 `plugins` 的游离 `DocumentJSON` (`RenderStaticHtmlDocumentOptions`)。
 
@@ -522,13 +522,13 @@ interface EditorStaticProps<E = Editor>
 
 `diagnostics` 包含 `authored-lossy-projection` 警告（在投影待处理变更时）以及列出 `presentation` 中遗漏的任何插件的 `missing-static-presentation` 警告。
 
-## 后续步骤
+## 后续步骤 [#next-steps]
 
 -   在在线 [导出示例](/blocks/export-demo) 中体验带样式及纯净的 HTML 导出。
 -   探索用于导出内容的 [HTML 序列化](/docs/html)。
 -   了解在 [React Server Components](/docs/static) 中使用 Plate 的方法。
 -   查阅各插件的基础（非 React）导入文档。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了基于 `renderStaticHtml` 构建的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，用于静态 `/llms.txt`、`.md` 以及自托管 CSS `@page` 或 Typst PDF worker，并提供 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) 用于单一信息源的 Web、RSS 和基于表格的邮件 HTML 发布。Plate Business 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，用于零网络依赖、经脱敏的 HTML 转 PDF 渲染，支持司法取证水印、PDF 元数据清除以及签名 SHA-256 证明，并提供用于打印与脱敏校验的 [`plate verify`](/docs/business/verify) CI 套件。详见 [定价](/pricing)。

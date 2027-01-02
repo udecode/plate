@@ -5,7 +5,7 @@ description: 在 Next.js、Vite、React Router 或 Node.js 中通过复制 Plate
 
 如果你想要复制可用的编辑器组件和功能套件（feature kits），请安装 Plate UI；如果你想完全自主控制标记结构（markup），可直接安装 `platejs`。从 Plate v53 升级？请遵循[升级到 v54](/docs/migration-v54)。
 
-## 配合 Plate UI 快速开始
+## 配合 Plate UI 快速开始 [#quickstart-with-plate-ui]
 
 向 shadcn/ui 应用（Next.js、Vite、TanStack Start 或 React Router）中添加入门编辑器：
 
@@ -15,7 +15,7 @@ npx shadcn@latest add @plate/editor-markdown
 
 `@plate/editor-markdown` 会将 `MarkdownEditor` 安装到 `components/editor/markdown-editor.tsx`（并在 Next.js App Router 中添加 `/editor` 路由）。关于在 `components.json` 中配置 `@plate` 注册表、样式预设及功能套件，请参阅 [Plate UI](/docs/installation/plate-ui)。
 
-## 环境要求
+## 环境要求 [#requirements]
 
 | 运行环境 | 要求 |
 | --- | --- |
@@ -23,7 +23,7 @@ npx shadcn@latest add @plate/editor-markdown
 | 复制的 Plate UI 源码 | 在包含复制组件的应用中启用 React Compiler。shadcn CLI 仅负责复制代码文件和安装依赖包，不会自动配置你的打包工具。请参考 [React Compiler 安装指南](https://react.dev/learn/react-compiler/installation)。 |
 | 发布的 Plate 依赖包 | 导入的包代码无需使用者再配置 Compiler 步骤。Plate 发布的代码包已针对 React 19 预编译。 |
 
-## 从独立套件组合构建
+## 从独立套件组合构建 [#compose-from-individual-kits]
 
 如果不想安装完整的入门模板，而是组合构建一个轻量的自定义编辑器，可以安装基础套件和编辑器外壳：
 
@@ -78,12 +78,12 @@ export function MyEditor() {
 
 如果需要一个预配置好且自带独立路由的极简入门编辑器，可以直接运行 `npx shadcn@latest add @plate/editor-basic`。
 
-### 框架注意事项
+### 框架注意事项 [#framework-notes]
 
 - **Next.js (App Router)：** 在任何调用 `useCreateEditor` 或渲染 `<EditorRoot>` 的组件顶部添加 `'use client'`。纯服务端序列化和静态渲染应保留在 Server Component 中，且不要导入 `/react` 子路径（参见[静态渲染](/docs/static)）。
 - **Vite、React Router 与 TanStack Start：** 直接渲染相同的 `MyEditor` 组件即可；在运行 `npx shadcn@latest add @plate/...` 之前，请确保在 `tsconfig.json` 和打包工具中正确配置了 `@/*` 路径别名。
 
-## Headless / 手动安装
+## Headless / 手动安装 [#headless--manual-installation]
 
 不使用 Plate UI 或 shadcn/ui 时，只需安装 `platejs`：
 
@@ -123,7 +123,7 @@ export function HeadlessEditor() {
 }
 ```
 
-## 选择宿主容器 (Host)
+## 选择宿主容器 (Host) [#choose-your-host]
 
 为你的业务场景选择最精简的宿主容器：
 
@@ -135,7 +135,7 @@ export function HeadlessEditor() {
 
 完整宿主示例请参阅[编辑器配置](/docs/editor#choosing-a-host-and-view-features)。
 
-## 其他环境
+## 其他环境 [#other-environments]
 
 | 环境 | 适用场景 | 指南 |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ export function HeadlessEditor() {
   服务端和 Edge Worker 环境请严格使用完全不含 React 的子路径（`platejs`、`platejs/static`、`platejs/html`、`platejs/markdown`、`platejs/docx`、`platejs/migrations`）。绝不要在 RSC、Edge 或 Node.js 中导入 `platejs/*/react` 或引入 CSS 的静态 UI 套件。
 </Callout>
 
-## 后续步骤
+## 后续步骤 [#next-steps]
 
 - [编辑器](/docs/editor) 详解编辑器实例与生命周期。
 - [插件](/docs/plugins) 列出所有 headless 插件和 UI 原语。
@@ -155,6 +155,6 @@ export function HeadlessEditor() {
 - [Agents](/docs/agents) 配置面向编程 Agent 的 `AGENTS.md`、skills 及 shadcn MCP。
 - [故障排除](/docs/troubleshooting) 涵盖常见配置问题。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 需要完整的协同工作空间，或者在自定义 Plate UI 代码文件后进行可复现的升级？Plate Pro 提供 `Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板，支持自主维护副本源码的 `@plate-pro/*` slices（包含 [Playwright Suite](/docs/pro/slices/playwright-suite)），以及 `plate-deploy-cloudflare`、`plate-deploy-vercel`、`plate-deploy-expo` 和 `plate-upgrade` 等编程 Agent 技能。Plate Business 提供私有部署安全包及 `plate verify`（[Plate Verify](/docs/business/verify)）CI 校验。详见[定价页面](/pricing)。

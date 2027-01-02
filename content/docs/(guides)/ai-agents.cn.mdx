@@ -20,7 +20,7 @@ Plate 在编辑器内为最终用户提供了分层的 AI 能力套件：行内�
 
 > 正在寻找技能、MCP 配置以及帮助编码 Agent 使用 Plate 构建应用的 `/llms.txt`？请参阅[面向 Coding Agent](/docs/agents)。
 
-## 选择合适的交互界面
+## 选择合适的交互界面 [#choose-the-right-surface]
 
 | 工作流 | 入口点或套件 | 页面 |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Plate 在编辑器内为最终用户提供了分层的 AI 能力套件：行内�
 | 覆盖文本和媒体的手写批注，支持一键发送至 `AgentChat` | `InkKit`、`InkAIPlugin` + `useEditorAI` | [Ink](/docs/ink) |
 | 流式行内虚影文本补全 | `CopilotKit`、`CopilotPlugin`、`GhostText` | [Copilot](/docs/copilot) |
 
-## 编辑器 AI 工作原理
+## 编辑器 AI 工作原理 [#how-editor-ai-works]
 
 所有 Plate AI 界面均共享相同的文档模型、可见性过滤器和审查原语：
 
@@ -39,7 +39,7 @@ Plate 在编辑器内为最终用户提供了分层的 AI 能力套件：行内�
 - **可审查的提议，杜绝静默覆盖。** 选区编辑、多单元格表格编辑以及 Ink 到 Agent 的回复均以作者提议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`）的形式呈现，因此用户可以在具备完整撤销支持的情况下接受或拒绝更改。
 - **一致的安全边界。** 递归可见性限制（`lens: 'allow-all' | EditorLens`）、针对[锁定块](/docs/lock)的 `<Locked ref="lN" />` 占位符以及默认拒绝的远程媒体防护（`allowMediaUrl`、`InertRemoteMediaPlugin`）可防止隐藏内容泄露和不安全的写入。
 
-## 快速上手
+## 快速上手 [#quick-setup]
 
 安装 `platejs` 并添加你需要的复制版 AI 套件：
 
@@ -76,19 +76,19 @@ export function AIEditor() {
 
 从 [AI](/docs/ai) 文档中添加配套的 `/api/ai/command` 路由和模型凭据。
 
-## 结合 AI 与协同及手写批注
+## 结合 AI 与协同及手写批注 [#pair-ai-with-collaboration-and-pen-markup]
 
 - **在实时协同房间内运行多个 Agent。** 通过 `loopbackTransport`（`platejs/sync`）连接带有 `SyncPlugin` 的临时无头 `createEditor` 对等节点，并在 `'suggest'` 授权下将其封装在 `createEditorAI`（`platejs/ai`）中，使服务端 Agent 能够发布实时状态光标（`syncSetPresence`）并在自身作者身份下提出可审查的编辑提议，而无需直接编辑权限。通过房间广播转发 `onTrace` 事件，并渲染 [Agent Trace Drawer](/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）来检查各个 Agent 的工具调用并跳转至受影响的块。
 - **将手写批注直接发送给 Agent。** 将 [Ink](/docs/ink) 与 `AgentChat` 和 `useEditorAI` 配合使用，并添加注册了 `editor_read_ink` 与 `editor_set_ink_digitized` 的 `InkAIPlugin`，以文本和图片形式捕获圈选内容，在不锁定输入的情况下接收行内建议或锚定评论。
 - **构建多数据源 `@` 提示词输入和命令面板。** 将 [Prompt Editor](/docs/prompt-editor) 与 `sources` 及参数化 `commands` 配合使用，将 `@` 上下文标签序列化为 `<mention>` 标签，或将其与 [Command Bar](/docs/components/command-bar)（`@plate/command-bar`）结合使用以提供 `Cmd+K` 命令面板。
 
-## 后续步骤
+## 后续步骤 [#next-steps]
 
 - 在 [AI](/docs/ai) 中配置行内 Ask AI、`AgentChat`、无头工具和 WebMCP。
 - 在 [Copilot](/docs/copilot) 中添加虚影文本自动补全。
 - 在 [Ink](/docs/ink) 中添加手写批注并一键发送至文档 Agent。
 - 在[协同](/docs/collaboration)中将 AI 建议与实时房间和权限结合。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了包含可流式传输 HTTP MCP agent 房间端点的 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)、用于多数据源 `@` 上下文展开和参数化命令的 [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai)，以及用于服务端手写审查的 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)。Plate Business 增加了用于服务端强制提议专用 Agent 授权、变更预算和 trace 脱敏的 [`@plate-business/security-kernel`](/docs/business/security-kernel)，并搭配 `plate verify --suite ai-sandbox` CI。详见[价格方案](/pricing)。

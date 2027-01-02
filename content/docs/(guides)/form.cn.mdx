@@ -5,7 +5,7 @@ description: 将 Plate 编辑器与 react-hook-form 和 shadcn/ui Field 集成�
 
 Plate 作为非受控输入框时效果最佳。当你需要将编辑器内容与 [react-hook-form](https://www.react-hook-form.com) 和 [shadcn/ui Field](https://ui.shadcn.com/docs/components/field) 中的其他字段一起提交、验证或重置时，请保持编辑器为非受控状态，并在特定的表单时机同步完整的文档值。
 
-## 何时将 Plate 与表单集成
+## 何时将 Plate 与表单集成 [#when-to-integrate-plate-with-a-form]
 
 - **表单提交。** 在用户提交表单时，将编辑器内容与标准输入框一起包含。
 - **验证。** 与其他字段一起检查编辑器是否为空或是否符合约束条件。
@@ -13,11 +13,11 @@ Plate 作为非受控输入框时效果最佳。当你需要将编辑器内容�
 
 避免通过全量文档替换将每个 `onValueChange` 推回编辑器。在每次按键时替换文档会重置光标选择区、清空本地历史记录并强制执行全量文档操作。
 
-## 方案 1：在 `onValueChange` 时同步
+## 方案 1：在 `onValueChange` 时同步 [#approach-1-sync-on-onvaluechange]
 
 在 `onValueChange` 时同步会在每次编辑后更新表单字段。这非常适合小型文档或简短字段。
 
-### React Hook Form 示例
+### React Hook Form 示例 [#react-hook-form-example]
 
 使用 `<Controller>` 将 `EditorRoot` 连接到 `react-hook-form`，以便在不于渲染期间调用 `register` 的情况下保持注册、验证和表单状态同步：
 
@@ -97,7 +97,7 @@ export function RHFEditorForm() {
 
 对于大型文档或快速输入，可以对 `field.onChange` 进行防抖处理，或者改为在失焦时同步。
 
-### shadcn/ui 字段示例
+### shadcn/ui 字段示例 [#shadcnui-field-example]
 
 将 `<Controller>` 的渲染输出包裹在 shadcn/ui 的 `Field`、`FieldLabel` 和 `FieldError` 组件中，以获得一致的布局和错误显示：
 
@@ -197,7 +197,7 @@ export function EditorForm() {
 }
 ```
 
-## 方案 2：在失焦时同步
+## 方案 2：在失焦时同步 [#approach-2-sync-on-blur]
 
 当你仅在用户离开编辑器、点击保存或提交表单时才需要最终文档，请在 `onBlur` 中读取 `valueOf(editor)`，而不是在每次按键时更新表单状态：
 
@@ -224,7 +224,7 @@ export function BlurSyncEditor({
 
 在用户输入期间表单状态保持不变，并在焦点离开编辑器时更新。
 
-## 方案 3：受控替换
+## 方案 3：受控替换 [#approach-3-controlled-replacement]
 
 要使用显式的外部快照替换编辑器（参见[受控值](/docs/controlled)），请调用 `editor.update((tx) => rootsReplace(tx, ...))`（或在事务内部调用 `rootsReplace(tx, ...)`）：
 
@@ -242,7 +242,7 @@ export function syncExternalValue(formStateValue: DocumentJSON) {
 
 不要将每个 `onValueChange` 都镜像回 `value.replace(...)`；这会导致替换循环并强制进行全量文档渲染。
 
-## 示例：保存与重置
+## 示例：保存与重置 [#example-save-and-reset]
 
 使用 `onValueChange` 将更改同步到表单中，并在用户点击重置时根据重置后的表单状态替换编辑器文档：
 
@@ -297,7 +297,7 @@ export function SaveAndResetForm() {
 }
 ```
 
-## 从 shadcn textarea 迁移到 Plate
+## 从 shadcn textarea 迁移到 Plate [#migrating-from-a-shadcn-textarea-to-plate]
 
 对于聊天消息字段，请改用 [Prompt Editor](/docs/prompt-editor)。它接收并报告字符串，支持按 Enter 发送，并支持 `@` 标签。
 
@@ -305,7 +305,7 @@ export function SaveAndResetForm() {
 
 <Steps>
 
-### 从 textarea 字段开始
+### 从 textarea 字段开始 [#start-from-the-textarea-field]
 
 ```tsx showLineNumbers
 import { Controller, useForm } from 'react-hook-form';
@@ -340,7 +340,7 @@ export function BioTextareaForm() {
 }
 ```
 
-### 创建可复用的 `EditorField` 组件
+### 创建可复用的 `EditorField` 组件 [#create-a-reusable-editorfield-component]
 
 创建一个非受控包装组件，仅读取一次 `initialValue`，并通过 `onChange` 报告每个完整的 `DocumentJSON`：
 
@@ -394,7 +394,7 @@ export function EditorField({
 }
 ```
 
-### 将 `<Textarea>` 替换为 `<EditorField>`
+### 将 `<Textarea>` 替换为 `<EditorField>` [#replace--with]
 
 使用 Zod 验证完整的 `DocumentJSON`，并将 `EditorField` 接入 `<Controller>`：
 
@@ -470,7 +470,7 @@ export function EditorForm() {
 
 当 `useCreateEditor` 创建编辑器时，`initialValue` 仅会被读取一次。对于显式的外部重置，请使用 `editor.update((tx) => rootsReplace(tx, ...))` 一次性替换文档。
 
-## 最佳实践
+## 最佳实践 [#best-practices]
 
 1. **保持编辑器非受控。** 让 Plate 管理编辑状态，仅在需要时才将快照同步到表单状态中。
 2. **尽量减少全量替换。** 每次 `value.replace(...)` 都会装配完整文档、重置本地历史记录，并在省略选择区时将其清除。

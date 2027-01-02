@@ -12,7 +12,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 在单个撤销步骤中移除选区内的所有文本样式，如粗体、颜色和高亮。
 - 重置被选区完全覆盖的块级元素上的对齐方式、行高、段落间距、缩进、分页流标志以及段落边框和底纹。
@@ -23,11 +23,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `FormattingKit` 会添加带有 `Mod+\` 快捷键的 `FormattingPlugin`。它用于清除编辑器中其他样式 kit 所添加的格式，因此请将其与其他样式 kit 放在一起。
 
@@ -43,7 +43,7 @@ export const editor = createEditor({
 });
 ```
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-the-toolbar-button]
 
 当编辑器需要工具栏控制项时，安装 `ClearFormattingToolbarButton`。
 
@@ -61,17 +61,17 @@ export function FormattingControls() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装依赖包
+### 安装依赖包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 ```tsx
 import { createEditor, FormattingPlugin } from "platejs";
@@ -83,7 +83,7 @@ export const editor = createEditor({
 
 `platejs` 中的 `FormattingPlugin` 是没有快捷键的同一插件，适用于 headless 编辑器。
 
-### 清除格式
+### 清除格式 [#clear-formatting]
 
 `clear` 可作用于当前选区，或通过 `at` 传入的目标范围。
 
@@ -98,7 +98,7 @@ formattingClear(editor, {
 
 </Steps>
 
-## 行为机制
+## 行为机制 [#behavior]
 
 | 选区 | 效果 |
 | --- | --- |
@@ -118,7 +118,7 @@ formattingClear(editor, {
 
 文本样式是指 schema role 为 `content` 的任意文本属性。评论、建议以及其他 `metadata` 属性不是样式，因此会被保留。
 
-## 来自其他插件的块级样式
+## 来自其他插件的块级样式 [#block-styles-from-other-plugins]
 
 插件可以通过 `formatting` 插件扩展点添加自定义的块级样式。`block` 列出清除格式时要从完全覆盖的块中移除的元素属性。当某个属性在特定块中代表结构信息时，`keeps` 允许该块保留该属性。
 
@@ -131,7 +131,7 @@ export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } }
 
 行高、文本对齐和缩进插件都是通过这种方式提供其属性键的。列表插件则在列表项上保留 `indent`。
 
-## 归属
+## 归属 [#ownership]
 
 | 接口 | 归属 | 功能描述 |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } }
 | `FormattingKit` | Registry kit | 添加 `FormattingPlugin`。 |
 | `ClearFormattingToolbarButton` | Registry UI | 调用 `formattingClear(editor)` 并显示快捷键的工具栏按钮。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 | --- | --- | --- |
@@ -150,7 +150,7 @@ export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } }
 | `formattingClear(editor, options?)` | `platejs` | 清除选区或 `options.at` 中的格式（接受 `editor` 或 `tx`）。 |
 | `formatting.of(contribution)` | `platejs` | 由插件提供 `block` 键和 `keeps` 断言函数。 |
 
-## 选项
+## 选项 [#options]
 
 | 选项 | 适用接口 | 用途 |
 | --- | --- | --- |

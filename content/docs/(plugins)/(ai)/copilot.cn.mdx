@@ -9,7 +9,7 @@ Copilot 幽灵文本运行在会话级推测轨道（`SpeculativeLane`）上，�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 流式传输行内 Markdown 补全并渲染富文本幽灵文本（标记、链接、行内公式、日期和提及）
 - 两种触发模式：
@@ -21,11 +21,11 @@ Copilot 幽灵文本运行在会话级推测轨道（`SpeculativeLane`）上，�
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加 Copilot 最快的方式是使用 `CopilotKit`，它包含了预配置的 `CopilotPlugin`、通过 `aiVisibilityLens` 实现的可见性过滤、其 Markdown 依赖项以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
 
@@ -33,7 +33,7 @@ Copilot 幽灵文本运行在会话级推测轨道（`SpeculativeLane`）上，�
 
 - [`GhostText`](#components)：在光标后渲染解析后的行内幽灵节点，不会干扰可编辑的 DOM 节点。
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -49,13 +49,13 @@ const editor = createEditor({
 
 在进行缩进或表格导航之前，按 `Tab` 键会优先接受可见的补全。在没有补全时，`Tab` 保持其正常的编辑器行为。
 
-### 添加 API 路由
+### 添加 API 路由 [#add-api-route]
 
 Copilot 需要一个服务端流式端点来调用 AI 模型。添加预配置的 Copilot API 路由：
 
 <ComponentSource name="copilot-api" />
 
-### 配置凭据
+### 配置凭据 [#configure-credentials]
 
 对于自带密钥（BYOK）的用法，在编辑器设置中输入你的 AI Gateway 密钥，或在 `completeOptions.body` 中将其作为 `apiKey` 传递。浏览器会将调用者自己的密钥发送给 API 路由，该路由会在本次请求中使用它。
 
@@ -63,11 +63,11 @@ Copilot 需要一个服务端流式端点来调用 AI 模型。添加预配置�
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs entities
@@ -75,7 +75,7 @@ npm install platejs entities
 
 复制服务端补全路由时，请安装 `ai` 和 `@ai-sdk/gateway`。
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
@@ -96,7 +96,7 @@ const editor = createEditor({
 
 在进行缩进或表格导航之前，按 `Tab` 键会优先接受可见的补全。在没有补全时，`Tab` 保持其正常的编辑器行为。
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
@@ -128,7 +128,7 @@ const plugins = [
 
 该插件在执行完全 `accept`、`reject`、`stop`、光标移动、失焦、切换为只读以及视图卸载时取消待处理的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持剩余内容的在途流式传输。在代码块内、锁定块内、正在进行 IME 输入法组合时，以及当安装了 `AIPlugin` 且 `isOpen === true` 或 `status` 设置为 `'streaming'` 或 `'review'` 时，触发会被抑制。
 
-### 添加 API 路由
+### 添加 API 路由 [#add-api-route-1]
 
 在 `app/api/ai/copilot/route.ts` 创建一个 API 路由处理程序，从 `streamText` 流式传输 UTF-8 文本分块，并在提供商在第一个分块之前失败时返回非 2xx JSON 错误：
 
@@ -136,7 +136,7 @@ const plugins = [
 
 在 `completeOptions.body` 中将调用者的密钥作为 `apiKey` 传递。
 
-### 系统提示词
+### 系统提示词 [#system-prompt]
 
 系统提示词定义了模型的续写规则。在 `completeOptions` 中配置 `body.system`：
 
@@ -161,7 +161,7 @@ Rules:
 });
 ```
 
-### 用户提示词
+### 用户提示词 [#user-prompt]
 
 默认情况下，`getPrompt` 会从活动根节点中最多前 3 个和后 3 个可见、未锁定且非代码块的同级块构建有界的 Fill-In-the-Middle 提示词（`<prefix>...</prefix>` 加上可选的 `<suffix>...</suffix>`）。重写 `getPrompt` 以自定义序列化的上下文：
 
@@ -196,9 +196,9 @@ CopilotPlugin.configure({
 
 </Steps>
 
-## 自定义
+## 自定义 [#customization]
 
-### 切换 AI 模型
+### 切换 AI 模型 [#switching-ai-models]
 
 在流式 API 路由中配置不同的 AI 模型和提供商：
 
@@ -320,7 +320,7 @@ CopilotPlugin.configure({
 
 有关更多 AI 提供商和模型，请参见 [Vercel AI SDK 文档](https://sdk.vercel.ai/providers/ai-sdk-providers)。
 
-### 进程内补全回调
+### 进程内补全回调 [#in-process-completion-callback]
 
 对于本地补全引擎、浏览器原生模型或不调用 HTTP 路由的自定义提供商，请传递 `completeOptions.complete` 而不是 `api`：
 
@@ -355,7 +355,7 @@ export function createLocalCopilotPlugin(
 
 `complete` 接收 `{ editor, prompt, signal }`，并接受 `string`、`AsyncIterable<string>`、`null`、`undefined` 或解析为其中任意一项的 `Promise`。中止、拒绝或遇到换行截断时，会通过 `iterator.return()` 干净地关闭活动的 `AsyncIterable`。
 
-### 自定义触发条件
+### 自定义触发条件 [#custom-trigger-conditions]
 
 控制何时自动触发建议：
 
@@ -394,7 +394,7 @@ CopilotPlugin.configure({
 });
 ```
 
-### 安全注意事项
+### 安全注意事项 [#security-considerations]
 
 在 Copilot API 路由中验证提示词并实施限制：
 
@@ -415,7 +415,7 @@ export async function POST(req: NextRequest) {
 - **速率限制**：在服务端限制单用户的补全请求频率。
 - **API 密钥安全**：切勿将共享的提供商凭据打包到客户端 bundle 或放在请求体中。
 
-## 推测轨道（Speculative lanes）
+## 推测轨道（Speculative lanes） [#speculative-lanes]
 
 `CopilotPlugin` 在会话级推测轨道上渲染流式补全，因此在途 token 在被接受之前不会进入文档提交、撤销历史记录和同步流量。使用 `platejs/react` 中的 `useSpeculativeLanes` 和 `useSpeculativeLane` 在 React 中读取活动轨道：
 
@@ -441,7 +441,7 @@ export function SpeculativeStatus() {
 - **终态：** `'aborted'`、`'promoted'` 和 `'stale'` 为终态。撤销操作无法重新打开已过期的轨道。
 - **事务暂存：** 向 `openSpeculativeLane`、`lane.revise`、`lane.abort` 或 `lane.promote` 传递 `{ tx }`，以将轨道转换暂存到活动事务中，以便试运行（`editor.can`）和被拒绝的提交能够干净利落地丢弃它们。
 
-## 插件
+## 插件 [#plugins]
 
 ### `CopilotPlugin`
 
@@ -474,7 +474,7 @@ export function SpeculativeStatus() {
   请求补全前所需的条件。
   - **默认值：** 选区折叠（collapsed）、位于块末尾、可写且不在代码块内。
 
-## 更新操作
+## 更新操作 [#updates]
 
 从 `platejs/ai/react` 导入独立的 Copilot 更新辅助函数。
 
@@ -507,7 +507,7 @@ export function SpeculativeStatus() {
 | `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
 | `options` | `{ key?: NodeKey \| null; text: string }` | 目标块 key（默认为当前块）以及要解析为 `suggestionNodes` 的行内 Markdown 文本。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs/ai/react` 导入独立的 Copilot 辅助函数。
 
@@ -544,7 +544,7 @@ export function SpeculativeStatus() {
 从 `platejs/react` 导入。React hook，返回活动上下文编辑器或显式传入的 `editor` 上对应 `id` 的推测轨道，不存在时返回 `null`。
 
 
-## 组件
+## 组件 [#components]
 
 安装为此插件复制的 UI 组件：
 
@@ -553,6 +553,6 @@ npx shadcn@latest add @plate/copilot
 ```
 
 <ComponentProps name="copilot" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了集成了 Copilot 的旗舰模板 `Plate Space` 和 `Paper`，并带有行内 AI 编辑、实时同步和私有部署技能（`plate-deploy-cloudflare`、`plate-deploy-vercel`）。参见[定价](/pricing)。

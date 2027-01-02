@@ -5,7 +5,7 @@ description: 读取、变更和配置 Plate 编辑器实例。
 
 Plate 将编辑器操作划分为四个明确的层面：用于状态查询的独立查询函数（`selectionOf`、`blockOf`、`textOf`），用于运行时服务的独立功能和 DOM 辅助函数（`focusEditor`、`boldToggle`），用于试运行预检的 `editor.can(fn)`，以及用于事务性变更的 `editor.update(fn)`。在 React 中，根据组件需要重新渲染的频率来选择对应的编辑器 Hook。
 
-## 访问编辑器
+## 访问编辑器 [#access-the-editor]
 
 | 需求 | 使用 |
 | --- | --- |
@@ -74,7 +74,7 @@ const isSelectionExpanded = useEditorSelector(
 );
 ```
 
-## Plate 外部
+## Plate 外部 [#outside-plate]
 
 当工具栏、侧边栏或检查器位于单个 `<EditorRoot>` 树之外时，可使用 `EditorRoot` 包裹共享 UI。
 
@@ -108,7 +108,7 @@ function ActiveEditorToolbar() {
 
 `EditorRoot` 会优先解析聚焦的编辑器，然后解析主编辑器。当没有活动编辑器时，`useOptionalEditor()` 返回 `null`。必须依赖编辑器的组件应使用 `useEditor()` 以快速失败。
 
-## 编辑器 API 与命令
+## 编辑器 API 与命令 [#editor-api-and-commands]
 
 使用扁平的查询辅助函数（`selectionOf`、`textOf`、`blockOf`、`marksAt`）进行绑定快照的读取，使用独立 DOM/功能辅助函数（`focusEditor`、`boldToggle`）进行服务和功能操作，使用 `editor.can(fn)` 进行无副作用的准入检查，并使用带有直接动词或 `tx.run(Command)` 的 `editor.update(fn)` 执行变更。
 
@@ -156,7 +156,7 @@ editor.update((tx) => {
 | `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | 测试事务或命令是否被准入，而不改变状态。 |
 | `editor.update` 与操作动词 | `insertBlocks`, `setProps`, `toggleMark`, `select`, `tx.run(Command)` | 变更文档或编辑器状态。 |
 
-### 使用 `editor.can` 进行编辑预检
+### 使用 `editor.can` 进行编辑预检 [#preflight-edits-with-editorcan]
 
 `editor.can(fn)` 执行隔离的试运行，涵盖纠错修正、模式（schema）准入、锁定、字段、Suggesting 和同步打开，且不会提交、修改实时状态或通知侦听器。它可在 `useEditorSelector(...)` 中工作，并且绝不会加入正在进行的活动更新。
 
@@ -167,7 +167,7 @@ editor.update((tx) => {
 
 `editor.can` 始终基于最后提交的状态进行评估（绝不加入活动更新），并且在视图为只读时返回 `false`。它仅捕获编辑器拒绝的情况（只读状态、模式准入、锁定、字段、Suggesting 以及同步打开）。诸如 `TypeError` 之类的代码错误仍会抛出。请仅传入纯事务回调，因为外部 JavaScript 状态的更改无法回滚。
 
-## 插件检查与辅助函数
+## 插件检查与辅助函数 [#plugin-inspection-and-helpers]
 
 通过 `platejs` 的独立辅助函数查询已安装的插件及其编译后的元数据，并通过独立导出的函数或命令 token 调用功能操作。
 
@@ -187,7 +187,7 @@ boldToggle(editor);
 
 当插件可能未在当前编辑器中安装时，在调用可选功能辅助函数之前请先检查 `hasPlugin(editor, plugin)`。
 
-## 插件 Store
+## 插件 Store [#plugin-store]
 
 当命令式代码需要读取或写入编辑器局部的插件状态时，使用 `getPluginStore(editor, plugin)`。当 React UI 需要根据该状态重新渲染时，使用 `usePluginStore`。
 
@@ -246,11 +246,11 @@ getPluginStore(editor, PanelPlugin).set((draft) => ({
 | `getPluginStore(editor, plugin).set(partial)` | 合并状态字段。 |
 | `getPluginStore(editor, plugin).set(updater)` | 基于当前快照返回部分状态更新。 |
 
-## 事务
+## 事务 [#transactions]
 
 每次调用 `editor.update((tx) => ...)` 都在一个原子事务中执行。所有对节点、标记、选区、根和元数据（meta）的写入都会累积为规范的 `Change` 记录，在提交前执行模式修正，并发布单个提交事件（`editor.subscribeCommit`）。如果回调在返回前抛出异常，事务将回滚，而不会变更已提交的文档或触发提交事件。
 
-## 后续步骤
+## 后续步骤 [#next-steps]
 
 | 任务 | 指南 |
 | --- | --- |

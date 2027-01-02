@@ -16,7 +16,7 @@ docs:
 
 <ComponentPreview name="suggestion-demo" height="360px" caption="Propose edits in Suggesting mode, inspect review cards, and accept or reject changes." />
 
-## 选择合适的使用界面
+## 选择合适的使用界面 [#choose-the-right-surface]
 
 | 需求 | 使用界面 |
 | --- | --- |
@@ -29,7 +29,7 @@ docs:
 
 Suggestion 是建立在 authored changes 之上的行为与展示层。它不定义单独的修改记录、裁决结果或持久化格式。
 
-## 安装 Authored Changes
+## 安装 Authored Changes [#install-authored-changes]
 
 `AuthoredPlugin` 在每个事务中从 Plate 编辑器的 `userId` 解析一次作者：
 
@@ -50,7 +50,7 @@ const pending = authoredChanges(editor);
 
 没有 `userId` 的编辑器将以本地用户 `'local'` 的身份写入，因此单人编辑器无需任何配置即可使用（包括 AI 建议）。每当有多人协作写入文档时，请传入经过身份验证且稳定的用户 ID。
 
-## 捕获修改
+## 捕获修改 [#capture-changes]
 
 编辑视图会按原样应用常规更新。在应用文档变更前，先在事务内发起提案：
 
@@ -68,7 +68,7 @@ const changeId = proposed.id;
 
 若要以原子方式修改作者自己待处理的变更，请在单次 `editor.updateResult(...)` 调用中立即依次调用 `authoredWithdraw(tx, [change])` 和 `authoredPropose(tx, ...)` 以及替换编辑。若替换内容未写入任何数据或被拒绝，整个更新将回滚，原提案保持完好。将 `editor.updateResult(...)` 与 `isLockRefusal`（来自 `platejs/lock`）结合使用，可在不触发 UI 拒绝监听器的情况下检查 `committed`、`unchanged` 和 `refused` 结果。读取 `revisionGet(editor)` 可获取存储文档的跨重载稳定指纹，读取 `nodesRevision(editor, id)`（在更新内部使用 `nodesRevision(tx, id)`）可获取单个块及其所属内容根（content roots）的指纹。
 
-## 以其他作者身份写入
+## 以其他作者身份写入 [#write-as-another-author]
 
 通过指定作者名称的视图写入，可以模拟非当前编辑器用户的身份记录修改（例如在人工编辑器中运行的 AI）：
 
@@ -89,7 +89,7 @@ authoredPropose(ai, (tx) => {
 
 对于不受信任的工具或无头代理（headless agents），可在 `createEditor(editor, { authorId: "ai", writePolicy: "propose-only" })` 中添加 `writePolicy: "propose-only"`。`propose-only` 视图始终保持无头状态（将其挂载到 `EditorRoot` 会抛出异常），并在派生视图中单调继承其策略和作者，将其写入排除在人工撤销历史之外，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 和直接的非提案变更（例如 record、root、annotation、field 或 plugin 编辑）。
 
-## 导入比对版本
+## 导入比对版本 [#import-a-compared-revision]
 
 将固定草稿与已接受的文档进行比对，然后将其规范变更作为单个原生提案发布：
 
@@ -119,7 +119,7 @@ void imported;
 
 仅当单独接受该提案能得到仅应用所选组的文档，且单独拒绝它能还原为起始文档（同时所有其他建议保持待处理）时，导入才会返回 `applied`。否则返回 `blocked`，原因为 `dependency`，且不写入任何内容；例如导入整体删除了已命名的根节点，而 Suggesting 无法记录该操作。当应用所选组后的文档仅重申了你自己的待处理建议时，导入返回 `unchanged` 且不写入任何内容：因为接受其不再标记的建议并保留所有其他建议待处理，就已经能得到该文档。审查系统仍可能暂缓已应用提案的裁决，直到其等待的待处理变更完成裁决。导入写入提案后若更新过程中抛出未捕获错误，错误会向外传播，提案将被保留。返回结果将选定的组 ID 映射到原生变更 ID。导入会读取完整文档（`valueOf(editor)`），并在调用视图的作者名下写入之前检查模式（schema）、已接受内容以及署名边界（`meta` 和 `records`）；请处理 `stale`、`blocked`、`invalid` 和 `unavailable`，避免将其误当作已应用的提案。在命名根视图上，导入仍会与完整文档值比对；若比对仅基于单一根的子节点构建，则返回 `stale`，原因为 `document`。
 
-## 配置视图
+## 配置视图 [#configure-a-view]
 
 在 `EditorRoot` 上设置初始意图：
 
@@ -204,7 +204,7 @@ authoredSetView(editor, { mode: 'accepted' });
 
 视图策略隶属于对应的具体视图。选区、剪贴板输入、命令和锚点均使用该视图的坐标系。同一文档上的两个挂载视图可以使用不同的策略。
 
-## 审查修改
+## 审查修改 [#review-changes]
 
 读取一页待处理变更，然后对所读取的记录进行裁决：
 
@@ -272,7 +272,7 @@ for (const part of details?.parts ?? []) {
 
 `authoredChange(editor, id)` 返回变更及其 `parts`（`AuthoredPart`：`{ kind: 'insert' | 'delete' | 'format' | 'move', base, node, content }`）。成对移动（`replace`、`authoredPropose` 或 DOCX `w:moveFrom`/`w:moveTo`）在其 `delete` 和 `insert` 标记上携带共享的 `move` 标识符，输出 `data-editor-authored-kind="delete moveFrom"` 和 `"insert moveTo"`，并读取为 `kind: 'move'` 部分及其 `base` 范围、可选 `node` 和 `content` 切片，而非拆分为独立的 `delete` 和 `insert` 部分。对于声明了网格结构的任何元素（例如 Plate 表格），网格编辑会汇总整网格、整行、整列、行/列移动以及存储为矩形的单元格合并/拆分建议，将列更改对应的结构化列大小拼接折叠到同一变更中。部分列和任意大小调整仍作为普通内容和格式部分保留。当格式写入设置的值与记录写入时节点持有的值相同时，或者移除了节点从未拥有且无其他建议写入过的属性时，不生成 part。在对写入涵盖的其他建议进行裁决后，它仍能读取所记录的内容。
 
-### 审查卡片
+### 审查卡片 [#review-cards]
 
 审查卡片将同一作者相邻的待处理变更归为一组，例如删除操作及替换它的插入操作：
 
@@ -304,7 +304,7 @@ if (card) {
 
 裁决卡片会裁决其在当下包含的所有变更。一旦卡片的 ID 或 revision 发生变化，裁决将返回 `stale`，因此在重试前应使用 `groupOf` 重新读取该卡片。
 
-### 裁决结果
+### 裁决结果 [#decision-results]
 
 务必检查 `decide` 的返回结果：
 
@@ -316,7 +316,7 @@ if (card) {
 | `blocked` | 请连同 `with` 所指定的变更一起裁决。未应用任何更改。 |
 | `invalid` | 裁决存在冲突，或 schema 拒绝了该结果。 |
 
-### 冲突解决与独立移动
+### 冲突解决与独立移动 [#conflict-resolution-and-standing-moves]
 
 使用 `authoredChanges(editor, query?)`（`{ changeId?, groupId? }`）按文档顺序读取跨作者的竞争性待处理建议：
 
@@ -343,7 +343,7 @@ if (decided && decided.status === 'refused') {
 
 在 Editing 模式下移动其他作者待处理的插入内容，会附加一条 Editing 所属的移动记录以保证移动成立：拒绝该作者的建议会将移动的内容保留在其新位置。
 
-### 选择性裁决回滚
+### 选择性裁决回滚 [#selective-decision-rewind]
 
 检查 `authoredRevert(editor, target?)` 并调用 `authoredRevert(editor, target?)`（`{ changeId: string } | { stepId: string }`）可将单次审查裁决步骤回滚至待处理状态，而不会回滚在此期间无关的编辑：
 
@@ -357,7 +357,7 @@ if (decided?.status === 'committed' && pendingCard) {
 
 回滚二选一冲突的接受操作，可在一次提交中同时恢复已接受的变更及其自动丢弃的竞争对手。
 
-### 变更如何离开审查状态
+### 变更如何离开审查状态 [#how-a-change-left-the-review]
 
 无论发生何种情况，一旦变更不再处于待处理状态，`authoredChange(editor, id)` 就会返回 `null`。可通过读取 `authoredOutcome(editor, id, incarnation?)` 来了解具体处理结果，例如在 `editor.subscribe` 针对 `delta.removed` 的监听器内部，或用于标记建议上的评论讨论线索：
 
@@ -381,7 +381,7 @@ export function readChangeOutcome(changeId: string) {
 
 在得出裁决结论后重新提议的 ID（例如通过 Word 修订编号重新导入 DOCX 时重新生成的 ID），在其新变更离开且未得出裁决结论时，若查询未指定 `incarnation`，将读取先前的裁决。传入具体的 `incarnation` 可单独查询该实例；活跃时返回 `'pending'`，裁决后返回裁决结论，若该实例离开且无裁决结论则返回 `null`。
 
-## 保存文档
+## 保存文档 [#save-the-document]
 
 保存 `valueOf(editor)` 的完整结果。它包含带有每个节点待处理审查标记的内容，以及保存在文档 `records` 中的审查记录。仅保存节点数组将丢失这些记录。
 
@@ -401,7 +401,7 @@ const restored = createEditor({
 
 历史预览与恢复会保留当前讨论，并且仅使用所选版本的有效目标。请参见[评论与版本](/docs/comment#document-history-and-versions)。
 
-## 导出明确的投影
+## 导出明确的投影 [#export-explicit-projections]
 
 需要整洁文档时选择 `accepted` 或 `proposed`，格式支持保留审查记录时选择 `review`。当整洁投影忽略待处理工作时会报告诊断信息（diagnostics）。所有导出辅助函数均支持接收或捕获完整文档（包括命名根和元数据）。根据[内容根](/docs/roots#content-roots)归属规则，一旦整洁投影排除了内容根的所有者，也会同时排除该根。
 
@@ -421,7 +421,7 @@ const accepted = projectAuthoredDocument(editor, "accepted");
 
 `projectAuthoredDocument` 返回投影后的 `document`、其 `diagnostics` 以及已裁决的 `pending` 变更数量。其中的 [Ink](/docs/ink) 对应于该投影后的文字内容。将保存的 JSON 加载到编辑器中会应用已安装的应用 schema 和审查校验。
 
-### 纯文本与 Markdown
+### 纯文本与 Markdown [#plain-text-and-markdown]
 
 ```tsx
 import { type Editor, serializePlainText } from 'platejs';
@@ -441,7 +441,7 @@ export function exportCleanContent(
 
 纯文本与 Markdown 仅包含可见内容。功能自带的格式映射会尽力保留其能表示的结构，并报告被忽略的根、元数据、待处理工作和不支持的节点。Markdown 不包含隐藏的 Plate 文档数据，无法恢复精确的审查状态。
 
-### HTML 与 DOCX
+### HTML 与 DOCX [#html-and-docx]
 
 ```tsx
 import { exportDocx } from "platejs/docx";
@@ -472,7 +472,7 @@ const docx = await exportDocx(editor, {
 
 DOCX 审查文件显示 Word 修订（包括成对移动建议的原生 `w:moveFrom`/`w:moveTo` 范围书签），并在自定义 XML 部分中存储每个已审查的块及其审查记录，且绑定到该块对应的 Word 段落。导入该文件可恢复 Word 未修改段落的每个块；被编辑过的段落从其 Word 修订中导入，按作者和移动名称配对匹配的 `w:moveFrom` 和 `w:moveTo` 范围。命名根和文档元数据不会保存在文件中，因此请在其旁边保存 authored JSON 以保留它们。当 Word 无法表示原生结构时，DOCX 审查导出将报告 `lossy-content` 或 `unsupported-content`。
 
-## 协同编辑
+## 协同编辑 [#collaboration]
 
 在所有对等客户端以及同步服务器的 `editor` 工厂上安装 authored 插件和 `SyncPlugin`（或 `SyncReactPlugin`），并保持一致的 schema 标识。Plate 默认提供本地 History 历史记录。
 
@@ -480,17 +480,17 @@ DOCX 审查文件显示 Word 修订（包括成对移动建议的原生 `w:moveF
 
 配置方法请参见 [Sync](/docs/sync)。
 
-## API 参考
+## API 参考 [#api-reference]
 
-### 无头导出项（`platejs/authored`）
+### 无头导出项（`platejs/authored`） [#headless-exports-platejsauthored]
 
 <ApiReference entrypoint="platejs/authored" runtimeOnly />
 
-### React 导出项（`platejs/authored/react`）
+### React 导出项（`platejs/authored/react`） [#react-exports-platejsauthoredreact]
 
 <ApiReference entrypoint="platejs/authored/react" runtimeOnly />
 
-### 独立辅助函数（`platejs/authored`）
+### 独立辅助函数（`platejs/authored`） [#standalone-helpers-platejsauthored]
 
 | 分组 | 辅助函数 |
 | --- | --- |
@@ -501,6 +501,6 @@ DOCX 审查文件显示 Word 修订（包括成对移动建议的原生 `w:moveF
 
 React 审查 UI 使用来自 `platejs/authored/react` 的 `useAuthoredChanges(query?)` 和 `useActiveAuthored()`。对于无需构建编辑器的纯服务端或导出投影，可调用 `projectAuthoredDocument(document, { projection })`（可选传入 `editor` 以应用 schema 默认值）。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供用于 Word `.docx` 修订跟踪录入（`granularity: 'block'`）和可回滚多作者审查辅助函数的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)，用于基于修订固定的 CODEOWNERS 法定人数签核的 [`@plate-pro/governance`](/docs/pro/slices/governance)（参见 [Approvals 示例](/blocks/approvals-demo)），用于 Durable Object 同步房间的 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)，以及 `Paper` 旗舰模板。Plate Business 增加了用于修订固定审批门禁和防崩溃 SHA-256 WORM 审计日志的 [`@plate-business/security-kernel`](/docs/business/security-kernel)。详情请参见[价格方案](/pricing)。

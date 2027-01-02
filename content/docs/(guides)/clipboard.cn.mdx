@@ -5,7 +5,7 @@ description: "通过 Plate 的编辑器、DOM 和插件层路由复制、粘贴�
 
 剪贴板工作跨越浏览器事件、Plate 片段、事务、DOM 覆盖范围和浏览器验证。使用本页来决定粘贴、复制或拖放策略属于 `PlateView`、插件、`platejs/dom` / `platejs/react` 中的独立剪贴板辅助函数，还是片段转换。
 
-## 选择正确的层面
+## 选择正确的层面 [#choose-the-right-surface]
 
 粘贴问题通常源于混淆了浏览器事件所有权与模型插入所有权。
 
@@ -23,7 +23,7 @@ description: "通过 Plate 的编辑器、DOM 和插件层路由复制、粘贴�
 
 对于局部事件拦截，使用插件的 `on` 处理器。当行为应适用于原生粘贴、拖放、浏览器测试以及安装该插件的每个 React 界面时，使用 DOM insert-data 命令。
 
-## 运行时管道
+## 运行时管道 [#runtime-pipeline]
 
 剪贴板数据通过明确的层级进入 Plate。
 
@@ -40,7 +40,7 @@ description: "通过 Plate 的编辑器、DOM 和插件层路由复制、粘贴�
 
 如果问题出在浏览器事件、DOM 剪贴板载荷、原生选区或后续键入中，切勿仅凭模型断言就关闭粘贴缺陷。
 
-## 插件剪贴板策略
+## 插件剪贴板策略 [#plugin-clipboard-policy]
 
 当某个功能拥有可复用的 DOM 导入规则时，拦截 `commandFacet.insertData`。
 
@@ -72,7 +72,7 @@ const pasteTodoPrefix = definePlugin({
 
 将其用于包拥有的导入规则，例如自定义行内语法、粘贴的 URL、产品片段和特定于表格的粘贴策略。不要将这些规则放入 Plate 核心，除非该规则属于 Plate 模型契约的一部分。
 
-### 粘贴落点
+### 粘贴落点 [#where-a-paste-lands]
 
 在命令处理器委托之后，`insertSlice` 决定粘贴落点。其输入包含处理器的切片作为 `source`、适配 `maxLength` 的内容作为 `slice`，以及解析后的 `target`。粘贴替换的文本不计入字符上限。空块中的光标产生 `empty` 目标，其他情况则产生以粘贴起始块作为目标的 `context`。在选中的块上粘贴会完整替换它们，其 `context` 块是第一个选中的块起始的最内层块（例如引用的第一段）。钩子的 `editor` 会读取粘贴落入的根节点（例如标注的根节点），因此 `target.block` 中的路径会在该处解析。返回要落地的 `slice`，并添加 `replaceEmpty` 以用完整块替换 `empty` 目标。Plate 以相同方式裁剪返回的 `slice`，扣除被替换文本后保留适配 `maxLength` 的部分。
 
@@ -99,7 +99,7 @@ const calloutPaste = definePlugin({
 
 使用此插件，粘贴两个或多个块会替换空标注（callout），而一行文本仍会落入其内部。Plate 会对照 Schema 和 `maxLength` 检查建议内容，当建议不符合时则落入 `slice`。当第一个块与目标的类型匹配（且不是对象或空节点时），空的空目标块保留其 key 和存储的 id，并在自身属性之上应用第一个块的属性。另一种类型的文本块会替换目标块并保留 Schema 允许的内容（存储的 id 和唯一属性除外），对象或空节点块则什么都不保留。`omitTargetProperties` 会丢弃更多属性，例如当第一个粘贴的块本身就是标注时丢弃 `icon`。重写 `slice` 的中间件也必须重写或丢弃 `replaceEmpty`。
 
-## DOM 剪贴板 API
+## DOM 剪贴板 API [#dom-clipboard-api]
 
 Plate 从 `platejs` 导出切片编解码器辅助工具（`SLICE_FORMAT`、`encodeSlice`、`decodeSlice`、`parseSlice`、`copySlice`、`sliceText`、`textSlice`、`allowsTransfer`、`insertSlice`），并从 `platejs/dom` 导出 `writeDataTransferFragment`。
 
@@ -135,11 +135,11 @@ export function runClipboardHelpers(
 
 在直接处理浏览器 `DataTransfer` 事件或构建自定义剪贴板桥接时使用这些辅助工具。Plate 在 `SLICE_FORMAT`（`application/x-plate-slice`）下写入纯文本、HTML 以及其自身的切片。
 
-### 对粘贴切片的检查
+### 对粘贴切片的检查 [#checks-on-a-pasted-slice]
 
 任何页面都可以写入切片，因此 `decodeSlice` 和 `parseSlice` 在插入前会根据编辑器 Schema 校验每个传入的切片。格式错误或不受支持的载荷会回退到 HTML，然后再回退到纯文本。
 
-## 自定义 DataTransfer 格式
+## 自定义 DataTransfer 格式 [#custom-datatransfer-formats]
 
 `DataTransferFormat` 将单个浏览器 MIME 类型作为整个载荷进行读取或写入。当应用将自己的类型放入剪贴板，或者源数据在 Plate 的 HTML 解析器处理之前需要清理时，可以注册自定义格式。单个节点和标记的映射属于插件的 `formats`；参见[序列化](/docs/serializing)。
 
@@ -176,7 +176,7 @@ export const NotesTransferPlugin = definePlugin({ key: "notesTransfer", build() 
 
 `accept` 和 `decode` 接收 `{ data, editor, mimeType, report, snapshot }`：此 MIME 类型的载荷、读取的编辑器、报告粘贴遗漏内容的函数，以及传输中所有类型和文件的只读快照。`encode` 接收 `{ editor, mimeType, slice }`。两者还会获取 `pluginState`、`registry` 和 `schema`。回调不会接收实时的 `DataTransfer` 或事务。Plate 将每个格式的键定义为 `<plugin>:<mimeType>`。
 
-### 报告粘贴遗漏内容
+### 报告粘贴遗漏内容 [#reporting-what-a-paste-leaves-out]
 
 从 `accept` 或 `decode` 中调用 `report(diagnostic)` 来描述载荷丢失的内容。诊断信息为 `{ impact, message }`：当粘贴内容被遗漏或失去含义时为 `'lossy'`，对于无害的清理（如丢弃元数据）为 `'lossless'`。`report` 仅在回调运行期间有效。
 
@@ -212,7 +212,7 @@ export const notesFormat = {
 
 当 `maxLength` 截断粘贴的内容，或者当 Schema 或 `replaceSlice` 处理器拒绝某种格式的内容并改由后续格式插入时，Plate 会添加一条 `lossy` 报告：`Some content did not fit here and was left out.`。当所有格式都被拒绝且没有任何内容适配时，Plate 会添加一条 `lossy` 报告：`The pasted content did not fit here.`，附带 `inserted: false`。内容仅为空的开放块（如复制的空行）的格式在落地处不添加任何内容，因此拒绝它不算损失。
 
-### Null、false 和 throw
+### Null、false 和 throw [#null-false-and-throw]
 
 - `accept` 返回 `false` 意味着该格式不适用于此处。可用于解析前的轻量检查。
 - `decode` 返回 `null` 意味着载荷是外来的、畸形的，或者不包含此格式可插入的内容，应由下一个格式尝试。剪贴板数据是不可信的，因此对于无效输入应返回 `null` 而不是抛出异常。
@@ -232,7 +232,7 @@ export function createNotesEditor() {
 
 格式错误携带 `key`、`mimeType`、`pluginName` 和 `phase`（`'accept'`、`'decode'` 或 `'encode'`）。若未提供接收器，Plate 会将其发送给 `reportError`，在 `reportError` 不存在时发送给 `console.error`。
 
-### 粘贴顺序
+### 粘贴顺序 [#paste-order]
 
 粘贴会依次尝试每个步骤，直到某个步骤插入了内容或某种格式使用空切片认领了载荷：
 
@@ -246,18 +246,18 @@ Plate 会在实际插入范围适配每个解码后的切片，并保留其开�
 
 具有相同 MIME 类型、方向和优先级的格式必须认领不相交的 Schema。重叠的认领会在创建编辑器时抛出异常，因此同一 MIME 类型的两个文档级作用域格式需要设置不同的优先级。
 
-### 复制顺序
+### 复制顺序 [#copy-order]
 
 复制按相同顺序运行编码器，并对每个 MIME 类型只写入一次：第一个返回字符串的编码器生效。因此，声明的 `text/html` 或 `text/plain` 编码器会替换 Plate 内置的编码器，返回 `null` 则会回退到内置编码器。`platejs/dom` 中的 `writeDataTransferFragment(editor, data, slice)` 会在任意 `setData` 目标上运行编码器，并返回它写入的 MIME 类型。
 
-### HTML 粘贴
+### HTML 粘贴 [#html-paste]
 
 Plate 的 HTML 格式解析方式类似于带有 `{ lossPolicy: 'allow', slice: true }` 的 `parseHtml`。
 在运行任何映射之前，它会移除注释、元数据、脚本、样式表、嵌入对象、SVG、在没有公式插件的编辑器中的 MathML、事件处理器、`srcdoc` 和 `srcset`、未能满足其角色的 URL（参见 [HTML 安全性](/docs/html#results-and-diagnostics)），以及加载资源的 `style` 属性。装有公式插件的编辑器会为[其映射](/docs/equation#html)保留 MathML，但不包含其内部的 URL 属性或 HTML 和 SVG。
 没有安装映射的嵌入式媒体仅保留其回退内容。
 如果没有剩余可插入的内容，HTML 格式仍会报告其移除的内容，然后返回 `null`，并由纯文本处理粘贴。
 
-### 粘贴结果
+### 粘贴结果 [#paste-results]
 
 在 `PlateView` 或 `dataTransferFormatFacet` 上使用 `onPaste` 拦截剪贴板载荷，并在内置格式提交或拒绝粘贴时处理格式诊断。
 
@@ -278,7 +278,7 @@ import { PlateView } from 'platejs/react';
 
 Plate 和注册表 `Editor` 默认不显示粘贴结果或拖放结果 UI。当某个源持续丢失内容时，添加缺失的映射：在所属插件的 `formats` 中添加 HTML 规则，或为该 MIME 类型添加格式。
 
-## 切片替换
+## 切片替换 [#slice-replacement]
 
 使用 `tx.run(insertSlice, { slice: Slice.closed(...) })` 在现有事务中适配已知闭合的内容，使用 `tx.slice.delete(options?)` 通过切片命令删除活动选区（`Range`、`Selection`、`Selection` 或 `GridCellSelection`）或明确的 `TextTarget`。两者都会绕过粘贴命令策略。当必须运行已安装的 List、Table、Column 或其他粘贴策略时，使用一次性的 `tx.run(insertSlice, ...)`。对于 `Selection`，`state.slice.get` 和 `state.slice.export` 按文档顺序连接每个非空范围（跳过折叠的非 void 光标），`tx.slice.delete` 以原子方式清除展开的范围，而 `slice.replace` 在一次原子更新中将切片广播到所有范围。核心 `slice.replace` 会拒绝 `GridCellSelection`，以便表格插件保持对矩形网格粘贴的所有权。
 
@@ -329,14 +329,14 @@ export function insertDecodedSlice(
 
 当表格代码具有游离目标单元格时，调用 `state.slice.fitContent(slice, { parent, root? })`。它返回冻结的、符合语法的子节点或 `null`，而不会发布编辑器状态。表格插件仍然拥有行/列映射、跨度（span）和多单元格替换的所有权。
 
-## 隐藏和投影内容
+## 隐藏和投影内容 [#hidden-and-projected-content]
 
 复制和拖拽可能涉及应用隐藏或虚拟化的模型内容，其 DOM 未被挂载。DOM 覆盖边界决定被覆盖的内容是使用模型序列化还是被排除在外。模型序列化会写入选中的纯文本、HTML 和 Plate 片段，而无需挂载每个选中的块。
 
 关于 `copyPolicy`、`selectionPolicy` 和实体化行为，请参见 [DOM 覆盖边界](/docs/dom-coverage)。
 当复制或粘贴问题还取决于光标位置或原生选区修复时，请参见[选区与 DOM](/docs/selection)。
 
-## 浏览器验证
+## 浏览器验证 [#browser-proof]
 
 剪贴板验证应指明可能发生故障的层级。
 
@@ -350,7 +350,7 @@ export function insertDecodedSlice(
 
 有关 Playwright 设置和 `browserHandle` 检查，请参见[浏览器](/docs/browser)；有关完整的事件到提交管道，请参见[编辑行为](/docs/editing-behavior)。
 
-## 相关文档
+## 相关文档 [#related-docs]
 
 - [PlateView 组件](/docs/api/core/plate-components)
 - [React Hooks](/docs/api/react-hooks)

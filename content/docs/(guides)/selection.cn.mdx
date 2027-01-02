@@ -5,7 +5,7 @@ description: 在 Plate 中读取、更新、聚焦和渲染文本与节点选择
 
 Plate 将选择存储在编辑器模型中，并通过已挂载的编辑器将文本选择投射到浏览器中。本指南涵盖模型读取与更新、焦点、渲染以及浏览器边界。
 
-## 归属关系
+## 归属关系 [#ownership]
 
 编辑器模型是唯一的选择状态源。每个渲染层都从该状态派生其展示。
 
@@ -16,7 +16,7 @@ Plate 将选择存储在编辑器模型中，并通过已挂载的编辑器将�
 | 精确的节点选择高亮和指针拖拽输入 | 来自 `platejs/react` 的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` |
 | 焦点标记、颜色、边框和堆叠层级 | 复制的注册表 UI |
 
-## 快速上手
+## 快速上手 [#quick-start]
 
 `selectionOf(editor)` 返回活跃的 `Selection | null`（文本、多范围、节点或网格选择，保留具名根节点）。检查 `selection.kind` 可以读取精确的范围、节点 key 或网格单元格。
 
@@ -83,7 +83,7 @@ selectionOf(editor);
 
 在 React 内部访问编辑器请使用[编辑器方法](/docs/editor-methods)，完整的查询和校验规范请参见[选择 API](/docs/api/selection)。
 
-## 焦点与原生选择
+## 焦点与原生选择 [#focus-and-native-selection]
 
 更新模型选择不需要直接写入 DOM 选择。当某个操作需要将输入返回给编辑器时，显式设置选择并聚焦已挂载的编辑器：
 
@@ -99,13 +99,13 @@ focusEditor(editor);
 
 鼠标、键盘、触摸、输入法输入（composition）和原生输入都可以移动浏览器选择。已挂载的编辑器会将这些更改导入模型，并将模型更新导出回 DOM。应用程序代码不应针对普通编辑器行为打补丁修改 `window.getSelection()`。
 
-## 非活跃选择
+## 非活跃选择 [#inactive-selection]
 
 <ComponentPreview name="inactive-selection-demo" caption="Click Add link with or without a selection. The passage stays highlighted while the URL field has focus." />
 
 当焦点移动到标记的控件时，或者点击标记的控件使编辑器失去焦点但未聚焦该控件时（例如 Mac 上的 Safari 处理按钮的方式），Plate 的 `PlateView` 会渲染非活跃选择。该行为是内置的；它不需要 prop、插件、kit 或复制的选择状态。
 
-### 标记焦点目标
+### 标记焦点目标 [#mark-a-focus-target]
 
 将 `data-editor-keep-selection-visible` 添加到可聚焦控件或任何组合祖先上：
 
@@ -119,7 +119,7 @@ focusEditor(editor);
 
 此标记仅在焦点移到别处时保持选择绘制状态。若要让节点内部的微件（widget）处理其自身输入，请使用来自[嵌入微件](/docs/plugin-components#embedded-widgets)的 `data-editor-root-chrome-ignore` 标记。
 
-### 样式化绘制效果
+### 样式化绘制效果 [#style-the-paint]
 
 Plate 发布了中立的输出钩子。产品 CSS 决定其外观：
 
@@ -137,7 +137,7 @@ Plate 发布了中立的输出钩子。产品 CSS 决定其外观：
 
 复制的 `Editor` 注册表组件已经对这两个钩子进行了样式化。
 
-### 焦点行为
+### 焦点行为 [#focus-behavior]
 
 | 焦点目标 | 非活跃绘制 |
 | --- | --- |
@@ -149,13 +149,13 @@ Plate 发布了中立的输出钩子。产品 CSS 决定其外观：
 
 该标记仅控制呈现。它不会修改文档、选择、历史记录、剪贴板或协作状态。
 
-## 节点选择渲染
+## 节点选择渲染 [#node-selection-rendering]
 
 精确的节点选择是模型状态，而非原生浏览器范围。复制的 `Editor` 在 `PlateView` 之后组合了 `NodeSelectionHighlight` 和 `NodeSelectionDrag`，以渲染选中的块并支持空白区域的指针拖拽。`NodeSelectionHighlight` 仅绘制块选择；对象选择将其选中状态留给该对象的组件自行处理。
 
 DOM 规范请参见[节点选择组件](/docs/api/core/plate-components#node-selection)，复制的 Editor 组合请参见[节点选择演示](/blocks/node-selection-demo)。功能 UI（例如块菜单）读取相同的精确节点成员，而不是维护另一个选定节点存储。
 
-## 相关选择功能
+## 相关选择功能 [#related-selection-features]
 
 将特定于功能的行为保留在其归属的功能中：
 
@@ -168,20 +168,20 @@ DOM 规范请参见[节点选择组件](/docs/api/core/plate-components#node-sel
 | 发布和渲染远程选择 | [同步](/docs/sync) |
 | 构建面向标签的选择编辑器 | [多选](/docs/multi-select) |
 
-## API 参考
+## API 参考 [#api-reference]
 
 - [选择 API](/docs/api/selection)
 - [选择方法](/docs/api/editor-transforms#selection-methods)
 - [DOM API](/docs/api/dom)
 - [节点选择组件](/docs/api/core/plate-components#node-selection)
 
-## DOM 协调
+## DOM 协调 [#dom-reconciliation]
 
 每个挂载的 `PlateView` 会按序执行模型后置工作：模型更新、DOM 读取、DOM 或 React 写入，然后是选择导出和修复。焦点恢复、滚动、输入法修复和选择投射共享该视图的生命周期。正常的应用程序操作更新模型选择，并让此宿主协调浏览器。
 
 水平光标移动遵循浏览器的视觉顺序，包括混合方向文本。纯点变换保持逻辑性并在无 DOM 的情况下工作。已挂载的视图根据实时浏览器几何结构解析视觉光标步长，并在缺失 DOM 映射时平稳降级。
 
-## 隐藏和外部内容
+## 隐藏和外部内容 [#hidden-and-external-content]
 
 [DOM 覆盖范围](/docs/dom-coverage)声明隐藏内容是被跳过、在模型中可选择，还是在选择进入之前具象化。复制具有单独的策略，可以包含没有挂载 DOM 的模型内容。
 
@@ -189,11 +189,11 @@ DOM 规范请参见[节点选择组件](/docs/api/core/plate-components#node-sel
 
 [虚拟化渲染](/docs/virtualized-rendering)会省略屏幕外块。模型选择可以跨越整个文档，而浏览器选择和查找仅能看到挂载的内容。当原生搜索、无障碍遍历、打印或 DOM 集成需要整个树时，请使用完整视图。
 
-## 验证选择行为
+## 验证选择行为 [#verify-selection-behavior]
 
 使用[浏览器帮助程序](/docs/browser)来检查模型选择、原生光标或范围、焦点和显示的高亮。断言目标状态后，再次键入以验证文本和光标。仅凭正确的模型范围并不能证明浏览器输入和可见选择是正确的。
 
-## 带有可编辑子节点的对象元素
+## 带有可编辑子节点的对象元素 [#object-elements-with-editable-children]
 
 当块元素同时拥有资产和可编辑子内容时，可以声明 `object: true`。对象是可选择的且在结构上具有隔离性，而其子节点仍是普通的不可隔离可编辑内容。选择宿主节点会聚焦资产并保持原生选择为空。在对象选择上，当页面绘制文本时按下 ArrowDown 会进入其文本，否则移动到下一个块；从前导视觉边界按下 ArrowUp 会返回到对象选择。对同一宿主的块选择则会离开它：方向键会移过选中的块，相邻的对象会变成对象选择。Backspace 或 Delete 会移除选中的宿主。
 

@@ -16,7 +16,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="tiptap" />
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 ```ts title="src/migrations/tiptap-basic.ts"
 import {
@@ -80,13 +80,13 @@ export function openTiptapDocument(rawTiptapJson: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 `detectDocumentFormat` 对 Tiptap 文档返回 `null`，因为 Tiptap 和 ProseMirror 共享 `{ type: 'doc', content }` 外层结构。请始终显式调用 `importTiptap`，或让用户在导入界面中手动选择 Tiptap。
 
-## 扩展与节点映射
+## 扩展与节点映射 [#extension-and-node-mapping]
 
-### 块级与行内节点
+### 块级与行内节点 [#block-and-inline-nodes]
 
 | Tiptap 节点 / 扩展 | Plate 元素结构 | Plate 插件导入 | 说明与有损转换诊断 |
 | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ export function openTiptapDocument(rawTiptapJson: unknown) {
 
 包含子节点或文本的未知块级节点会通过 `fallback-block` 回退为段落；未知的行内节点会通过 `fallback-block` 解包；空的未知节点会触发 `unsupported-node`。非文本块级节点上的节点级 `marks` 会触发 `dropped-mark`。
 
-## 映射自定义 Tiptap 扩展
+## 映射自定义 Tiptap 扩展 [#map-custom-tiptap-extensions]
 
 `customNodes` 接收每个原始 Tiptap 节点（`{ type, attrs?, content? }`），在列表项、表格行以及表格单元格时也会被调用。请读取 `attrs` 中所有有意义的字段，并通过 `ctx.convertChildren` 转换 `node.content`，以保证未读取字段的跟踪过程无损：
 
@@ -182,7 +182,7 @@ export function importCustomTiptap(rawDoc: unknown) {
 }
 ```
 
-## 数据库批量迁移与 `migrateDocument`
+## 数据库批量迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 对存储的数据行以 `lossPolicy: 'reject'` 运行 `importTiptap`，隔离报告有损诊断的行，并将干净的文档传递给 `migrateDocument` 以打上 Plate schema 外层结构：
 

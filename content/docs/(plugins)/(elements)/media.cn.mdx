@@ -12,9 +12,9 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-### 媒体支持
+### 媒体支持 [#media-support]
 - **文件类型**：
   - 图片
   - 视频
@@ -28,7 +28,7 @@ docs:
   - X (Twitter) 帖子
   - 沙箱 iframe 中的其他 `http` 或 `https` URL
 
-### 媒体特性
+### 媒体特性 [#media-features]
 - 可编辑的说明文字（caption）和行内图片 alt 文本编辑
 - 可调整大小的元素
 - 支持图片文本环绕（`left`、`right`），并提供可配置的 `wrapMargin`
@@ -36,7 +36,7 @@ docs:
 - 嵌入 URL 会被标准化为 `url` 和 `provider`，并保留可选的 `sourceUrl` 以支持可逆编辑。
 - 在空行上单独粘贴提供商链接或网络图片 URL，会在该行上方插入内容，并拥有独立的撤销步骤。
 
-### 上传
+### 上传 [#upload]
 - **多种上传方式**：
   - 带文件选择器的工具栏按钮
   - 从文件系统拖放
@@ -52,11 +52,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加完整媒体支持的最快方式是使用 `MediaKit`，它包含预配置的 `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin` 和 `MediaEmbedPlugin` 以及它们的 [Plate UI](/docs/installation/plate-ui) 组件。当编辑器需要支持本地文件时，添加 `UploadKit`。它负责草稿渲染器和上传控件；`MediaKit` 则负责已完成的媒体。
 
@@ -72,7 +72,7 @@ docs:
 - [`MediaPreviewDialog`](#components)：提供视图范围内的全屏图片预览（`MediaPreviewPlugin`）。
 - `MediaUrlDialog`：为工具栏按钮和斜杠命令提供视图范围内的 URL 插入（`MediaUrlPlugin`）。
 
-### 添加 Kit
+### 添加 Kit [#add-kit]
 
 将该 kit 添加到你的插件中：
 
@@ -90,23 +90,23 @@ const editor = createEditor({
 });
 ```
 
-### 配置上传
+### 配置上传 [#configure-uploads]
 
 安装提供商方案或在 `UploadKit` 上提供你自己的 `upload` 处理函数，该函数负责上传 `File` 并解析为持久 URL。有关处理函数、Files SDK 方案、访问策略和环境配置，请参阅[上传文件](/docs/upload)。
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 在创建编辑器时，将媒体插件包含在你的 Plate 插件数组中。
 
@@ -132,7 +132,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
 使用自定义渲染器配置媒体插件。
 
@@ -177,7 +177,7 @@ const editor = createEditor({
   **注意：** 在 Markdown 中，仅包含 `url`、`alt` 和 `title` 的图片写作 `![alt](url "title")`。包含其他属性（如 `width`、`wrap`、`wrapMargin` 或 `crop`）的图片使用 `<img src="…" />`，带说明文字的图片使用包含 `<img />` 和 `<figcaption>` 的 `<figure>`。视频、音频、文件和嵌入内容使用它们自己的标签，例如 `<video src="…">Caption</video>`；嵌入内容保留规范的 `src` 和 `provider`，以及可选的 `sourceUrl` 以便编辑保持可逆。说明文字必须为一个 Markdown 段落。`update.insert` 会从 `<iframe>` 片段中提取 `src`，在空行上单独粘贴提供商链接会通过 [`MediaEmbedRules`](#input-rules) 进行嵌入。原始 `<script>` 和自定义嵌入边框不在支持范围内。若要保留它们，请添加自定义规则。
 </Callout>
 
-### 输入规则
+### 输入规则 [#input-rules]
 
 `MediaKit` 启用了嵌入内容和图片 URL 的粘贴规则。要在你自己的插件上启用它们：
 
@@ -215,7 +215,7 @@ const editor = createEditor({
 引用、表格单元格、分栏或 details 内容区内部的空段落同样支持嵌入。
 在另一个 root 中，当粘贴通过该 root 的视图（通过 `createEditor(editor, { root })` 创建）执行时会进行嵌入。通过主编辑器粘贴到另一个 root 时则保持为链接。
 
-### 说明文字
+### 说明文字 [#captions]
 
 每个图片、音频、视频、文件和嵌入元素都是非空（non-void）对象元素。对象角色使媒体资源具有可选区性、即使说明文字为空也有其意义，且在结构上相互隔离。其直接行内子节点即为说明文字；媒体插件负责 schema 和行为，无需单独的 caption 插件、节点类型或内容根节点。
 
@@ -304,7 +304,7 @@ const emptyCaptionImageNode = {
 
 复制或剪切媒体 `Selection` 会将资源和说明文字一并传递。仅选中文本说明文字则仅传递该文本而不包含资源。在说明文字中按 Enter 键会将未选中的后缀部分移至媒体元素之后的新块中：即媒体容器在该处声明的块（在大多数编辑器中为段落）。当选区延伸到下一个段落时同样适用；媒体资源保持其自身标识。
 
-### 图片环绕与裁剪
+### 图片环绕与裁剪 [#image-wrapping-and-cropping]
 
 `ImagePlugin` 支持直接在图片元素上使用可选的文本环绕布局和非破坏性裁剪属性：
 
@@ -326,17 +326,17 @@ imageInsert(editor, {
 
 HTML 序列化保留了 `wrap`（`data-editor-html-wrap`，解码时回退到 CSS `float: left | right`）、`wrapMargin`（`data-editor-html-wrap-margin`）和 `crop`（`data-editor-html-crop` 加 `<img>` 上的 `clip-path: inset(...)`），以及 `<figure class="editor-image">` 上的计算浮动样式。DOCX 导入和导出目前将图片编码为行内绘图，不支持 `wrap` 或 `crop` 的完整往返支持。
 
-### 上传本地文件
+### 上传本地文件 [#upload-local-files]
 
 [`UploadPlugin`](/docs/upload) 通过应用程序提供的 `upload` 处理函数（`(file, { onProgress, signal }) => Promise<string>`）上传本地文件。它验证一个批次，创建带 key 的草稿槽位，并在文档事务提交后启动请求。已完成的槽位通过安装的媒体插件转换为图片、视频、音频或文件节点。
 
 使用 `uploadSubmit(editor, files)` 提交新批次，使用 `{ slot: key }` 填充已有草稿，使用 `{ kind }` 要求特定上传类型，或使用块放置选项（如 `{ after: key }`）。通过 `uploadRetry(editor, key)` 原位重试失败的活动任务，并通过 `uploadCancel(editor, key)` 取消单个任务。失败的活动任务会保留其本地 `File` 以供明确重试。重新加载的草稿没有本地文件，需要重新选择。有关配置、规则、任务进度和提供商方案，请参阅[上传文件](/docs/upload)。
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-button]
 
 你可以将 [`MediaToolbarButton`](/docs/components/media-toolbar-button) 添加到你的[工具栏](/docs/toolbar)中，以上传和插入媒体。
 
-### 插入工具栏按钮
+### 插入工具栏按钮 [#insert-toolbar-button]
 
 你可以将以下项添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)以插入媒体元素：
 
@@ -353,7 +353,7 @@ export const imageInsertItem = {
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `ImagePlugin`
 
@@ -401,7 +401,7 @@ export const imageInsertItem = {
 
 React `UploadPlugin` 通过与[块拖拽](/docs/dnd)相同的着陆规则，将拖入的文件放置在光标下方的块边缘。被拒绝的放置不会插入任何内容。仅包含 `UploadPlugin` 的编辑器会将拖入的文件视为粘贴的文件，没有着陆规则或否决机制。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `MediaEmbedRules.autoEmbed`
 
@@ -444,7 +444,7 @@ YouTube 播放列表，Vimeo `showcase`、`channels`、`album` 或 `groups` 链�
 
 该规则能识别路径名以 `.apng`、`.avif`、`.bmp`、`.gif`、`.ico`、`.jfif`、`.jpeg`、`.jpg`、`.png`、`.svg` 或 `.webp` 结尾的 URL，并在插入前运行所安装 `ImagePlugin` 的 `isUrl` 和 `transformUrl` 状态。
 
-### 上传任务
+### 上传任务 [#upload-tasks]
 
 | 操作 | 约定 |
 | --- | --- |
@@ -500,7 +500,7 @@ YouTube 播放列表，Vimeo `showcase`、`channels`、`album` 或 `groups` 链�
 
 每个媒体族（`image`、`mediaEmbed`、`audio`、`video` 和 `file`）还从 `platejs/media` 导出了 `<family>Set(editor, input, options)` 和 `<family>SetUrl(editor, { element, url })`。当 `fileInsert` 省略 `name` 时，它会从 URL 路径名推导出默认文件名。
 
-### `imageInsertUrl`（及 `*InsertUrl` 辅助函数）
+### `imageInsertUrl`（及 `*InsertUrl` 辅助函数） [#imageinserturl-and-inserturl-helpers]
 
 每个媒体族（`imageInsertUrl`、`mediaEmbedInsertUrl`、`audioInsertUrl`、`videoInsertUrl`、`fileInsertUrl`）在调用 `getUrl` 之前都会捕获插入目标并运行结构化的 `editor.can` 预检。如果编辑器为只读、处于锁定状态，或在目标位置拒绝插入媒体块，则它会返回 `false` 且不弹出提示框。一旦 `getUrl` 解析完成，操作将调用对应的插入辅助函数，包括 URL 验证和应用程序重写规则。对于取消、无效输入或已被移除的目标，它会返回 `false`。被拒绝（rejected）的解析 promise 会传递给调用方。
 
@@ -519,7 +519,7 @@ export async function insertImageFromDialog(
 
 `getUrlFromDialog` 是一个应用程序函数，返回 URL、`null` 或两者的 promise。Options 接受 `caption`、`select` 以及一个放置选项：插入位置 `at`、源块之后的 `after` 或之前的 `before`。`replaceEmpty` 仅在与 `after` 搭配或未指定放置选项时生效。设置 `replaceEmpty: true` 时，仅当 URL 解析完成时捕获的源块仍为空，才会被替换。移动操作和中途的文本编辑会保留源块的标识和内容。应用程序负责管理 URL 对话框并选择媒体插件。
 
-## Registry 媒体 UI
+## Registry 媒体 UI [#registry-media-ui]
 
 `media-toolbar` 拥有共享的媒体控件（URL 编辑、通过 `inlineEdit` 实现的可选行内字段编辑、说明文字聚焦、删除、焦点恢复以及 `LockPlugin` 锁定门控），并支持 `actions`、`footer`、`override` 和 `keepOpen` 插槽。每个复制的媒体节点直接读取其类型化元素和原始编辑器状态。`media-image` 将 Alt 文本（`Alt text`）、**裁剪**（**Crop**）及其布局工具条（`Block`、`Wrap left`、`Wrap right`，以及在环绕时以 `4` px 步长调节的 `0` 到 `64` px 边距微调器）整合到 `media-toolbar` 中，渲染来自**裁剪**的非破坏性裁剪（八个边缘和角点控制手柄，限制为最小 `10%` 的可见跨度，按 `Enter` 或点击**应用**提交，按 `Escape` 或点击**取消**放弃，点击**重置裁剪**清除），并在双击或点击**预览**（`MediaPreviewPlugin`，使用视图局部的 `initialViewState`）时打开 `media-preview-dialog`，后者负责预览导航、缩放、平移和平移下载行为。`media-image-static` 在静态输出中渲染相同的环绕布局和裁剪内边距。`media-url-dialog`（`MediaUrlPlugin`，使用视图局部的 `initialViewState`）承载由 `insert-toolbar-button`、`media-toolbar-button` 和 `slash`（`/embed` 以及当 `UploadPlugin` 省略某种类型时的 URL 回退）共享的 URL 插入对话框。
 
@@ -534,7 +534,7 @@ export async function insertImageFromDialog(
 
 对于可调整大小的媒体，直接组合使用来自 [`platejs/react`](/docs/api/utils#resizable) 的 `Resizable` 和 `ResizeHandle` 组件。媒体渲染器会通过其作用域内的插件更新提交最终宽度。
 
-## 工具函数
+## 工具函数 [#utilities]
 
 ### `parseMediaEmbedUrl`
 
@@ -546,9 +546,9 @@ export async function insertImageFromDialog(
 | --- | --- | --- |
 | `url` | `string` | 要解析的媒体 URL。 |
 
-## 类型
+## 类型 [#types]
 
-### 媒体元素类型
+### 媒体元素类型 [#media-element-types]
 
 ```tsx
 import type {
@@ -572,7 +572,7 @@ import type { UploadElement } from 'platejs/upload';
 
 `UploadElement` 派生自 `UploadPlugin`，并需要严格的 `kind`：`'audio' | 'file' | 'image' | 'video'`。
 
-### `ParsedMediaEmbed` 与 `MediaEmbedProvider`
+### `ParsedMediaEmbed` 与 `MediaEmbedProvider` [#parsedmediaembed-and-mediaembedprovider]
 
 ```tsx
 export type MediaEmbedProvider =
@@ -601,7 +601,7 @@ export type ParsedMediaEmbed =
 ```
 
 
-## 组件
+## 组件 [#components]
 
 安装用于此插件的复制式 UI 组件：
 
@@ -624,6 +624,6 @@ npx shadcn@latest add @plate/media @plate/media-audio @plate/media-embed @plate/
 <ComponentProps name="media-toolbar" />
 
 <ComponentProps name="media-video" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 在 `Plate Space` 和 `Paper` 旗舰模板中包含 Cloudflare R2 媒体上传、用于受众隔离文档音频概览与 WebVTT 同步的 [`@plate-pro/doc-voice`](/docs/pro/slices/doc-voice) Worker，以及 `plate-deploy-cloudflare` 技能。Plate Business 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)、[`@plate-business/security-kernel`](/docs/business/security-kernel)（包括 SSRF 加固的媒体防护机制和光栅图片涂抹遮蔽）以及 [`plate verify --suite auto`](/docs/business/verify)。详情请参阅[定价](/pricing)。

@@ -18,7 +18,7 @@ docs:
 
 <QuickstartPrompt defaultMode="migrate" defaultFrom="slate" />
 
-## 快速开始
+## 快速开始 [#quick-start]
 
 ```ts title="src/migrations/slate-basic.ts"
 import {
@@ -91,15 +91,15 @@ export function openSlateDocument(rawSlateJson: unknown) {
 }
 ```
 
-## 格式检测
+## 格式检测 [#format-detection]
 
 `detectDocumentFormat` 对 Slate 文档返回 `null`，因为通用的 `NodeJSON[]` 数组和 `{ children }` 对象与 Plate 文档及任意 JSON 数组共享其顶层结构。请始终显式调用 `importSlate`，或在导入界面中提示用户选择 Slate。
 
-## 元素和标记映射
+## 元素和标记映射 [#element-and-mark-mapping]
 
 `importSlate` 将常见的 Slate.js 规范（来自官方 Slate 示例和自定义 Slate 应用）标准化为标准的 Plate 节点。
 
-### 元素
+### 元素 [#elements]
 
 | Slate 元素类型 / 别名 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ export function openSlateDocument(rawSlateJson: unknown) {
 | `mention`（`ref`，`label`，`character`，`value`，`id`） | `{ type: 'mention', id?, ref, label? }` | `MentionPlugin`（`platejs`） | `ref` 解析为 `ref ?? character ?? value ?? id`；非空 `children` 会发出 `dropped-property`。 |
 | `equation`, `inlineEquation` / `inline-equation`（`latex`，`texExpression` 或 `tex`） | `{ type: 'equation' \| 'inlineEquation', id?, latex }` | `EquationPlugin`，`InlineEquationPlugin`（`platejs`） | 非空 `children` 会发出 `dropped-property`。 |
 
-### 文本叶子节点标记
+### 文本叶子节点标记 [#text-leaf-marks]
 
 | Slate 文本叶子节点属性 | Plate 文本标记 | Plate 插件导入 | 说明与有损诊断 |
 | --- | --- | --- | --- |
@@ -127,7 +127,7 @@ export function openSlateDocument(rawSlateJson: unknown) {
 
 带有文本的未知 Slate 元素会通过 `fallback-block` 回退为段落；空的未知元素则触发 `unsupported-node`。
 
-## 映射自定义 Slate 元素与叶子标记
+## 映射自定义 Slate 元素与叶子标记 [#map-custom-slate-elements-and-leaf-marks]
 
 不同应用的自定义 Slate schema 各有不同。对应用特定的元素使用 `customNodes`（读取每个自定义属性，并对容器元素调用 `ctx.convertChildren(node.children)`），对自定义叶子节点属性使用 `customMarks`：
 
@@ -186,7 +186,7 @@ export function importCustomSlate(rawSlateNodes: unknown) {
 }
 ```
 
-## 批量数据库迁移与 `migrateDocument`
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
 
 在通过 `migrateDocument` 盖上 Plate schema 信封之前，对存储的 Slate 数据库行运行带有 `lossPolicy: 'reject'` 的 `importSlate`，以发现未映射的自定义元素或叶子标记：
 

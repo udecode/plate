@@ -13,7 +13,7 @@ description: 将 Plate 文档和白板编译为主题化 HTML 演示文稿、16:
 
 基于 MIT 协议的 [`platejs/labs/deck`](/docs/deck) 幻灯片模型构建。
 
-## 解决的问题
+## 解决的问题 [#what-it-solves]
 
 - 将单个活跃 Plate 文档中的标题、水平分割线和空间画板框架投影为有序幻灯片，无需维护独立的演示文稿文件。
 - 通过 Cloudflare Browser Rendering 编译带有严格 CSP 头部的独立 HTML 演示文稿、多画幅比例（`16:9`、`4:5`、`1:1`、`9:16`）PDF、索引图（contact sheet）以及轮播图图片包。
@@ -21,7 +21,7 @@ description: 将 Plate 文档和白板编译为主题化 HTML 演示文稿、16:
 - 通过 Cloudflare Durable Object 房间同步实时演讲者导航和黑屏状态，具有独立的演讲者和听众 Bearer Token 以及按角色限制作用域的 `.pptx` 下载功能。
 - 在您自己的 Worker 部署中，自动从面向听众的响应中剔除隐藏幻灯片、演讲者备注和画框外的画布草稿内容。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 ```ts
 import type { DeckDocumentInput } from 'platejs/labs/deck';
@@ -41,15 +41,15 @@ export function buildDeckHandler(
 }
 ```
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 使用 `npx shadcn@latest add @plate-pro/deck` 或 `npx @platejs/cli sync @plate-pro/deck` 安装此源码包时，还会将 `@lib/deck/README.md` 复制到您的代码仓库中。该私有参考文档记录了所有导出的类型、Durable Object 绑定、Cloudflare Browser Rendering 选项以及编码 Agent 集成说明。
 
-## 部署与商业版功能包
+## 部署与商业版功能包 [#deploy-and-business-pack]
 
 使用 `plate-deploy-cloudflare` 中的 `deploy-deck-worker.mjs` 部署到 Cloudflare Workers。搭配 [`@plate-business/security-kernel`](/docs/business/security-kernel) 可实现章节脱敏遮蔽与仅追加式审计日志。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Deck](/docs/deck)
 - [Security Kernel](/docs/business/security-kernel)

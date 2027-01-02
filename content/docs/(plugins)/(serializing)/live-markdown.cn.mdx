@@ -10,7 +10,7 @@ description: 使用光标显隐语法和视图模式编辑纯文本 Markdown。
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 保留纯文本 `paragraph` 节点及未篡改的 Markdown 源码，同时在光标离开标记（token）时隐藏语法定界符（`# `、`**`、`_`、`` ` ``、`~~`、`[label](url)`、`> `、`- [ ] `、`---`），并在光标进入时将其显现。
 - 通过 `viewStore`（`useViewStore(LiveMarkdownPlugin, 'mode')`）在每个挂载的视图中独立切换 `Live`、`Source` 和 `Read` 模式，使分栏视图可以显示同一文档的独立视角，且 `Read` 模式会强制视图为只读状态。
@@ -21,7 +21,7 @@ description: 使用光标显隐语法和视图模式编辑纯文本 Markdown。
 
 </PackageInfo>
 
-## 选择 Markdown 模式
+## 选择 Markdown 模式 [#choosing-a-markdown-mode]
 
 Plate 提供了三种不同的 Markdown 方案：
 
@@ -31,17 +31,17 @@ Plate 提供了三种不同的 Markdown 方案：
 | [`MarkdownPlugin`](/docs/markdown) (`platejs/markdown`) | 富文本 Plate AST（`heading`、`table`、`codeBlock`、标记） | Notion 风格的所见即所得编辑，支持无损 Markdown 导入与导出 |
 | [自定义 `decoration` 源](/docs/decorations) (`/blocks/preview-markdown-demo`) | 带有始终可见样式标记的纯文本段落 | 自定义语法高亮或极简阅读器示例 |
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
 npx shadcn@latest add @plate/live-markdown
 ```
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 将 `LiveMarkdownKit` 与 `ParagraphPlugin` 一同注册，并在工具栏中渲染 `<LiveMarkdownModeToolbarButton />`：
 
@@ -90,7 +90,7 @@ export function NotesEditor() {
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 将 `platejs/markdown/react` 中的 `LiveMarkdownPlugin` 直接挂载在基础的 `EditorRoot` 上，无需额外的处理阶段或应用 Provider：
 
@@ -132,7 +132,7 @@ function ModeControls() {
 
 如需在无头环境、SSR 或 `renderStaticHtml` 中使用且不引入 React 或 DOM 依赖，可直接从 `platejs/markdown` 导入 `LiveMarkdownPlugin`、`liveMarkdownGetMode` 和 `liveMarkdownSetMode`。
 
-### 选项
+### 选项 [#options]
 
 使用 `.configure()` 配置显隐粒度、默认视图模式及可选语法方言：
 
@@ -152,7 +152,7 @@ LiveMarkdownPlugin.configure({
 - `reveal`：`'live'` 模式下的定界符显隐粒度：`'token'`（Bear 2 / Obsidian 风格，包含外边界）、`'line'`（当前活动行）或 `'always'`（始终显示弱化标记）。默认为 `'token'`。
 - `syntax`：切换可选的 `==highlight==`、`$math$` / `$$math$$` 和 `[[wikilink]]` 解析开关。三者默认均为 `true`。
 
-### 视图作用域与样式契约
+### 视图作用域与样式契约 [#view-scope-and-styling-contract]
 
 模式保存在每个视图的 `viewStore` 中。调用 `liveMarkdownSetMode(viewEditor, 'read')` 仅会将该视图切换为只读呈现，而不会影响同一文档的其他同级视图。
 
@@ -164,7 +164,7 @@ LiveMarkdownPlugin.configure({
 
 当链接的协议被 Link 的 `allowedSchemes` 允许时即可打开。若未启用 `LinkPlugin`，则默认允许打开 `http`、`https`、`mailto` 和 `tel` 地址。
 
-## 键盘交互行为
+## 键盘交互行为 [#keyboard-behavior]
 
 | 快捷键 | 行为 |
 | --- | --- |
@@ -178,7 +178,7 @@ LiveMarkdownPlugin.configure({
 | `Mod+Shift+E` | 在 `Live`、`Source` 和 `Read` 模式之间循环切换当前视图，同时保留光标和滚动位置。 |
 | `Mod+Click` / `Click` | 在 `Live` 和 `Source` 模式下按 `Mod+Click`，或在 `Read` 模式下直接单击/轻点，即可在新标签页中打开 `[label](url)` 链接。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 可从 `platejs/markdown` 导入独立辅助函数，与 `LiveMarkdownPlugin`（`platejs/markdown/react`）或 `LiveMarkdownPlugin`（`platejs/markdown`）配合使用。
 
@@ -187,12 +187,12 @@ LiveMarkdownPlugin.configure({
 | `liveMarkdownGetMode(editor)` | `LiveMarkdownMode` | 读取当前视图的活动局部模式（`'live' \| 'source' \| 'read'`）。 |
 | `liveMarkdownSetMode(editor, mode)` | `LiveMarkdownMode` | 设置当前视图的活动局部模式，并在设为 `'read'` 时同步视图的只读状态。 |
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs/markdown" runtimeOnly />
 
 <ApiReference entrypoint="platejs/markdown/react" runtimeOnly />
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了用于生成差异极小的 GitHub 与 GitLab `.md`/`.mdx` Pull Request、本地 Markdown 保险库桥接以及保留 frontmatter 的 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，以及用于 `/llms.txt` 和逐页 `.md` 发布的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)。详情请参阅[定价](/pricing)。

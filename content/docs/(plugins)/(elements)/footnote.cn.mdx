@@ -14,7 +14,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 与 GFM 兼容的脚注引用和定义，作为专用的 Plate 节点。
 - 派生的连续显示编号（`literal`、`document` 或按页计算的 `page`），支持排版格式（`decimal`、`lower-roman`、`upper-roman`、`lower-alpha`、`upper-alpha`、`symbol`），既能保证存储的 `ref` 键在 CRDT 同步和 GFM Markdown 中保持稳定，又提供了显式的 `tx.footnote.renumber()` 命令。
@@ -30,11 +30,11 @@ docs:
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 使用 `FootnoteKit` 获取引用和定义组件以及 `[^` 选择器。添加 `MarkdownKit` 用于 Markdown 的解析和序列化。
 
@@ -42,7 +42,7 @@ docs:
 
 <ComponentSource name="markdown" />
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -60,17 +60,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs entities
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 添加行内引用和块级定义。在 `MarkdownPlugin` 中开启 GFM，使 `[^1]` 可以往返转换为脚注。
 
@@ -108,7 +108,7 @@ createEditor({
 });
 ```
 
-### 插入脚注
+### 插入脚注 [#insert-a-footnote]
 
 按 `Mod+Alt+F`（macOS 上为 `Cmd+Option+F`，Windows/Linux 上为 `Ctrl+Alt+F`）或在当前选区调用 `tx.footnote.insert`。这会插入引用，在文档末尾创建匹配的定义，并将光标移动到定义内容中以便直接开始编写。在任何定义内部（无分页或分页模式下）按 `Escape` 可跳回其行内引用：
 
@@ -130,7 +130,7 @@ editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 
 传入 `ref` 可复用现有的 ref；若对应定义已存在，该变换将跳过重复创建步骤。
 
-### 配置编号和格式
+### 配置编号和格式 [#configure-numbering-and-format]
 
 存储的 `ref` 字符串在每次编辑时保持不可变，因此协同同步对等端与具名 GFM 引用（`[^note]`）绝不会发生冲突。`FootnotePlugin` 默认为 `numbering: 'literal'`（直接显示存储的 `ref`），而 `FootnoteKit` 和 `BaseFootnoteKit` 默认为 `numbering: 'document'`（即使在 `[1]` 前面插入脚注，也会按照阅读顺序派生出 `1, 2, 3` 标签）。
 
@@ -161,7 +161,7 @@ import { footnoteRenumber } from 'platejs';
 editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
 ```
 
-### 修复悬空引用
+### 修复悬空引用 [#repair-an-unresolved-reference]
 
 当引用指向一个不存在定义的 ref 时（例如从别处粘贴过来），可以使用 `tx.footnote.createDefinition` 仅创建定义，而无需额外插入引用：
 
@@ -181,7 +181,7 @@ editor.update((tx) =>
 );
 ```
 
-### 在引用与定义之间导航
+### 在引用与定义之间导航 [#navigate-between-reference-and-definition]
 
 来自 `platejs/react` 的 `footnoteFocusDefinition(editor, ref)` 和 `footnoteFocusReference(editor, ref)`
 会将目标滚动到可视区域并通过
@@ -213,7 +213,7 @@ footnoteFocusReference(editor, { ref: '3', index: 1 });
 
 在只读视图中，`FootnoteKit` 组件在普通单击或按 Enter 时直接跳转。引用会跳转到对应注释。注释的返回链接会跳回引用，当多个引用共享该注释时则打开引用选择器；使用方向键可在选择器中移动，按 Enter 即可跳转。跳转后，焦点会移动到目标自身的跳转控件上，因此按 Enter 可跳回。在只读视图中，重复定义仍会显示 `Duplicate` 徽章，但不包含重新编号按钮。
 
-### 处理重复定义
+### 处理重复定义 [#handle-duplicate-definitions]
 
 当定义共享一个 ref 时，按文档顺序排列的第一个定义保持为规范定义；后续定义会被标记为重复项。使用以下命令重新编号后续重复项：
 
@@ -231,17 +231,17 @@ export function normalizeDuplicateFootnote(duplicateKey: NodeKey) {
 
 变换在成功时返回新分配的 ref 字符串，若该路径不是重复定义或请求的 ref 已被占用则返回 `false`。可传入 `ref` 指定特定的空闲 ref，而不是采用下一个可用编号。
 
-### 粘贴注释
+### 粘贴注释 [#paste-notes]
 
 粘贴的定义会落入文档末尾，位于所有已存在块之后、`TrailingBlockPlugin` 维护的空段落之前。其引用以及粘贴内容的其余部分将落在光标所在位置（无论是段落、表格单元格、引用块还是列表项中），光标最终停留在粘贴文本的末尾。当粘贴内容同时包含引用及其定义，且该 ref 已在文档中存在时，跨段落、表格单元格、多单元格选区和粘贴表格中的引用与定义都会自动重新映射到下一个可用的数字 ref。单独粘贴的定义会保留其 ref，以便你显式解决或重新编号重复项。单次撤销即可移除整个粘贴操作。保存在其他块级元素内部的定义将保留在原处。
 
 从注释内部复制的单词将作为普通单词粘贴，不带注释属性。复制完整注释则会予以保留，拖放的注释将落入其释放的位置。
 
-### Markdown 往返
+### Markdown 往返 [#round-trip-markdown]
 
 配置 `syntax: { gfm: true }` 时，引用被序列化为 `[^1]`，定义被序列化为 `[^1]: text`。在 Markdown 中原本可能被视为同一标签的 ref（如 `A` 和 `a`）会被写为不同的标签。输出中缺少定义的引用将反向解析为纯文本，并报告 `markdown-unsupported-node` 警告。
 
-### 导出与粘贴 HTML
+### 导出与粘贴 HTML [#export-and-paste-html]
 
 `serializeHtml` 将每个引用写为指向其注释的链接，每个注释带有一个指向其首个引用的返回链接：
 
@@ -257,17 +257,17 @@ export function normalizeDuplicateFootnote(duplicateKey: NodeKey) {
 
 从 GitHub 渲染的页面（如 README 或评论）中复制的脚注，会按 GitHub 显示的编号粘贴为引用和根定义。粘贴未包含注释的引用将成为未解析的悬空引用。
 
-### 静态、Word 与纯文本输出
+### 静态、Word 与纯文本输出 [#static-word-and-plain-text-output]
 
 `BaseFootnoteKit` 静态组件将每个引用渲染为指向其注释的链接，并为每个规范注释提供一个指向其首个引用的返回链接，ID 由 `footnoteAnchor` 生成。在主根和具名根中，未解析的引用和未引用的定义都会省略 `target` 和 `href`。`EditorStatic` 会跟踪每个脚注的锚点键，以便未更改的脚注块在重新渲染时可以复用；如果自定义静态脚注组件读取了 `read.anchor` 之外的内容（例如定义文本或引用计数），应为其配置 `render: { readsDocument: true }`。Word 导出可生成原生的 `w:footnoteReference` 运行元素和 `word/footnotes.xml` 部分，Word 导入可将 `word/footnotes.xml` 解码回 `footnoteReference` 和 `footnoteDefinition` 节点。纯文本序列化将引用写为 `[<ref>]`，将定义写为 `[<ref>]: <text>`。
 
-### 分页页底脚注与行内透镜
+### 分页页底脚注与行内透镜 [#paged-page-bottom-footnotes-and-inline-lenses]
 
 与 [分页](/docs/pagination) 结合使用时，`FootnotePlugin` 会自动将每页引用的脚注定义投射到该页页脚上方的可编辑 `PagedFootnotesBand` 中，同时保持底层存储的根级尾注结构不变。当光标位于该区域内时，选区和所有编辑都将局限在该脚注内，该区域未显示的块绝对不会受到更改。光标会随着移至其他页面的脚注一同移动，按 `Escape` 可返回其引用。
 
 使用来自 `platejs` 的 `createPageFootnotesLens`，可以在浮动弹出层或 Tufte 边注（`TufteSidenoteLayout`）等自定义界面中，为一个或多个脚注 ref 挂载一个可写的双向 `EditorLens`。
 
-### 自定义渲染
+### 自定义渲染 [#customize-rendering]
 
 使用 `component` 替换为你自己的 React 组件：
 
@@ -311,7 +311,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `FootnotePlugin`
 
@@ -325,7 +325,7 @@ const editor = createEditor({
 
 
 
-## 读取操作
+## 读取操作 [#reads]
 
 从 `platejs` 导入独立的脚注读取辅助函数。每个辅助函数接受一个 `Editor` 或 `Transaction` 作为其首个参数，并直接对当前快照求值。
 
@@ -434,7 +434,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `boolean` | 当 `path` 处的节点是规范定义之后的重复脚注定义时返回 `true`。 |
 
-## 更新操作
+## 更新操作 [#updates]
 
 从 `platejs` 导入独立的脚注更新辅助函数。
 
@@ -545,7 +545,7 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `boolean` | 选区成功移动到引用旁返回 `true`，若引用不存在则返回 `false`。 |
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs/react` 导入 React 聚焦辅助函数。
 
@@ -585,24 +585,24 @@ const editor = createEditor({
 | --- | --- | --- |
 | `return` | `boolean` | 当引用缺失或调用视图未挂载时返回 `false`；在可编辑或只读视图中导航成功后返回 `true`。 |
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" runtimeOnly />
 
 <ApiReference entrypoint="platejs/react" runtimeOnly />
 
-## 已验证行为
+## 已验证行为 [#verified-behavior]
 
 <SpecList spec="footnote" />
 
-## 相关文档
+## 相关文档 [#related-docs]
 
 - [Markdown](/docs/markdown)
 - [导航反馈](/docs/navigation-feedback)
 - [编辑器方法](/docs/editor-methods)
 
 
-## 组件
+## 组件 [#components]
 
 安装该插件复制的代码 UI 组件：
 
@@ -611,6 +611,6 @@ npx shadcn@latest add @plate/footnote
 ```
 
 <ComponentProps name="footnote" />
-## Pro 和 Business
+## Pro 和 Business [#pro-and-business]
 
 针对多目标 Typst、CSP 锁定的 Tufte HTML 以及配合 BibTeX 和 CSL 样式的 Word OOXML `SEQ`/`REF` 引用编译，Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)、[`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)（跨文档反向链接与偏离检查）以及 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)（Typst 和 CSS `@page` PDF 发布）。针对私有化部署的数据室道德墙隔离、基于语料库的引文准入（`verifyCitations`）、WORM 引文审计链和 `plate verify` 幻觉探测，Plate Business 提供了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 与 [`plate verify`](/docs/business/verify) CI。详见[定价页面](/pricing)。

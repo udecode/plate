@@ -21,11 +21,11 @@ Date 添加了在文本中显示日期标签的行内 void 元素。一个必需
 
 </PackageInfo>
 
-## Kit 使用
+## Kit 使用 [#kit-usage]
 
 <Steps>
 
-### 添加 kit
+### 添加 kit [#add-the-kit]
 
 `DateKit` 会安装包含 registry `DateElement` 的 `DatePlugin`。
 
@@ -41,13 +41,13 @@ export const editor = createEditor({
 });
 ```
 
-### 渲染元素
+### 渲染元素 [#render-the-element]
 
 `date` 负责行内包装器、标签、弹出框以及日历选择器。
 
 <ComponentSource name="date" />
 
-### 添加插入操作
+### 添加插入操作 [#add-an-insert-action]
 
 Registry 插入工具栏将 `PLUGINS.date` 映射到插件自带的更新方法。
 
@@ -62,7 +62,7 @@ export const insertInlineMap = {
 
 </Steps>
 
-## 归属关系
+## 归属关系 [#ownership]
 
 | 层级 | 归属 | 作用 |
 |-------|-------|--------------|
@@ -75,17 +75,17 @@ export const insertInlineMap = {
 
 `DatePlugin` 为行内且 void。其文本子节点仅用于满足 Plate 的元素结构要求。
 
-## 手动使用
+## 手动使用 [#manual-usage]
 
 <Steps>
 
-### 安装包
+### 安装包 [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
 当编辑器渲染日历弹出框时，请使用 React 插件。
 
@@ -101,13 +101,13 @@ export const editor = createEditor({
 });
 ```
 
-### 添加静态渲染
+### 添加静态渲染 [#add-static-rendering]
 
 使用 `platejs/static` 渲染只读输出时，请使用基础 kit。
 
 <ComponentSource name="date-static" />
 
-### 插入日期
+### 插入日期 [#insert-a-date]
 
 `DatePlugin` 通过 `date` 事务组提供日期插入功能。
 
@@ -119,7 +119,7 @@ editor.update((tx) =>
 
 </Steps>
 
-## 数据结构
+## 数据结构 [#value-shape]
 
 日期元素存储一个非空的自定义字符串。解析逻辑直接派生自该值，而不是作为第二个字段持久化存储。
 
@@ -146,7 +146,7 @@ const value = [
 | `children` | `[{ text: '' }]` | 行内 void 元素必需的 Plate 子节点。 |
 | `value` | `string` | 必需的规范日期或自定义日期文本。 |
 
-## 日期值
+## 日期值 [#date-values]
 
 `update.insert` 存储一个字符串。
 
@@ -162,7 +162,7 @@ v54 迁移和 Markdown 读取器会在星期匹配时，将 `toDateString()` 文
 
 复制到本地的每个组件会自行构建显示标签。对于临近日期的天数，`DateElement` 会显示 `Today`、`Yesterday` 或 `Tomorrow`，否则显示完整日期（如 `March 23, 2026`）。它在渲染时读取当前时间，因此服务端 HTML 使用的是服务端的当前日期。`DateElementStatic` 始终输出完整日期，因此导出内容永远不会失效。两者默认输出美式英语；修改复制出的本地代码中的 `dateFormat` 和文字即可更改语言。
 
-## 选择器行为
+## 选择器行为 [#picker-behavior]
 
 在只读模式下，`DateElement` 渲染为无交互的行内 `<span>`。在可编辑模式下，点击行内标签会打开带有月份和年份下拉菜单的日历弹出框。
 
@@ -174,7 +174,7 @@ v54 迁移和 Markdown 读取器会在星期匹配时，将 `toDateString()` 文
 
 Registry 元素在行内包装器上使用了 `contentEditable={false}`，因此用户通过日历来编辑日期，而不是在 void 节点内部直接输入文本。
 
-## 格式支持
+## 格式支持 [#formats]
 
 ### Markdown
 
@@ -192,13 +192,13 @@ Date: <date text="sometime next week" />
 
 读取器也支持读取子文本，例如 `<date>sometime next week</date>`。当星期匹配时，它会将 `value` 属性或子文本中的 `toDateString()` 格式文本（如 `<date>Mon Mar 23 2026</date>`）读取为 `value: '2026-03-23'`。
 
-### HTML 与 DOCX
+### HTML 与 DOCX [#html-and-docx]
 
 HTML 序列化会输出 `<time data-editor-html-date="true" data-editor-html-date-value="…">…</time>`，并在规范日历日期中包含标准属性 `datetime="YYYY-MM-DD"`。HTML 解析能够无损双向往返转换 Plate 的 `<time data-editor-html-date="true">` 标签，并将粘贴的 Google Docs 日期智能芯片（`<span data-rich-links="…">`）导入为规范 UTC 日历日期，同时将非日期富链接保留为文本。
 
 DOCX 导出将 `node.value` 作为纯行内文本输出。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | 包 | 用途 |
 |-----|---------|-----|
@@ -209,7 +209,7 @@ DOCX 导出将 `node.value` 作为纯行内文本输出。
 | `parseCanonicalDateValue(value)` | `platejs` | 对有效的 `YYYY-MM-DD` 日期返回 `Date`，否则返回 `undefined`。 |
 | `DateElement` | `platejs` | 带有单个必需 `value` 的元素结构。 |
 
-## 组件
+## 组件 [#components]
 
 安装该插件复制到本地的 UI 组件：
 

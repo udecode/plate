@@ -5,7 +5,7 @@ description: 通过 NodeKey 和位置检查、定位并读取 Plate 文档节点
 
 Plate 文档包含元素节点（`ElementNode`）和文本叶子节点（`TextNode`），通过稳定的 `NodeKey` 句柄和整数文档位置建立索引。
 
-## 类型
+## 类型 [#types]
 
 ```typescript
 import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
@@ -16,7 +16,7 @@ import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
 - `NodeJSON`: `ElementNode | TextNode`
 - `Block`: 解析后的元素条目 `{ key: NodeKey; node: ElementNode; at: number; start: number; end: number; root?: string }`
 
-## 类型守卫
+## 类型守卫 [#type-guards]
 
 #### `isElementNode(node: unknown) => node is ElementNode`
 
@@ -34,7 +34,7 @@ import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
 
 检查 `type` 是否为 `state.schema` 中的文本块。
 
-## 读取节点
+## 读取节点 [#reading-nodes]
 
 #### `nodeOf(reader, key: NodeKey) => NodeJSON | null`
 
@@ -84,7 +84,7 @@ export function inspectBlock(editor: Editor) {
 }
 ```
 
-## 文本与遍历
+## 文本与遍历 [#text-and-traversal]
 
 #### `textOf(reader, target?: NodeKey | Span) => string`
 
@@ -145,6 +145,6 @@ export function changedBlockRanges(receipt: Receipt) {
 
 返回 `node` 在文档坐标系中的位置宽度。
 
-## 导出
+## 导出 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'firstBlock', 'lastBlock', 'blocksIn', 'visitBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />

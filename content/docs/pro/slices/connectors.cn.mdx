@@ -5,12 +5,12 @@ description: 通过支持受保护回写的 OAuth 连接实时 GitHub、Linear�
 
 <ProSliceInfo name="connectors" />
 
-## 包含内容
+## 包含内容 [#what-it-includes]
 
 - **实时外部 smart chip：** 同构 smart-chip URL 与字段解析器、针对 GitHub、Linear、HubSpot 和 Salesforce 的按查看者 OAuth 连接器（带受保护的回写功能）、原始请求体 HMAC Webhook 验证，以及基于 D1 支持的 Cloudflare Worker 处理程序。
 - **批量工作区迁移器：** 具备租约隔离（Lease-fenced）的 Cloudflare Worker，使用 D1 存储作业状态并使用 R2 存储产物，可从 Notion（`2025-09-03` API 及 ZIP 导出）、Confluence v2、GitBook 和 Mintlify 以及 Obsidian、Logseq、`.enex` 和 `.docx` 导入工作区，并在执行 SSRF 检查后将远程媒体重新托管到 R2。
 
-## 安装与部署
+## 安装与部署 [#install-and-deploy]
 
 ```bash
 npx shadcn@latest add @plate-pro/connectors
@@ -19,15 +19,15 @@ npx @platejs/cli sync @plate-pro/connectors
 
 使用 `plate-deploy-cloudflare` Pro 技能中的 `deploy-connectors-worker.mjs` 部署到 Cloudflare Workers。
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 安装或同步时会复制 `@lib/connectors/README.md`，其中包含已安装的文件映射、Smart Chip 和迁移器 Worker 路由前缀、依赖项以及 `deploy-connectors-worker.mjs --check` 命令。
 
-## 搭配的 Business 扩展包
+## 搭配的 Business 扩展包 [#pairing-business-pack]
 
 - [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：SSRF 防御加固的出站防护、Blob 上传隔离区（magic bytes、活动内容、PDF JS、ZIP 炸弹）以及租户 Blob ACL。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [Link](/docs/link)
 - [Markdown](/docs/markdown)

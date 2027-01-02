@@ -13,7 +13,7 @@ export default function HomePage() {
           </li>
         ))}
         <li>
-          <Link href="/dev/sync-m3">Sync M3</Link>
+          <Link href={{ pathname: '/dev/sync-m3' }}>Sync M3</Link>
         </li>
       </ul>
     </main>

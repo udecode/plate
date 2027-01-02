@@ -10,7 +10,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 自动根据文档标题生成目录
 - 根据标题级别（1 到 6）缩进每个条目
@@ -25,11 +25,11 @@ TOC 使用编辑器作用域的 `NodeKey` 值跟踪标题，而不是持久化�
 
 </PackageInfo>
 
-## Kit 使用方式
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加目录功能最快捷的方式是使用 `TocKit`，它包含了预配置的 `TocPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
@@ -37,7 +37,7 @@ TOC 使用编辑器作用域的 `NodeKey` 值跟踪标题，而不是持久化�
 
 - [`TocElement`](#components)：渲染目录元素。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 将该 kit 添加到你的插件列表中：
 
@@ -55,17 +55,17 @@ const editor = createEditor({
 
 </Steps>
 
-## 手动使用方式
+## 手动使用方式 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 在创建编辑器时，将 `TocPlugin` 和 `HeadingPlugin` 包含在 Plate 插件数组中。
 
@@ -81,7 +81,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 使用自定义组件和滚动选项配置 `TocPlugin`。
 
@@ -121,7 +121,7 @@ const editor = createEditor({
 - `TocElement.topOffset`：设置滚动到标题时的顶部偏移量。
 - `TocElement.isScroll`：启用滚动到标题的行为。
 
-### 插入工具栏按钮
+### 插入工具栏按钮 [#insert-toolbar-button]
 
 你可以将此项添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)中以插入目录元素：
 
@@ -136,7 +136,7 @@ export const tocInsertItem = {
 };
 ```
 
-### 滚动容器设置
+### 滚动容器设置 [#scroll-container-setup]
 
 使用从 [Editor](/docs/components/editor) 复制的滚动容器作为编辑器的滚动区域。对于自定义布局，将其渲染在 `<EditorRoot>` 内部并将你的滚动样式应用到它上面。
 
@@ -158,7 +158,7 @@ function Layout() {
 
 </Steps>
 
-## 自定义标题列表
+## 自定义标题列表 [#custom-heading-list]
 
 复制的 `TocElement`、静态的 `TocElementStatic` 以及 Word 导出都会渲染 [`tocHeadings(editor)`](#tocheadings)。若要更改它们列出的标题，请在 `TocPluginOptions` 中传递 `filterHeadings`（或针对自定义标题节点传递 `readHeadingLevel`）。建议将共享选项保存在仅导入 `platejs` 的模块中，以便服务端渲染的静态 kit 也能够导入它。
 
@@ -196,7 +196,7 @@ export const BaseTocKit = [
 
 `tocHeadings(editor)` 会针对活动编辑器或静态渲染调用 [`readTocHeadings`](#readtocheadings)，然后在配置时运行 `filterHeadings(headings, editor)`。
 
-## 插件
+## 插件 [#plugins]
 
 ### `TocPlugin`
 
@@ -228,7 +228,7 @@ export const BaseTocKit = [
   滚动到标题时的顶部偏移量。
   - **默认值：** `80`
 
-## API 参考
+## API 参考 [#api-reference]
 
 从 `platejs` 导入独立的 TOC 辅助函数。
 
@@ -240,7 +240,7 @@ export const BaseTocKit = [
 
 使用显式 `LayoutIntrospector` 或 `layoutIntrospector` store 状态解析标题 key（包括嵌套在 `details` 或 `blockquote` 等容器内部的标题）从 1 开始计数的 `PageBlockLocation`。
 
-### 大纲折叠、提升与 React Hook
+### 大纲折叠、提升与 React Hook [#outline-folding-hoisting-and-react-hooks]
 
 `TocPlugin` 为每个挂载的视图和 root 管理视图局部的 `FoldController` 与 `HoistController` 实例，不会修改文档或静态导出内容：
 
@@ -309,7 +309,7 @@ tocInsert(editor);
 对于组织为最多三层嵌套标签页和子标签页的多根文档（带有单标签页标题大纲、`?tab=` 深度链接、独立的 Pageless 或 Paged 布局以及作用域限制的 Markdown 或 HTML 导出），请安装复制的 `@plate/document-tabs` 注册表组件（`document-tabs-demo`）。
 
 
-## 组件
+## 组件 [#components]
 
 安装此插件复制的 UI 组件：
 
@@ -318,6 +318,6 @@ npx shadcn@latest add @plate/toc
 ```
 
 <ComponentProps name="toc" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 安装 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，以获取自托管的 Cloudflare Worker 和 D1 工作区，提供单标签页 `.md`、`/llms.txt`、`/llms-full.txt` 以及重写的跨标签页 ZIP 打包文件。将其与 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.tabAccess`）和 `plate verify` CI 搭配使用，以实现协议级级联标签页编辑遮蔽、服务端 Agent 标签页写入作用域限制以及零预言机（zero-oracle）`/llms.txt` 标签页遮蔽；详见[定价](/pricing)。

@@ -5,7 +5,7 @@ description: 编写和配置 Plate 插件。
 
 插件作者在插件构造函数中定义独立的字段。应用程序和注册表通过一次终端 `.configure()` 调用来完善描述符，包括在渲染常规节点时的 `component`。
 
-## 方法一览
+## 方法一览 [#method-map]
 
 | 辅助函数 | 适用场景 | 类型行为 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ description: 编写和配置 Plate 插件。
 | `provide(lifecycleFacet, ...)`、`provide(correctionFacet, ...)`、`provide(invariantFacet, ...)` | 编辑器生命周期钩子、提交修正（commit corrections）和准入不变量（admission invariants）。 |
 | `htmlRule` / `markdownRule` / `docxRule` / `plainTextRule` | 插件自有的格式解码与编码。 |
 
-## 使用 `definePlugin` 编写插件
+## 使用 `definePlugin` 编写插件 [#author-with-defineplugin]
 
 从 `build({ options })` 返回 facet 提供项、schema 贡献项和命令覆盖项，并在插件旁导出独立的辅助函数：
 
@@ -86,7 +86,7 @@ export function counterInsertPair(tx: Transaction, count: number): void {
 
 直接将 `tx` 传递给独立辅助函数可以在当前活动事务中组合变更，而无需打开嵌套事务。
 
-## 命令
+## 命令 [#commands]
 
 直接在插件上声明编辑器行为：schema、命令、修正、读取中间件、状态字段、effect 类型、贡献项、生命周期处理程序、激活和验证。
 
@@ -128,11 +128,11 @@ export const TriggerPlugin = definePlugin({
 
 对于独立可复用的 Plate 插件，从 `platejs` 导入 `definePlugin`，并通过 `requires` 声明依赖项。
 
-### 命令 Token 与覆盖
+### 命令 Token 与覆盖 [#command-tokens-and-overrides]
 
 当一个操作需要类型化且可覆盖的意图时，使用来自 `platejs` 的 `defineCommand(name, (tx, input) => ...)`。在更新中使用 `tx.run(Command, input)` 执行命令。在插件的 `build()` 数组中使用 `override(Command, ({ input, next, tx }) => ...)` 注册拦截器。调用 `next()`（或 `next(rewrittenInput)`）委托给下一个覆盖项或命令的基础实现，或者直接返回以截获该命令。插件顺序和可选的 `{ precedence }` 决定处理程序的执行顺序；命令 token 会保留输入和返回类型。
 
-### 键盘快捷键与工具栏订阅
+### 键盘快捷键与工具栏订阅 [#keyboard-shortcuts-and-toolbar-subscriptions]
 
 在 `build()` 内部使用 `keymap(pluginKey, shortcuts)` 声明快捷键。快捷键在只读模式下默认关闭，除非条目显式声明 `readOnly: true` 用于查看器安全的操作。
 
@@ -170,7 +170,7 @@ export const StampPlugin = definePlugin({
 
 为自定义插件接入 React 工具栏按钮时，使用 `useEditorSelector(fn, { dependsOn })`（例如 `{ dependsOn: ['selection', 'marks'] }`）限制状态读取范围，从而让无关的编辑跳过工具栏重渲染。请参阅 [React Hooks](/docs/api/react-hooks)。
 
-### 拒绝与预检（Refusals and preflight）
+### 拒绝与预检（Refusals and preflight） [#refusals-and-preflight]
 
 当准入检查以 `EditorRefusalError` 拒绝某次更新时（例如只读模式、schema 准入、锁定的块、字段角色、Suggesting 或同步开启），Plate 会回滚草稿且不发布任何提交。`editor.update(...)` 返回 `undefined` 并通知拒绝监听器，而不是抛出异常。意外错误（如 `TypeError`）不属于拒绝；它们会回滚草稿并重新抛出异常。
 
@@ -198,7 +198,7 @@ const canBold = editor.can((tx) => {
 });
 ```
 
-### 目标根节点与建议
+### 目标根节点与建议 [#target-roots-and-suggestions]
 
 命令在活动事务（`tx`）内执行，未传递显式目标时继承调用者的视图或选区根节点。当传递包含其根节点的显式 `at` 位置（例如节点 key、活动节点、或限定根节点的作用域点或范围）时，事务将以该根节点为目标。在[编写的更改](/docs/authored-changes#configure-a-view)和 `SuggestionKit` 下，命令在当前活动视图的坐标系中运行。
 
@@ -230,7 +230,7 @@ export function clearHeaderAndBody(editor: Editor, bodyBlockKey: NodeKey) {
 }
 ```
 
-## 声明特性格式映射
+## 声明特性格式映射 [#declare-feature-format-mappings]
 
 `formatFacet` 辅助函数（`htmlRule`、`markdownRule`、`plainTextRule`、`docxRule`）在 `definePlugin({ key, build })` 内部描述单个插件的 schema 如何映射到语义化 HTML、Markdown、结构化纯文本和 DOCX。
 
@@ -256,7 +256,7 @@ export const StrongPlugin = definePlugin({
 
 直接从 `build()` 返回格式规则，与插件的 schema 贡献项并列。完整负载的 MIME 准入和发出属于 `dataTransferFormats`。不要标注映射回调的参数类型。
 
-## 绑定组件
+## 绑定组件 [#bind-a-component]
 
 对于交互式块使用 `nodeView({ type, component })`，对于纯 DOM 规范使用 `domElementSpecFacet`。请参阅[选择渲染层级](/docs/plugin-components#choose-a-rendering-tier)。
 
@@ -280,7 +280,7 @@ export const AppParagraphPlugin = definePlugin({
 
 复制的被动组件（如 `ParagraphElement`）会附加 `.domSpec`，因此即便传递给 `.configure({ component })`，实时编辑仍然通过 `.domSpec` 渲染零 Fiber DOM。不要通过渲染器注册表字段分配节点组件。
 
-## 配置现有字段
+## 配置现有字段 [#configure-existing-fields]
 
 在应用程序或注册表安装插件的位置使用一次 `.configure()`，以更改作者已声明的字段。
 
@@ -296,7 +296,7 @@ export const AppLinkPlugin = LinkPlugin.configure({
 
 对象配置采用 Plate 的合并规则：对象深度合并，数组直接替换，`initialState` 浅合并。`.configure()` 不能发布新能力，且必须作为最终调用。
 
-## 配置相关插件
+## 配置相关插件 [#configure-related-plugins]
 
 在它自己的描述符上配置必需的依赖项，并将该完整的描述符与拥有者一同放置在应用程序或注册表的插件数组中。
 
@@ -332,7 +332,7 @@ export const AppGridPlugins = [
 
 可选能力是普通的数组条目。从同一编写插件派生的终端配置按数组顺序组合：较早的字段将保留，除非较后的配置定义了相同的字段。无关的插件和分化的编写分支不能共享相同的名称。
 
-## 添加 React 绑定
+## 添加 React 绑定 [#add-react-bindings]
 
 在所属的 React 入口点中使用 `createEditor()`（配合 `nodeView()`、`keymap()` 和 `provide(...)`）为可复用的 headless 插件添加 React 行为。应用程序使用者无需仅仅为了设置组件而引入转换。
 

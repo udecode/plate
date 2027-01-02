@@ -16,7 +16,7 @@ docs:
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - 行内 void `mention` 节点，包含必填且非空的 `ref` 以及可选的非空 `label`。
 - 通过 [Combobox](/docs/combobox) 在 `@` 之后输入的文本上方展示弹出层，支持可选的多数据源 `sources`（同步 `items` 与异步 `search`）、分类下钻（按 `ArrowRight` / `Enter` 进入分类，在空查询下按 `Backspace` / `ArrowLeft` 或按 `Escape` 返回上一级）以及 `MentionSourcesProvider`。
@@ -28,11 +28,11 @@ docs:
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 添加 Kit
+### 添加 Kit [#add-the-kit]
 
 `MentionKit` 安装了带有 registry 提及节点、提及弹出层以及触发规则的 `MentionPlugin`，该规则允许在行首、空白字符之后或引号之后输入 `@` 触发。
 
@@ -48,13 +48,13 @@ export const editor = createEditor({
 });
 ```
 
-### 渲染提及
+### 渲染提及 [#render-mentions]
 
 `mention` 负责渲染提及节点和 `MentionCombobox` 弹出层。演示数据位于该 registry UI 文件中，可替换为应用自身的用户、页面或记录数据。
 
 <ComponentSource name="mention" />
 
-### 添加静态渲染
+### 添加静态渲染 [#add-static-rendering]
 
 `mention-static` 将 `MentionPlugin` 与静态提及节点结合使用，用于只读输出。
 
@@ -62,7 +62,7 @@ export const editor = createEditor({
 
 </Steps>
 
-## 架构划分
+## 架构划分 [#ownership]
 
 | 层级 | 归属 | 作用 |
 |------|------|------|
@@ -75,17 +75,17 @@ export const editor = createEditor({
 | `inline-combobox` | Registry UI | 在触发符处渲染浮动列表框、分组、选项项及空状态。 |
 | `platejs/markdown` | Package | 将提及序列化为 `mention:` 链接，并能解析还原。 |
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装 package
+### 安装 package [#install-package]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 在 `afterEditable` 插槽中挂载弹出层：
 
@@ -107,7 +107,7 @@ export const editor = createEditor({
 });
 ```
 
-### 选择项目
+### 选择项目 [#select-an-item]
 
 在选项项的 `onSelect` 中调用提及更新方法。弹出层会在同一事务中移除键入的 `@` 和查询文本。传入 `{ trailingSpace: true }` 可在提及节点位于块末尾时插入尾随空格；否则 `insert()` 会将光标紧跟在提及节点之后。
 
@@ -142,7 +142,7 @@ export function MentionOption({
 
 </Steps>
 
-## 数据结构
+## 数据结构 [#value-shape]
 
 `PLUGINS.mention` 标识该功能，其默认持久化的元素类型为 `mention`。
 可复用代码通过插件 portal 的 `schema.type` 读取配置的类型。
@@ -174,7 +174,7 @@ const value = [
 
 提及元素声明了 `schema.element.void: 'markable-inline'`，因此其空子节点上的 mark 会直接样式化渲染的提及节点，并保留到 HTML、Markdown 和 DOCX 导出中。
 
-## 触发机制
+## 触发机制 [#trigger]
 
 当用户键入 `@` 且 [combobox 规则](/docs/combobox#behavior) 允许时，弹出层将打开。
 
@@ -187,7 +187,7 @@ const value = [
 
 在选定某个选项之前，`@` 和查询内容均作为普通文本保存在文档中。按 Escape 键将关闭弹出层并保留该文本。
 
-## 格式支持
+## 格式支持 [#formats]
 
 ### Markdown
 
@@ -197,11 +197,11 @@ const value = [
 
 序列化为 `<span data-editor-html-mention data-editor-html-mention-label="..." data-editor-html-mention-ref="...">@label</span>`，外部包裹该提及子叶子节点上的任意 mark 标签，且能完整还原 mark 并解析回文档。
 
-### DOCX 与纯文本
+### DOCX 与纯文本 [#docx-and-plain-text]
 
 导出时带有固定的 `@` 前缀（`@${label ?? ref}`）。DOCX 导出时会将已设置的 run mark 应用至提及 run 上。如果其他行内实体需要不同的导出前缀，可定义单独的领域插件。
 
-## API 参考
+## API 参考 [#api-reference]
 
 | API | Package | 用途 |
 |-----|---------|------|
@@ -214,7 +214,7 @@ const value = [
 | `inline-combobox` | 复制的 Registry UI | 处理提及弹出层的列表框和键盘导航，并导出用于排序选项项的 `rankOptions`。 |
 
 
-## 组件
+## 组件 [#components]
 
 安装本插件复制使用的 UI 组件：
 
@@ -223,6 +223,6 @@ npx shadcn@latest add @plate/mention
 ```
 
 <ComponentProps name="mention" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai)，用于多数据源 `@` 上下文注册表及服务端 `<mention>` XML 上下文展开。Plate Business 增加了 [`@plate-business/agent-security`](/docs/business/agent-security)（扩展自 [`@plate-business/security-kernel`](/docs/business/security-kernel)），用于在模型调用前提供故障闭锁的上下文 chip ACL 与敏感数据脱敏。详见[定价页面](/pricing)。

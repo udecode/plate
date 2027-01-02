@@ -26,11 +26,11 @@ Deep Research 在 Plate 现有的 [引用](/docs/pro/slices/docs-press)、[建�
 
 这五个组件均从 `platejs/agent/research` 导入无头的方案、出站和引用辅助函数。
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 从 [编辑器](/docs/editor)、[引用](/docs/pro/slices/docs-press) 和 [建议](/docs/suggestion) 开始。然后安装 Deep Research：
 
@@ -40,7 +40,7 @@ npx shadcn@latest add @plate/deep-research
 
 <ComponentSource name="deep-research" />
 
-### 连接研究生成器
+### 连接研究生成器 [#connect-a-research-producer]
 
 生成器接收经批准的 `plan`、`planDigestSha256` 和受限的 `budget`，并返回捕获的 `sources`、`steps` 以及带有逐字引用证据的 `report`：
 
@@ -61,7 +61,7 @@ export const runResearchBrief: DeepResearchRunProducer = async ({
 };
 ```
 
-### 挂载工作区
+### 挂载工作区 [#mount-the-workspace]
 
 `useDeepResearchWorkspace` 在通过 `AuthoredPlugin` 提议块之前，会针对捕获的快照验证每个断言的摘要片段，并将编辑器包裹在 `<DeepResearchWorkspace>` 中，使 IEEE `[1]` 胶囊标记与实时来源元数据保持同步。
 
@@ -151,7 +151,7 @@ export function ResearchBriefEditor(props: {
 
 </Steps>
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 - **Plate Pro (`@plate-pro/deep-research`)** 增加了自托管的 Cloudflare D1 和 Cron 可恢复 Worker，具有原子级调度前租约与预算预留功能、5 个自带（BYO）搜索与抓取适配器（`tavily`、`exa`、`brave`、`firecrawl`、`mcp-search`）以及带 SSRF 检查的抓取、`Persistent` 异步完成、Playwright 证明测试套件，并通过 `plate-deploy-cloudflare` 实现一键部署。参见 [Deep Research 模块](/docs/pro/slices/deep-research) 和 [定价](/pricing)。
 - **Plate Business (`policy.deepResearch`)** 增加了服务端 `ResearchEgressFirewall`（双通道 provider 与 web-fetch 策略、双传输 SSRF 及逐跳重定向检查、单调 CaMeL 能力污染与多层机密 DLP、对称 CSPRNG Spotlighting、服务端解析的 `CloudSafe` 与摘要基线核对、内容绑定的单次使用 `onAdmit`、每次运行哈希链式 WORM `pr1.deep-research.` 凭证），并通过 `plate verify --suite ai-sandbox` 提供确定性 CI 反例。参见 [Agent 安全](/docs/business/agent-security)、[Plate Verify CI](/docs/business/verify) 和 [定价](/pricing)。

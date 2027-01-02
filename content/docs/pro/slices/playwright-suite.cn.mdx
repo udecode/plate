@@ -5,7 +5,7 @@ description: 针对键入、输入法（IME）输入、斜杠菜单、表格、I
 
 <ProSliceInfo name="playwright-suite" />
 
-## 解决的问题
+## 解决的问题 [#what-it-solves]
 
 包含分布在 18 个文件中的 16 个可运行 Playwright 验证测试套件（包括共享工作区辅助函数和指南）：
 
@@ -15,7 +15,7 @@ description: 针对键入、输入法（IME）输入、斜杠菜单、表格、I
 - **音频、记忆与调研：** 验证文档音频播放、内联 Audio Summary 触发器、语音听写、Agent 项目记忆、无痕模式、线程分支、Always Ask 自动化以及深度调研引用。
 - **即插即用的自托管运行器：** 接受标准的 Playwright `Page` 和 `APIRequestContext` 实例，提供可配置的路由与选择器，可在本地及自建 CI 中运行，零外部网络流量。
 
-## 快速开始
+## 快速开始 [#quickstart]
 
 ```ts title="tests/editor.spec.ts"
 import { expect, test } from '@playwright/test';
@@ -37,7 +37,7 @@ test('verifies core editor flows', async ({ page }) => {
 });
 ```
 
-### Local-first 工作区、E2EE 中继、FTS5 搜索与分支审查
+### Local-first 工作区、E2EE 中继、FTS5 搜索与分支审查 [#local-first-workspace-e2ee-relay-fts5-search-and-branch-review]
 
 ```ts title="tests/workspace-local-sync.spec.ts"
 import { test } from '@playwright/test';
@@ -69,11 +69,11 @@ defineWorkspaceLocalSyncProofSuite({
 });
 ```
 
-## 包含私有参考文档
+## 包含私有参考文档 [#private-reference-included]
 
 通过 `npx shadcn@latest add @plate-pro/playwright-suite` 安装或使用 `npx @platejs/cli sync @plate-pro/playwright-suite` 更新时，还会将 `~/tests/e2e/plate-proof-suite.md` 复制到代码仓库中的测试辅助函数旁。该私有参考文档记录了核心验证函数、选择器覆盖、超时配置以及 CI 集成注意事项。
 
-## 相关内容
+## 相关内容 [#related]
 
 - [单元测试](/docs/unit-testing)
 - [Plate Verify CI](/docs/business/verify)

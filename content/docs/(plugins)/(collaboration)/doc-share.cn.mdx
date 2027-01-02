@@ -22,11 +22,11 @@ docs:
 
 客户端组件控制本地 UI 呈现（访客为 `readOnly`，评论者为 `authoredSetView(editor, { intent: 'propose' })`，导出触发器被禁用）。客户端编辑器设置绝不能替代真正的权限校验；请务必在服务器端实施真正的角色、链接有效期和导出控制。
 
-## Kit 使用
+## Kit 使用 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 首先配置 [Editor](/docs/editor) 和 [Suggestions](/docs/suggestion)，然后添加文档共享组件：
 
@@ -36,7 +36,7 @@ npx shadcn@latest add @plate/doc-share @plate/doc-share-static
 
 <ComponentSource name="doc-share" />
 
-### 组合共享和评审面板
+### 组合共享和评审面板 [#compose-the-sharing-and-review-panels]
 
 ```tsx title="components/editor/shared-review-editor.tsx" showLineNumbers
 'use client';
@@ -134,7 +134,7 @@ export function SharedReviewEditor() {
 }
 ```
 
-### 服务端渲染的静态快照
+### 服务端渲染的静态快照 [#server-rendered-static-snapshot]
 
 在服务端组件（Server Components）中使用 `<DocumentShareSummaryStatic>`，零 JS 呈现协作者、有效访客链接、导出策略、未解决的评论任务和命名版本摘要：
 
@@ -148,7 +148,7 @@ export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSum
 
 </Steps>
 
-## 运行时约定
+## 运行时约定 [#runtime-contracts]
 
 - **角色映射（`roleToSyncAccess` 与 `resolveEffectiveDocAccess`）：** `owner` 和 `editor` 解析为带有 `decide: true` 的 `syncAccess: 'edit'`；`commenter` 解析为带有 `decide: false` 的 `syncAccess: 'suggest'`；`viewer` 解析为带有 `decide: false` 的 `syncAccess: 'read'`。
 - **单次显现的共享链接：** 原始访客链接密钥在创建时仅显示一次，位于 `#token=<secret>` 哈希片段中（从不使用 `?token=` 查询参数），并在对话框关闭时从组件状态中清除。
@@ -156,7 +156,7 @@ export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSum
 - **双文档对比（Two-Doc Compare）：** `TwoDocCompareDialog` 会同时对源文档导出权限（`source-export-disabled`）和目标文档写入权限（`target-write-denied`）进行门控校验，使用 `<DocumentDiff>` 预览差异，并通过 `compare` 和 `proposeComparison` 将更改作为被跟踪的建议插入。
 - **浏览器客户端辅助函数（`platejs/labs/doc-share`）：** `createDocShareClient` 调用 `/v1/doc-share/*` 路由，无需将服务端 Worker 代码导入浏览器打包产物中。可与 `createDocShareDialogHandlers`、`fetchDocShareBundle`、`createDefaultDocSharePolicy`、`consumeShareTokenFromHash`（读取 `#token=...` 并通过 `history.replaceState` 仅清除 `token`）、`getOrCreateShareRedemptionId` 和 `redeemShareToken` 搭配使用。
 
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 - **Plate Pro (`@plate-pro/doc-share`):** 自托管 Cloudflare Workers + D1 持久化（`createD1DocShareStore`、`createDocShareWorker`），用于协作者成员管理、具有原子兑换领取的 256 位 CSPRNG 过期访客链接、Durable Object 房间令牌、评论任务和命名版本，并配合 `platejs/labs/doc-share` 中的 `createDocShareClient` 使用。详见 [Document Share Pro Slice](/docs/pro/slices/doc-share)。
 - **Plate Business (`@plate-business/security-kernel` + `plate verify --suite sync-security`):** 服务端强制实施的 Commenter 仅建议（suggest-only）围栏以防陈旧授权、链接撤销时主动逐出 WebSocket 对等端、跨干净导出和双文档对比的服务端导出拦截、零预知（zero-oracle）历史与对比访问控制列表（ACL）、评论任务防伪造以及签名 WORM 凭证。详见 [Security Kernel](/docs/business/security-kernel)、[Plate Verify CI](/docs/business/verify) 和 [Pricing](/pricing)。

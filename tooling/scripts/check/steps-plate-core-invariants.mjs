@@ -266,7 +266,7 @@ export const plateCoreInvariantSteps = [
     name: 'editor-fsm-bfs',
     cores: 1,
     lane: 'packages',
-    private: false,
+    private: true,
     landInvariant: true,
     run: 'pnpm check:editor-fsm-bfs',
     light: true,

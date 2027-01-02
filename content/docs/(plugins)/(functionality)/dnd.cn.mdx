@@ -7,7 +7,7 @@ description: 拖动块在文档内移动它们，或在编辑器之间复制它�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 通过把手（handle）拖动块。选中的块，或列表项及其嵌套项，会一起移动，落位后的块保持块选中状态。
 - 点击或右键点击把手会块选中其对应的块，包括点击的图片，因此块高亮会取代图片的外圈光晕和工具栏。
@@ -21,17 +21,17 @@ description: 拖动块在文档内移动它们，或在编辑器之间复制它�
 
 </PackageInfo>
 
-## 套件用法
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 `DndKit` 基于 `platejs/dnd`（`DndPlugin`）和 `platejs/dnd/react`（`DndPlugin`、`DndExternalDropProvider`、`useDndDropIndicator`、`readDndGutterTop`、`startNativeBlockDrag`、`setExternalDragGhost`、`copyBlockLink`）构建。它为任意深度的每个可选块添加一个把手（例如引用块、details、分栏和表格单元格内的块），并仅显示鼠标悬停的最内层块的把手。表格行、单元格、分栏项、details summary 以及对象内部的块（例如白板的便签、形状或箭头标签）不会获得把手。它还绘制放置指示器，将外部拖放（例如侧边栏页面）路由到块边缘或面板侧边停靠区，并绑定键盘移动操作。拖放使用浏览器的原生事件；不需要外部拖拽库或额外依赖。
 
 <ComponentSource name="dnd" />
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -47,15 +47,15 @@ const editor = createEditor({
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
-### 多个编辑器
+### 多个编辑器 [#multiple-editors]
 
 <ComponentPreview name="dnd-multi-editor-demo" caption="Drag blocks between two separate editors to move or copy content across editor instances." />
 
 基于同一个编辑器的两个 `EditorRoot` 是同一个文档的两个视图，因此在它们之间拖拽会移动块。放置到另一个独立的编辑器中则会执行复制，且源编辑器保留其块。
 
-### 表格与分栏
+### 表格与分栏 [#tables-and-columns]
 
 <ComponentPreview name="dnd-multi-editor-demo" defaultTab="table" caption="Drag table row handles to reorder rows and drag external blocks into or out of table cells." />
 
@@ -63,11 +63,11 @@ const editor = createEditor({
 
 将块拖放到顶层块的行内末尾边缘（在从左到右文本中为右边缘）的高度中间半区，指示器将变为垂直方向：放置操作会将这两个块放入一个新的双栏组中。顶层块旁边的编辑器侧边内边距在其整个高度范围内也有相同效果。右侧内边距将放置的块置于其后，左侧内边距则置于其前。仅当指针超过拖拽起始点 20px 时，内边距判定才会生效，因此直接从内边距中的把手向下拖拽仍然会落在上方或下方。在分栏内部的块旁边拖放，会在该组中添加一列，最多支持五列。一个分栏组绝不会嵌套在另一个分栏组中，并且表格单元格、引用块或 details 内容区内的块不接受侧边放置。
 
-### 文件拖放
+### 文件拖放 [#file-drops]
 
 React `UploadPlugin` 负责放置拖入的文件，复制的 [Upload](/docs/upload) 套件会安装它。文件拖放显示相同的指示器，并且仅落在每个文件可生成一个上传块的位置。若浏览器在拖拽过程中隐藏了文件数量，指示器将按照单块进行校验。放置操作本身会检查每个文件。被拒绝的放置不会插入任何内容。
 
-## 自定义拖拽把手
+## 自定义拖拽把手 [#custom-drag-handle]
 
 编辑器自身处理所有 `dragover` 和 `drop` 事件。它寻找落位点、发布指示器并执行传输。把手仅用于启动拖拽，由一个组件负责绘制指示器。
 
@@ -128,7 +128,7 @@ export const DragHandlePlugin = definePlugin({ key: 'dragHandle', build() { retu
 
 指示器在每次 `dragover` 时都会移动，因此使用 `transform` 对其定位，这样可以跳过重排（layout）。分栏项呈水平排列，因此它们的指示器属性为 `axis: 'x'`。使用 `line.x`、`line.y` 和 `line.height` 绘制垂直线。
 
-### 拖拽图像
+### 拖拽图像 [#drag-image]
 
 `drag.start` 还会返回被拖拽块的非活跃克隆节点（剔除 `iframe`、`embed` 和 `object` 后代，以避免嵌入内容拖慢拖拽启动）以及指针相对于第一个块的偏移量。套件的 `startBlockDrag` 会在被拖拽块上方以半透明度放置最多三个块（选中更多块时追加一个 `+N more` 胶囊标记），且不带背景，然后将它们作为拖拽图像交给浏览器：
 
@@ -171,7 +171,7 @@ function DragImageButton({ editor, nodeKey }: NodeViewProps) {
 
 只有淡化的块会跟随指针。自行绘制背景的块（如代码块或表格单元格）会保留该背景并保持半透明度。
 
-## 以编程方式移动块
+## 以编程方式移动块 [#move-blocks-programmatically]
 
 `replace` 执行与放置相同的规则。每次调用都是一个撤销步骤，并返回其执行结果。
 
@@ -228,7 +228,7 @@ function moveBlockBeside(sourceKey: NodeKey, previousKey: NodeKey) {
 }
 ```
 
-### 拒绝落位
+### 拒绝落位 [#refuse-a-landing]
 
 块只要满足目标 Schema 允许即可落位。当 Schema 允许但具体特性不允许（例如拖入另一个表格的行）时，插件可通过 `transferFacet` 处理器进行拒绝。在列表等特性完成调整后，它会在每次拖拽、键盘移动和 `replace` 调用的最终边缘上运行。
 
@@ -243,7 +243,7 @@ export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; }
 
 要移动或自定义落位边缘（例如跳过列表项的嵌套项），可以通过 `transferFacet` 提供一个处理器；随后 Schema 和传输处理器会检查最终的落位。
 
-### 定型放置的块
+### 定型放置的块 [#shape-dropped-blocks]
 
 块的复制或移动可以通过 `insertSlice` 和 `insertSlice` 从落位点继承属性，正如 List 会将放置的项纳入其旁边的列表中一样。在 `schemaContribution(...)` 中使用 `landing: 'adopt'` 声明每个要继承的属性，并在同一个插件 `build()` 数组中提供 `insertSlice`：
 
@@ -273,7 +273,7 @@ export const GroupPlugin = definePlugin({
 
 如果对节点类型未声明 `landing: 'adopt'` 的属性、对 `type` 或内容根节点、或在有效载荷之外进行补丁修改，整个传输将被拒绝并返回 `policy`，因此本示例仅对放置的段落应用补丁。移动操作会保留其块及键名。编辑器会在同一次更新中对移动的块设置补丁，因此一次撤销即可恢复两者。设置为 `null` 的移动补丁将被拒绝并返回 `policy`。Schema 和否决逻辑（veto）会对打了补丁的块进行校验。放置指示器也会执行读取操作，针对每个候选边缘执行一次，因此它仅绘制拖放允许落位的边缘。
 
-### 在块旁构建
+### 在块旁构建 [#build-beside-a-block]
 
 只有当某个特性通过 `transferFacet` 处理侧边传输时，块侧边的放置才能生效：
 
@@ -293,7 +293,7 @@ export const SideColumnDropPlugin = definePlugin({
 
 带有 `target` 时，外壳（shell）会替代目标的位置，目标则移入该槽位中。不带时，返回 `ancestor` 和 `edge` 可将外壳置于目标之前或之后，或者其向上数级的祖先节点之前或之后，正如 Column 在某个块所在列旁边新增一列所做的那样。被拖拽的块移入 `payload` 所在的槽位，所有操作都在一个撤销步骤内完成。其特性族范围超出自身的目标（例如带有嵌套项的列表项）将被拒绝。Schema 会检查填充后的外壳及各个槽位，并且所有否决逻辑都会在设置了 `wrap` 的情况下运行；替代目标位置的包裹操作还会以目标作为有效载荷运行否决逻辑。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### `replace(editor, input)`
 
@@ -331,16 +331,16 @@ export const SideColumnDropPlugin = definePlugin({
 | `axis` | `'x' \| 'y'` | 堆叠块为 `y`，并排项（如分栏）以及块侧边放置为 `x`，此时 `edge` 表示左侧（`before`）或右侧（`after`）。 |
 | `line` | `{ x: number; y: number; width: number; height: number }` | 边缘的视口矩形，在 `y` 轴上高度为零，在 `x` 轴上宽度为零。 |
 
-### DOM 拖拽 API
+### DOM 拖拽 API [#dom-drag-api]
 
 [`DndPlugin`](/docs/api/dom#drag-and-drop) 为自定义把手驱动拖拽会话和放置目标。
 
 
-## 验证行为
+## 验证行为 [#verified-behavior]
 
 <SpecList spec="dnd" />
 
-## 组件
+## 组件 [#components]
 
 为该插件安装复制的 UI 组件：
 
@@ -349,6 +349,6 @@ npx shadcn@latest add @plate/dnd
 ```
 
 <ComponentProps name="dnd" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 `Plate Space` 和 `Paper` 旗舰模板，内置块拖拽把手、多栏放置布局以及位于 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) 中的跨浏览器 Playwright 检查。请参阅[定价](/pricing)。

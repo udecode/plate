@@ -17,12 +17,12 @@ Pro 模板基于 `platejs@54` 构建；可使用 `plate-upgrade` 升级定制化
 
 Space 是一个基于 Plate 构建的协同 Web 工作区 monorepo，采用 Cloudflare Workers、D1 以及 Durable Object 实时同步。该 monorepo 还包含由相同 Worker API 支持的早期预览版 Electron 桌面端和 Expo 移动端配套应用。
 
-### Web（`apps/web`，现已可用）
+### Web（`apps/web`，现已可用） [#web-appsweb-available-now]
 
 - **技术栈：** Plate、复制的 `@plate/*` shadcn UI、TanStack Start、Cloudflare Workers + Durable Objects（`platejs/sync/server`）、D1、R2 和 Browser Rendering。
 - **包含的 Web 工作流：** 层级工作区侧边栏、斜杠命令、AI 菜单与 Copilot、块级拖拽、表格、多媒体、评论、建议以及实时多标签页协同。
 
-### 桌面端和移动端（`apps/desktop` 与 `apps/mobile`，早期预览）
+### 桌面端和移动端（`apps/desktop` 与 `apps/mobile`，早期预览） [#desktop-and-mobile-appsdesktop-and-appsmobile-early-preview]
 
 - **当前包含功能：**
   - **移动端（`apps/mobile`，Expo SDK 58）：** 离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器、`+` 块插入面板、平板分屏视图以及移动端 Ask AI。
@@ -32,7 +32,7 @@ Space 是一个基于 Plate 构建的协同 Web 工作区 monorepo，采用 Clou
 - **开发中（尚未原生支持）：** 移动端离线冲突解决 UI、op/CRDT 离线合并、原生媒体上传和分享接入、桌面端离线 Local-first 持久化、移动端数据库/看板视图、原生拖拽页面重新排序（目前提供免拖拽的「移动到」功能），以及 Expo SDK 58 之外的自定义原生后台同步或语音模块。
 - **购买方自理：** Bundle ID、Apple/Google/Windows 代码签名与公证、EAS `projectId` 及 App Store / Google Play 提审，以及 `electron-updater` 发布源配置。
 
-### 克隆并部署
+### 克隆并部署 [#clone-and-deploy]
 
 ```bash
 git clone https://github.com/plate-pro/space.git
@@ -86,7 +86,7 @@ npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --tok
 
 使用 `plate-deploy-cloudflare` 部署到 Cloudflare Workers，或通过 `plate-deploy-vercel` 部署到 Vercel 并搭配一个同步 Worker。与 Plate Business 结合使用时，Plate Agent 会集成 `@plate-business/security-kernel` (Core) 以及 `@plate-business/agent-security`。
 
-## 独立移动端离线同步 SDK
+## 独立移动端离线同步 SDK [#standalone-mobile-offline-sync-sdk]
 
 若要将现有的 Expo + `react-native-webview` 应用连接到 Plate Durable Object 房间，而无需采用完整的 Plate Space 移动应用，可以安装构建在 MIT `@plate/mobile-webview-bridge` 之上的无头 `@plate-pro/mobile-sync` SDK。它提供了本地 SQLite 缓存和离线变更发件箱（mutation outbox），同时由你自行提供 Expo Router 页面、导航外壳和应用品牌定制。详见 [Mobile Sync SDK](/docs/pro/slices/mobile-sync) 和 [Mobile WebView](/docs/mobile)。
 
@@ -95,6 +95,6 @@ npx shadcn@latest add @plate-pro/mobile-sync
 npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
 ```
 
-## 保持模板最新
+## 保持模板最新 [#keeping-templates-up-to-date]
 
 所有 3 款旗舰模板都会将源代码直接复制到你的仓库中，以便你修改每个组件、Schema 和路由。运行 `plate-upgrade` 和三方合并命令 `npx @platejs/cli sync` 即可拉取最新的 Plate 发布版本，而不会覆盖本地定制内容。如果你的订阅到期，根据 [许可证（License）](/docs/license)，你依然拥有永久运行和发布已安装模板的权利。

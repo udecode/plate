@@ -19,7 +19,7 @@ export function watchDocumentEdits(
 }
 ```
 
-## Receipts 与 steps
+## Receipts 与 steps [#receipts-and-steps]
 
 `Receipt` 包含以下内容：
 
@@ -47,7 +47,7 @@ export function insertAndCheck(editor: Editor, text: string) {
 }
 ```
 
-## 跨变更锚点
+## 跨变更锚点 [#anchors-across-changes]
 
 使用 `doc.anchor(target)` 和 `doc.locate(anchor)` 在编辑、撤销/重做或同步提交之间固定 `Point` 或 `Span`：
 
@@ -60,7 +60,7 @@ export function trackRangeAcrossEdits(editor: Editor, range: Span) {
 }
 ```
 
-## 适配外部内容
+## 适配外部内容 [#fit-external-content]
 
 解析、粘贴和导入边界以 `Slice` 形式承载开放内容。使用 `sliceOf(children, openStart?, openEnd?)` 构建切片，并通过 `insertSlice` 或可覆盖的 `InsertSlice` 命令插入它：
 
@@ -99,6 +99,6 @@ editor.update((tx) => {
 
 使用 `encodeSlice`、`decodeSlice`、`parseSlice` 和 `copySlice` 在剪贴板或网络边界之间编解码切片。
 
-## 导出项
+## 导出项 [#exports]
 
 <ApiReference entrypoint="platejs" symbols={['hasEdits', 'sliceOf', 'insertSlice', 'InsertSlice', 'encodeSlice', 'decodeSlice', 'parseSlice', 'copySlice']} />

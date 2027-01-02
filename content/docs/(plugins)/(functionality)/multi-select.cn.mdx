@@ -9,13 +9,13 @@ docs:
 
 `SelectEditor` 是一个单行编辑器，其值为一组 chip 列表。每个选中的标签都是一个行内 chip，因此光标可以在 chip 之间移动，按 Backspace 或点击每个 chip 的删除按钮可以移除它，按 `Cmd/Ctrl+Z` 可以撤销 chip 的更改，并且 chip 可以像文本一样进行复制、粘贴和拖拽。下拉菜单会根据输入的搜索内容对 `items` 进行过滤。
 
-## 安装
+## 安装 [#installation]
 
 <ComponentInstallation name="select-editor" inline />
 
 安装该项会添加 `select-editor.tsx`（导出 `SelectEditor`、`SelectTagPlugin`、`TagPlugin`、`TagElement` 和 `SelectItem`）以及 `select-tags.ts`（包含 chip 插件和命令）。
 
-## 用法
+## 用法 [#usage]
 
 ```tsx showLineNumbers
 import * as React from 'react';
@@ -45,15 +45,15 @@ export function LabelsField() {
 
 `onValueChange` 必须同步更新 `value`。每当 `value` 与 chips 不一致时，输入框都会将其协调回来，因此延迟设置的值（例如在 transition 内部）会先还原更改。对于非受控输入框，请传入 `defaultValue` 而非 `value`。
 
-## 示例
+## 示例 [#examples]
 
-### 表单
+### 表单 [#form]
 
 该输入框会将表单库的 `ref`、`onBlur` 以及 ARIA 属性转发给可编辑区域。
 
 <ComponentSource name="select-editor-demo" />
 
-## 行为
+## 行为 [#behavior]
 
 - 输入即可搜索。`ArrowUp` 和 `ArrowDown` 移动当前激活选项，`Enter` 在光标处选取该项，并将光标保持在刚插入的 chip 后面。搜索内容的前导空格会自动被去除。
 - 传入 `creatable` 可以在搜索两个或更多字符且未匹配到现有标签时提供创建选项。不启用 `creatable` 时，无匹配的搜索会显示 `No results found.`，同时原生 chip 的复制、粘贴和拖拽依然可用。
@@ -67,7 +67,7 @@ export function LabelsField() {
 
 若要自定义这些规则，请编辑复制出来的 `select-tags.ts` 中的 `SelectTagPlugin`，该文件还导出了 chip 命令 `getSelectTagItems`、`clearSelectTagSearch`、`moveSelectTag`、`pickSelectTag`、`removeSelectTag` 和 `replaceSelectTagItems`。若要更改按键绑定，请编辑 `select-editor.tsx` 中的字段按键处理器。
 
-## API 参考
+## API 参考 [#api-reference]
 
 ### SelectEditor
 

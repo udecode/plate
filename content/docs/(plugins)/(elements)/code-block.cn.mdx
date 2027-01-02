@@ -7,7 +7,7 @@ description: 渲染支持语法高亮、语言选择和自动换行的代码块�
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
 - 代码块语法高亮
 - 支持多种编程语言
@@ -20,11 +20,11 @@ description: 渲染支持语法高亮、语言选择和自动换行的代码块�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加代码块最快的方法是使用 `CodeBlockKit`。它组合了 `CodeBlockPlugin` 以及可移除的 `CodeHighlightPlugin`，并内置了三反引号输入规则和 [Plate UI](/docs/installation/plate-ui) 组件。
 
@@ -32,7 +32,7 @@ description: 渲染支持语法高亮、语言选择和自动换行的代码块�
 
 - [`CodeBlockElement`](#components)：渲染代码块容器。其工具栏仅针对该块切换长文本折行；传入 `defaultLineWrap` 可默认开启换行。换行状态保存在视图中，不会存储在文档里。`CodeBlockElementStatic` 则接受 `lineWrap` 参数。
 
-### 添加 Kit
+### 添加 Kit [#add-kit]
 
 将 Kit 添加到你的插件列表中：
 
@@ -50,7 +50,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 语法配色
+## 语法配色 [#syntax-colors]
 
 代码块组件通过 CSS 变量为高亮 token 上色，因此同一套数值即可同时控制编辑器、CodeMirror 视图和静态输出的样式。安装 `code-block` 或 `code-block-static` 会将它们的浅色和深色变量值添加到样式表中。你可以在样式表中进行修改：
 
@@ -82,11 +82,11 @@ const editor = createEditor({
 
 Word 导出功能在 `docx-export.tsx` 中使用自带的类型化样式预设（`DOCX_EXPORT_STYLES.codeBlock.syntax`）来设置代码样式，由于它无法读取应用程序的 CSS 变量，因此将浅色值硬编码为固定颜色。如果修改了浅色值，也请同步修改这部分内容。
 
-## 大规模代码块
+## 大规模代码块 [#high-scale-code-blocks]
 
 `CodeBlockKit` 将代码保存在原生编辑器 DOM 中。当单个代码块包含足够多的文本或语法 token 导致 DOM 开销过大时，可显式使用 `CodeBlockCodeMirrorElement`。Plate 依然负责主导标准文本、选区、历史记录、装饰和协作状态；CodeMirror 则管理该代码块挂载的 DOM、输入界面及增量语法解析器。当视图处于 Suggesting 建议模式或代码块中包含待处理建议时，`slots.externalText` 会自动回退到 `fallback` 原生渲染器；在作者预览中保持 CodeMirror 只读挂载；并在 `EditorStatic` 中渲染 `fallback` 代码块。
 
-### 原生 Plate DOM
+### 原生 Plate DOM [#native-plate-dom]
 
 此预览包含 1,000 行。[打开 10,000 行压力测试](/blocks/code-block-demo)。
 
@@ -165,7 +165,7 @@ export const LargeCodeEditorKit = EditorKit.filter(
 
 该组件绑定了 CodeMirror 的代码快捷键。`Tab` 和 `Shift+Tab` 缩进/反缩进所选行。`Alt+Up` 和 `Alt+Down` 移动当前行，`Shift+Alt+Up` 和 `Shift+Alt+Down` 复制当前行。`Mod+/` 切换当前块语言的单行注释。`Shift+Mod+\` 将光标移动到匹配的括号，且 CodeMirror 会高亮光标旁的括号对。键入括号或引号会自动插入闭合符，在空括号对之间按 `Backspace` 会同时删除两者。编辑器的历史记录会记录所有这些编辑，因此可通过 `Mod+Z` 撤销。
 
-### 适配器自定义
+### 适配器自定义 [#adapter-customization]
 
 来自 `platejs/code-block/codemirror` 的 `createCodeMirrorAdapter` 负责 ExternalText 投影。在组件外部创建一次，并通过 `config: { language, extensions }` 传递给 `props.slots.externalText`。单块配置 `config.extensions` 可通过 CodeMirror 的 `Compartment` 就地重构配置而无需重新挂载视图（在渲染过程中保持其引用稳定）；静态共享的 `extensions` 则应配置在 `createCodeMirrorAdapter` 上。
 
@@ -184,7 +184,7 @@ Plate 发起的文本、选区、配置和装饰事务会绕过 CodeMirror 事�
 
 复制的组件在按 Tab 时使用两空格缩进，按 Enter 时使用语法感知缩进。其语言选择器、搜索面板和主题均保留在组件中。
 
-## 图表
+## 图表 [#diagrams]
 
 图表语言的代码块可以在源码下方渲染图表。
 
@@ -235,7 +235,7 @@ export const DiagramEditorKit = EditorKit.map((plugin) =>
 
 `withDiagrams` 以相同方式包装 `CodeBlockCodeMirrorElement`。每个渲染器都会将其标签添加到语言选择器中，当两个渲染器声明同一种语言时，`withDiagrams` 会抛出错误。Mermaid 渲染器使用 [Pele](https://pele.run/) 绘制，它读取 Mermaid 语法并以自身方式布局和为图表上色。它只绘制 Mermaid 内置的图表类型，不支持 ZenUML 或其他外部类型。无论通过 `mermaid.initialize` 还是 `%%{init}%%` 指令设置，Mermaid 主题均不生效。
 
-### PlantUML 服务器
+### PlantUML 服务器 [#plantuml-server]
 
 PlantUML 通过应用程序运行的服务器进行绘制。渲染器仅将每个块的源代码发送到该服务器（格式为 `<server>/svg/<encoded source>`），遇到重定向时直接失败而非跟随跳转。
 
@@ -247,7 +247,7 @@ const plantUmlRenderer = createPlantUmlRenderer({
 });
 ```
 
-### 视图
+### 视图 [#views]
 
 图表块的工具栏可在“代码”（仅源码）、“预览”（仅图表）和“两者”（源码下方显示图表）之间切换。可编辑状态的编辑器默认为“两者”，只读状态的编辑器默认为“预览”。在可编辑状态下于预览模式点击图表会切换为“两者”，以便编辑源码。视图状态存储在组件中；文档仅存储代码块的文本和语言。“导出 PNG”会将绘制的图表以白色背景保存为 `diagram.png`。
 
@@ -260,7 +260,7 @@ const plantUmlRenderer = createPlantUmlRenderer({
 - 未被任何渲染器认领的语言仍保持普通代码块展示。
 - 图表块可像其他普通块一样被删除。
 
-### 插入菜单
+### 插入菜单 [#insert-menu]
 
 共享的插入菜单和斜杠菜单中没有“图表”项，因为默认编辑器 Kit 未安装渲染器。需要绘制图表的应用可在其插入菜单副本中添加一项：
 
@@ -280,21 +280,21 @@ const insertItem = {
 };
 ```
 
-### 静态渲染与导出输出
+### 静态渲染与导出输出 [#static-and-export-output]
 
 静态渲染和 Markdown 导出不绘制图表。图表块将其源码保留为普通代码块，Markdown 则将其写入为带语言标注的代码围栏（例如 `mermaid`）。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs lowlight highlight.js
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 添加 `CodeBlockPlugin` 以支持代码块编辑。若需要 Lowlight 语法高亮，请额外添加 `CodeHighlightPlugin`。
 
@@ -310,7 +310,7 @@ const editor = createEditor({
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
 在各自归属的插件中配置相应功能。`CodeBlockPlugin` 负责多行文本和编辑行为；`CodeHighlightPlugin` 负责高亮。
 
@@ -416,7 +416,7 @@ const editor = createEditor({
 
 运行时模型详见[插件输入规则](/docs/plugin-input-rules)。
 
-### 转为工具栏按钮
+### 转为工具栏按钮 [#turn-into-toolbar-button]
 
 添加一个直接调用 `CodeBlockPlugin` 的结构操作。仅对具有单一均匀活动状态的连续同级选区启用该操作。
 
@@ -441,7 +441,7 @@ const turnIntoItem = {
 };
 ```
 
-### 插入工具栏按钮
+### 插入工具栏按钮 [#insert-toolbar-button]
 
 添加一个回调调用已安装代码块功能的项：
 
@@ -468,7 +468,7 @@ const insertItem = {
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `CodeBlockPlugin`
 
@@ -485,7 +485,7 @@ const insertItem = {
 | `defaultLanguage` | `string \| null` *(可选)* | 未指定语言时使用的默认语言。设为 null 可默认禁用语法高亮。 |
 | `lowlight` | `ReturnType<typeof createLowlight> \| null` *(可选)* | 用于高亮的 Lowlight 实例。若未提供，将禁用语法高亮。 |
 
-## 命令
+## 命令 [#commands]
 
 安装 `CodeBlockPlugin`，然后通过其命令组修改代码块。
 
@@ -511,7 +511,7 @@ codeBlockSelectAll(editor);
 - `selectAll()` 选中包含当前内容的代码块。
 
 
-## 组件
+## 组件 [#components]
 
 安装该插件复制的 UI 组件：
 
@@ -520,10 +520,10 @@ npx shadcn@latest add @plate/code-block
 ```
 
 <ComponentProps name="code-block" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)（用于原子级 Git 和 MDX pull-request 同步，保留代码围栏、语言以及 `meta` 字符串）、[`@plate-pro/mcp-apps`](/docs/pro/slices/mcp-apps)（针对 HTML、SVG 和 SEP-1865 MCP Apps 部件的跨源沙箱代理）以及 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)（用于技术文档的 `/llms.txt`、`.md` 以及 Typst 或 CSS `@page` PDF 发布）。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（用于合并前 Git/MDX 安全检查门禁、MCP Apps CSP 白名单与工具调用防火墙以及传输层脱敏），并通过 [`plate verify`](/docs/business/verify) 在 CI 中验证。详见[价格](/pricing)。
 
-## 已验证行为
+## 已验证行为 [#verified-behavior]
 
 <SpecList spec="code-block" />

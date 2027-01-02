@@ -7,7 +7,7 @@ description: 创建包含便签、任意文本、形状、图片、箭头、画�
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
 - void 类型的 `board` 区块，拥有自己的形状列表。每个形状都是该列表的顶层区块，因此同步、建议、撤销以及复制粘贴均按形状独立工作。
 - 七种形状类型：可容纳富文本且随内容自适应伸展的便签（sticky note）；宽度和高度随文字伸展、直到被调整大小或绘制为固定折行宽度的任意文本（高度仍随内容伸展）；容纳富文本的几何形状；容纳图片的图片形状；两端可绑定到形状的箭头；容纳多个形状的画框（frame）；以及手绘线条。
@@ -23,11 +23,11 @@ description: 创建包含便签、任意文本、形状、图片、箭头、画�
 
 </PackageInfo>
 
-## Kit 用法
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 `BoardKit` 安装了 `BoardPlugin` 以及六种形状插件，并带有复制的画板 UI：包含工具栏的画板画布界面，以及这六种形状类型的渲染器。
 
@@ -40,7 +40,7 @@ description: 创建包含便签、任意文本、形状、图片、箭头、画�
 - `BoardToolbar`：用于选取选择、抓手、便签、文本、形状、箭头、画框、画笔或橡皮擦工具，其形状菜单可为下一个形状选取矩形、椭圆、菱形或三角形。其后的锁定按钮用于开启或关闭工具锁定（同快捷键 Q），锁定开启时呈按下状态。锁定按钮后面的图片按钮可打开文件选择器并放置选取的图片，如[图片文件](#picture-files)中所述；在不支持图片文件的画板上该按钮被禁用。图片按钮后面的导出菜单可将画板保存或复制为 PNG 或 SVG，如[导出](#export)中所述。缩小和放大按钮每次调整一个缩放档位，二者之间的缩放数值以百分比显示且点击时重置为 100%，自适应视口按钮可将所有形状展示在视野中。选中画框时，会出现一个图标按钮用于删除画框并保留其中的形状。
 - `BoardStylePanel`：停靠在画板右上角，为选中的形状设置样式，或在选取绘制工具时为下一个形状预设样式，详见[样式面板](#style-panel)。
 
-### 添加 kit
+### 添加 kit [#add-kit]
 
 ```tsx
 import { createEditor } from 'platejs';
@@ -57,9 +57,9 @@ const editor = createEditor({
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
-### 画板页面
+### 画板页面 [#board-page]
 
 在此示例中，画板是页面中的唯一区块，类似于白板应用。它在此处撑满外层框架，而在[专属演示页面](/blocks/board-demo)中则撑满整个窗口。在画板空白处拖拽可绘制选择框。使用滚轮可平移，或使用抓手工具、按住 Space 或按下中键进行拖拽平移。按住 Mod 并滚动滚轮可进行缩放。
 
@@ -67,7 +67,7 @@ const editor = createEditor({
 
 `BoardPageKit` 使用 `BoardPageElement` 绘制画板，后者向 `BoardSurface` 传递 `height="100%"`。该 `height` 在此视图中替代了画板存储的 `height`，且绝不会修改文档内容，因此画板会自动撑满外层编辑器的可用高度。请为编辑器指定高度，如示例中在固定高度的容器内使用 `<Editor className="h-full" variant="none" />`。请省略那些会包裹每个区块或在末尾追加段落的 kit，例如拖拽把手和 `EditorKit` 的尾部区块。该示例安装了 `ImagePlugin` 和 `BoardImageKit`，因此粘贴的图片链接或网页图片会如[图片](#images)中所述放置在画板上。由于未安装 `UploadPlugin`，因此其画板不支持[图片文件](#picture-files)，图片按钮处于禁用状态。
 
-## 样式面板
+## 样式面板 [#style-panel]
 
 选中形状或选取绘制工具后，画板右上角的面板会针对它们支持的每种样式展示一行控制项：形状（Shape，可将几何形状转换为矩形、椭圆、菱形或三角形），接着是填充（Fill）、描边（Outline）、线条（Line）、宽度（Width）和文字大小（Text size）。每次点选都会更新所有支持该样式的选中形状以及正在编辑的形状，并记为一次撤销步骤，共享房间内的协作者均可见。选取绘制工具时，点选仅为下一个形状设置样式。当目标形状不支持任何样式时，面板会自动隐藏，在只读视图中也会隐藏。面板没有不透明度（opacity）控制行，形状会保留其存储的 `opacity`。在宽度小于 36rem 的画板上，面板会折叠到“样式”按钮后。点选样式会保留正在键入的形状中的光标，折叠面板除外，点击其“样式”按钮会将焦点移入面板内。
 
@@ -155,7 +155,7 @@ function TextSizeRow() {
 }
 ```
 
-## 粘贴文本
+## 粘贴文本 [#pasted-text]
 
 在画板拥有焦点时（例如点击其空白区域后）粘贴文本或链接，会生成一个新便签来容纳它。若光标位于页面的文本中，即使指针悬停在画板上方，页面也会在光标处接收粘贴。
 
@@ -165,7 +165,7 @@ function TextSizeRow() {
 - 空白文本或在只读画板上粘贴不会放置任何内容。图片链接会作为图片形状放置，详见[图片](#images)。
 - 正在编辑形状的文本时，粘贴内容会直接进入该文本。
 
-## 图片
+## 图片 [#images]
 
 `BoardImageKit` 添加了图片形状，这是一个容纳单张图片的矩形框。它的唯一子节点是文档自带的 image 元素，因此 `ImagePlugin` 可以保留图片的链接、alt 文本、HTML 和 Markdown。请在安装了 `ImagePlugin` 的编辑器中安装该 kit，例如配置了[媒体 kit](/docs/media) 的编辑器。本页顶部的演示通过 `EditorKit` 获取该插件。
 
@@ -223,7 +223,7 @@ export function addBoardImage(board: NodeKey) {
 }
 ```
 
-### 图片文件
+### 图片文件 [#picture-files]
 
 在 `ImagePlugin` 旁安装 `UploadPlugin`，画板即可接收图片文件。每个文件都会放置在自己的图片形状中，该形状会先显示上传草稿，直到文件上传完成，之后显示图片本身。[上传文件](/docs/upload)介绍了该插件的配置、上传处理器和规则。`EditorKit` 包含这两个插件，因此本页顶部的演示支持接收文件。该演示将每次上传保留在浏览器标签页内。
 
@@ -264,7 +264,7 @@ const editor = createEditor({
 
 仅在可写入视图且同时安装了 `UploadPlugin` 和 `ImagePlugin` 的编辑器中，画板才接收图片文件。在任何其他画板上，图片按钮都会被禁用，且粘贴或拖放的文件不会生成形状。复制的按钮通过 `useBoardView` 中的 `takesPictureFiles` 读取此项检查，并通过 `useBoardActions` 中的 `upload(files)` 放置文件。
 
-## 导出
+## 导出 [#export]
 
 复制的工具栏导出菜单可将画板保存为 `board.png` 或 `board.svg`。其“复制为 PNG”和“复制为 SVG”选项可将相同图片置于剪贴板上。由于 Firefox 和 Safari 不支持直接复制 SVG 图像，SVG 会以文本形式写入剪贴板。
 
@@ -318,17 +318,17 @@ await Promise.all([
 
 在空白画板上，`await` 会以 `empty` 为原因被拒绝（reject），剪贴板保留其原有内容。任何其他拒绝均表示浏览器拒绝了复制操作，或图片无法完成绘制。
 
-## 手动用法
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
 npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 安装画板插件及其包含的每种形状类型。为每个插件配置用于绘制它的组件。
 
@@ -379,7 +379,7 @@ const editor = createEditor({
 
 </Steps>
 
-## 键盘与指针操作
+## 键盘与指针操作 [#keyboard-and-pointer]
 
 Mod 键在 Mac 上为 Command，在其他平台上为 Control。画板包含一个 Tab 停靠点（即其焦点目标），在形状之间移动时焦点保持在该目标上。
 
@@ -428,7 +428,7 @@ Mod 键在 Mac 上为 Command，在其他平台上为 Control。画板包含一�
 
 在画板后面的区块开头按 Backspace，或在前面的区块末尾按 Delete，可选中该画板。再次按 Backspace 或 Delete 会将其连同所有形状一并删除，单次撤销可将其恢复。
 
-## 屏幕阅读器
+## 屏幕阅读器 [#screen-readers]
 
 画板通过编辑器的统一状态提示区域汇报事件进展，使用复制的画板组件中传入的 `messages` 文案。该 prop 是必填项，包本身不内置英文文案。仅持有焦点的视图会读出提示，因此同一画板的第二视图会保持静默。返回空字符串的方法不会读出任何内容。移动、层叠重排和平移操作不会发声。
 
@@ -541,7 +541,7 @@ export const customBoardMessages: BoardMessages = {
 };
 ```
 
-## 通过代码插入形状
+## 通过代码插入形状 [#insert-shapes-from-code]
 
 每个画板命令都在无选区的 `editor.update` 内运行，因此连接到同一协同房间的 Node Agent 可以使用与工具栏相同的 API 调用。插入画板操作返回画板的 key，插入形状操作需要指定其所在的画板并返回新形状的 id。形状 id 在整个文档中保持全局唯一，后续命令只需通过其 id 即可操作该形状。
 
@@ -614,7 +614,7 @@ export function styleShape(rectId: string) {
 
 在工具栏中，`setStyle` 可为选中的形状写入样式，如[样式面板](#style-panel)所示。
 
-## 添加自定义形状
+## 添加自定义形状 [#add-your-own-shape]
 
 `defineBoardShape` 用于定义包含文本的形状，支持自定义属性和默认尺寸。将其列入画板的 `targetPlugins` 中，与保留的其他形状类型并列。该形状即可从画板获得 id、位置和尺寸管理、层叠排序、画框接纳、箭头端点绑定、复制粘贴、建议和协同同步能力。
 
@@ -647,7 +647,7 @@ const plugins = [
 
 `boardShapeInsert(tx, { status: 'doing', x: 0, y: 0 }, { board })` 可添加卡片。HTML 序列化不支持包含自定义形状的画板，因此对于包含自定义形状的画板，请持久化存储 Plate JSON 值。
 
-## 数据结构
+## 数据结构 [#value-shape]
 
 画板区块与文档中的任何其他区块一样存在于文档树中，并包含一个空文本节点。其形状存储在 `childRoots.shapes` 指定的内容根（content root）中，作为该根节点的顶层区块。画板的 `insert` 方法会在单次变更中同时创建区块及其内容根并为其命名，应用代码无需手动命名根节点。
 
@@ -699,17 +699,17 @@ const value = {
 
 相机位置、当前工具、工具锁定状态、下一个预设样式、选区手柄以及进行中的手势绝不会被持久化存储。
 
-## 协同编辑
+## 协同编辑 [#collaboration]
 
 由于每个形状都是文档的一个区块，因此 `SyncPlugin` (`platejs/sync`) 无需额外配置即可直接同步画板。当两人修改同一形状的不同属性（如一人移动、另一人改色）时，两项修改均会保留。拖拽操作在释放时作为单次变更同步给协作者。
 
-### 将画板添加到已有协同房间的应用中
+### 将画板添加到已有协同房间的应用中 [#add-the-board-to-an-app-with-sync-rooms]
 
 添加画板会新增元素类型，因此会改变应用的 Schema 标识（Schema identity）。协同房间会锁定创建时的 Schema 标识，因此带有画板的编辑器尝试加入在此之前创建的房间时会出现停滞。请将各个房间的文档迁移到新房间：
 
 <Steps>
 
-### 升级 Schema 版本
+### 升级 Schema 版本 [#bump-the-schema-version]
 
 为新版本添加迁移步骤。仅新增元素类型的迁移步骤可以直接原样返回文档，详见[文档迁移](/docs/editor#document-migrations)。
 
@@ -730,7 +730,7 @@ export const EditorMigrations = defineDocumentMigrations({
 });
 ```
 
-### 迁移旧房间的文档
+### 迁移旧房间的文档 [#migrate-the-old-rooms-document]
 
 从连接至旧房间的编辑器（使用旧插件和旧 Schema）中读取文档及其 Schema 标识，然后进行迁移。
 
@@ -749,7 +749,7 @@ export function migrateRoomDocument(oldEditor: Editor) {
 }
 ```
 
-### 启动新房间
+### 启动新房间 [#start-the-new-room]
 
 使用迁移后的文档、新插件和 `EditorSchema` 配置新协同房间的服务端 `editor` 工厂函数，然后使用 `SyncReactPlugin` 连接客户端：
 
@@ -794,7 +794,7 @@ export function createSyncedBoardEditor({
 
 所有客户端均使用新插件和新 Schema 加入新房间。详见[同步（Sync）](/docs/sync)与[文档迁移](/docs/editor#document-migrations)。
 
-## 限制与注意事项
+## 限制与注意事项 [#limits]
 
 - Word 导出时会忽略便签文本上的评论，并输出 `comment-range` 警告。
 - 当光标位于便签中时，复制的工具栏和 AI 菜单会作用于该便签，如[工具栏](/docs/toolbar#act-where-the-caret-is)中所述。“插入”和“转换为”选项会禁用便签无法容纳的区块类型，例如表格、引用和代码块。
@@ -815,7 +815,7 @@ export function createSyncedBoardEditor({
 - 导出选中的画框仅包含画框内的形状，不包含它们之间的箭头，因为箭头从不隶属于任何画框。如需包含箭头，请同时选中箭头。
 - 在全页面画板中，画板本质上仍是文档中的一个区块。选中画板时按 Delete 或 Backspace 会连同其形状一并删除，撤销操作可将其恢复。安装了 [exit break](/docs/exit-break) 插件后，在画板上放置光标（Mod+A 可能会将光标置于此处）并按 Mod+Enter 会在画板后面添加一个视觉上不可见的段落。
 
-## 插件
+## 插件 [#plugins]
 
 ### `BoardPlugin`
 
@@ -833,17 +833,17 @@ export function createSyncedBoardEditor({
 
 图片形状 `boardImage`：最多包含一个 `image` 元素或上传草稿的对象区块。需配合 `ImagePlugin` 一同安装；如需支持[图片文件](#picture-files)，还需安装 `UploadPlugin`。若编辑器在安装该插件时既未安装 `ImagePlugin` 也未安装 `UploadPlugin`，将抛出明确提示两者的错误。
 
-## API 参考
+## API 参考 [#api-reference]
 
-### Headless 导出 (`platejs/board`)
+### Headless 导出 (`platejs/board`) [#headless-exports-platejsboard]
 
 <ApiReference entrypoint="platejs/board" runtimeOnly />
 
-### React 导出 (`platejs/board/react`)
+### React 导出 (`platejs/board/react`) [#react-exports-platejsboardreact]
 
 <ApiReference entrypoint="platejs/board/react" runtimeOnly />
 
-### 导出 (`platejs/board/export`)
+### 导出 (`platejs/board/export`) [#export-platejsboardexport]
 
 | API | 用途 |
 | --- | --- |
@@ -851,7 +851,7 @@ export function createSyncedBoardEditor({
 | `drawBoardPicture(source, { format, kit })` | 从 `source.editor` 绘制画板根节点 `source.root` 中指定的形状 `source.ids`，并应用挂载画布 `source.host` 的主题。此处的 `kit` 是插件数组而非 Promise。返回 `BoardPicture` 对象，无内容可绘制时返回 `null`。 |
 | `BoardPicture`, `BoardPictureOptions`, `BoardPictureSource`, `BoardPictureWarning`, `DrawBoardPicture` | 图片对象、其配置选项、数据源和警告信息的类型定义。 |
 
-### 插件方法与 DOM 属性
+### 插件方法与 DOM 属性 [#plugin-methods-and-dom-attributes]
 
 在 `editor.update(...)` 内（或直接在 `editor` 上）调用来自 `platejs/board` 的独立变更函数，以及读取函数（`boardShapes(editor, board)`、`boardShape(editor, id)`、`boardArrowEnds(editor, id)`、`boardStrokePath(editor, id)`、`boardSlice(editor, ids)`）：
 
@@ -865,7 +865,7 @@ export function createSyncedBoardEditor({
 | `data-board-text` / `data-board-dock` | `data-board-text` 在 `board-static.tsx` 中标记静态便签 / 任意文本区块；`data-board-dock` 标记停靠在 `"left"` 或 `"right"` 的工具栏元素，便于 `fit` 和光标自动平移避开遮挡。 |
 | `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | 在箭头的 `BoardShape` 内部渲染箭头几何元素（置于带有 `pointer-events: none` 和在命中路径上带有 `pointerEvents="stroke"` 的 1x1 可见溢出 `<svg>` 中）。 |
 
-## 组件
+## 组件 [#components]
 
 安装用于此插件的复制 UI 组件：
 
@@ -874,6 +874,6 @@ npx shadcn@latest add @plate/board
 ```
 
 <ComponentProps name="board" />
-## Pro 与 Business
+## Pro 与 Business [#pro-and-business]
 
 Plate Pro 提供了 [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace)，这是一个开箱即用的可视化画布工作区，融合了 `BoardPlugin`、全部七种形状插件、`AuthoredPlugin`、受限的 headless 与 `SyncServer` 画板 Agent 工具（包含 `board_read`、支持 `$ref` 批量操作及仅建议模式的 `board_edit`），以及专为配合 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) 实时协同而设计的临时空间画布覆盖层投影（`board-agent-overlay`）。详见[价格方案](/pricing)。
