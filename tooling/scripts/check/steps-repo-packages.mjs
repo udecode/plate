@@ -296,6 +296,25 @@ export const steps = [
     key: [],
   },
   {
+    name: 'ai-gauntlet-quick',
+    land: true,
+    lane: 'packages',
+    light: true,
+    private: true,
+    quick: true,
+    cores: 4,
+    run: 'node tooling/gauntlet/ai/run.mjs --quick',
+    fix: 'Fix the failing AI, Copilot, lens, authored review, or zero-replay overlay regression and rerun node tooling/gauntlet/ai/run.mjs --quick',
+    invariant:
+      'Deterministic pre-land AI gauntlet canary: Plate editor AI, Copilot caret, inline atom preservation, lens confinement, authored review, synced room, and zero-replay overlay invariants pass in <5s.',
+    affected: gauntletReach({
+      dir: 'tooling/gauntlet/ai',
+      extraPaths: ['packages/platejs/package.json', 'tooling/gauntlet/ai/'],
+      productRoots: ['packages/platejs/src/'],
+    }),
+    key: [],
+  },
+  {
     name: 'ai-gauntlet',
     lane: 'packages',
     alone: 'runs timing-sensitive AI scale and room gauntlet checks',
