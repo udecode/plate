@@ -1,7 +1,10 @@
 import {
   type Anchor,
+  type CapabilitySlot,
+  type Change,
   type Doc,
   type DocumentJSON,
+  type EditorState,
   type Json,
   type Mapping,
   type NodeJSON,
@@ -112,16 +115,12 @@ import {
 export const META_RECORD_KEY = '\u0000meta';
 export { parseRecordKey };
 const SYNTHETIC_ID_PREFIX = '\u0001k:';
-
 function invalidPoint(): never {
   refuse('invalid-point');
 }
-
 function toRootId(root?: string): RootId {
   if (root === undefined) return MAIN;
-  if (root === MAIN || !isName(root)) {
-    invalidPoint();
-  }
+  if (root === MAIN || !isName(root)) invalidPoint();
   return root;
 }
 
@@ -483,9 +482,7 @@ function assertValidPoint(
 }
 
 export function assertBoundary(tree: Tree, pos: number) {
-  if (pos < 0 || pos > tree.size) {
-    invalidPoint();
-  }
+  if (pos < 0 || pos > tree.size) invalidPoint();
   const { childStart, content, index } = frameAt(tree, pos);
   if (childStart === pos) return;
   const { node } = childBy(content, index);
@@ -493,23 +490,19 @@ export function assertBoundary(tree: Tree, pos: number) {
     invalidPoint();
   }
 }
-
 export function assertValidSpan(
   doc: G3Doc,
   span: Span
 ): { readonly root: RootId; readonly from: number; readonly to: number } {
   const a = assertValidPoint(doc, span.anchor);
   const f = assertValidPoint(doc, span.focus);
-  if (a.root !== f.root) {
-    invalidPoint();
-  }
+  if (a.root !== f.root) invalidPoint();
   return {
     from: Math.min(a.pos, f.pos),
     root: a.root,
     to: Math.max(a.pos, f.pos),
   };
 }
-
 export function assertValidSelection(
   doc: G3Doc,
   selection: Selection | null | undefined
@@ -889,13 +882,21 @@ export function wrapDoc(
   return Object.freeze(facade);
 }
 
+export type FinishArgs = [
+  effects?: Change['effects'],
+  start?: EditorState,
+  selection?: Selection | null,
+  marks?: EditorState['storedMarks'],
+  slots?: Map<symbol, CapabilitySlot<unknown>>,
+  values?: Map<symbol, unknown>,
+];
 /** Writes steps on a copy of a document, each on what the one before left. */
 export function writeOn<F extends Pick<Core, 'doc' | 'schema'>, R>(
   start: F,
   id: string,
   draft: {
     readonly step: (edit: G3Step, root: RootId, fit: boolean) => F;
-    readonly finish: () => R;
+    readonly finish: (...args: FinishArgs) => R;
   }
 ) {
   let n = 0;
@@ -1004,9 +1005,7 @@ function lowerStep(
   if (step.kind === 'move') {
     const { from, root, to } = assertValidSpan(doc, step.range);
     const dest = assertValidPoint(doc, step.to);
-    if (dest.root !== root) {
-      invalidPoint();
-    }
+    if (dest.root !== root) invalidPoint();
     return lowered(root, { dest: dest.pos, from, to }, true);
   }
   if (step.kind === 'mark') {
@@ -1028,9 +1027,7 @@ function lowerStep(
     const { pos, root, tree } = assertValidPoint(doc, step.at);
     const frames = g3Resolve(tree, pos);
     const { depth } = step;
-    if (!isInt(depth, 1, frames.length - 1)) {
-      invalidPoint();
-    }
+    if (!isInt(depth, 1, frames.length - 1)) invalidPoint();
     const pieces: Piece[] = Array.from({ length: depth }, () => CLOSE);
     for (let i = depth - 1; i >= 0; i -= 1) {
       const target = frames[frames.length - 1 - i]?.node;

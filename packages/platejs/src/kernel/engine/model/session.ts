@@ -91,6 +91,8 @@ type Mutation = {
   settle?: () => void;
   /** The elements that differ, when the rules have asked for them. */
   dirty?: Dirty | undefined;
+  /** Custom admission check when a proposal leaves the base doc unchanged. */
+  admit?: Program['admit'] | undefined;
 };
 type Observer = (
   receipt: Receipt,
@@ -129,7 +131,6 @@ export function batch(tx: Transaction, edits: readonly Step[], guard?: Guard) {
     lowerBatch(edits.map(deepFreeze), open.lower, guard, open.collect)
   );
 }
-
 function lowerBatch(
   edits: readonly Step[],
   lower: Writer['lower'],
@@ -154,9 +155,7 @@ function lowerBatch(
     drafts.push(draft);
     collect?.(edit, piecesSize(draft.insert ?? []) - (draft.to - draft.from));
   }
-  if (root === undefined) {
-    refuse('invalid-plan');
-  }
+  if (root === undefined) refuse('invalid-plan');
   return {
     root,
     repair: true,
@@ -165,7 +164,6 @@ function lowerBatch(
       : [drafts],
   };
 }
-
 // A guarded batch is one edit against the same snapshot. Sequential replay
 // would assign different tokens to its cells and lose the topology check.
 export function replayEdits(
@@ -176,9 +174,7 @@ export function replayEdits(
     const plan = plans?.[i];
     if (plan) {
       const stop = i + plan.count;
-      if (!isInt(stop, i + 1, steps.length)) {
-        refuse('invalid-plan');
-      }
+      if (!isInt(stop, i + 1, steps.length)) refuse('invalid-plan');
       draft.apply(lowerBatch(steps.slice(i, stop), draft.lower, plan.guard));
       i = stop;
     } else {
@@ -188,13 +184,11 @@ export function replayEdits(
     }
   }
 }
-
 const sessions = new WeakMap<DocumentSession, Session>();
 function once<T>(make: () => T): () => T {
   let made: { readonly value: T } | undefined;
   return () => (made ??= { value: make() }).value;
 }
-
 export function saveHeader(rec: Session) {
   const { actor, writer, clock, room, epoch } = rec;
   return {
@@ -209,7 +203,6 @@ export function saveHeader(rec: Session) {
     version: 1 as const,
   };
 }
-
 /** Whether what was saved is of the same kind of document, and by the same person. */
 export const isOwn = (
   rec: Session,
@@ -222,15 +215,11 @@ export const isOwn = (
   data.epoch === rec.epoch &&
   data.room === data.document &&
   isInt(data.clock);
-
 export function getInternalSession(session: DocumentSession): Session {
   const internal = sessions.get(session);
-  if (!internal) {
-    refuse('wrong-session');
-  }
+  if (!internal) refuse('wrong-session');
   return internal;
 }
-
 export const refused = (
   code: string,
   blockers: readonly string[] = []
@@ -317,7 +306,6 @@ function repairSteps({ root, edits, was, now }: Repaired) {
     replace(from, to, sliceTree(after, from, to + after.size - before.size)),
   ];
 }
-
 type Ends<P> = { readonly anchor: P; readonly focus: P };
 /** A selection of text whose points are held as `P`. */
 export type Ranged<P> =
@@ -353,7 +341,6 @@ export const fixesOf = (
 export const nodesAt = (doc: Doc, anchor: Point) => [
   ...doc.nodes({ anchor, focus: { ...anchor, pos: anchor.pos + 1 } }),
 ];
-
 /** Where a point is after edits, or null when nothing is left around it. */
 export function mapPoint(
   before: Indexed,
@@ -371,7 +358,7 @@ export function mapPoint(
   const pos = locate(after, anchorAt(before, point.pos, side, root));
   return pos === null ? null : { ...point, pos };
 }
-function mapSelection(
+export function mapSelection(
   selection: Selection | null,
   before: Indexed,
   after: Indexed
@@ -387,11 +374,9 @@ function mapSelection(
     mapEnds(selection, (point: Point) => mapPoint(before, after, point))
   );
 }
-
 export function snapshot<T>(value: T): T {
   return deepFreeze(copyJson(value));
 }
-
 function inverseOf(
   edit: Step,
   old: EditorState,
@@ -477,7 +462,6 @@ function inverseOf(
     }
   }
 }
-
 export function stateOf(
   program: Program,
   doc: Doc,
@@ -493,9 +477,7 @@ export function stateOf(
     storedMarks,
     schema: program.schema,
     field<T>(slot: CapabilitySlot<T>): T {
-      if (!values.has(slot.key)) {
-        refuse('missing-slot');
-      }
+      if (!values.has(slot.key)) refuse('missing-slot');
       return values.get(slot.key) as T;
     },
   });
@@ -504,9 +486,7 @@ export function fieldsOf(program: Program, prior = new Map<symbol, unknown>()) {
   const slots = new Map<symbol, CapabilitySlot<unknown>>();
   const values = new Map<symbol, unknown>();
   program.fields((slot) => {
-    if (slots.has(slot.key)) {
-      refuse('duplicate-slot');
-    }
+    if (slots.has(slot.key)) refuse('duplicate-slot');
     slots.set(slot.key, slot);
     values.set(
       slot.key,
@@ -527,7 +507,6 @@ export function reduceFields(
   }
   return values;
 }
-
 export class Session implements DocumentSession {
   readonly id = `session-${(sessionCounter += 1)}`;
   epoch = 'epoch-1';
@@ -535,9 +514,7 @@ export class Session implements DocumentSession {
   declare writer: string;
   room = this.id;
   get core(): Core {
-    if (!('core' in this.engine)) {
-      refuse('wrong-session');
-    }
+    if (!('core' in this.engine)) refuse('wrong-session');
     return this.engine.core;
   }
   connect(room: string) {
@@ -564,17 +541,13 @@ export class Session implements DocumentSession {
   #values = new Map<symbol, unknown>();
   #active: Transaction | undefined;
   #running = false;
-
   constructor(
     program: Program,
     initial: DocumentJSON,
     actor: string,
     selection: Selection | null
   ) {
-    if (!isWriter(actor)) {
-      refuse('malformed', 'Invalid actor');
-    }
-    copyJson(actor);
+    if (!isWriter(actor)) refuse('malformed', 'Invalid actor');
     this.writer = actor;
     this.actor = actor;
     const { program: compiled, g3 } = compileProgram(program);
@@ -590,7 +563,6 @@ export class Session implements DocumentSession {
       snapshot(selection)
     );
   }
-
   #configureFields(program: Program) {
     ({ slots: this.#slots, values: this.#values } = fieldsOf(
       program,
@@ -598,7 +570,6 @@ export class Session implements DocumentSession {
     ));
     return program;
   }
-
   wrap(core: Indexed) {
     return recall(this.#docs, core, () =>
       wrapDoc(core, {
@@ -609,7 +580,6 @@ export class Session implements DocumentSession {
       })
     );
   }
-
   #read(
     core: Indexed,
     selection = this.state.selection,
@@ -624,7 +594,6 @@ export class Session implements DocumentSession {
       storedMarks
     );
   }
-
   reconfigure(program: Program) {
     const { program: compiled, g3 } = compileProgram(program);
     this.program = this.#configureFields(compiled);
@@ -660,29 +629,37 @@ export class Session implements DocumentSession {
       this.#listeners.delete(listener);
     };
   }
-
   publish(m: Mutation, dry = false): Receipt {
     const before = this.state;
     const version = before.version + 1;
-    const { arrived } = m;
+    const {
+      admit = this.program.admit,
+      arrived,
+      frame,
+      op,
+      origin,
+      plans,
+      repairs,
+      size,
+    } = m;
     const change: Change = Object.freeze({
       actor: m.actor ?? this.actor,
       id:
-        m.op?.id ??
+        op?.id ??
         m.id ??
-        (m.size ? idOf(this.writer, this.clock) : `${this.id}/${version}`),
+        (size ? idOf(this.writer, this.clock) : `${this.id}/${version}`),
       effects: Object.freeze(m.effects ?? []),
-      origin: m.origin,
+      origin,
       steps: Object.freeze([...(m.steps ?? [])]),
       inverse: Object.freeze([...(m.inverse ?? [])]),
       tags: Object.freeze([...(m.meta?.tags ?? [])]),
     });
     const selection =
       m.selection === undefined
-        ? mapSelection(before.selection, this.engine, m.frame)
+        ? mapSelection(before.selection, this.engine, frame)
         : m.selection;
-    const doc = this.wrap(m.frame);
-    const isRemote = m.origin === 'remote';
+    const doc = this.wrap(frame);
+    const isRemote = origin === 'remote';
     const changes = once(() =>
       Object.freeze(arrived?.map((each) => each.change()) ?? [change])
     );
@@ -700,11 +677,11 @@ export class Session implements DocumentSession {
       selection,
       m.storedMarks ?? before.storedMarks
     );
-    const refusal = isRemote ? null : this.program.admit(before, after, change);
+    const refusal = isRemote ? null : admit(before, after, change);
     if (refusal !== null) refuse(refusal);
     const previous = this.engine;
     const dirty = once(
-      () => m.dirty ?? dirtyKeys(previous.doc, m.frame.doc, this.id)
+      () => m.dirty ?? dirtyKeys(previous.doc, frame.doc, this.id)
     );
     const receipt: Receipt = Object.freeze({
       after,
@@ -722,15 +699,14 @@ export class Session implements DocumentSession {
       map: (target: Point | Span | Anchor) =>
         'encoded' in target
           ? doc.locate(target)
-          : mapPointAcrossCores(previous, m.frame, target, before.doc),
+          : mapPointAcrossCores(previous, frame, target, before.doc),
     });
     if (dry) return receipt;
-    this.engine = m.frame;
+    this.engine = frame;
     this.#values = values;
     this.state = after;
-    if (!isRemote) this.clock += m.size ?? m.op?.size ?? 0;
+    if (!isRemote) this.clock += size ?? op?.size ?? 0;
     m.settle?.();
-    const { plans, repairs } = m;
     // A plan counts all steps.
     const edits = (steps: readonly Step[]) =>
       plans ? steps : steps.filter(({ kind }) => kind !== 'selection');
@@ -741,13 +717,13 @@ export class Session implements DocumentSession {
       plans,
       repairs,
     };
-    if (m.size && !m.op) this.changes.push(stored);
+    if (size && !op) this.changes.push(stored);
     try {
-      if (m.op || m.size || (m.effects?.length && !isRemote)) {
+      if (op || size || (m.effects?.length && !isRemote)) {
         for (const observe of this.observers) {
           observe(receipt, m.meta, previous, stored);
         }
-        if (m.op) for (const observe of this.opListeners) observe(m.op);
+        if (op) for (const observe of this.opListeners) observe(op);
       }
       this.#running = false;
       this.program.after(receipt);
@@ -759,7 +735,6 @@ export class Session implements DocumentSession {
     }
     return receipt;
   }
-
   can(run: (tx: Transaction) => void) {
     return this.execute(run, undefined, true).status !== 'refused';
   }
@@ -767,7 +742,6 @@ export class Session implements DocumentSession {
     if (this.#active) return { status: 'unchanged', value: run(this.#active) };
     return this.execute(run, meta, false);
   }
-
   execute<T>(
     run: (tx: Transaction) => T,
     meta?: UpdateMeta,
@@ -895,7 +869,14 @@ export class Session implements DocumentSession {
         if (steps.length === count) break;
         if (pass >= 31) tx.refuse('nonterminating-repair');
       }
-      const made = author.finish();
+      const made = author.finish(
+        effects,
+        start,
+        selection,
+        marks,
+        this.#slots,
+        this.#values
+      );
       if (isDirect) {
         selection = mapSelection(selection, author.frame, made.frame);
       } else {
@@ -935,7 +916,6 @@ export class Session implements DocumentSession {
     }
   }
 }
-
 export function openSession(
   program: Program,
   initial: DocumentJSON,

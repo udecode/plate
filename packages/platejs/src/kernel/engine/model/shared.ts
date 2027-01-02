@@ -2,6 +2,7 @@ import type {
   Change,
   Doc,
   DocumentSession,
+  Program,
   Result,
   Selection,
   Step as Edit,
@@ -9,6 +10,7 @@ import type {
 import type { Indexed } from './anchor';
 import { Author, authoring } from './author';
 import {
+  type FinishArgs,
   META_RECORD_KEY,
   keepBlocks,
   piecesToSlice,
@@ -31,6 +33,7 @@ import {
 } from './doc';
 import { applyOp, metaPatch, withRoom } from './fold';
 import { indexed } from './lineage';
+import type { Repaired } from './local';
 import { must } from './loom-helpers';
 import { type Act, type Op, idOf, ownOp, partsOf } from './op';
 import { retained } from './retained';
@@ -51,8 +54,14 @@ import { isUntyped } from './untyped';
 interface Suggestion {
   saw: readonly string[];
   propose(op: Op): { core: Core; op: Op };
+  admit(viewed: Shared, prev: Shared, ...args: FinishArgs): Program['admit'];
 }
-
+type SharedFinish = {
+  admit?: Program['admit'] | undefined;
+  frame: Shared;
+  op: Op | null;
+  repairs?: readonly Repaired[] | undefined;
+};
 export interface Shared extends Indexed {
   core: Core;
   index: typeof shared;
@@ -60,12 +69,7 @@ export interface Shared extends Indexed {
     id: string,
     seen: number,
     suggest?: Suggestion
-  ): ReturnType<
-    typeof writeOn<
-      Shared,
-      { frame: Shared; op: Op | null; repairs?: undefined }
-    >
-  >;
+  ): ReturnType<typeof writeOn<Shared, SharedFinish>>;
   replay: typeof replay;
   /** The same session from its first document and its log. */
   restore(seed: DocumentJSON, ops: readonly Op[]): Shared;
@@ -78,7 +82,6 @@ export interface Shared extends Indexed {
     readonly turn: Extract<Act, { do: 'switch' }> | undefined;
   } | null;
 }
-
 export function shared(core: Core): Shared {
   return {
     ...indexed(core),
@@ -109,26 +112,43 @@ export function shared(core: Core): Shared {
         core,
         (from) => new Author(from, id, seen, false, suggest?.saw)
       );
-      return writeOn<Shared, { frame: Shared; op: Op | null }>(this, id, {
-        step(step, root, fit) {
-          return shared(
+      const draft = writeOn<Shared, SharedFinish>(this, id, {
+        step: (step, root, fit) =>
+          shared(
             run((author) => {
               author.repairs ||= fit;
               author.step(step, root);
               return author.fold.preview();
             })
-          );
-        },
-        finish() {
-          let { op, core: next } = run((author) => author.finish());
+          ),
+        finish(...args): SharedFinish {
+          if (args[0]?.some((e) => /^(?:decide|propose|switch)$/.test(e.key))) {
+            refuse('reserved-effect');
+          }
+          const finished = run((author) => author.finish());
+          let { op, core: next } = finished;
+          const settled =
+            finished.repairs || (suggest && op) ? shared(next) : undefined;
+          const repairs =
+            finished.repairs && settled
+              ? finished.repairs.map((r, i, a) => ({
+                  ...r,
+                  now: a[i + 1] ? shared(must(a[i + 1]).was) : settled,
+                  was: shared(r.was),
+                }))
+              : undefined;
+          const admit =
+            suggest && op && settled && args[1]
+              ? suggest.admit(settled, draft.frame, ...args)
+              : undefined;
           if (suggest && op) ({ op, core: next } = suggest.propose(op));
-          return { frame: shared(next), op };
+          return { frame: shared(next), op, admit, repairs };
         },
       });
+      return draft;
     },
   };
 }
-
 function simulate(rec: Session, source: Core, acts: Op['acts'], offset = 0) {
   const op = ownOp({
     id: idOf(rec.writer, rec.clock + offset),
@@ -138,7 +158,6 @@ function simulate(rec: Session, source: Core, acts: Op['acts'], offset = 0) {
   });
   return { ...applyOp(source, op), op };
 }
-
 export function control(
   rec: Session,
   acts: Op['acts'],
@@ -146,9 +165,7 @@ export function control(
   bookmark?: (doc: Doc) => Selection | null | undefined,
   linear?: Pick<Change, 'steps' | 'inverse'>
 ): Result<void> {
-  if (rec.detached) {
-    return refused('session-closed');
-  }
+  if (rec.detached) return refused('session-closed');
   try {
     const folded = simulate(rec, rec.core, acts);
     const { core, op } = folded;
@@ -168,7 +185,6 @@ export function control(
     return toRefusal(error);
   }
 }
-
 /** Acts that switch some edits. Those that the log has forgotten come from their traces. */
 function turning(
   core: Core,
@@ -287,7 +303,6 @@ function replay(
     count === 1 ? linear : undefined
   );
 }
-
 /** The edits that a change consists of, each under the name that its receipt gave it. */
 function editsIn(
   change: LocalChange

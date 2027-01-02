@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import {
+  type Anchor,
   type Editor,
   ends,
   hasPlugin,
@@ -22,16 +23,21 @@ import {
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   type CommentAttachment,
+  type CommentBodyValue,
+  type CommentReceipt,
   type CommentThread,
   type PendingComment,
   commentsActiveIds,
   commentsAttachment,
+  commentsBegin,
   commentsCancel,
   commentsCreate,
   commentsGetSnapshot,
   commentsGetThread,
+  commentsPendingRange,
   commentsReopen,
   commentsSetActive,
+  commentsStore,
   commentsSubscribeAttachments,
   commentsSubscribeSnapshot,
   commentsSubscribeThreads,
@@ -512,6 +518,71 @@ export function useDiscussionPanelFilter(
   };
 }
 
+const watchQueuedCommentCreate = (
+  editor: Editor,
+  submitEditor: Editor,
+  mutationId: string,
+  savedAnchor: Anchor | null,
+  body: CommentBodyValue
+) => {
+  const store = commentsStore(submitEditor);
+  let settled = false;
+  let checking = false;
+  let recheck = false;
+  let unsubscribe = () => {};
+
+  const stop = () => {
+    settled = true;
+    unsubscribe();
+  };
+
+  const handleReceipt = (receipt: CommentReceipt) => {
+    if (settled || receipt.status === 'queued') return;
+    stop();
+    if (receipt.status !== 'rejected' && receipt.status !== 'conflict') return;
+    const failure =
+      receipt.status === 'conflict'
+        ? ({ status: 'stale' } as const)
+        : ({
+            ...(receipt.code && { code: receipt.code }),
+            status: 'rejected',
+          } as const);
+    toast.error('Could not save comment', {
+      description: describeCommentFailure(failure),
+    });
+    if (!savedAnchor || commentsGetSnapshot(submitEditor).pending) return;
+    const range = submitEditor.doc.locate(savedAnchor).pieces[0];
+    if (!range || !commentsBegin(submitEditor, range)) return;
+    const restored = commentsGetSnapshot(submitEditor).pending;
+    if (restored) setPendingCommentDraft(editor, restored.id, body);
+  };
+
+  const check = async () => {
+    if (settled) return;
+    if (checking) {
+      recheck = true;
+      return;
+    }
+    checking = true;
+    try {
+      do {
+        recheck = false;
+        handleReceipt(await store.result(mutationId));
+        if (settled) break;
+      } while (recheck);
+    } catch {
+      stop();
+    } finally {
+      checking = false;
+    }
+  };
+
+  unsubscribe = store.watch(() => {
+    void check();
+  });
+  void check();
+};
+
 export function PendingCommentComposer({
   autoFocus = false,
   className,
@@ -574,6 +645,10 @@ export function PendingCommentComposer({
         }
 
         const token = onSubmitStart?.() ?? 0;
+        const pendingRange = commentsPendingRange(submitEditor);
+        const savedAnchor = pendingRange
+          ? submitEditor.doc.anchor(pendingRange)
+          : null;
         const fail = (description: string | null) => {
           onSubmitFailed?.(token);
           // The draft went with its text, and the composer that shows a failure went with the draft.
@@ -589,6 +664,13 @@ export function PendingCommentComposer({
           if (result.status === 'applied') {
             setPendingCommentDraft(editor, pending.id, null);
             onCreated?.(result.value, token);
+            watchQueuedCommentCreate(
+              editor,
+              submitEditor,
+              result.value,
+              savedAnchor,
+              body
+            );
           } else {
             fail(
               result.status === 'aborted'

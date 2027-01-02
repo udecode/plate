@@ -7,6 +7,7 @@ import {
 import { stableJson } from '../../core/json';
 import { MAX_PARTS } from '../../core/places';
 import { getLinkHref } from '../../interchange/link-url';
+import type { CommentReceipt, CommentStore } from './store';
 import type {
   CommentAnchor,
   CommentBodyValue,
@@ -15,15 +16,20 @@ import type {
   CommentThread,
 } from './types';
 
+export const remoteWaiters =
+  /*#__PURE__*/
+  new WeakMap<
+    CommentStore,
+    (id: string, signal?: AbortSignal) => Promise<CommentReceipt>
+  >();
+
 export const isPlainRecord = (
   value: unknown
-): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-};
+): value is Record<string, unknown> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
 
 export const cloneJsonValue = <T>(value: T): T =>
   JSON.parse(JSON.stringify(value)) as T;

@@ -18,6 +18,7 @@ import {
   isCommentAnchor,
   isCommentId,
   MAX_BEFORE,
+  remoteWaiters,
   sameJsonValue,
 } from './admission';
 import { elementIdAtSpan, encodeCommentAnchor } from './anchors';
@@ -355,7 +356,11 @@ function createCommentsEditorRuntime(editor: Editor) {
     try {
       const holes = [...waiting];
       waiting.add(own);
-      const { code, status } = await store.submit(command, signal, holes);
+      const submitted = await store.submit(command, signal, holes);
+      const { code, status } =
+        submitted.status === 'queued'
+          ? await (remoteWaiters.get(store)?.(mutationId, signal) ?? submitted)
+          : submitted;
       isTaken = status === 'committed' || status === 'queued';
       if (isTaken) {
         await pull();
@@ -365,6 +370,7 @@ function createCommentsEditorRuntime(editor: Editor) {
         }
         return { status: 'applied', value: mutationId };
       }
+      if (submitted.status === 'queued') await pull();
       if (status === 'aborted') return { status };
       return status === 'conflict'
         ? { status: 'stale' }
