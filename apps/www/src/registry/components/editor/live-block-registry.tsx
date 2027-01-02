@@ -607,7 +607,7 @@ export const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             {props.options.map((option) => (
               <TabsTrigger
                 key={option.value}
-                className="extend-touch-target h-9 rounded-full px-2 text-xs data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6 md:px-2.5"
+                className="extend-touch-target h-9 rounded-full px-2 text-xs text-neutral-600 data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6 md:px-2.5 dark:text-neutral-300 dark:data-[selected]:text-foreground dark:data-[state=active]:text-foreground data-active:bg-background data-active:text-foreground data-active:shadow-xs dark:data-active:text-foreground"
                 disabled={inert}
                 value={option.value}
               >

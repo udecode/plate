@@ -28,6 +28,7 @@ import {
   createRegistrySourceContext,
   PLATE_PUBLIC_REGISTRY_BASE_URL,
 } from './registry-source/context.mts';
+import { verifyVendoredShadcn } from './vendored-shadcn.mts';
 
 const sourceRoot = fileURLToPath(new URL('../src/registry', import.meta.url));
 const deriveCache = createDeriveRegistryDependenciesCache();
@@ -71,6 +72,8 @@ const ctx = createRegistrySourceContext({
   sourceRegistries,
   sourceRoot,
 });
+
+await verifyVendoredShadcn();
 
 checkRegistryStructureAndTargets(ctx);
 

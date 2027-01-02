@@ -1661,7 +1661,9 @@ export type AutomationsPanelProps = Omit<
     toolOverrides?: Readonly<Record<string, ToolGovernanceDecision>>;
   }>;
 
-/** Tasks, approval inbox, skills, and connectors in one two-tab panel. */
+const AUTOMATIONS_TAB_TRIGGER_CLASS =
+  'min-w-0 px-1.5 text-xs text-neutral-600 data-[selected]:text-foreground data-[state=active]:text-foreground data-active:text-foreground dark:text-neutral-300 dark:data-[selected]:text-foreground dark:data-[state=active]:text-foreground dark:data-active:text-foreground';
+
 export function AutomationsPanel({
   className,
   connectors,
@@ -1723,7 +1725,7 @@ export function AutomationsPanel({
       )}
       <Tabs className="flex min-h-0 flex-1 flex-col gap-0" defaultValue="tasks">
         <TabsList className="mx-3 mt-2 grid h-8 w-auto shrink-0 grid-cols-2">
-          <TabsTrigger className="min-w-0 px-1.5 text-xs" value="tasks">
+          <TabsTrigger className={AUTOMATIONS_TAB_TRIGGER_CLASS} value="tasks">
             <span className="truncate">Tasks & Inbox</span>
             {pending.length > 0 && (
               <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
@@ -1731,11 +1733,9 @@ export function AutomationsPanel({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger className="min-w-0 px-1.5 text-xs" value="skills">
+          <TabsTrigger className={AUTOMATIONS_TAB_TRIGGER_CLASS} value="skills">
             <span className="truncate">Skills & Connectors</span>
-            <span className="text-muted-foreground tabular-nums">
-              {taskProps.skills.length}
-            </span>
+            <span className="tabular-nums">{taskProps.skills.length}</span>
           </TabsTrigger>
         </TabsList>
         <TabsContent
