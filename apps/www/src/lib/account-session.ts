@@ -20,6 +20,7 @@ import {
   type AccountSessionResponse,
   type AccountSessionSnapshot,
   canAutoProbeAccountSession,
+  DEFAULT_AUTH_PROVIDERS,
   normalizeAuthProviders,
   PLATE_API_URL,
   type RawSessionOutcome,
@@ -108,6 +109,16 @@ export async function fetchAccountSession(
   locale: AccountLocale,
   options?: { force?: boolean }
 ): Promise<AccountSessionFetchResult> {
+  if (
+    !options?.force &&
+    typeof window !== 'undefined' &&
+    !canAutoProbeAccountSession(window.location.origin, PLATE_API_URL) &&
+    !readStoredSessionHint()?.authenticated &&
+    !getAccountSessionSnapshot().authenticated
+  ) {
+    return { providers: DEFAULT_AUTH_PROVIDERS, status: 'signed-out' };
+  }
+
   const outcome = await requestRawSession(options);
 
   if (outcome.kind === 'signed-in') {
