@@ -29,6 +29,44 @@ export function matrixRows(suites: Suite[], surfaces: Surface[]) {
   );
 }
 
+function queryTerms(token: string) {
+  const terms = [token];
+  if (token.endsWith('ing') && token.length > 4) {
+    const stem = token.slice(0, -3);
+    terms.push(stem, `${stem}e`);
+    if (stem.length > 2 && stem.at(-1) === stem.at(-2)) {
+      terms.push(stem.slice(0, -1));
+    }
+  } else if (token.endsWith('s') && token.length > 3) {
+    terms.push(token.slice(0, -1));
+  }
+  return terms;
+}
+
+export function matchesMatrixQuery(
+  { lane, suite, surface }: { lane: Lane; suite: Suite; surface: Surface },
+  query: string
+) {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+  const haystack = [
+    `${suite.id}:${lane.id}`,
+    suite.label,
+    lane.label,
+    formatLaneLabel(lane.label),
+    formatLaneDescription(lane.label, lane.description),
+    surface.id,
+    surface.label,
+    surface.group,
+    surface.mode,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return tokens.every((token) =>
+    queryTerms(token).some((term) => haystack.includes(term))
+  );
+}
+
 export const metrics = [
   {
     id: 'frameMs',
@@ -429,7 +467,8 @@ export function downloadComparison(
     return { hasPeers: true, rows, tier, tiers };
   }
 
-  const rows: DownloadRow[] = [...joined]
+  const scoped = groupRows.length ? groupRows : joined;
+  const rows: DownloadRow[] = [...scoped]
     .sort(
       (a, b) =>
         a.bytes - b.bytes || a.surface.label.localeCompare(b.surface.label)

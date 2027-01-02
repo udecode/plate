@@ -13,7 +13,6 @@ import {
 import {
   downloadComparison,
   formatDocumentLabel,
-  formatLaneDescription,
   groups,
   metrics,
   overviewLanes,
@@ -172,13 +171,11 @@ export function Overview({
     highlight: row.highlight,
     id: row.id,
     label: row.label,
-    meta: downloadData.hasPeers ? undefined : row.meta.split(' · ')[0],
     value: row.bytes,
   }));
   const downloadMax = Math.max(0, ...downloadRows.map((row) => row.value));
 
   const documentOptions: CompactOption[] = lanes.map((item) => ({
-    description: formatLaneDescription(item.label, item.description),
     id: item.id,
     label: formatDocumentLabel(item.label),
   }));
@@ -284,8 +281,10 @@ export function Overview({
             ) : (
               <ScopeCaption>
                 {downloadData.hasPeers
-                  ? `${downloadData.tier} tier · React external`
-                  : 'Plate bundles · React external'}
+                  ? `${downloadData.tier} tier · ${group === 'React' ? 'React external' : 'direct DOM'}`
+                  : group === 'React'
+                    ? 'Plate React bundles · React external'
+                    : 'Plate Vanilla bundle · direct DOM'}
               </ScopeCaption>
             )
           }

@@ -10,6 +10,7 @@ import {
   checkpoints,
   formatLaneLabel,
   formatValue,
+  matchesMatrixQuery,
   matrixRows,
   recordedMetrics,
 } from '@/lib/bench/results';
@@ -58,23 +59,8 @@ export function Matrix({
   const query = filter.trim().toLowerCase();
   const crossSuite = suites.length > 1;
   const metrics = recordedMetrics(suites.flatMap((suite) => suite.lanes));
-  const rows = matrixRows(suites, surfaces).filter(
-    ({ suite, lane, surface }) => {
-      if (!query) return true;
-      return [
-        `${suite.id}:${lane.id}`,
-        suite.label,
-        lane.label,
-        formatLaneLabel(lane.label),
-        surface.id,
-        surface.label,
-        surface.group,
-        surface.mode,
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(query);
-    }
+  const rows = matrixRows(suites, surfaces).filter((row) =>
+    matchesMatrixQuery(row, query)
   );
   const workloads = new Map<string, typeof rows>();
   for (const row of rows) {
