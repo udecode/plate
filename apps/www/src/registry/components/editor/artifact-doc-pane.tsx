@@ -36,7 +36,7 @@ import {
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import { SyncPlugin } from 'platejs/sync';
-import { useSyncStatus } from 'platejs/sync/react';
+import { SyncReactPlugin, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -115,7 +115,9 @@ export const ARTIFACT_PLUGINS: readonly Plugin[] = [
 
 export const isLiveSyncPlugin = (plugin: Plugin) => {
   const { key } = plugin as { readonly key?: string };
-  return key === 'sync' || key === 'localSync' || key === 'sync_react';
+  return (
+    key === SyncPlugin.key || key === SyncReactPlugin.key || key === 'localSync'
+  );
 };
 
 // Insertions read green and deletions red regardless of the author color.
