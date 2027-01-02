@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.217
+
+### Patch Changes
+
+- [`3c881e8`](https://github.com/udecode/plate/commit/3c881e87cbabf7282e7f684a49ac1c15cfb7a130) by [@zbeyens](https://github.com/zbeyens) – Anchor `aiOpen` to the first block when no editor selection is active.
+
+- [`b41e336`](https://github.com/udecode/plate/commit/b41e33681b1d5fd6712031604738988562955c9b) by [@zbeyens](https://github.com/zbeyens) – Preserve `createdAt` timestamps when hydrating imported `review-proposals` records into authored changes.
+
 ## 54.0.0-beta.216
 
 ### Patch Changes
