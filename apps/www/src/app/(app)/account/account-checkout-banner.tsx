@@ -92,7 +92,7 @@ export function CheckoutBanner({
           </div>
           {!isConfirming && onRefresh && (
             <Button
-              className="extend-touch-target"
+              className="extend-touch-target max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
               disabled={isRefreshing}
               onClick={onRefresh}
               size="sm"
@@ -174,7 +174,7 @@ export function CheckoutBanner({
           (actionStep === 'invite' && inviteHref ? (
             <Button
               asChild
-              className="extend-touch-target"
+              className="extend-touch-target max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
               size="sm"
               variant={isPrimaryAction ? 'default' : 'outline'}
             >
@@ -190,7 +190,7 @@ export function CheckoutBanner({
             </Button>
           ) : (
             <Button
-              className="extend-touch-target"
+              className="extend-touch-target max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
               onClick={() => onAction(actionStep)}
               size="sm"
               type="button"

@@ -12,12 +12,14 @@ export function CopyableEmail({
   copiedLabel,
   copyLabel,
   email,
+  label,
   slot,
 }: {
   copiedLabel: string;
   copyLabel: string;
   email: string;
   className?: string;
+  label?: string;
   slot?: string;
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -25,27 +27,30 @@ export function CopyableEmail({
   return (
     <div
       className={cn(
-        'flex items-center gap-1 text-xs text-muted-foreground',
+        'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground',
         className
       )}
       data-slot={slot}
     >
-      <span className="font-mono select-all">{email}</span>
-      <Button
-        aria-label={isCopied ? copiedLabel : copyLabel}
-        className="extend-touch-target size-6 px-0 text-muted-foreground hover:text-foreground pointer-coarse:after:-inset-2.5"
-        onClick={() => copyToClipboard(email)}
-        size="xs"
-        title={isCopied ? copiedLabel : copyLabel}
-        type="button"
-        variant="ghost"
-      >
-        {isCopied ? (
-          <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-        ) : (
-          <CopyIcon className="size-3.5" />
-        )}
-      </Button>
+      {label && <span>{label}</span>}
+      <span className="inline-flex items-center gap-1">
+        <span className="font-mono select-all">{email}</span>
+        <Button
+          aria-label={isCopied ? copiedLabel : copyLabel}
+          className="extend-touch-target size-6 px-0 text-muted-foreground hover:text-foreground pointer-coarse:after:-inset-2.5"
+          onClick={() => copyToClipboard(email)}
+          size="xs"
+          title={isCopied ? copiedLabel : copyLabel}
+          type="button"
+          variant="ghost"
+        >
+          {isCopied ? (
+            <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <CopyIcon className="size-3.5" />
+          )}
+        </Button>
+      </span>
     </div>
   );
 }

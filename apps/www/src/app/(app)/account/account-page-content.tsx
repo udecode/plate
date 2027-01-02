@@ -90,7 +90,6 @@ export function AccountPageContent({
   onSessionSettled,
   onSetupStep,
   providers,
-  providersVerified,
   sessionRevision,
   skipInitialFetch,
 }: {
@@ -101,7 +100,6 @@ export function AccountPageContent({
   initialData: AccountResponse | null;
   locale: AccountLocale;
   providers: AuthProviders;
-  providersVerified: boolean;
   sessionRevision: number;
   skipInitialFetch: boolean;
   onClearAuthCallbackError: () => void;
@@ -259,12 +257,8 @@ export function AccountPageContent({
         {state.status === 'error' && (
           <AccountErrorCard
             error={state.error}
-            githubSignInHref={githubSignInHref}
-            googleSignInHref={googleSignInHref}
             locale={locale}
             onRetry={() => void sessionState.loadAccount()}
-            providers={providers}
-            providersVerified={providersVerified}
           />
         )}
 

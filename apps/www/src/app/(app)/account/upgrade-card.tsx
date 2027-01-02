@@ -1,7 +1,10 @@
 import { ArrowUpRightIcon, CheckIcon, MailIcon } from 'lucide-react';
 import Link from 'next/link';
 
-import { PlateReleaseLink } from '@/components/plate-release-link';
+import {
+  PLATE_RELEASE_LABEL,
+  PlateReleaseLink,
+} from '@/components/plate-release-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -74,6 +77,7 @@ export function UpgradeCard({
             copiedLabel={t.copied}
             copyLabel={t.copySalesEmail}
             email={PLATE_SALES_EMAIL}
+            label={t.orderByEmailLabel}
             slot="upgrade-sales-email"
           />
         )}
@@ -134,8 +138,10 @@ export function UpgradeCard({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
         <span>{t.foundingNote}</span>
-        <div className="flex items-center gap-x-4">
-          <PlateReleaseLink className={FOOTER_LINK} locale={locale} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <PlateReleaseLink className={FOOTER_LINK} locale={locale}>
+            {t.releaseNotes(PLATE_RELEASE_LABEL)}
+          </PlateReleaseLink>
           <Link
             className={cn(
               FOOTER_LINK,

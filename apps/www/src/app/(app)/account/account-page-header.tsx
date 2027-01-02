@@ -51,6 +51,7 @@ export function AccountPageHeader({
           copiedLabel={t.copied}
           copyLabel={t.copyEmail}
           email={PLATE_SALES_EMAIL}
+          label={t.billingEmailLabel}
           slot="account-billing-email"
         />
       )}

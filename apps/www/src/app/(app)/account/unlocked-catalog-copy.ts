@@ -55,11 +55,14 @@ export const COPY = {
     needsSeat: '需要 GitHub 席位',
     noMatches: '没有匹配项。',
     ofLabel: '项已解锁，共',
+    orderByEmailLabel: '邮件订购：',
     proDocs: 'Pro 文档',
     quickInstall: '快速安装',
     quickInstallLead:
       '使用 plate-pro GitHub 席位克隆模板。源码包与技能命令需要 components.json 中的注册表配置以及 .env.local 中的 PLATE_API_KEY。',
     registryCommandsHeading: '注册表源码包、技能与 CI',
+    releaseNotes: (label?: string) =>
+      label ? `${label} 发布记录` : '发布记录',
     requires: '依赖',
     runInCi: '在 CI 中运行',
     seatReady: '席位就绪',
@@ -120,11 +123,14 @@ export const COPY = {
     needsSeat: 'Needs a GitHub seat',
     noMatches: 'Nothing matches that filter.',
     ofLabel: 'unlocked of',
+    orderByEmailLabel: 'Order by email:',
     proDocs: 'Pro docs',
     quickInstall: 'Quick install',
     quickInstallLead:
       'Clone templates with your plate-pro GitHub seat. Source packs and skills need the registries in components.json and PLATE_API_KEY in .env.local.',
     registryCommandsHeading: 'Registry source packs, skills & CI',
+    releaseNotes: (label?: string) =>
+      label ? `${label} release notes` : 'Release notes',
     requires: 'Requires',
     runInCi: 'Run in CI',
     seatReady: 'Seat ready',

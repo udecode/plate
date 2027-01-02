@@ -43,6 +43,7 @@ export const COPY = {
     addBusiness: '添加安全与 CI →',
     addSelf: '+ 添加 @',
     apiKeysTile: 'API 密钥',
+    billingEmailLabel: '账单邮箱：',
     cancel: '取消',
     checkingSession: '正在检查 api.platejs.org 会话...',
     checkoutConfirmingDetail: '正在等待 Stripe 完成方案激活，通常只需几秒钟。',
@@ -80,6 +81,8 @@ export const COPY = {
     errEnterGithub: '请输入 GitHub 用户名。',
     errInvite: '无法发送 GitHub 组织邀请。',
     errLink: '无法开始 GitHub 关联，请重试。',
+    errorBody:
+      '暂时无法加载你的账户。这是我们服务端的临时问题，请稍后重试，或发邮件至',
     errorHeading: '账户服务暂不可用',
     errRevokeKey: '无法撤销 API 密钥。',
     errRevokeSeat: '无法撤销组织席位。',
@@ -183,6 +186,7 @@ export const COPY = {
     addBusiness: 'Add security & CI →',
     addSelf: '+ Add @',
     apiKeysTile: 'API keys',
+    billingEmailLabel: 'Billing email:',
     cancel: 'Cancel',
     checkingSession: 'Checking your session on api.platejs.org...',
     checkoutConfirmingDetail:
@@ -222,6 +226,8 @@ export const COPY = {
     errEnterGithub: 'Enter a GitHub username.',
     errInvite: 'Could not send GitHub org invite.',
     errLink: 'Could not start GitHub linking. Please retry.',
+    errorBody:
+      "We couldn't load your account right now. This is a temporary issue on our side. Try again in a moment, or email",
     errorHeading: 'Account service unavailable',
     errRevokeKey: 'Could not revoke API key.',
     errRevokeSeat: 'Could not revoke org seat.',

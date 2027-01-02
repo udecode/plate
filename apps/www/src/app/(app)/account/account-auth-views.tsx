@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  AlertCircleIcon,
   KeyRoundIcon,
   PackageIcon,
   RefreshCwIcon,
@@ -12,6 +13,7 @@ import type * as React from 'react';
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import type { AuthProviders } from '@/lib/account-session';
+import { PLATE_SALES_EMAIL } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 import type { AccountLocale } from './account-catalog';
@@ -151,14 +153,12 @@ function SignInCues({ locale }: { locale: AccountLocale }) {
 function GitHubButton({
   href,
   locale,
-  variant,
 }: {
   href: string;
   locale: AccountLocale;
-  variant?: 'outline';
 }) {
   return (
-    <Button asChild className={AUTH_BUTTON} variant={variant}>
+    <Button asChild className={AUTH_BUTTON}>
       <a href={href}>
         <Icons.gitHub />
         {COPY[locale].continueGitHub}
@@ -243,42 +243,53 @@ export function AccountSignedOutCard({
 
 export function AccountErrorCard({
   error,
-  githubSignInHref,
-  googleSignInHref,
   locale,
   onRetry,
-  providers,
-  providersVerified,
 }: {
   error: string;
-  githubSignInHref: string;
-  googleSignInHref: string;
   locale: AccountLocale;
-  providers: AuthProviders;
-  providersVerified: boolean;
   onRetry: () => void;
 }) {
   const t = COPY[locale];
 
   return (
-    <AuthCard
+    <section
+      className="rounded-xl border bg-card p-5 md:p-6"
       data-slot="account-error-card"
-      heading={t.errorHeading}
-      lead={error}
-      locale={locale}
-      notes={[t.signInFounding]}
       role="alert"
     >
-      <Button className={AUTH_BUTTON} onClick={onRetry} type="button">
-        <RefreshCwIcon />
-        {t.retry}
-      </Button>
-      <GitHubButton href={githubSignInHref} locale={locale} variant="outline" />
-      <GoogleButton
-        enabled={!providersVerified || providers.google}
-        href={googleSignInHref}
-        locale={locale}
-      />
-    </AuthCard>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex items-start gap-3">
+          <AlertCircleIcon
+            aria-hidden
+            className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+          />
+          <div className="min-w-0 space-y-1.5">
+            <h2 className="text-base font-semibold tracking-tight">
+              {t.errorHeading}
+            </h2>
+            <p className="text-sm text-pretty text-muted-foreground">
+              {t.errorBody}{' '}
+              <a
+                className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+                href={`mailto:${PLATE_SALES_EMAIL}`}
+              >
+                {PLATE_SALES_EMAIL}
+              </a>
+              {locale === 'cn' ? '。' : '.'}
+            </p>
+            <p className="pt-0.5 text-xs text-muted-foreground">{error}</p>
+          </div>
+        </div>
+        <Button
+          className="shrink-0 max-sm:h-11 max-sm:w-full pointer-coarse:h-11"
+          onClick={onRetry}
+          type="button"
+        >
+          <RefreshCwIcon />
+          {t.retry}
+        </Button>
+      </div>
+    </section>
   );
 }

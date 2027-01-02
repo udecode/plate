@@ -218,10 +218,20 @@ export function AccountApiKeysSection({
                       ))}
                     </span>
                   )}
-                  <span className={cn('lg:w-36', isArmed && 'lg:hidden')}>
+                  <span
+                    className={cn(
+                      'max-sm:basis-full lg:w-36',
+                      isArmed && 'lg:hidden'
+                    )}
+                  >
                     {t.created} {formatDate(key.createdAt, locale)}
                   </span>
-                  <span className={cn('lg:w-40', isArmed && 'lg:hidden')}>
+                  <span
+                    className={cn(
+                      'max-sm:basis-full lg:w-40',
+                      isArmed && 'lg:hidden'
+                    )}
+                  >
                     {key.lastUsedAt
                       ? `${t.lastUsed} ${formatDate(key.lastUsedAt, locale)}`
                       : t.neverUsed}

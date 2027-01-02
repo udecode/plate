@@ -133,7 +133,6 @@ export function AccountPageClient({
       onSessionSettled={handleSessionSettled}
       onSetupStep={markSetupStep}
       providers={session.providers}
-      providersVerified={session.providersVerified}
       sessionRevision={session.revision}
       skipInitialFetch={
         isPostMountTransition &&
