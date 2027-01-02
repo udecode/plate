@@ -1,0 +1,99 @@
+---
+title: Deep Research
+description: 在您自己的 Cloudflare Worker 和 D1 数据库上运行多步可恢复的 Deep Research 工作流，支持可编辑计划、自带搜索适配器以及经过验证的 Plate 引用。
+---
+
+<ComponentPreview
+  name="deep-research-demo"
+  caption="Confirm an editable Research Plan, watch the Source & Tool Progress Rail with an Effort/Persistent budget dial, and review a co-editable Plate report where every claim carries verified citations."
+/>
+
+<ProSliceInfo name="deep-research" />
+
+## 解决的问题 [#what-it-solves]
+
+- 在您自己的 Cloudflare Worker 和 D1 数据库上运行多步 Deep Research 工作流，具备原子化预派发租约和预算预留，使 Worker 重启后能够从最后提交的检查点继续运行。
+- 连接至您自己的 Tavily、Exa、Brave、Firecrawl 或 MCP 搜索密钥，具备仅传输凭据注入和逐跳 SSRF 重定向检查。
+- 支持通过 Cloudflare Cron 触发器（`triggers.crons`）调度的 `Persistent` 异步运行，每次触发均限制运行次数和步数。
+- 将已验证的报告发布为受跟踪的 Plate `AuthoredPlugin` 建议，带有由精确代码段哈希支持的可点击 IEEE `[1]` 引用。
+- 配合 Plate Business，可添加域名许可名单、逐跳 SSRF 与 DNS 重新绑定防御、密钥污染出站拦截、不受信 Web 高亮标记（spotlighting），以及由 `plate verify --suite ai-sandbox` 验证的签名只追加审计日志。
+
+## 快速开始 [#quickstart]
+
+```ts
+import {
+  type DeepResearchD1Database,
+  D1DeepResearchStore,
+} from '@/lib/deep-research/deep-research-store';
+import {
+  type BusinessDeepResearchWorkerGuard,
+  createDeepResearchWorker,
+  type DeepResearchWorkerOptions,
+} from '@/lib/deep-research/deep-research-worker';
+
+export function buildDeepResearchWorker(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+  readonly env: {
+    readonly TAVILY_API_KEY: string;
+    readonly WORKSPACE_DB: DeepResearchD1Database;
+  };
+}) {
+  return createDeepResearchWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: deps.authenticate,
+    businessGuard: deps.businessGuard,
+    providers: {
+      tavily: {
+        apiKey: deps.env.TAVILY_API_KEY,
+        provider: 'tavily',
+      },
+    },
+    requireBusinessGuard: true,
+    store: new D1DeepResearchStore(deps.env.WORKSPACE_DB),
+  });
+}
+
+export function createCloudflareDeepResearchHandlers(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+}) {
+  return {
+    fetch(
+      request: Request,
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database }
+    ) {
+      return buildDeepResearchWorker({ ...deps, env }).fetch(request);
+    },
+    scheduled(
+      controller: { readonly scheduledTime: number },
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database },
+      ctx: { waitUntil(promise: Promise<unknown>): void }
+    ) {
+      ctx.waitUntil(
+        buildDeepResearchWorker({ ...deps, env }).handleScheduled({
+          scheduledTime: controller.scheduledTime,
+        })
+      );
+    },
+  };
+}
+```
+
+## 包含专用参考文档 [#private-reference-included]
+
+运行 `npx shadcn@latest add @plate-pro/deep-research` 或 `npx @platejs/cli sync @plate-pro/deep-research` 会将 `@lib/deep-research/README.md` 复制到您的代码库中，其中包含设置步骤、`DEEP_RESEARCH_D1_SCHEMA_SQL` 常量参考、Cron 触发器配置、自带提供商列表以及 `plate-deploy-cloudflare` 部署和冒烟测试命令。
+
+## 部署与 Business 商业包 [#deploy-and-business-pack]
+
+使用 `plate-deploy-cloudflare` 中的 `deploy-deep-research-worker.mjs` 部署在 Cloudflare Workers 上。如需出站许可名单、SSRF 防护、密钥污染 DLP 以及高亮标记，可将 [`@plate-business/agent-security`](/docs/business/agent-security) (`deep-research`) 组合至 [`@plate-business/security-kernel`](/docs/business/security-kernel) 之上。
+
+## 相关内容 [#related]
+
+- [Deep Research](/docs/deep-research)
+- [Plate Agent Starter](/docs/pro/slices/agent-starter)
+- [Docs Press](/docs/pro/slices/docs-press)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

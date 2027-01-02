@@ -1,0 +1,352 @@
+---
+title: 切换编辑器
+description: 将 Tiptap、ProseMirror、Lexical、BlockNote、Quill、Editor.js 和 Slate JSON 文档转换为 Plate，并附带严格的损耗报告。
+docs:
+  - route: /docs/migration-v54
+    title: 升级到 v54
+  - route: /docs/serializing
+    title: 导入与导出
+  - route: /docs/workspace
+    title: 工作区
+---
+
+使用 `platejs/migrations` 将来自 Tiptap、ProseMirror、Lexical、BlockNote、Quill、Editor.js 或 Slate 的富文本 JSON 导入为规范的 Plate 文档。每个导入器均同步运行，零 React 或 DOM 依赖，可在 Node.js、浏览器以及边缘运行时（`edgeSafe: true`）中工作，能清理 URL 和 CSS 值，并通过 JSON 路径报告每一次结构或属性损耗。
+
+在编写代码前，可以通过[交互式文档迁移转换器](/blocks/document-migration?mode=import)在浏览器中测试你自己的 JSON，或者在[编辑器对比](/compare)中对比架构、功能与延迟。
+
+## 选择迁移路径 [#choose-a-migration-path]
+
+选择与你的源格式匹配的入口点：
+
+| 源格式 | 入口点 | 指南 |
+| --- | --- | --- |
+| Tiptap JSON (`{ type: 'doc', content }`) | 来自 `platejs/migrations` 的 `importTiptap` | [Tiptap](/docs/migrate/tiptap) |
+| ProseMirror JSON (`{ type: 'doc', content }`) | 来自 `platejs/migrations` 的 `importProseMirror` | [ProseMirror](/docs/migrate/prosemirror) |
+| Lexical JSON (`{ root: { type: 'root', children } }`) | 来自 `platejs/migrations` 的 `importLexical` | [Lexical](/docs/migrate/lexical) |
+| BlockNote JSON (`Block[]`) | 来自 `platejs/migrations` 的 `importBlockNote` | [BlockNote](/docs/migrate/blocknote) |
+| Quill Delta JSON (`{ ops }`) | 来自 `platejs/migrations` 的 `importQuillDelta` | [Quill](/docs/migrate/quill) |
+| Editor.js JSON (`{ blocks }`) | 来自 `platejs/migrations` 的 `importEditorJs` | [Editor.js](/docs/migrate/editorjs) |
+| Slate JSON (`NodeJSON[]` 或 `{ children }`) | 来自 `platejs/migrations` 的 `importSlate` | [Slate](/docs/migrate/slate) |
+| Plate v53 应用与已存储的 JSON | `migrateV54` + `@platejs/cli codemod v53-to-v54` | [升级到 v54](/docs/migration-v54) |
+| 多文档存储库与归档（Notion、Obsidian、Confluence、Evernote ENEX、Logseq） | 来自 `platejs/labs/workspace/migrator` 的 `migrateWorkspace` | [工作区](/docs/workspace) |
+| HTML 编辑器（TinyMCE、CKEditor、Notion HTML） | `parseHtml` (`platejs/html`) | [HTML](/docs/html) |
+| Markdown 文件与编辑器 | 来自 `platejs/markdown` 的 `parseMarkdown` | [Markdown](/docs/markdown) |
+| Word 与 Google Docs `.docx` 导出文件 | 来自 `platejs/docx` 的 `importDocx` | [DOCX](/docs/docx) |
+
+## 安装 [#install]
+
+安装一次 `platejs` 即可。所有七个 JSON 导入器以及 `detectDocumentFormat` 均内置于 `platejs/migrations` 中，无需额外的对等依赖包：
+
+```bash
+npm install platejs
+```
+
+## 快速入门 [#quick-start]
+
+每个导入器都接收原始 JSON 以及可选的 `ImportExternalDocumentOptions` 对象，并返回一个可区分联合的 `ImportExternalDocumentResult`。在将 `result.document` 传递给 `createEditor` 或存储到数据库之前，请先检查 `result.ok`：
+
+```ts title="src/migrations/import-one.ts"
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  createEditor,
+} from 'platejs';
+import { importTiptap } from 'platejs/migrations';
+
+export function openTiptapInPlate(rawJson: unknown) {
+  const result = importTiptap(rawJson, { lossPolicy: 'reject' });
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path} [${d.code}]: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+    ],
+  });
+}
+```
+
+## 共享导入器约定 [#shared-importer-contract]
+
+所有七个导入器共享相同的管线、结果类型、诊断目录、自定义映射器协议、URL 清理器和资源限额。
+
+### 损耗策略与诊断 [#loss-policy-and-diagnostics]
+
+每次调用在成功时返回 `{ ok: true, document, diagnostics }`，失败时返回 `{ ok: false, diagnostics }`。每个 `ImportDiagnostic` 条目包含五个字段：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `code` | `ImportDiagnosticCode` | 诊断类别（见下表） |
+| `impact` | `'lossless' \| 'lossy'` | 作者可见的内容或格式是否被丢弃或更改 |
+| `path` | `string` | 源文档中的 JSON 路径（例如 `$.content[2].attrs.class`） |
+| `sourceType` | `string` | 源节点、标记（mark）或包裹层类型名称 |
+| `message` | `string` | 变更内容的简短描述 |
+
+诊断代码：
+
+| 代码 | 触发时机 |
+| --- | --- |
+| `custom-node` | `customNodes` 映射器返回了 `null`、返回了无效节点、遗留了未读取的源字段或调用了 `ctx.warn` |
+| `custom-mark` | `customMarks` 映射器返回了 `null`、未返回标记字段、使用了保留键（`text`、`children`、`type`）或调用了 `ctx.warn` |
+| `dropped-mark` | 不支持的标记、冲突的 `sub`/`sup`，或者代码块/纯文本说明内的标记被丢弃 |
+| `dropped-property` | 未知或无效的属性、不安全的 CSS 值或无法映射的布局标志被丢弃 |
+| `fallback-block` | 带有文本或子节点的未知节点回退为段落或纯文本，或者行中块级嵌入拆分了行 |
+| `limit-exceeded` | 输入超过了 `maxDepth`、`maxNodes`、存在循环引用，或者触发了 500 条诊断上限 |
+| `malformed-text` | 文本包含半个 UTF-16 代理对，已替换为 U+FFFD |
+| `schema-repair` | 输出违反了提供的 `schema`，并已被修复、移除或拒绝 |
+| `unsafe-url` | URL 未通过协议校验（支持脚本的 URL 如 `javascript:` 为 `lossless`；非脚本拒绝协议为 `lossy`），或危险的内联 HTML 标签已被移除 |
+| `unsupported-node` | 根包裹层无效，或空的未知节点被丢弃 |
+
+设置 `lossPolicy` 以控制是否存在损耗时中止转换：
+
+- `'allow'`（默认）：即使存在 `lossy` 诊断也返回 `{ ok: true, document, diagnostics }`，除非包裹层无效、超出限制或 `schema.assertDocument` 失败。
+- `'reject'`：只要有任何诊断的 `impact: 'lossy'`，就返回 `{ ok: false, diagnostics }`。安全清理（`javascript:` URL、危险的 CSS `url(...)`、原型污染键）和 schema 默认值均被标记为 `lossless`，因此不会导致严格迁移失败。
+
+### 自定义节点与自定义标记 [#custom-nodes-and-custom-marks]
+
+传入 `customNodes` 和 `customMarks` 即可转换特定于应用的扩展，无需单独 fork 导入器：
+
+```ts showLineNumbers title="src/migrations/custom-mappers.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importTiptap,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const AlertPlugin = definePlugin({
+  key: 'alert',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        defaults: { tone: 'info' },
+        properties: {
+          tone: { kind: 'string' },
+        },
+        type: 'alert',
+      },
+      'alert'
+    ),
+  ],
+});
+
+const mapAlert: ExternalNodeMapper = (node, ctx) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  const tone = typeof attrs?.tone === 'string' ? attrs.tone : 'info';
+  const content = Array.isArray(node.content) ? node.content : [];
+
+  return {
+    children: ctx.convertChildren(content),
+    tone,
+    type: 'alert',
+  };
+};
+
+const mapBadgeMark: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.label !== 'string') return null;
+  return { badgeLabel: attrs.label };
+};
+
+export function importWithCustomExtensions(rawDoc: unknown) {
+  return importTiptap(rawDoc, {
+    customMarks: {
+      badge: mapBadgeMark,
+    },
+    customNodes: {
+      alertBox: mapAlert,
+      deprecatedWidget: () => null,
+      passthroughNode: () => undefined,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+映射器返回值遵循三条规则：
+
+1. 返回 `undefined` 表示放弃处理，并回退到内置转换。
+2. 返回 `null` 表示忽略该节点或标记。管线会记录一个 `lossy` 的 `custom-node` 或 `custom-mark` 诊断，除非映射器已经调用了 `ctx.warn(...)`。
+3. 从 `customNodes` 返回 Plate `NodeJSON` 或 `readonly NodeJSON[]`，或从 `customMarks` 返回普通标记对象。保留键（`text`、`children`、`type`）会从自定义标记结果中移除。
+
+`customNodes` 会接收原始源节点的属性跟踪视图。如果映射器从未读取某个非空字段（根 `id`、`type`、`version` 除外）或嵌套子数组，且未将其传递给 `ctx.convertChildren(...)`，就会触发一个 `lossy` 的 `custom-node` 诊断（`Unread field "..."` 或 `Unconsumed children`）。这样可以在 `lossPolicy: 'reject'` 迁移期间捕获隐式数据损耗。当你有意丢弃某个字段并希望发出特定诊断而非未读字段跟踪时，请调用 `ctx.warn({ code, impact, message, sourceType })`。
+
+### Schema 验证与修复 [#schema-validation-and-repair]
+
+传入 `schema`（`facet(editor.state, schemaFacet)`），以根据具体的编辑器 schema 对导入的树进行验证和修复：
+
+```ts title="src/migrations/schema-bounded.ts"
+import {
+  BoldPlugin,
+  createEditor,
+  facet,
+  ItalicPlugin,
+  ParagraphPlugin,
+  schemaFacet,
+} from 'platejs';
+import { importProseMirror } from 'platejs/migrations';
+
+const commentEditor = createEditor({
+  plugins: [ParagraphPlugin, BoldPlugin, ItalicPlugin],
+});
+
+export function importStrictComment(rawDoc: unknown) {
+  return importProseMirror(rawDoc, {
+    lossPolicy: 'allow',
+    schema: facet(commentEditor.state, schemaFacet),
+  });
+}
+```
+
+当父级允许 `paragraph` 时，不允许的块级元素会回退为纯文本段落；不允许的内联元素会解包其子节点；不允许的标记和无效的元素属性会被移除并附带 `schema-repair` 诊断；如果修复后的树仍违反 schema，最终的 `schema.assertDocument(doc)` 检查将返回 `{ ok: false, diagnostics }`。
+
+在版本化 schema 包裹层中存储导入的文档时，请将导入器（`lossPolicy: 'reject'`）与 `defineDocumentMigrations({ plugins, schema: { id, version: 54, unknown: 'reject' }, steps: { 54: migrateV54 } })` 及 `migrateDocument` 配合使用，从而使未迁移的结构直接报错失败，而不是回退到命名 schema 的 `'preserve'` 默认行为（请参见[升级到 v54](/docs/migration-v54) 和[编辑器配置](/docs/editor#document-migrations)）。
+
+### URL、CSS 与资源限制 [#url-css-and-resource-bounds]
+
+每个 URL（包括由 `customNodes` 和 `customMarks` 生成的 URL）都会通过 Plate 的互操作 URL 策略：
+
+- `allowedSchemes`：在基础的不可运行脚本限制之上，进一步收窄导航链接中允许的协议（`javascript:`、`jscript:`、`livescript:`、`vbscript:`、`data:`、`blob:`、`filesystem:` 始终会被拒绝）。
+- `origin`：允许在图片、视频、音频和文件节点上使用同源 `blob:` URL。始终允许基于内容寻址的 `blob:<64-hex>` URI；在图片上允许光栅 base64 `data:image/*` URL（不包括 `image/svg+xml`）；嵌入项仅接受 `http:` 和 `https:`。
+- CSS 值（`color`、`backgroundColor`、`fontFamily`、`fontSize`）会拒绝 `var(...)`、`url(...)`、`image-set(...)`、`expression(...)`、未闭合的引号/括号以及控制字符。
+- `maxDepth`：默认为 `64`，上限夹取为 `<= 512`。
+- `maxNodes`：默认为 `50_000`。
+- 诊断上限：每次调用最多 `500` 条诊断；超过 `500`、超出 `maxDepth`、超出 `maxNodes` 或遇到循环对象引用时，将以 `limit-exceeded` 中止并返回 `{ ok: false, diagnostics }`。
+
+### 自动检测外部格式 [#auto-detecting-external-formats]
+
+`detectDocumentFormat(input)` 可以检查未知的 JSON 值并返回 `'blocknote' | 'editorjs' | 'lexical' | 'quill' | null`：
+
+```ts title="src/migrations/detect.ts"
+import {
+  detectDocumentFormat,
+  importBlockNote,
+  importEditorJs,
+  importLexical,
+  importQuillDelta,
+  type ImportExternalDocumentResult,
+} from 'platejs/migrations';
+
+export function autoImportUnambiguous(
+  input: unknown
+): ImportExternalDocumentResult | null {
+  const format = detectDocumentFormat(input);
+
+  switch (format) {
+    case 'lexical':
+      return importLexical(input);
+    case 'blocknote':
+      return importBlockNote(input);
+    case 'quill':
+      return importQuillDelta(input);
+    case 'editorjs':
+      return importEditorJs(input);
+    default:
+      return null;
+  }
+}
+```
+
+`detectDocumentFormat` 对 **Tiptap**、**ProseMirror** 和 **Slate** 会返回 `null`。Tiptap 与 ProseMirror 共享 `{ type: 'doc', content }` 包裹层，而 Slate 使用通用的 `NodeJSON[]` 数组，这与 Plate 及任意 JSON 数组存在冲突。在交互式 UI 中，只要 `detectDocumentFormat` 返回 `null`，就应当提示用户选择源编辑器。
+
+### 与 `migrateDocument` 组合使用 [#composing-with-migratedocument]
+
+切勿将外部编辑器 JSON 直接传入 `defineDocumentMigrations` 步骤中。`migrateDocument` 在执行版本化步骤前会先验证 Plate `DocumentJSON` 容器。请始终先运行外部导入器，检查 `result.ok`，然后将 `result.document` 传入 `migrateDocument`：
+
+```ts showLineNumbers title="src/migrations/compose-pipeline.ts"
+import { HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importLexical,
+  migrateDocument,
+} from 'platejs/migrations';
+
+const appMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin],
+  schema: { id: 'knowledge-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, importedFrom: 'lexical' },
+      },
+    }),
+  },
+});
+
+export function importAndMigrateLexical(rawLexicalJson: unknown) {
+  const imported = importLexical(rawLexicalJson, { lossPolicy: 'reject' });
+  if (!imported.ok) {
+    return { diagnostics: imported.diagnostics, ok: false as const };
+  }
+
+  const migrated = migrateDocument(imported.document, {
+    migrations: appMigrations,
+    source: 1,
+  });
+
+  return {
+    diagnostics: imported.diagnostics,
+    ok: true as const,
+    persisted: migrated.output,
+  };
+}
+```
+
+## 格式指南 [#format-guides]
+
+<Cards>
+  <Card
+    href="/docs/migrate/tiptap"
+    title="Tiptap"
+    description="转换 Tiptap StarterKit、表格、提及、数学公式、YouTube、折叠详情和标注块。"
+  />
+  <Card
+    href="/docs/migrate/prosemirror"
+    title="ProseMirror"
+    description="转换 ProseMirror 基础 schema、snake_case 节点、表格以及自定义 schema 节点。"
+  />
+  <Card
+    href="/docs/migrate/lexical"
+    title="Lexical"
+    description="转换 Lexical 根节点树、格式位掩码、内联样式、表格和可折叠块。"
+  />
+  <Card
+    href="/docs/migrate/blocknote"
+    title="BlockNote"
+    description="转换 BlockNote 块数组、嵌套子节点、切换标题、表格和媒体。"
+  />
+  <Card
+    href="/docs/migrate/quill"
+    title="Quill"
+    description="转换 Quill Delta ops、行属性、嵌入项、代码块和表格。"
+  />
+  <Card
+    href="/docs/migrate/editorjs"
+    title="Editor.js"
+    description="转换 Editor.js 块、内联 HTML 格式化、对齐调优和警告块。"
+  />
+  <Card
+    href="/docs/migrate/slate"
+    title="Slate"
+    description="转换自定义 Slate.js 节点数组、旧版别名、嵌套列表和表格。"
+  />
+</Cards>
+
+## Pro 与 Business [#pro-and-business]
+
+- **批量工作区迁移：**[`@plate-pro/connectors`](/docs/pro/slices/connectors) 提供了开箱即用的 Notion、Confluence、GitBook 和 Mintlify 工作区迁移工具，均基于 Plate 的 MIT 迁移管线构建。
+- **CI 回归验证：**[`plate verify`](/docs/business/verify) 可在 CI 中验证迁移后的 schema、未知元素策略、编解码器往返以及视图约束。请参见[价格](/pricing)。

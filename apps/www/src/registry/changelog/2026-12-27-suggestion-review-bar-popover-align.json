@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-suggestion-review-bar-popover-align",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-suggestion-review-bar-popover-align.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Center the suggestion review options popover on its trigger with viewport edge padding",
+  "targets": [
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx",
+        "apps/www/src/registry/components/editor/suggestion-review-queue.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-suggestion-review-bar-center-options-popover-its-7fb19ed9",
+      "kind": "fix",
+      "summary": "Center the suggestion review options popover on its trigger with viewport edge padding",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["suggestion-review-bar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-suggestion-review-bar-popover-align",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

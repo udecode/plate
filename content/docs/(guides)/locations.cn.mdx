@@ -1,0 +1,252 @@
+---
+title: Locations
+description: 在 Plate root 中使用 path、point、range、节点目标、selection 以及 anchor。
+---
+
+Locations 用于告诉 Plate 在编辑器 root 内的何处进行读取或写入。核心 location 类型为 `Path`、`Point` 和 `Range`。带有 `at` 选项的公共读取和更新方法还接受活跃节点（live node）、运行时 `NodeKey` 或已存储的元素 ID 目标（`{ id }`）。
+
+## Root 解析 [#root-resolution]
+
+无 root 的 location 会针对当前编辑器或视图 root 进行解析。基础编辑器使用主文档，绑定到 root 的视图则使用它们自己的 root。命名 root 中的 location 会在其 point 上携带对应的 root 键。
+
+## Path
+
+Path 是从 root 到某个节点的数字索引数组。
+
+```ts
+type Path = number[];
+```
+
+在此 root 值中，段落的 path 为 `[0]`，其文本节点的 path 为 `[0, 0]`。
+
+```ts
+const children = [
+  {
+    type: 'paragraph',
+    children: [{ text: 'A line of text!' }],
+  },
+];
+```
+
+使用 `[]` 表示 root 本身。将 `[]` 传给 `select(tx, [])` 会选中整个当前 root。
+
+```ts
+import { select, span } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, span(0, tx.state.doc.size()));
+});
+```
+
+使用扁平化 point 和 tree 辅助函数（`chainAt`、`point`、`span`）获取文档坐标。
+
+```ts
+import { chainAt, point } from 'platejs';
+
+const ancestors = chainAt(editor, point(1));
+```
+
+## 节点目标 [#node-targets]
+
+通过节点的运行时 `NodeKey`、`Point` 或 `Span` 来定位节点，或者使用 `byId(editor, id)` 查找已存储的 `id`。
+
+```ts
+import type {
+  NodeJSON,
+  ElementNode,
+  Span,
+  NodeKey,
+} from 'platejs';
+
+type ElementIdTarget = Readonly<{ id: string }>;
+type TextTarget<N extends NodeJSON = NodeJSON> = Location | N | NodeKey;
+type NodeTarget<N extends NodeJSON = NodeJSON> =
+  | TextTarget<N>
+  | ([Extract<N, ElementNode>] extends [never] ? never : ElementIdTarget);
+```
+
+当组件代码已持有该元素时传递活跃节点；当跨渲染跟踪节点时传递来自 `editor.key(node)` 的 `NodeKey`；当通过持久化 ID 寻址元素时传递 `{ id }`。Plate 在执行读取或更新前会先解析出当前 path。
+
+```ts
+import {
+  type Editor,
+  type NodeKey,
+  byId,
+  setProps,
+} from 'platejs';
+
+export function updateCallout(editor: Editor, calloutKey: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, calloutKey, { icon: 'info' });
+  });
+  const byStoredId = byId(editor, 'callout-1');
+  if (byStoredId) {
+    editor.update((tx) => {
+      setProps(tx, byStoredId, { icon: 'info' });
+    });
+  }
+}
+```
+
+仅当 `id` 是对象的唯一键时，该对象才会被视为 `ElementIdTarget`，因此携带 `id` 的活跃元素仍保持为活跃节点目标。
+
+活跃节点或 `NodeKey` 会在属性更新和移动过程中跟随同一个逻辑节点。它仅在该节点属于当前编辑器 root 时才能被解析。已被移除、分离、来自外部编辑器或不同 root 的目标均无法解析，因此写入操作不会生效。
+
+当你需要解析后的 path 本身时，请使用 `elementOf(editor, ...)`。当目标无法解析时，它会返回 `undefined`。
+
+```ts
+import { type Editor, type NodeKey, elementOf } from 'platejs';
+
+export function getCalloutBlock(editor: Editor, calloutKey: NodeKey) {
+  return elementOf(editor, calloutKey);
+}
+```
+
+`Location` 仍为 `Path | Point | Range`。活跃节点、node key 和元素 ID 目标在公共编辑器读取和更新边界处被接受，而纯 location 工具函数（如 `path*`、`point*` 和 `range*` 辅助函数）则操作结构化 location。诸如 `replace(tx, { to })` 等目标位置字段需要显式 path。
+
+## Point
+
+Point 用于定位文本节点内部的字符偏移量。
+
+```ts
+interface Point {
+  readonly offset: number;
+  readonly path: Path;
+  readonly root?: string;
+}
+```
+
+第一个文本节点的起始位置为：
+
+```ts
+const start = {
+  path: [0, 0],
+  offset: 0,
+};
+```
+
+命名 root 中的 point 会携带该 root 键。
+
+```ts
+const headerStart = {
+  path: [0, 0],
+  offset: 0,
+  root: 'header',
+};
+```
+
+Point 始终解析为文本节点。元素没有光标偏移量。
+
+## Range
+
+Range 跨越两个 point 之间。
+
+```ts
+interface Range {
+  readonly anchor: Point;
+  readonly focus: Point;
+}
+```
+
+Anchor 是选区开始的位置，Focus 是选区结束的位置。反向 range 在文档顺序中的 anchor 位于 focus 之后。
+
+当需要有序边缘或方向检查时，请使用扁平化 range 辅助函数（`ends`、`isCollapsed`、`ends`）。
+
+```ts
+import {
+  type Span,
+  ends,
+  isCollapsed,
+} from 'platejs';
+
+export function inspectRange(range: Span) {
+  const { from, to } = ends(range);
+  const collapsed = isCollapsed(range);
+  const backward = range.anchor.pos > range.focus.pos;
+  return { backward, collapsed, end: to, start: from };
+}
+```
+
+Range 中的两个 point 必须解析在同一个 root 内。对于命名 root，应在两个 point 上设置相同的 `root`。
+
+```ts
+const headerRange = {
+  anchor: { path: [0, 0], offset: 0, root: 'header' },
+  focus: { path: [0, 0], offset: 6, root: 'header' },
+};
+```
+
+## Selection
+
+完整的编辑器选区为 `Selection | null`（文本、多 range、节点或网格选区）。核心负责映射、序列化和 DOM 投影。
+
+`state.selection()` 返回活跃的代表性 `Range | null`。当需要完整的 `EditorSelection | null` 时，请使用 `state.selection.value()`。
+
+```ts
+import { selectionOf } from 'platejs';
+
+const selection = selectionOf(editor);
+```
+
+```ts
+import { select, span } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, span(1, 16));
+});
+```
+
+将 selection 设置为 `null` 可将其清除。
+
+```ts
+import { select } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, null);
+});
+```
+
+使用读取辅助函数获取常见的编辑器衍生 point 和 range。
+
+```ts
+import { blockOf, point, span } from 'platejs';
+
+const start = editor.doc.point([0, 0], 0);
+const block = start ? blockOf(editor, start) : null;
+const blockSpan = block ? span(block.start, block.end, block.root) : null;
+```
+
+有关选区类型和焦点行为，请参阅 [Selection](/docs/selection)；有关完整辅助函数列表，请参阅 [Path API](/docs/api/path)、[Point API](/docs/api/range#point)、[Range API](/docs/api/range) 以及 [Selection API](/docs/api/selection)。
+
+## Anchor [#anchors]
+
+将 anchor 用于在规范文档变更中映射的运行时 location。显式选择关联和删除策略。`editor.anchor` 会创建一个必须由所有者释放的持久句柄。
+
+```ts
+import { span } from 'platejs';
+
+const anchor = editor.doc.anchor(span(2, 8));
+const located = editor.doc.locate(anchor);
+const range = located.pieces[0];
+```
+
+在更新前使用 `editor.doc.anchor`，可使映射 location 在跨变更时保持被跟踪状态。
+
+```ts
+import { blockOf, select, unwrap } from 'platejs';
+
+if (range) {
+  const target = editor.doc.anchor(range);
+
+  editor.update((tx) => {
+    const block = blockOf(tx);
+    if (block) unwrap(tx, block.key);
+
+    const mapped = tx.state.doc.locate(target).pieces[0];
+
+    if (mapped) select(tx, mapped);
+  });
+}
+```
+
+有关这两种句柄契约，请参阅 [Anchor API](/docs/api/anchor)。

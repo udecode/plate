@@ -3,8 +3,6 @@ import { NextResponse } from 'next/server';
 import { siteConfig } from '@/config/site';
 import releaseIndexData from '@/generated/release-index.json';
 
-export const revalidate = false;
-
 const maxRssItems = 50;
 const releasesUrl = `${siteConfig.url}/docs/releases`;
 
@@ -16,7 +14,7 @@ type ReleaseIndexEntry = {
   url: string;
 };
 
-export async function GET() {
+export function GET() {
   const items = (releaseIndexData as ReleaseIndexEntry[])
     .slice(0, maxRssItems)
     .map((release) => {
@@ -47,6 +45,7 @@ ${items}
 
   return new NextResponse(xml, {
     headers: {
+      'Cache-Control': 'public, max-age=300, s-maxage=3600',
       'Content-Type': 'application/rss+xml; charset=utf-8',
     },
   });

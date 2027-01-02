@@ -1,0 +1,64 @@
+---
+title: Range
+description: "Build, inspect, and measure document points and spans with flat range helpers."
+---
+
+Plate represents text positions as `Point` values and text ranges as `Span` values (`{ anchor: Point; focus: Point }`). Both points belong to the same document root.
+
+## Shapes
+
+```typescript
+import type { Point, Span } from "platejs";
+
+// Point: { pos: number; assoc?: -1 | 1; root?: string }
+// Span:  { anchor: Point; focus: Point }
+```
+
+The primary document root omits `root`; secondary roots carry their string `root` key on each `Point`.
+
+## Constructors and helpers
+
+#### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
+
+Create a document position at integer offset `pos`.
+
+#### `span(from: number, to?: number, root?: string) => Span`
+
+Create a `Span` from `from` to `to` (defaults to `from` for a collapsed caret).
+
+#### `ends(range: Span) => { from: number; to: number; root: string | undefined }`
+
+Return ordered bounds `{ from, to, root }` regardless of whether `range` is forward or backward.
+
+#### `isCollapsed(range: Span) => boolean`
+
+Return `true` when `range.anchor.pos === range.focus.pos`.
+
+```typescript
+import { type Editor, type Span, ends, isCollapsed, textOf } from "platejs";
+
+export function inspectSpan(editor: Editor, range: Span) {
+  const { from, to, root } = ends(range);
+  const collapsed = isCollapsed(range);
+  const text = collapsed ? "" : textOf(editor, range);
+  return { collapsed, from, root, text, to };
+}
+```
+
+## Point
+
+A `Point` identifies a document position: `{ pos: number; assoc?: -1 | 1; root?: string }`. Build one with `point(pos, root?, assoc?)`, or convert from a tree path with `editor.doc.point(path, offset, root?)`.
+
+## Editor reads
+
+Read content covered by a `Span` against `editor` or `tx`:
+
+- `textOf(editor, range)`: Extract plain text covered by `range`, joining blocks with `'\n'`.
+- `runsIn(editor.doc, range)`: Iterate `{ from, to, text, marks }` text runs clipped to `range`.
+- `blocksIn(editor, range)`: Return all text blocks touched by `range` in document order.
+- `editor.doc.nodes(range)`: Iterate `[NodeKey, Point, NodeJSON]` entries inside `range`.
+- `editor.doc.slice(range)`: Extract a `Slice` covering `range`.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['point', 'span', 'ends', 'isCollapsed', 'rangeOf', 'textOf', 'runsIn', 'blocksIn']} />

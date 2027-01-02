@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/agent-policy",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/agent-policy.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/agent/policy/**/*"],
+  "references": [
+    {
+      "path": "./agent.json"
+    },
+    {
+      "path": "./agent-prompt.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./safety.json"
+    }
+  ]
+}

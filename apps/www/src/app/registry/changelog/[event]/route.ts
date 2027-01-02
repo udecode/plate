@@ -5,24 +5,32 @@ import {
   getRegistryChangelogIndex,
 } from '@/lib/registry-changelog';
 
-export const dynamic = 'force-static';
-
 export function generateStaticParams() {
-  return getRegistryChangelogIndex().events.map((event) => ({
-    event: `${event.id}.json`,
-  }));
+  const latest = getRegistryChangelogIndex().events[0];
+
+  return latest ? [{ event: `${latest.id}.json` }] : [];
 }
 
-export async function GET(_: Request, { params }: any) {
+export async function GET(
+  _: Request,
+  { params }: { params: Promise<{ event: string }> }
+) {
   const { event } = await params;
   const changelogEvent = getRegistryChangelogEvent(event);
 
   if (!changelogEvent) {
     return NextResponse.json(
       { error: `Unknown registry changelog event: ${event}` },
-      { status: 404 }
+      {
+        headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+        status: 404,
+      }
     );
   }
 
-  return NextResponse.json(changelogEvent);
+  return NextResponse.json(changelogEvent, {
+    headers: {
+      'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+    },
+  });
 }

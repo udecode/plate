@@ -1,62 +1,160 @@
 ---
-title: 快速开始
-description: 选择适合的集成路径，将 Plate 富文本编辑器框架接入您的 React 项目。
+title: 安装
+description: 在 Next.js、Vite、React Router 或 Node.js 中通过复制 Plate UI 或使用无样式 headless 依赖包安装 Plate。
 ---
 
-Plate 提供多种集成方案以适应不同项目需求。请根据您的开发环境和需求选择合适的接入方式。
+如果你想要复制可用的编辑器组件和功能套件（feature kits），请安装 Plate UI；如果你想完全自主控制标记结构（markup），可直接安装 `platejs`。从 Plate v53 升级？请遵循[升级到 v54](/docs/migration-v54)。
 
-## 客户端集成
+## 配合 Plate UI 快速开始 [#quickstart-with-plate-ui]
 
-### 方案一：使用 Plate UI（推荐）
+向 shadcn/ui 应用（Next.js、Vite、TanStack Start 或 React Router）中添加入门编辑器：
 
-如果您正在使用或计划使用 [shadcn/ui](https://ui.shadcn.com/)，推荐通过 [Plate UI](/docs/plate-ui) 获取开箱即用的富文本编辑器体验。
+```bash
+npx shadcn@latest add @plate/editor-markdown
+```
 
-<Steps>
+`@plate/editor-markdown` 会将 `MarkdownEditor` 安装到 `components/editor/markdown-editor.tsx`（并在 Next.js App Router 中添加 `/editor` 路由）。关于在 `components.json` 中配置 `@plate` 注册表、样式预设及功能套件，请参阅 [Plate UI](/docs/installation/plate-ui)。
 
-#### 安装 Plate UI
+## 环境要求 [#requirements]
 
-首先按照 **[Plate UI 安装指南](./installation/plate-ui)** 进行操作。该指南包含核心依赖安装和 Plate UI 组件配置说明。
+| 运行环境 | 要求 |
+| --- | --- |
+| Plate React API 与 Plate UI | React 和 React DOM 19.2 或更高版本（`>=19.2.0` peer dependencies）。 |
+| 复制的 Plate UI 源码 | 在包含复制组件的应用中启用 React Compiler。shadcn CLI 仅负责复制代码文件和安装依赖包，不会自动配置你的打包工具。请参考 [React Compiler 安装指南](https://react.dev/learn/react-compiler/installation)。 |
+| 发布的 Plate 依赖包 | 导入的包代码无需使用者再配置 Compiler 步骤。Plate 发布的代码包已针对 React 19 预编译。 |
 
-#### 基础使用
+## 从独立套件组合构建 [#compose-from-individual-kits]
 
-完成 Plate UI 安装后，根据您的 React 应用类型选择对应指南：
+如果不想安装完整的入门模板，而是组合构建一个轻量的自定义编辑器，可以安装基础套件和编辑器外壳：
 
-*   **[Next.js](./installation/next)** - 服务端渲染应用
-*   **[React](./installation/react)** - 客户端应用（Vite/React Router 等）
+```bash
+npx shadcn@latest add @plate/basic-blocks @plate/basic-marks @plate/editor
+```
 
-</Steps>
+在客户端组件中渲染它们（在 Next.js App Router 中使用 `'use client'`）：
 
-### 方案二：手动配置
+```tsx title="components/my-editor.tsx"
+'use client';
 
-若项目未使用 shadcn/ui 或 Tailwind CSS，或需要框架无关方案，请参考 **[手动安装指南](./installation/manual)** 获取详细配置说明。
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+const initialValue = [
+  {
+    type: 'heading',
+    level: 1,
+    children: [{ text: 'Welcome to Plate' }],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      { text: 'Start typing with ' },
+      { text: 'bold', bold: true },
+      { text: ' and ' },
+      { text: 'italic', italic: true },
+      { text: ' marks.' },
+    ],
+  },
+];
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor placeholder="Type your content..." />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+如果需要一个预配置好且自带独立路由的极简入门编辑器，可以直接运行 `npx shadcn@latest add @plate/editor-basic`。
+
+### 框架注意事项 [#framework-notes]
+
+- **Next.js (App Router)：** 在任何调用 `useCreateEditor` 或渲染 `<EditorRoot>` 的组件顶部添加 `'use client'`。纯服务端序列化和静态渲染应保留在 Server Component 中，且不要导入 `/react` 子路径（参见[静态渲染](/docs/static)）。
+- **Vite、React Router 与 TanStack Start：** 直接渲染相同的 `MyEditor` 组件即可；在运行 `npx shadcn@latest add @plate/...` 之前，请确保在 `tsconfig.json` 和打包工具中正确配置了 `@/*` 路径别名。
+
+## Headless / 手动安装 [#headless--manual-installation]
+
+不使用 Plate UI 或 shadcn/ui 时，只需安装 `platejs`：
+
+```bash
+npm install platejs
+```
+
+根据需要从 `platejs` 或 `platejs/react` 导入核心及标准插件，并从功能子路径（如 `platejs/table/react`）导入对应功能：
+
+```tsx title="components/headless-editor.tsx"
+'use client';
+
+import {
+  BoldPlugin,
+  ItalicPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function HeadlessEditor() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { type: 'paragraph', children: [{ text: 'Plain headless Plate editor.' }] },
+    ],
+    plugins: [BoldPlugin, ItalicPlugin, UnderlinePlugin],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView placeholder="Type here..." />
+    </EditorRoot>
+  );
+}
+```
+
+## 选择宿主容器 (Host) [#choose-your-host]
+
+为你的业务场景选择最精简的宿主容器：
+
+| 业务场景 | 宿主容器 | 说明 |
+| --- | --- | --- |
+| 非 React 环境或密集内联网格 | `mountEditor(host, editor, opts)` (`platejs/dom`) | 零 React 运行时开销；销毁时调用 `handle.destroy()`。参见 [DOM API](/docs/api/dom#framework-free-dom-mount)。 |
+| 100+ 轻量级 React 输入框或电子表格单元格 | 裸 `<Plate editor={editor}><PlateView /></Plate>` (`platejs/react`) | 纯 Context 快速通道，跳过 `<EditorRoot>` 观察者、视图作用域和控制器状态。 |
+| 完整的富文本排版文档编辑器 | `<EditorRoot editor={editor}><PlateView /></EditorRoot>` (`platejs/react`) | 增加视图作用域（`root`、`lens`、`readOnly`）、`onValueChange` 和 `virtual` 虚拟化窗口。 |
+
+完整宿主示例请参阅[编辑器配置](/docs/editor#choosing-a-host-and-view-features)。
+
+## 其他环境 [#other-environments]
+
+| 环境 | 适用场景 | 指南 |
+| --- | --- | --- |
+| Plate UI 与功能套件 | 配置 `components.json`、样式预设和复制的套件。 | [Plate UI](/docs/installation/plate-ui) |
+| 静态渲染与 RSC | 在 React Server Component 或 Edge/Node Worker 中渲染只读 HTML/JSX，零客户端 JS 开销。 | [静态渲染](/docs/static) |
+| Node.js | 运行后端迁移、数据校验或 Markdown/HTML/DOCX 处理管线。 | [Node.js](/docs/installation/node) |
 
 <Callout type="note">
-  后续仍可将 Plate UI 组件集成到手动配置的项目中。
+  服务端和 Edge Worker 环境请严格使用完全不含 React 的子路径（`platejs`、`platejs/static`、`platejs/html`、`platejs/markdown`、`platejs/docx`、`platejs/migrations`）。绝不要在 RSC、Edge 或 Node.js 中导入 `platejs/*/react` 或引入 CSS 的静态 UI 套件。
 </Callout>
 
-## 服务端集成
+## 后续步骤 [#next-steps]
 
-### React 服务端组件
+- [编辑器](/docs/editor) 详解编辑器实例与生命周期。
+- [插件](/docs/plugins) 列出所有 headless 插件和 UI 原语。
+- [插件组件](/docs/plugin-components) 讲解自定义元素与叶子节点渲染。
+- [Agents](/docs/agents) 配置面向编程 Agent 的 `AGENTS.md`、skills 及 shadcn MCP。
+- [故障排除](/docs/troubleshooting) 涵盖常见配置问题。
 
-如需在 React 服务端组件（RSC）中使用 Plate 进行静态内容生成或服务端数据处理（无需客户端交互）：
+## Pro 与 Business [#pro-and-business]
 
-请遵循 **[RSC 指南](./installation/rsc)** 获取详细说明。
-
-### Node.js 环境
-
-若需在 Node.js 环境中使用 Plate 执行后端数据处理、内容迁移或验证等任务：
-
-请遵循 **[Node.js 指南](./installation/node)** 获取详细说明。
-
-## 后续步骤
-
-完成 Plate 安装后，可通过以下资源进一步定制编辑器功能：
-
--   **配置指南:**
-    -   [编辑器配置](/docs/editor)
-    -   [插件配置](/docs/plugin)
-    -   [插件组件](/docs/plugin-components)
--   **支持与社区:**
-    -   [问题排查指南](/docs/troubleshooting)
-    -   加入 [Discord 社区](https://discord.gg/mAZRuBzGM3)
-    -   参与 [GitHub 讨论](https://github.com/udecode/plate/discussions)
+需要完整的协同工作空间，或者在自定义 Plate UI 代码文件后进行可复现的升级？Plate Pro 提供 `Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板，支持自主维护副本源码的 `@plate-pro/*` slices（包含 [Playwright Suite](/docs/pro/slices/playwright-suite)），以及 `plate-deploy-cloudflare`、`plate-deploy-vercel`、`plate-deploy-expo` 和 `plate-upgrade` 等编程 Agent 技能。Plate Business 提供私有部署安全包及 `plate verify`（[Plate Verify](/docs/business/verify)）CI 校验。详见[定价页面](/pricing)。

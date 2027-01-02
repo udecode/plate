@@ -1,12 +1,13 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const blockPlaceholderValue: any = (
+export const blockPlaceholderValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Placeholder</hh2>
+    <hheading level={2}>Placeholder</hheading>
     <hp>
       Show a placeholder when selecting an empty block. Try it out on the next
       block:

@@ -1,0 +1,879 @@
+---
+title: Board
+description: Create whiteboard blocks with notes, free text, shapes, pictures, arrows, frames, and pen lines.
+---
+
+<ComponentPreview name="board-demo" caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline." />
+
+<PackageInfo>
+
+## Features
+
+- A void `board` block that owns its own list of shapes. Each shape is a top-level block of that list, so sync, suggestions, undo and copy and paste work per shape.
+- Seven shape types: sticky notes that hold rich text and grow with it, free text that grows in width and height until resized or drawn to a fixed wrapping width (while height still grows with its text), geo shapes that hold rich text, image shapes that hold a picture, arrows whose ends bind to shapes, frames that hold shapes, and pen lines.
+- Styles stored on each shape: fill, outline color, line style, outline width, opacity and text size, each with a default for its shape type. One pick restyles the selected shapes as one undo step, or the next shape while a drawing tool is picked.
+- Commands to insert, move, resize, restack and remove shapes. Undo never splits a call, and in Suggesting mode each call is one suggestion.
+- Copy, paste and duplicate with fresh shape ids. A copied arrow binds the copied shapes. The copies land on top, with frames still behind the other shapes. They land at the pointer when it is over the board, and step 24px down and right off any shape already at their place.
+- Paste text or a link, and it lands as a selected note at the pointer.
+- Paste an image link or a picture copied from a web page, and it lands as an image shape at the pointer, at the picture's proportions. With [`UploadPlugin`](/docs/upload) installed, picture files that you paste, drop or pick from the toolbar land as image shapes too, and each uploads in its own shape.
+- Export or copy the board, or its selected shapes, as a PNG or an SVG that holds the shapes off screen too.
+- A camera, a tool, a tool lock and a next style for each mounted view, which the document never stores.
+- Tab and Mod with an arrow move between shapes, Shift+Enter reaches the toolbar, and keys zoom, pan and fit. Enter places a note, text, shape or frame, and connects two shapes with an arrow. With the select tool, double-clicking an empty spot on the board (including an empty frame interior) adds auto-sized free text. A screen reader hears the selected shape, the picked tool, the zoom, each removal and each step of a connect, in words your app passes.
+- Only the shapes near the camera mount, keeping mounted DOM nodes bounded as the board grows, and bound arrows update in place with no React render.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+`BoardKit` installs `BoardPlugin` and the six shape plugins with the copied board UI: the board surface with its toolbar and a renderer for each of those six shape types.
+
+<ComponentSource name="board" />
+
+- `BoardElement`: renders the board surface and its toolbar.
+- `BoardPageElement`: renders a board that fills its container. `BoardPageKit` installs it in place of `BoardElement`.
+- `BoardNoteElement`, `BoardTextElement`, `BoardGeoElement`, `BoardArrowElement`, `BoardFrameElement` and `BoardStrokeElement`: render each shape type.
+- `BoardImageElement`: renders an image shape. `BoardImageKit` installs it apart from `BoardKit`, as [Images](#images) shows.
+- `BoardToolbar`: picks the select, hand, note, text, shape, arrow, frame, pen or eraser tool, and its shape menu picks a rectangle, ellipse, diamond or triangle for the next shape. The lock button after them turns the tool lock on or off, as Q does, and shows pressed while the lock is on. The Image button after the lock opens a file picker and lands the picked pictures, as [Picture files](#picture-files) describes, and is disabled on a board that takes no picture files. The Export menu after the Image button saves or copies the board as a PNG or an SVG, as [Export](#export) describes. Zoom out and zoom in move one zoom step, the zoom level between them shows the zoom as a percentage and goes back to 100% when clicked, and the fit button brings every shape into view. With a frame selected, an icon button removes the frame and keeps the frame's shapes.
+- `BoardStylePanel`: docks at the board's top right and styles the selected shapes, or the next shape while a drawing tool is picked, as [Style panel](#style-panel) shows.
+
+### Add kit
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardKit } from '@/components/editor/board';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...BoardKit,
+  ],
+});
+```
+
+</Steps>
+
+## Examples
+
+### Board page
+
+In this example the board is the page's only block, like a whiteboard app. It fills its frame here and the whole window on [its own page](/blocks/board-demo). A drag on empty board draws a selection box. Pan with the wheel, or drag with the hand, with Space held or with the middle button. Zoom with Mod and the wheel.
+
+<ComponentPreview name="board-demo" defaultMode="page" caption="Pan, zoom, and arrange notes and shapes across a full-page board canvas." />
+
+`BoardPageKit` draws the board with `BoardPageElement`, which passes `height="100%"` to `BoardSurface`. That `height` replaces the board's stored `height` in this view and never changes the document, so the board takes the height of the editor around it. Give the editor a height, as the example does with `<Editor className="h-full" variant="none" />` inside a container of set height. Leave out kits that wrap each block or add a paragraph after the last one, such as the drag handles and the trailing block of `EditorKit`. The example installs `ImagePlugin` and `BoardImageKit`, so a pasted image link or web picture lands on its board as [Images](#images) describes. It installs no `UploadPlugin`, so its board takes no [picture files](#picture-files) and its Image button is disabled.
+
+## Style panel
+
+Select shapes, or pick a drawing tool, and the panel at the board's top right shows a row for each style they take: Shape, which turns a geo shape into a rectangle, ellipse, diamond or triangle, then Fill, Outline, Line, Width and Text size. A pick writes every selected shape that takes the style, and the shape you are typing in, as one undo step that teammates in a shared room see. With a drawing tool picked, a pick styles only the next shape. The panel hides while no shape it targets takes a style, and in a read-only view. It has no opacity row, and a shape keeps the `opacity` it stores. On a board narrower than 36rem the panel folds behind a Styles button. A pick keeps the caret in the shape you are typing in, except in that folded panel, whose Styles button moves focus into the panel.
+
+The copied `board.tsx` renders the panel in the surface's `toolbar`, next to `BoardToolbar`, and uses the class constants from `board.tsx` and `board-styles.tsx` (such as `BOARD_COLORS`):
+
+```tsx
+import { cn } from 'cn';
+import { BoardPlugin } from 'platejs/board';
+import { BoardSurface } from 'platejs/board/react';
+import type { EditorElementProps } from 'platejs/react';
+
+import {
+  BoardStylePanel,
+  BoardToolbar,
+  boardMessages,
+} from '@/components/editor/board';
+import { BOARD_COLORS } from '@/components/editor/board-styles';
+
+const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
+const BOARD_FOCUS_RING =
+  'has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-[3px] has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-ring/50';
+const BOARD_GRID =
+  'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
+const BOARD_RESIZE_HANDLE =
+  '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background';
+
+const boardToolbar = (
+  <>
+    <BoardToolbar />
+    <BoardStylePanel />
+  </>
+);
+
+export function BoardElement(props: EditorElementProps) {
+  return (
+    <BoardSurface
+      {...props}
+      className={cn(
+        '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
+        BOARD_COLORS,
+        BOARD_ERASING,
+        BOARD_FOCUS_RING,
+        BOARD_GRID,
+        BOARD_RESIZE_HANDLE
+      )}
+      messages={boardMessages}
+      toolbar={boardToolbar}
+    />
+  );
+}
+```
+
+The panel needs two of those classes. Without `@container` it stays folded behind the Styles button at every width, and without `BOARD_COLORS` its named swatches show no color.
+
+`BoardStylePanel` places itself at the board's top right and marks its root with `data-board-dock="right"`. The mark tells `fit` and Shift+1 which side the panel covers, so they fit shapes into the room beside it. When that room cannot hold the shapes at 10 percent zoom, they use the board's whole width. The mark moves nothing, so place a panel of your own at a side and mark it with `"left"` or `"right"`. Every other top-level element of `toolbar` counts as a row at the board's top or bottom.
+
+To build your own row, render it inside `toolbar`, read its style from `styles` and write it with `setStyle`. A style that no target takes has no entry in `styles`, so the row hides. Prevent the default of a press on the row, so a shape being edited keeps its caret:
+
+```tsx
+import { useBoardActions, useBoardView } from 'platejs/board/react';
+
+const SIZES = ['s', 'm', 'l', 'xl'] as const;
+
+function TextSizeRow() {
+  const textSize = useBoardView((view) => view.styles.textSize);
+  const { setStyle } = useBoardActions();
+
+  if (!textSize) return null;
+
+  return (
+    <div aria-label="Text size" role="group">
+      {SIZES.map((size) => (
+        <button
+          key={size}
+          aria-pressed={!textSize.mixed && textSize.value === size}
+          type="button"
+          onClick={() => setStyle({ textSize: size })}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {size.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+```
+
+## Pasted text
+
+Paste text or a link while the board has focus, such as after a click on its empty space, and a new note holds it. With the caret in the page's text, the page takes the paste at the caret, even while the pointer is over the board.
+
+- The note's stored 200 by 200 box lands centered on the pointer, or on the view's center when the pointer is off the board, with 200 as its height floor, and grows down if the pasted text needs more room. It lands in the next style as one undo step, and the board selects it.
+- The note's text takes the paste as a paste into a note's text does, so the paste plugins your editor installs apply. With `LinkPlugin`, a pasted URL becomes a link.
+- With a shape selected, pasted text still lands as a new note, and the selected shape keeps its text.
+- Blank text, or a paste on a read-only board, lands nothing. An image link lands as an image shape, as [Images](#images) says.
+- While a shape's text is being edited, a paste goes into that text.
+
+## Images
+
+`BoardImageKit` adds the image shape, a box that holds one picture. Its one child is the document's own image element, so `ImagePlugin` keeps the picture's link, alt text, HTML and Markdown. Install the kit in an editor that installs `ImagePlugin`, such as one with the [media kit](/docs/media). The demo at the top of this page gets it from `EditorKit`.
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardImageKit, BoardKit } from '@/components/editor/board';
+import { MediaKit } from '@/components/editor/media';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...MediaKit,
+    ...BoardKit,
+    ...BoardImageKit,
+  ],
+});
+```
+
+Paste an image link, or a picture copied from a web page, while the board has focus, such as after a click on its empty space. With the caret in the page's text, the page takes the paste at the caret, even while the pointer is over the board. A link counts as an image link when `ImagePlugin` would embed it, such as one whose path ends in `.png` or `.jpg`. Pasted HTML counts when every block in it that is not empty is a picture.
+
+- The pictures of one paste land as image shapes in a row 16px apart, centered on the pointer, or on the view's center when the pointer is off the board. They land as one undo step, and the board selects them.
+- Each shape keeps its picture's proportions, shrunk so its longest side is at most 480px and never enlarged. A picture that fails to load lands at 320 by 240.
+- The paste waits for each picture to load. Any of these drops a waiting paste: a key or a press on the board, another paste, focus leaving the board, an edit or selection change such as an undo, or the view turning read-only.
+- While a shape's text is being edited, a paste goes into that text, and no image shape appears.
+
+Every resize of an image shape keeps its proportions, with or without Shift. A shrink stops when the short edge reaches 8px, and a shape whose short edge is already under 8px can only grow. An image shape has no text to edit, so Enter and a double-click keep it selected. It takes no style, so the style panel hides while the select tool is picked and only image shapes are selected. With a drawing tool picked, the panel targets the next shape that tool draws instead, as [Style panel](#style-panel) says. The copied `BoardImageElement` fits the picture to the shape's box and draws no caption.
+
+To add a picture from code, pass the image element as the shape's one child. The shape is 320 by 240 unless `width` and `height` say otherwise.
+
+```ts
+import type { NodeKey } from 'platejs';
+import { boardImageInsert } from 'platejs/board';
+
+export function addBoardImage(board: NodeKey) {
+  editor.update((tx) => {
+    boardImageInsert(
+      tx,
+      {
+        children: [
+          {
+            children: [{ text: '' }],
+            type: 'image',
+            url: 'https://example.com/plan.png',
+          },
+        ],
+        height: 320,
+        width: 480,
+        x: 300,
+        y: 40,
+      },
+      { board }
+    );
+  });
+}
+```
+
+### Picture files
+
+Install `UploadPlugin` beside `ImagePlugin`, and the board takes picture files. Each file lands in its own image shape, which holds an upload draft until the file finishes uploading and holds the picture after that. [Upload Files](/docs/upload) sets up the plugin, its upload handler and its rules. `EditorKit` holds both plugins, so the demo at the top of this page takes files. That demo keeps each upload in the browser tab.
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardImageKit, BoardKit } from '@/components/editor/board';
+import { MediaKit } from '@/components/editor/media';
+import { UploadKit } from '@/components/editor/upload';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...MediaKit,
+    ...UploadKit,
+    ...BoardKit,
+    ...BoardImageKit,
+  ],
+});
+```
+
+| Gesture | Where the pictures land |
+| --- | --- |
+| Paste copied files while the board has focus | Centered on the pointer, or on the view's center when the pointer is off the board. |
+| Drop files on the board | Centered on the drop point. |
+| Click the toolbar's Image button and pick files | Centered on the view. |
+
+- The files of one paste, drop or pick land as image shapes in a row, in file order and 16px apart. They land as one undo step, and the board selects them.
+- The board measures each file before it lands, and sizes its shape as it sizes a pasted link's shape. A file that does not load as a picture lands at 320 by 240.
+- The landing waits for each file to load. It drops the files when another landing starts, when a key or pointer is pressed on the board, when another paste arrives, when focus leaves the board, when the document or the selection changes, or when the view stops being able to write.
+- While a file uploads, its shape draws your upload element. The copied `UploadElement` shows the picture with its progress and a Cancel button. After a failed upload it keeps the picture preview visible with an "Upload failed" badge, a Retry button that resends the retained file in place, and a Replace button that opens a file picker.
+- Cancel stops the upload and keeps the shape. The shape then shows the upload element's Add an image button. Its file picker takes one file, which uploads in the same shape. Delete removes the shape.
+- One undo removes the shapes of a paste, drop or pick and stops their uploads. An upload that finishes after the undo changes nothing. Redo brings back the pictures of uploads that had finished. For the other shapes it brings back empty drafts, which upload nothing until you pick a file.
+- A file that is not a picture, such as a PDF, lands no shape. `UploadPlugin` passes it to `onError` as `unsupported-file-type`, which the copied `UploadKit` shows as a toast. The pictures beside it still land.
+- `UploadPlugin` checks the pictures of one paste, drop or pick as one batch against its `rules` and `maxFiles`. A batch it refuses lands no shape, and `onError` gets the reason.
+- A picture copied from a web page can carry both its link and its file. The board lands the link, and uploads the file only when the link does not load.
+- While a shape's text is being edited, the board leaves pasted and dropped files to the page. A file pasted into a note's text lands no shape, and `UploadPlugin` reports that it does not fit there.
+
+The board takes picture files only in a view that can write, in an editor that installs both `UploadPlugin` and `ImagePlugin`. On any other board, the Image button is disabled and a pasted or dropped file lands no shape. The copied button reads that check as `takesPictureFiles` from `useBoardView`, and lands its files with `upload(files)` from `useBoardActions`.
+
+## Export
+
+The copied toolbar's Export menu saves the board as `board.png` or `board.svg`. Its Copy as PNG and Copy as SVG items put the same picture on the clipboard. The SVG goes on the clipboard as text, because Firefox and Safari cannot copy an SVG image.
+
+- The picture holds the selected shapes and every shape of a selected frame, or the whole board when nothing is selected. Shapes off screen are included.
+- The picture measures each note and free-text shape against its wrapped text lines, so notes off screen, notes whose text grew past their stored height, and auto-sized or wrapped free text draw whole and bound arrows meet the grown outline.
+- It draws the board's background in the current light or dark theme, without the dot grid.
+- The file inlines readable board images as data URLs so the export renders self-contained.
+- The PNG is twice the board's size. A board too large for the browser's canvas draws smaller, and the menu says so.
+- An image that cannot be read draws as a gray box in the PNG and stays a web link in the SVG. A shape type `BoardPictureKit` lacks draws as a gray box. Rich note content beyond paragraphs, headings, lists, inline text marks, links, and inline labels falls back to plain text and emits a `content-undrawn` warning, and custom font families emit `font-missing`. The menu shows a warning for each.
+- Shapes, notes, frames, arrows, strokes, and text render as native SVG elements (`rect`, `ellipse`, `polygon`, `path`, `image`, `text`, and `tspan`) without `foreignObject`, so both browsers and external vector editors open the SVG cleanly.
+- On an empty board, the menu says there is nothing to export or copy.
+- When the browser refuses a copy, the menu says the board could not be copied. Export as PNG and Export as SVG still save it.
+
+The drawing code comes from `BoardExportPlugin` in `platejs/board/export`, apart from the board itself, so a page loads it only when somebody exports. The copied `BoardPictureKit` lists `BoardExportPlugin` first, then the shape and content plugins that the picture can draw.
+
+When you export, the menu loads `BoardPictureKit` from the copied `board-shell.tsx` and passes it to `exportPicture` from `useBoardActions`. A control of your own inside the surface's `toolbar` can do the same:
+
+```tsx
+const { exportPicture } = useBoardActions();
+
+const picture = await exportPicture({
+  format: 'svg',
+  kit: import('@/components/editor/board-shell').then(
+    ({ BoardPictureKit }) => BoardPictureKit
+  ),
+});
+```
+
+`picture` is `null` when there is nothing to draw. Otherwise it is a `BoardPicture` with the file's `blob`, its `width` and `height` in pixels, and its `warnings`.
+
+`exportPicture` takes `BoardExportPlugin` from the editor or from `kit`, and throws when neither has it. It also throws when the board is unmounted before the picture is done.
+
+To copy the picture, start the clipboard write before you await it. Safari and Firefox refuse a clipboard write that starts too long after the click, and drawing the picture can take longer:
+
+```tsx
+const empty = new Error('There is nothing to copy.');
+const picture = exportPicture({
+  format: 'png',
+  kit: import('@/components/editor/board-shell').then(
+    ({ BoardPictureKit }) => BoardPictureKit
+  ),
+}).then((drawn) => drawn ?? Promise.reject(empty));
+
+await Promise.all([
+  picture,
+  navigator.clipboard.write([
+    new ClipboardItem({ 'image/png': picture.then(({ blob }) => blob) }),
+  ]),
+]);
+```
+
+On an empty board, the `await` rejects with `empty` and the clipboard keeps what it held. Any other rejection means the browser refused the copy or the picture could not be drawn.
+
+## Manual usage
+
+<Steps>
+
+### Installation
+
+```bash
+npm install platejs
+```
+
+### Add plugins
+
+Install the board and each shape type it holds. Configure each plugin with the component that draws it.
+
+```tsx
+import {
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  BoardStrokePlugin,
+  BoardTextPlugin,
+} from 'platejs/board';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+
+import {
+  BoardArrowElement,
+  BoardElement,
+  BoardFrameElement,
+  BoardGeoElement,
+  BoardNoteElement,
+  BoardStrokeElement,
+  BoardTextElement,
+} from '@/components/editor/board';
+
+const editor = createEditor({
+  plugins: [
+    BoardPlugin,
+    nodeView({ component: BoardElement, type: BoardPlugin.key }),
+    BoardNotePlugin,
+    nodeView({ component: BoardNoteElement, type: BoardNotePlugin.key }),
+    BoardTextPlugin,
+    nodeView({ component: BoardTextElement, type: BoardTextPlugin.key }),
+    BoardGeoPlugin,
+    nodeView({ component: BoardGeoElement, type: BoardGeoPlugin.key }),
+    BoardArrowPlugin,
+    nodeView({ component: BoardArrowElement, type: BoardArrowPlugin.key }),
+    BoardFramePlugin,
+    nodeView({ component: BoardFrameElement, type: BoardFramePlugin.key }),
+    BoardStrokePlugin,
+    nodeView({ component: BoardStrokeElement, type: BoardStrokePlugin.key }),
+  ],
+});
+```
+
+For pictures, also install `ImagePlugin` and `BoardImagePlugin.configure({ component: BoardImageElement })`. For [picture files](#picture-files), install `UploadPlugin` too.
+
+</Steps>
+
+## Keyboard and pointer
+
+Mod is Command on a Mac and Control elsewhere. The board has one Tab stop, its focus target, which holds focus while you move between shapes.
+
+| Input | Result |
+| --- | --- |
+| A press on a shape with the select tool | Selects it. Shift toggles it in or out of the selection. |
+| A click with the note, shape or frame tool | Places that shape at its default size, centered on the click, over empty board or over another shape. It selects the new shape and picks the select tool, or keeps the tool while the tool lock is on. |
+| A drag with the note, shape or frame tool | Draws that shape over the dragged box, over empty board or over another shape, and shows the picked outline while you drag. Shift keeps a square, and Alt centers the box where the drag started. It selects the new shape and picks the select tool, or keeps the tool while the tool lock is on. |
+| A click with the text tool, or a double click on an empty spot with the select tool | Places auto-sized free text (`autoSize: true`) at the click and starts editing its text immediately, growing in width and height as you type. Clicking with the text tool switches back to the select tool unless the tool lock is on. In Editing mode, leaving an unmodified empty click-created or `Enter`-placed text box discards it without adding an undo step. Double-clicking a word inside an edited shape, a non-frame shape body, a resize handle, or the toolbar never adds free text; double-clicking an empty frame interior adds free text. |
+| A drag with the text tool | Places fixed-width free text (`autoSize: false`) over the dragged box (over empty board or another shape outside the body of a shape currently being edited), showing a rectangle preview while you drag, and starts editing its text immediately so lines wrap to the dragged width. Shift keeps a square and Alt centers the box where the drag started. It picks the select tool afterward unless the tool lock is on. |
+| A drag on a selected shape's corner handle, which shows only with the select tool | Resizes the shape once the pointer has gone 8 px, down to 8 a side, with the opposite corner in place. Shift keeps its proportions, and Alt resizes it around its center. An image shape keeps its proportions with or without Shift. A resize that keeps proportions stops when the short edge reaches 8, and a shape whose short edge is already under 8 can only grow. On a note or free text, the drag starts from its drawn box and stores the dragged width and height (as its height floor) at the position that keeps the opposite edge or center put; resizing auto-sized free text also sets `autoSize: false` so lines wrap to the resized width while height still follows the text, and undoing that resize restores `autoSize: true`. Even a width-only corner resize of a grown note or free text stores its drawn height as the new floor. While the text is taller than the dragged height, the shape keeps the text's height and vertical snapping and its horizontal guide turn off. Each edge the drag moves lines up with the nearest edge or center of another shape or frame in view within 8 screen px, and a line shows each edge that lines up. The shape never lines up with arrows or pen lines. Hold Control or Command to resize it freely. |
+| Enter on the selected board, or on the focused board with nothing selected and any tool but the note, text, shape, frame and arrow tools | Selects its first shape. On an empty selected board, it focuses the board, so the tool letters work. |
+| Tab and Shift+Tab | Move between shapes in the order the board stores them, and leave the board after the last one. A shape outside the view comes into it. |
+| Mod with an arrow | Selects the nearest shape in that direction and brings it into view. With nothing selected, it starts from the view's center. With no shape that way, the selection stays and the board says it again. |
+| Double click with the select tool, or Enter on one selected note, text, shape or arrow with any tool but the note, text, shape, frame and arrow tools, or on one selected arrow with the arrow tool | Edits its text. An image shape has no text, so both keep it selected. While editing any shape, moving the caret or typing near any board edge or behind any toolbar or docked panel (`data-board-dock`) pans the camera minimally to keep the caret in view without writing to the document. |
+| Escape | Ends a drag, a connect, a resize or picking in flight and keeps the tool. Otherwise it climbs from the text to its shape. On the focused board or its selected shapes, it then picks the select tool when another tool is picked, or climbs to the board when the select tool is picked. |
+| Shift+Enter on the focused board or its selected shapes | Moves focus to the toolbar. Escape or Shift+Tab moves it back. |
+| `V`, `H`, `N`, `T`, `R`, `A`, `F`, `P`, `E` | Pick the select, hand, note, text, shape, arrow, frame, pen and eraser tools. |
+| `Q` on the focused board or its selected shapes | Turns the tool lock on or off. While it is on, the note, text, shape, frame and arrow tools stay picked after each shape they add, so you can add several in a row. Escape and the tool letters change the tool and keep the lock. A held Q turns it once, and Q in a shape's text types a q. |
+| Enter with the note, text or shape tool, on the focused board or its selected shapes | Places a note, auto-sized free text, or shape of the default size 24 px to the right of the selection, or at the view's center with nothing selected. For free text, Enter enters text edit immediately (and in Editing mode leaving the unmodified empty box discards it without adding an undo step); for a note or shape, it selects the new shape and picks the select tool so the next Enter edits its text, or while the tool lock is on keeps the tool so the next Enter places another one beside it. For free text, it also picks the select tool afterward unless the tool lock is on. When another shape that is not an arrow has its top-left corner where the new shape's top-left corner would go, it tries 24 px down and right, then 48 px, and so on. When no point it tries is free, or a coordinate it would store is not a finite number, Enter places nothing and says the selection again. |
+| Enter with the frame tool, on the focused board or its selected shapes | Places a frame around the selected shapes, padded by 24 px. The frame takes in each shape wholly inside it that no frame holds yet and no suggestion removes. It never takes in an arrow or a frame. With nothing selected, Enter places a frame of the default size at the view's center. It selects the new frame and picks the select tool, or keeps the frame tool while the tool lock is on. When a coordinate the frame would store is not a finite number, or a frame around the selection would take in no shape, Enter places nothing and says the selection again. |
+| Enter with the arrow tool and one shape selected that is not an arrow | Starts connecting that shape. Tab and Shift+Tab aim the arrow's end at the middle of the other shapes that are not arrows, wrapping at either end, and Mod with an arrow aims it at the nearest one that way from the end. The arrow keys move the end by 1, or 10 with Shift. It binds where it sits in the frontmost shape under it that is not an arrow or the start, counting a frame only on its edge and a pen line only on its line, and stays free off every such shape. Enter draws the arrow from the start's middle to the end, selects it and picks the select tool, or keeps the arrow tool while the tool lock is on. Escape, a left or middle press on the board, another tool, an undo or redo, Mod+D, removing the shape it started from, the view turning read-only, or focus leaving the board ends the connect without drawing. |
+| Enter with the arrow tool and nothing selected | Starts an arrow at the view's center. The arrow keys move its start by 1, or 10 with Shift. At the center and after each move, the start binds where it sits in the frontmost shape under it that is not an arrow, counting a frame only on its edge and a pen line only on its line, and stays free off every such shape. Tab, Shift+Tab and Mod with an arrow aim it at a shape's middle. Enter keeps the start and connects from there, as the row above does from a selected shape, and the end can bind to any shape but the start's. The same keys and events end it without drawing, and removing the shape the start binds to ends it too. |
+| Enter with the arrow tool and several shapes selected | Says the selection again through `shapes` and draws nothing. |
+| S with one shape selected that is not an arrow | Starts resizing the shape from its bottom-right corner, showing its corner handles even when another tool is picked and marking the shape with `data-board-resize-corner` for the active corner. Tab moves to the next corner clockwise and Shift+Tab to the one before. The arrow keys move the corner by 1, or 10 with Shift, down to 8 a side, and the opposite corner stays where it is. An image shape keeps its proportions, so it stops when the short edge reaches 8, and one whose short edge is already under 8 can only grow. On a note or free text, resizing starts from its drawn box and Enter stores the resized width and height (as its height floor) at the position that keeps the opposite edge put, setting `autoSize: false` on free text so lines wrap to the resized width; even a width-only resize of a grown note or free text stores its drawn height as the new floor, and while the text is taller than that height, the shape keeps the text's height. Each key shows the new box, with the arrows bound to the shape following it, and writes nothing. Enter writes the box as one undo step when it changed. Escape, a pointer press, the view turning read-only, removing the shape or focus leaving the board puts the box back and writes nothing, and so does any other key, which then does what it does. |
+| Space on the focused board | Starts picking shapes. The cursor starts on the first selected shape in stored order, or on the first shape with nothing selected, and the copied board rings it with a dashed line. Tab and Shift+Tab move the cursor through every shape in stored order and wrap, and Mod with an arrow moves it to the nearest shape that way. Neither changes the selection. Space adds the cursor's shape to the selection or takes it out. Enter or Escape keeps the selection and ends picking. A pointer press, focus leaving the board or removing the cursor's shape ends it too, and so does any other key, which then does what it does. The board acts when Space comes up, and only for a press that went down on the focused board with no modifier and met no other key or pointer press before it came up, so a drag with Space held still pans. During a resize, Space only ends it, as any other key does. During a connect or a pointer gesture, or on a board with no shapes, Space does nothing. |
+| Arrow keys | Nudge the selected shapes by 1 point, or 10 with Shift; holding an arrow key merges its repeats into one undo step until the key is released. During a connect they move the end being placed instead. For an arrow begun with nothing selected, that is the start until Enter keeps it, then the end. During a resize they move its corner. |
+| `]` and `[` | Bring the selected shapes forward or send them backward one step. |
+| Mod+Shift+Up and Mod+Shift+Down | Bring the selected shapes to the front or send them to the back. |
+| Delete or Backspace | Removes the selected shapes. A frame goes with the shapes in it. |
+| Mod+A on the focused board or its selected shapes | Selects every shape of the board. |
+| Mod+D on the focused board or its selected shapes | Copies the selected shapes, with the shapes in a selected frame, as one undo step, and selects the copies. As with a paste, the copies land 24 px down and right of their sources, or further while another shape sits at their place. A held Mod+D copies once. With nothing selected, a writable board says the selection again. A read-only board copies nothing and says nothing, as with the other keys that write. With shapes selected in a writable view, Mod+D first ends a drag or a connect in flight. In a shape's text, the board leaves Mod+D to the text. |
+| Mod+Z, and Mod+Shift+Z or Control+Y | Undo and redo. Control+Y redoes only off a Mac. Focus follows the shapes the undo selects. |
+| `=` or `+`, and `-` | Zoom in or out to the next of 10, 25, 50, 100, 200, 400 and 800 percent. |
+| Shift+0 | Zooms to 100 percent. |
+| Shift+1 | Fits every shape in the view. |
+| PageDown and PageUp | Pan down or up by 80 percent of the view, or right and left with Shift. |
+| A drag on a shape with the select tool | Moves the selected shapes, and the shapes in a selected frame, once the pointer has gone 8 px, so a click moves nothing. On each axis the selected shapes line up with the nearest edge or center of another shape or frame in view within 8 screen px, and a line shows each edge or center they share. They never line up with arrows or pen lines. They also space evenly with the nearest shapes beside them, within the same 8 screen px: halfway between two, or at the gap the next two already have. A line with a tick at each end marks each equal gap. Hold Control or Command to move them freely. The move is one undo step. |
+| A drag with the select tool and Alt held | Copies the dragged shapes, lined up as a move lines them up. A copy that lands at another shape's place moves 24 px down and right, as with a paste. |
+| A click or drag with the eraser | Marks every note, shape, arrow and pen line it passes over, and removes them on release as one undo step. A shape with no fill and no label is marked only where the path passes near its outline, so a pen line inside an empty rectangle goes alone. A frame is never marked; select it and press Delete to remove it. Escape or another tool picked mid-drag removes nothing. |
+| A drag on the empty board with the select tool | Draws a selection box and selects every shape wholly inside it. Shift keeps the shapes already selected. A touch drag pans instead. |
+| A drag with the hand | Pans, from any point and over shapes and the text being edited too. It selects, moves and edits nothing. While the hand is picked, the pointer is an open hand, except over an element with its own cursor. |
+| Wheel, or a drag with Space held or with the middle button | Pans, from any point and over shapes too. Mod with the wheel zooms. |
+
+On a read-only board, the keys that change nothing still work: Tab and Shift+Tab, Mod with an arrow, Mod+A, Enter on the board, Space picking, Escape, Shift+Enter, the tool letters, Q, and the zoom, fit and pan keys. The keys that write do nothing and say nothing. With the note, text, shape, frame or arrow tool, Enter does what it does with the select tool. After the last shape, Tab clears the selection and the browser moves focus out of the board.
+
+Backspace at the start of the block after a board, or Delete at the end of the block before it, selects the board. The next Backspace or Delete removes it with every shape, and one undo puts it back.
+
+## Screen readers
+
+The board says what happens through the editor's one status region, in the words your copied board passes as `messages`. The prop is required, and the package ships no English word. Only the view that holds focus says anything, so a second view of the same board stays silent. A member that returns an empty string says nothing. Moves, restacks and pans say nothing.
+
+| Member | Use |
+| --- | --- |
+| `label` | The board's name, on its focus target and on the region of its shapes. |
+| `instructions` | The focus target's description, which a screen reader says when the board takes focus. |
+| `aim(shape, { anchor, position, side, total })` | Said when the arrow end the keys move binds to `shape`: when Tab, Shift+Tab or Mod with an arrow aims it at the shape's middle, when an arrow key moves it into or within the shape, and again when Mod with an arrow finds no shape that way. `anchor` is where the end sits in the shape in whole percents, `across` from its left edge and `down` from its top, so the middle is 50 and 50. `side` is `'start'` while the keys place the start of an arrow begun with nothing selected, and `'end'` while they move its end. `position` and `total` give the shape's place in stored order among all shapes. |
+| `connecting(from)` | Said when Enter with the arrow tool starts connecting `from`, the one selected shape, and when Enter keeps the start of an arrow begun with nothing selected, with `from` as the shape that start binds to, or `null` for a start on no shape. While the keys place the end and the connect has none, before an arrow key or an aim key places one and after the shape it binds to is removed, Enter and an aim key that finds no shape say it again. Enter also says it again, and draws no arrow, when the arrow would have no length, as with the end back at the start's point. |
+| `free(place, { side })` | Said when an arrow key moves the arrow end the keys move onto no shape it can bind to, with the board point it sits at in whole units, and again when Tab, Shift+Tab or Mod with an arrow finds no shape. `side` is that end, as in `aim`. |
+| `starting(place, { from })` | Said when Enter with the arrow tool and nothing selected starts an arrow at `place`, the view's center in whole units. The start binds to the shape under that point as an arrow key move binds it, and sits free where that move would bind it to no shape. `from` is the shape the start binds to, or `null` for a free start. |
+| `resizing(shape, { corner, width, height })` | Said when S starts resizing `shape` from `corner`, its bottom-right corner, with its size in whole units. When Enter, Escape or any other end that says nothing of its own ends the resize, the board says the shape again through `shape`. A pointer press ends it without saying anything, so the board says only what the press itself does. |
+| `resize({ corner, width, height })` | Said when Tab or Shift+Tab moves a resize to another corner, and when an arrow key moves the corner, with the box's size in whole units. |
+| `picking(shape, { count, position, selected, total })` | Said when Space starts picking, with `shape` under the cursor. `selected` says whether that shape is selected, `count` how many shapes are selected, and `position` and `total` give the shape's place in stored order among all shapes. When Enter, Escape or any other end that says nothing of its own ends picking, the board says the selection again through `shape` or `shapes`. A pointer press ends it without saying anything, so the board says only what the press itself does. |
+| `pick(shape, { count, position, selected, total })` | Said when Tab, Shift+Tab or Mod with an arrow moves the cursor to `shape`, again when Mod with an arrow finds no shape that way, and when Space adds the cursor's shape to the selection or takes it out, with the same state as `picking`. |
+| `shape(shape, { position, total })` | Said when the selection becomes one shape, with its place in stored order, such as `Ship it, Shape. 3 of 5`. |
+| `shapes(count)` | Said when the selection becomes several shapes, and with 0 when the board says the selection again while no shape is selected, such as after Mod with an arrow on a board with no shapes. |
+| `tool(tool)` | Said when a letter or the toolbar picks a tool. |
+| `toolLock(locked)` | Said when Q or `setToolLocked` turns the tool lock on or off, with whether it is now on. |
+| `zoom(percent)` | Said when a zoom key, `zoomIn`, `zoomOut`, `resetZoom` or `fit` changes the zoom. A wheel zoom says nothing. |
+| `removed(count)` | Said when a removal lands, with the number of shapes it took off the board, a removed frame's shapes included. |
+
+`shape`, `aim`, `connecting`, `starting`, `resizing`, `picking` and `pick` get a `BoardShapeDescription`. Its `kind` is `note`, `text`, `geo`, `image`, `arrow`, `frame`, `stroke`, or `shape` for a shape your app defines, and its `text` is the shape's text, a frame's name, or an image shape's caption or `alt` text. An arrow's `ends` describe the shapes its ends attach to, or `null` for a free end. A resize's `corner` is a `BoardCorner`, one of `topLeft`, `topRight`, `bottomRight` and `bottomLeft`, and `picking` and `pick` also get a `BoardPickState`. The copied board passes:
+
+```tsx
+import type {
+  BoardCorner,
+  BoardMessages,
+  BoardPickState,
+  BoardShapeDescription,
+  BoardTool,
+} from 'platejs/board/react';
+
+const KINDS: Readonly<Record<BoardShapeDescription['kind'], string>> = {
+  arrow: 'Arrow',
+  frame: 'Frame',
+  geo: 'Shape',
+  image: 'Image',
+  note: 'Note',
+  shape: 'Shape',
+  stroke: 'Line',
+  text: 'Text',
+};
+
+const TOOL_NAMES: Readonly<Record<BoardTool, string>> = {
+  arrow: 'Arrow tool',
+  eraser: 'Eraser tool',
+  frame: 'Frame tool',
+  geo: 'Shape tool',
+  hand: 'Hand tool',
+  note: 'Note tool',
+  pen: 'Pen tool',
+  select: 'Select tool',
+  text: 'Text tool',
+};
+
+const CORNERS: Readonly<Record<BoardCorner, string>> = {
+  bottomLeft: 'bottom left',
+  bottomRight: 'bottom right',
+  topLeft: 'top left',
+  topRight: 'top right',
+};
+
+const nameOf = (shape: BoardShapeDescription): string => {
+  if (shape.kind === 'arrow') {
+    const end = (side: BoardShapeDescription | null) =>
+      side ? nameOf(side) : 'nothing';
+    const ends = `Arrow from ${end(shape.ends.start)} to ${end(shape.ends.end)}`;
+
+    return shape.text ? `${shape.text}, ${ends}` : ends;
+  }
+
+  return shape.text ? `${shape.text}, ${KINDS[shape.kind]}` : KINDS[shape.kind];
+};
+
+const pickOf = (
+  shape: BoardShapeDescription,
+  { count, position, selected, total }: BoardPickState
+) =>
+  `${nameOf(shape)}, ${selected ? 'selected' : 'not selected'}. ${position} of ${total}. ${count} selected`;
+
+export const customBoardMessages: BoardMessages = {
+  label: 'Board',
+  instructions:
+    'Enter selects the first shape. Tab moves between shapes and leaves them after the last. Command with an arrow on a Mac, or Control with an arrow elsewhere, picks the nearest shape. With the note, text, shape or frame tool, Enter places one, and with the arrow tool and one shape selected that is not an arrow, Enter connects it to another, whose end the arrow keys then move. With the arrow tool and nothing selected, Enter starts an arrow whose start the arrow keys move until a second Enter keeps it. With one shape selected that is not an arrow, S resizes it: Tab picks a corner, the arrow keys move it and Enter keeps the new size. Space starts picking shapes: Tab moves, Space adds or removes the shape and Enter keeps the selection. Q keeps the drawing tool picked after each shape until a second Q, and Command+D on a Mac, or Control+D elsewhere, copies the selected shapes. Shift+Enter reaches the toolbar.',
+  aim: (shape, { anchor, position, side, total }) =>
+    `${side === 'start' ? 'From' : 'To'} ${nameOf(shape)}${anchor.across === 50 && anchor.down === 50 ? '' : `, ${anchor.across}% across, ${anchor.down}% down`}. ${position} of ${total}`,
+  connecting: (from) =>
+    `Connecting ${from ? nameOf(from) : 'a free point'}. Tab picks a shape, arrow keys move the end, Enter draws the arrow and Escape stops.`,
+  free: ({ x, y }, { side }) =>
+    `${side === 'start' ? 'Start' : 'End'} free at ${x}, ${y}`,
+  starting: ({ x, y }, { from }) =>
+    `Drawing an arrow from ${from ? nameOf(from) : `${x}, ${y}`}. Arrow keys move its start, Tab picks a shape, Enter keeps the start and Escape stops.`,
+  resizing: (shape, { corner, height, width }) =>
+    `Resizing ${nameOf(shape)} from its ${CORNERS[corner]} corner, ${width} by ${height}. Tab picks a corner, arrow keys resize, Enter keeps it and Escape stops.`,
+  resize: ({ corner, height, width }) =>
+    `${CORNERS[corner]}, ${width} by ${height}`,
+  picking: (shape, state) =>
+    `Picking shapes. ${pickOf(shape, state)}. Tab moves, Space adds or removes, Enter finishes.`,
+  pick: (shape, state) => pickOf(shape, state),
+  shape: (shape, { position, total }) =>
+    `${nameOf(shape)}. ${position} of ${total}`,
+  shapes: (count) =>
+    count === 0 ? 'No shapes selected' : `${count} shapes selected`,
+  tool: (tool) => TOOL_NAMES[tool],
+  toolLock: (locked) => (locked ? 'Tool lock on' : 'Tool lock off'),
+  zoom: (percent) => `Zoom ${percent}%`,
+  removed: (count) =>
+    count === 1 ? 'Shape deleted' : `${count} shapes deleted`,
+};
+```
+
+## Insert shapes from code
+
+Every board command runs inside `editor.update` with no selection, so a Node agent connected to the same sync room uses the same calls as the toolbar. A board insert returns the board's key, and a shape insert names its board and returns the new shape's id. Shape ids are unique in the whole document, so later commands name a shape by its id alone.
+
+```ts
+import {
+  BoardArrowPlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  boardArrowInsert,
+  boardGeoInsert,
+  boardInsert,
+  boardNoteInsert,
+} from 'platejs/board';
+
+editor.update((tx) => {
+  const board = boardInsert(tx, { height: 480 }, { at: [1] });
+
+  if (!board) return;
+
+  const note = boardNoteInsert(tx, {
+      children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
+      x: 120,
+      y: 80,
+    }, { board });
+  const rect = boardGeoInsert(tx, { geo: 'rectangle', x: 480, y: 80 }, { board });
+
+  if (note && rect) {
+    boardArrowInsert(tx, { end: rect, start: note });
+  }
+});
+```
+
+Move, resize, restack and remove shapes by id:
+
+```ts
+import {
+  boardMove,
+  boardRemove,
+  boardResize,
+  boardRestack,
+} from 'platejs/board';
+
+export function arrangeShapes(noteId: string, rectId: string) {
+  editor.update((tx) => {
+    boardMove(tx, [noteId], { x: 40, y: 0 });
+    boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
+    boardRestack(tx, [noteId], 'front');
+    boardRemove(tx, [rectId]);
+  });
+}
+```
+
+A style change is a plain property write on the shape's key, with a style its shape type takes, as [Value shape](#value-shape) lists:
+
+```ts
+import { setProps } from 'platejs';
+import { boardShape } from 'platejs/board';
+
+export function styleShape(rectId: string) {
+  editor.update((tx) => {
+    const shape = boardShape(tx, rectId);
+
+    if (shape) {
+      setProps(tx, shape.key, { fill: 'blue', strokeWidth: 'l' });
+    }
+  });
+}
+```
+
+In a toolbar, `setStyle` writes the selected shapes, as [Style panel](#style-panel) shows.
+
+## Add your own shape
+
+`defineBoardShape` defines a shape that holds text, with its own properties and default size. List it in the board's `targetPlugins`, beside the shape types you keep. The shape then gets its id, place and size, stacking, frames, arrow ends, copy and paste, suggestions and sync from the board.
+
+```tsx
+import { schemaContribution } from 'platejs';
+import {
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  defineBoardShape,
+} from 'platejs/board';
+
+const BaseCardPlugin = defineBoardShape('card', {
+  properties: {
+    status: { default: 'todo', kind: 'enum', values: ['todo', 'doing', 'done'] },
+  },
+  size: { height: 160, width: 240 },
+  styles: { fill: 'blue', opacity: 1, textSize: 'm' },
+});
+
+const plugins = [
+  BoardPlugin.configure({
+    targetPlugins: [BoardNotePlugin, BoardGeoPlugin, BaseCardPlugin],
+  }),
+  BoardNotePlugin,
+  BoardGeoPlugin,
+  BaseCardPlugin,
+];
+```
+
+`boardShapeInsert(tx, { status: 'doing', x: 0, y: 0 }, { board })` adds a card. HTML serialize refuses a board that holds your own shape, so persist the Plate value for such a board.
+
+## Value shape
+
+A board block sits in its document like any other block and holds one empty text. Its shapes sit in the content root that `childRoots.shapes` names, as that root's top-level blocks. The board's `insert` creates the block and its root in one change and names the root, so app code never names a root.
+
+```ts
+const value = {
+  children: [
+    {
+      childRoots: { shapes: 'board:k3f9' },
+      children: [{ text: '' }],
+      height: 480,
+      type: 'board',
+    },
+  ],
+  roots: {
+    'board:k3f9': [
+      {
+        children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
+        place: { x: 40, y: 30 },
+        shapeId: 'n1',
+        size: { height: 160, width: 200 },
+        type: 'boardNote',
+        zIndex: 'a1',
+      },
+    ],
+  },
+};
+```
+
+| Property | Shapes | Notes |
+| --- | --- | --- |
+| `shapeId` | All | Unique in the whole document. Every paste, drop and duplicate gives its copy a fresh id. |
+| `zIndex` | All | A fractional key that sets the paint order. Frames paint behind the other shapes. |
+| `place` | All but arrows | `{ x, y }`. Inside a frame it also holds `frame` and `frameOrigin`, and `x` and `y` are measured from the frame. A frame's own `place` holds its `origin`. |
+| `size` | All but arrows | `{ width, height }`. On a note, `height` is the stored height floor; the mounted view and picture export grow the note down to fit taller text without changing the stored `size`. On free text (`boardText`), the default size is `24` by `32`; while `autoSize` is `true`, both width and height grow from that floor without changing the stored `size`, and once `autoSize` is `false`, lines wrap to `width` while height grows from `height`. |
+| `autoSize` | Free text | Boolean defaulting to `true`. While `true`, free text grows in width and height to fit its content; dragging with the text tool or calling `resize` sets it to `false`. |
+| `start`, `end` | Arrows | `{ shape, anchor, x, y }` for an end bound to a shape, or `{ x, y }` for a free end. On a bound end, `x` and `y` hold the saved fallback point written when the end was bound or when its target was removed; moving a target does not rewrite the arrow, so the saved point can be older than the drawn end. |
+| `points` | Pen lines | Flat `[x, y, pressure]` triples, each a fraction of the line's box. |
+| `fill` | Notes and geo shapes | `'none'`, a color name or any CSS color. Defaults to `'yellow'` on a note and `'none'` on a geo shape. |
+| `strokeColor` | Geo shapes, arrows and pen lines | A color name or any CSS color. Defaults to `'currentColor'`, the text color. |
+| `dash` | Geo shapes and arrows | `'solid'`, `'dashed'` or `'dotted'`. Defaults to `'solid'`. |
+| `strokeWidth` | Geo shapes and arrows | `'s'`, `'m'`, `'l'` or `'xl'`. Defaults to `'m'`. |
+| `opacity` | All but frames and image shapes | A number from 0.1 to 1. Defaults to 1. |
+| `textSize` | Notes, free text, geo shapes and arrows | `'s'`, `'m'`, `'l'` or `'xl'`. Defaults to `'m'`, or `'s'` on an arrow. |
+| `geo` | Geo shapes | One of `'rectangle'`, `'ellipse'`, `'diamond'` or `'triangle'`. |
+| `name` | Frames | Shown above the frame. |
+| `children` | Image shapes | At most one `image` element, whose `url` and `alt` `ImagePlugin` keeps, or an upload draft when the editor installs `UploadPlugin`. |
+
+The copied board paints the color names `blue`, `green`, `grey`, `orange`, `red`, `violet` and `yellow` with a light and a dark value, and any other string as a CSS color. HTML keeps each style in a `data-editor-html-board-` attribute, such as `data-editor-html-board-stroke-width`.
+
+The camera, the tool, the tool lock, the next style, the selection handles and a gesture in progress are never stored.
+
+## Collaboration
+
+Each shape is a block of the document, so `SyncPlugin` (`platejs/sync`) syncs boards with no extra setup. When two people change different properties of one shape, such as a move and a recolor, both changes stay. A drag reaches teammates as one change when it is dropped.
+
+### Add the board to an app with sync rooms
+
+Adding the board adds element types, so it changes the app's schema identity. A sync room keeps the schema identity it was created with, so an editor with the board stalls when trying to join a room written before it. Move each room's document to a new room:
+
+<Steps>
+
+### Bump the schema version
+
+Add a migration step for the new version. A step that only adds element types returns the document unchanged, as [document migrations](/docs/editor#document-migrations) shows.
+
+```ts title="src/editor.ts"
+import { defineDocumentMigrations } from 'platejs/migrations';
+
+import { BoardKit } from '@/components/editor/board';
+import { EditorKit } from '@/components/editor/plugins';
+
+export const EditorPlugins = [...EditorKit, ...BoardKit];
+
+export const EditorSchema = { id: 'acme-document', version: 4 } as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: EditorPlugins,
+  schema: EditorSchema,
+  steps: { 4: ({ document }) => ({ document }) },
+});
+```
+
+### Migrate the old room's document
+
+Read the document and its schema identity from an editor bound to the old room, with the old plugins and schema, then migrate it.
+
+```ts
+import { type Editor, valueOf } from 'platejs';
+import { migrateDocument } from 'platejs/migrations';
+
+export function migrateRoomDocument(oldEditor: Editor) {
+  return migrateDocument(
+    {
+      document: valueOf(oldEditor),
+      schema: { id: 'acme-document', version: 3 },
+    },
+    { migrations: EditorMigrations }
+  ).output;
+}
+```
+
+### Start the new room
+
+Configure the new sync room's server `editor` factory with the migrated document, new plugins, and `EditorSchema`, then connect peers with `SyncReactPlugin`:
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { SyncPlugin, webSocketTransport } from 'platejs/sync';
+import { SyncReactPlugin } from 'platejs/sync/react';
+
+export function createSyncedBoardEditor({
+  current,
+  currentUser,
+  fetchSyncToken,
+  newRoomId,
+}: {
+  current: DocumentJSON;
+  currentUser: { id: string };
+  fetchSyncToken: (room: string) => Promise<string>;
+  newRoomId: string;
+}) {
+  return createEditor({
+    initialValue: current,
+    plugins: [
+      ...EditorPlugins,
+      SyncPlugin.configure({
+        room: newRoomId,
+        transport: webSocketTransport(
+          `wss://sync.example.com/rooms/${newRoomId}`,
+          {
+            token: () => fetchSyncToken(newRoomId),
+          }
+        ),
+      }),
+      SyncReactPlugin,
+    ],
+    userId: currentUser.id,
+  });
+}
+```
+
+</Steps>
+
+Every peer joins the new room with the new plugins and schema. See [Sync](/docs/sync) and [document migrations](/docs/editor#document-migrations).
+
+## Limits
+
+- Word export leaves out a comment on note text and reports a `comment-range` warning.
+- With the caret in a note, the copied toolbars and the AI menu act on the note, as [Toolbar](/docs/toolbar#act-where-the-caret-is) describes. Insert and Turn into then disable the blocks a note cannot hold, such as tables, quotes and code blocks.
+- Typing `/` or a space in an empty note paragraph inserts the character and opens no menu.
+- Undo of a move puts back your old place, even over a teammate's later move of the same shape.
+- A long note gets slower, because a note's lines sync as one unit.
+- Each keystroke does some work for every board in the document, so keep a document to 100 boards or fewer.
+- Markdown keeps the text and pictures of the shapes in stored order and reports what it drops, such as places and arrow ends. Persist the Plate value, or HTML when the board holds only built-in shape types, to keep a board whole.
+- Without `UploadPlugin`, a picture file pasted or dropped on a board lands no shape, the board reports nothing, and the copied toolbar's Image button is disabled. Paste the picture's link, or insert it from code.
+- A paste, drop or pick of more pictures than `UploadPlugin` takes in one batch lands none of them, and `onError` gets a `too-many-files` failure that holds the limit. The copied `UploadKit` takes three pictures in one batch.
+- Notes and free text grow with their text on screen and in exported pictures, and shrink back toward their stored `size` floor when text is removed. Text edits (typing, pasting, undoing text, and Suggesting) record no size change; only explicit insert or resize writes `size`. A grown note or free text can hang out of its frame because frames judge stored boxes, and paste's 24 px step-off and arrows copied without their target use stored boxes too. An off-screen note or free text that has never mounted uses its stored box in `fit`, culling, and bound arrows until it mounts (and on first mount it can grow before the observer updates indexed hit tests and arrows). Static rendering outside `exportPicture`, such as `EditorStatic` or `renderStaticHtml` with `BoardStaticKit`, draws each note and free text at its stored box (cutting off note text past the shadow edge, while free text overflows visibly). Static pictures also inherit `EditorStatic`'s lack of automatic `dir="rtl"` attributes on RTL paragraphs. A geo shape does not grow with its label, so a long label runs past its outline on screen and is cut off at its box in a picture.
+- In Editing mode, leaving an unmodified empty click-created or `Enter`-placed free text removes it without adding an undo step, while the initial insert clears any pending redo stack.
+- Snapping to a grown note or free text, resizing one, or removing one with a bound arrow writes coordinates from the local screen's font metrics, which can differ slightly on another machine with different fonts. Composing text inside a grown note or free text with an OS input method is unverified.
+- A shape property named after a style mark's key, such as `color`, `backgroundColor`, `fontSize` or `fontFamily`, also styles the shape's text while that mark's plugin is installed. Give the property another name, the way the note uses `fill`.
+- A board inside a note, rotation and cropping a picture are not supported, and the copied board draws no caption under a picture.
+- Drawing with the pen needs a pointer. A keyboard resize keeps the proportions of an image shape only, and cannot resize around the center, which Shift and Alt do on a corner drag.
+- No key or pointer gesture moves a bound arrow end off its shape, or resizes several shapes at once. Moving a selected arrow moves its free ends, and each bound end stays on its shape.
+- An export of a selected frame holds the frame's shapes but not an arrow between them, because an arrow never belongs to a frame. Select the arrow too to include it.
+- On a board page, the board is still a block of the document. Delete or Backspace with the board selected removes it with its shapes, and Undo brings it back. With [exit break](/docs/exit-break) installed, Mod+Enter with the caret on the board, where Mod+A can put it, adds a paragraph after the board, out of sight.
+
+## Plugins
+
+### `BoardPlugin`
+
+The board block, a void element that owns a content root of shapes. `targetPlugins` lists the shape types the board holds, by default the seven below.
+
+### `BoardNotePlugin`, `BoardTextPlugin`, `BoardGeoPlugin`, `BoardArrowPlugin`, `BoardFramePlugin`, `BoardStrokePlugin`
+
+The shape types: `boardNote`, `boardText`, `boardGeo`, `boardArrow`, `boardFrame` and `boardStroke`. Frames and pen lines are voids; notes, free text, geo shapes and arrows hold blocks.
+
+### `BoardExportPlugin`
+
+Draws the board as a PNG or an SVG (`platejs/board/export`), as [Export](#export) shows.
+
+### `BoardImagePlugin`
+
+The image shape, `boardImage`: an object block that holds at most one `image` element or upload draft. Install `ImagePlugin` with it, and `UploadPlugin` too for [picture files](#picture-files). An editor that installs it with neither `ImagePlugin` nor `UploadPlugin` throws an error naming both.
+
+## API Reference
+
+### Headless exports (`platejs/board`)
+
+<ApiReference entrypoint="platejs/board" runtimeOnly />
+
+### React exports (`platejs/board/react`)
+
+<ApiReference entrypoint="platejs/board/react" runtimeOnly />
+
+### Export (`platejs/board/export`)
+
+| API | Use |
+| --- | --- |
+| `BoardExportPlugin` | Gives `exportPicture` its drawing code. Put it in the kit you pass, or in the editor. |
+| `drawBoardPicture(source, { format, kit })` | Draws the shapes `source.ids` of the board root `source.root` from `source.editor`, with the theme of the mounted surface `source.host`. `kit` is a list of plugins here, not a promise. Returns a `BoardPicture`, or `null` when there is nothing to draw. |
+| `BoardPicture`, `BoardPictureOptions`, `BoardPictureSource`, `BoardPictureWarning`, `DrawBoardPicture` | Types of the picture, its options, its source, and its warnings. |
+
+### Plugin methods and DOM attributes
+
+Call standalone mutators from `platejs/board` inside `editor.update(...)` (or directly on `editor`), and readers (`boardShapes(editor, board)`, `boardShape(editor, id)`, `boardArrowEnds(editor, id)`, `boardStrokePath(editor, id)`, `boardSlice(editor, ids)`):
+
+| Surface | Use |
+| --- | --- |
+| `boardInsert(target, props?, options?)` | Adds an empty board at `options.at` or after the selected block and returns its key. |
+| `boardNoteInsert(target, props, { board })` | Inserts a shape on top of `board` (same pattern for each shape helper such as `boardGeoInsert`, `boardTextInsert`, `boardArrowInsert`) and returns its id. |
+| `boardMove(target, ids, delta)` / `boardResize(target, id, box)` / `boardRestack(target, ids, dir)` | Moves shapes (updating frame membership), sets stored place/size (min edge `8`, sets `autoSize: false` on free text), or reorders paint stack (`'front'`, `'back'`, `'forward'`, `'backward'`). |
+| `boardRemove(target, ids)` / `boardRemoveFrame(target, id)` / `boardInsertCopy(target, slice, opts)` | Removes shapes (frames with children), ungroups a frame, or pastes copied shapes with fresh ids. |
+| `useBoardView(selector)` / `useBoardActions()` | Inside `BoardSurface` `toolbar`, read `tool`, `toolLocked`, `camera`, `nextStyle`, `selectedShapes`, `styles`, `writable`, `takesPictureFiles`; call `setTool`, `setToolLocked`, `setStyle`, `fit`, `zoomIn`, `zoomOut`, `resetZoom`, `removeFrame`, `focus`, `upload`, `exportPicture`. |
+| `data-board-text` / `data-board-dock` | `data-board-text` marks the static note/free-text block inside `board-static.tsx`; `data-board-dock` marks a `"left"` or `"right"` docked toolbar element so `fit` and caret auto-pan clear it. |
+| `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | Render arrow geometry inside an arrow's `BoardShape` (in a 1x1 visible-overflow `<svg>` with `pointer-events: none` and `pointerEvents="stroke"` on the hit path). |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/board
+```
+
+<ComponentProps name="board" />
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace), a copy-owned visual canvas workspace combining `BoardPlugin`, all seven shape plugins, `AuthoredPlugin`, confined headless and `SyncServer` board-agent tools (`board_read`, `board_edit` with `$ref` batch ops and propose-only mode), and ephemeral spatial canvas overlay projection (`board-agent-overlay`) wired for real-time sync with [`@plate-pro/collab-do`](/docs/pro/slices/collab-do). See [Pricing](/pricing).

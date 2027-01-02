@@ -1,898 +1,573 @@
 ---
-title: Plate Core
-description: API reference for @platejs/core.
+title: Core
+description: Configure createEditor, schema migrations, built-in core plugins, and controllers.
 ---
 
 ## API
 
-### `createPlateEditor`
+### `BlockInsertOptions`
 
-Generates a new instance of a `PlateEditor`, initialized with a set of plugins and their configurations.
+Placement options for feature commands that insert whole blocks. Import the
+type from `platejs` when declaring a public command boundary. It takes one of
+`at`, `after` and `before`, and `replaceEmpty` only with `after` or no
+placement. The type refuses other combinations, and passing one throws.
 
-<API name="createPlateEditor">
-<APIOptions type="CreatePlateEditorOptions">
-  <APIItem name="id" type="any" optional>
-    Unique identifier for the editor.
-  </APIItem>
-  <APIItem name="editor" type="E" optional>
-    Initial editor without `withPlate`.
-  </APIItem>
-  <APIItem name="plugins" type="P[]" optional>
-    An array of editor plugins.
-  </APIItem>
-  <APIItem name="value" type="V | string | ((editor: PlateEditor) => V | Promise<V>)" optional>
-    Initial value of the editor. Can be:
-    - A static value array
-    - An HTML string to be deserialized
-    - A function that returns a value (can be async)
-  </APIItem>
-  <APIItem name="autoSelect" type="'end' | 'start' | boolean" optional>
-    Select the editor after initialization.
-    - **Default:** `false`
-    - `true` | 'end': Select the end of the editor
-    - `false`: Do not select anything
-    - `'start'`: Select the start of the editor
-  </APIItem>
-  <APIItem name="onReady" type="(ctx: { editor: PlateEditor; isAsync: boolean; value: V }) => void" optional>
-    Callback called when the editor initialization completes. The `isAsync` flag indicates whether the value was loaded asynchronously.
-  </APIItem>
-  <APIItem name="maxLength" type="number" optional>
-    Specifies the maximum number of characters allowed in the editor.
-  </APIItem>
-  <APIItem name="navigationFeedback" type="object | boolean" optional>
-    Configuration for the built-in navigation feedback plugin.
-    <APISubList>
-      <APISubListItem parent="navigationFeedback" name="duration" type="number" optional>
-        Default flash duration in milliseconds.
-        - **Default:** `1600`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="nodeId" type="object | boolean" optional>
-    Configuration for automatic node ID generation and management.
-    <APISubList>
-      <APISubListItem parent="nodeId" name="disableInsertOverrides" type="boolean" optional>
-        Disable using existing IDs when inserting nodes.
-        - When `false`: Keeps existing IDs if they don't exist in document
-        - When `true`: Always generates new IDs
-        - **Default:** `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filterInline" type="boolean" optional>
-        Filter inline Element nodes from receiving IDs.
-        - **Default:** `true`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filterText" type="boolean" optional>
-        Filter Text nodes from receiving IDs.
-        - **Default:** `true`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="idCreator" type="() => any" optional>
-        Function to generate unique IDs.
-        - **Default:** `() => nanoid(10)`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="idKey" type="string" optional>
-        Property key used to store node IDs.
-        - **Default:** `'id'`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="initialValueIds" type="false | 'always' | 'if-needed'" optional>
-        Controls how missing IDs are assigned in the initial value.
-        - When `'if-needed'`: Only checks the first and last top-level nodes
-        - When `'always'`: Walks the whole initial value and fills missing IDs
-        - When `false`: Skips initial-value ID assignment
-        - **Default:** `'if-needed'`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="normalizeInitialValue" type="boolean | null" optional>
-        Deprecated alias for `initialValueIds`.
-        - When `false`: Same as `'if-needed'`
-        - When `true`: Same as `'always'`
-        - When `null`: Same as `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="reuseId" type="boolean" optional>
-        Reuse IDs on undo/redo and copy/paste.
-        - When `true`: Keeps IDs if they don't exist in document
-        - When `false`: Always generates new IDs (safer across documents)
-        - **Default:** `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="allow" type="string[]" optional>
-        Node types that should receive IDs.
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="exclude" type="string[]" optional>
-        Node types that should not receive IDs.
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filter" type="(node: NodeEntry) => boolean" optional>
-        Custom filter function for nodes that should receive IDs.
-        - **Default:** `() => true`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="chunking" type="object | boolean" optional>
-    Configure Slate's chunking optimization, which reduces latency while typing. Set to `false` to disable. [Learn more about chunking.](https://docs.slatejs.org/walkthroughs/09-performance)
-    <APISubList>
-      <APISubListItem parent="chunking" name="chunkSize" type="number" optional>
-        The number of blocks per chunk.
-        - **Default:** 1000
-      </APISubListItem>
-      <APISubListItem parent="chunking" name="contentVisibilityAuto" type="boolean" optional>
-        Whether to render each chunk as a DOM element with `content-visibility: auto`, which optimizes DOM painting. When set to `false`, no DOM element will be rendered for each chunk.
-        - **Default:** `true`
-      </APISubListItem>
-      <APISubListItem parent="chunking" name="query" type="(ancestor: Ancestor) => boolean" optional>
-        Determine which ancestors should have chunking applied to their children. Only blocks containing other blocks can have chunking applied.
-        - **Default:** `NodeApi.isEditor`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="selection" type="TSelection" optional>
-    Initial selection for the editor.
-  </APIItem>
-  <APIItem name="shouldNormalizeEditor" type="boolean" optional>
-    When `true`, it will normalize the initial `value` passed to the `editor`.
-    - **Default:** `false`
-  </APIItem>
-  <APIItem name="rootPlugin" type="(plugin: AnyPlatePlugin) => AnyPlatePlugin" optional>
-    Function to configure the root plugin.
-  </APIItem>
-  <APIItem name="api" type="object" optional>
-    API methods for the editor.
-  </APIItem>
-  <APIItem name="decorate" type="function" optional>
-    Decoration function for the editor.
-  </APIItem>
-  <APIItem name="extendEditor" type="function" optional>
-    Function to extend the editor.
-  </APIItem>
-  <APIItem name="handlers" type="object" optional>
-    Event handlers for the editor.
-  </APIItem>
-  <APIItem name="inject" type="object" optional>
-    Injection configuration for the editor.
-  </APIItem>
-  <APIItem name="transformInitialValue" type="function" optional>
-    Function to transform the initial value before the editor is ready.
-  </APIItem>
-  <APIItem name="normalizeInitialValue" type="function" optional>
-    Deprecated alias for `transformInitialValue`. Legacy hooks may either
-    mutate `value` in place or return the next value.
-  </APIItem>
-  <APIItem name="options" type="object" optional>
-    Additional options for the editor.
-  </APIItem>
-  <APIItem name="override" type="object" optional>
-    Override configuration for the editor.
-  </APIItem>
-  <APIItem name="priority" type="number" optional>
-    Priority of the editor plugin.
-  </APIItem>
-  <APIItem name="readOnly" type="boolean" optional>
-    Editor read-only initial state. For dynamic value, use
-    `Plate.readOnly` prop.
-  </APIItem>
-  <APIItem name="render" type="object" optional>
-    Render functions for the editor.
-  </APIItem>
-  <APIItem name="shortcuts" type="object" optional>
-    Keyboard shortcuts for the editor.
-  </APIItem>
-  <APIItem name="transforms" type="object" optional>
-    Transform functions for the editor.
-  </APIItem>
-  <APIItem name="useHooks" type="function" optional>
-    Hook to use with the editor.
-  </APIItem>
-</APIOptions>
+- `at`: the path to insert at, a slot among its parent's children.
+- `before`: the block to insert before.
+- `after`: the block to insert after. Without `at`, `after` and `before`, the
+  insert lands after the caret's block, or after the container that hides what
+  follows it, such as a closed Details for its title.
+- `replaceEmpty`: replace the empty, writable source text block the blocks land
+  after. Structural and atomic blocks, and an empty block that is not block
+  content, such as a Details title, remain intact.
+- `select`: select the inserted content.
 
-<APIReturns type="PlateEditor">
-  An editor instance with plugins and config applied.
-</APIReturns>
-</API>
+A block insert command returns `false` and changes nothing when the block does
+not fit where it would land, such as in a parent that already holds as many
+children as it allows. An upsert returns `true` when it reuses a matching empty
+block.
+
+### `createEditor`
+
+Creates a new `Editor` with the supplied plugins and configuration. To render an editor you already have, pass it to `EditorRoot`. An option this table does not list throws. Behavior such as shortcuts, handlers, rendering and API methods goes on a plugin in `plugins`.
+
+**Options** (`EditorOptions`)
+
+- `id` (`string` *(optional)*):
+
+  Unique identifier for the editor. Without one, the editor gets a generated
+  id.
+- `plugins` (`P[]` *(optional)*): An array of editor plugins.
+- `initialValue` (`DocumentJSON | ((context: { editor: Editor }) => DocumentJSON)` *(optional)*):
+
+  Synchronous initial document, persisted
+  `{ document, schema, selection? }` envelope, or primary-root array. A
+  document holds only `children`, `roots`, `meta` and `records`; pass a
+  starting caret through `initialSelection`. Use the callback when decoding
+  needs the compiled editor model. Load remote data before constructing the
+  editor.
+- `initialSelection` (`Selection | 'start' | 'end' | null` *(optional)*):
+
+  Where the caret starts.
+  - a [selection](/docs/api/selection): start there
+  - `'start'` or `'end'`: start at the start or end of the document
+  - `null`: start with no caret, even when `initialValue` is a persisted
+    envelope that saved one
+  - omitted: start at the caret a persisted `initialValue` saved, or with no
+    caret
+- `readOnly` (`boolean` *(optional)*):
+
+  Editor read-only initial state. For dynamic value, use
+  `EditorRoot.readOnly` prop.
+- `userId` (`string` *(optional)*):
+
+  The user this editor writes and comments as, recorded as the author of
+  authored changes and read back as `editor.userId`. Without it, the editor
+  writes as the local user, `'local'`. Pass one whenever more than one person
+  writes the document. It stays fixed for the editor's life, and a `userId`
+  that contains a NUL character throws.
 
 For more details on editor configuration, refer to the [Editor Configuration](/docs/editor) guide.
 
-### `createPlatePlugin`
-
-Creates a new Plate plugin with the given configuration, supporting extension, nested plugin manipulation, and runtime configuration.
-
-<API name="createPlatePlugin">
-<APIParameters>
-  <APIItem name="config" type="PlatePluginConfig | ((editor: PlateEditor) => PlatePluginConfig)">
-    The configuration object for the plugin, or a function that returns the configuration. If a function is provided, it will be executed when the plugin is resolved with the editor.
-
-    For details on the `PlatePluginConfig` type, refer to the [PlatePlugin API](/docs/api/core/plate-plugin#plugin-properties).
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePlugin">
-  A new plugin instance.
-</APIReturns>
-</API>
-
-### `createTPlatePlugin`
-
-Explicitly typed version of `createPlatePlugin`.
-
-<API name="createTPlatePlugin">
-<APIParameters>
-  <APIItem name="config" type="TPlatePluginConfig<C> | ((editor: PlateEditor) => TPlatePluginConfig<C>)">
-    The configuration object for the plugin, or a function that returns the configuration. This version requires an explicit type parameter `C` extending `AnyPluginConfig`.
-
-    For details on the `TPlatePluginConfig` type, refer to the [PlatePlugin API](/docs/api/core/plate-plugin#plugin-properties).
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePlugin<C>">
-  A new plugin instance.
-</APIReturns>
-</API>
-
-### `toPlatePlugin`
-
-Extends a SlatePlugin to create a React PlatePlugin.
-
-<API name="toPlatePlugin">
-<APIParameters>
-  <APIItem name="basePlugin" type="SlatePlugin">
-    The base SlatePlugin to be extended.
-  </APIItem>
-  <APIItem name="extendConfig" type="PlatePluginConfig | ((ctx: PlatePluginContext<C>) => PlatePluginConfig)" optional>
-    A function or object that provides the extension configuration. If a function, it receives the plugin context and should return a partial PlatePlugin. If an object, it should be a partial PlatePlugin configuration.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePlugin">
-  A new plugin instance that combines the base SlatePlugin functionality with React-specific features defined in the extension configuration.
-</APIReturns>
-</API>
-
-### `toTPlatePlugin`
-
-Explicitly typed version of `toPlatePlugin`.
-
-<API name="toTPlatePlugin">
-<APIParameters>
-  <APIItem name="basePlugin" type="SlatePlugin<TContext>">
-    The base SlatePlugin to be extended.
-  </APIItem>
-  <APIItem name="extendConfig" type="ExtendPluginConfig<C> | ((ctx: PlatePluginContext<TContext>) => ExtendPluginConfig<C>)" optional>
-    A function or object that provides the extension configuration. This version requires explicit type parameters for both the base plugin configuration (`TContext`) and the extension configuration (`C`).
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePlugin<C>">
-  A new plugin instance with precise type control.
-</APIReturns>
-</API>
-
-### `usePlateEditor`
-
-Creates a memoized Plate editor for React components.
-
-<API name="usePlateEditor">
-<APIParameters>
-  <APIItem name="options" type="CreatePlateEditorOptions & { enabled?: boolean; onReady?: (ctx: { editor: PlateEditor; isAsync: boolean; value: V }) => void }" optional>
-    Configuration options for creating the Plate editor. All options from `createPlateEditor` are supported, plus:
-    <APISubList>
-      <APISubListItem parent="options" name="enabled" type="boolean" optional>
-        Whether the editor should be created. When `false`, returns `null`.
-        - **Default:** `true`
-      </APISubListItem>
-      <APISubListItem parent="options" name="onReady" type="(ctx: { editor: PlateEditor; isAsync: boolean; value: V }) => void" optional>
-        Callback called when the editor initialization completes. The `isAsync` flag indicates whether the value was loaded asynchronously.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="deps" type="React.DependencyList" optional>
-    Additional dependencies for the useMemo hook.
-    - **Default:** `[]`
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlateEditor | null">
-  A memoized Plate editor instance. Returns `null` if `enabled` is `false`.
-</APIReturns>
-</API>
-
-### `useEditorContainerRef`
-
-<API name="useEditorContainerRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-  The editor container DOM reference.
-</APIReturns>
-</API>
-
-### `useEditorScrollRef`
-
-<API name="useEditorScrollRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-  The editor scroll container DOM reference.
-</APIReturns>
-</API>
-
-### `useScrollRef`
-
-<API name="useScrollRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-The editor scroll container reference. Returns the scroll ref if it exists, otherwise returns the container ref.
-</APIReturns>
-</API>
-
-### `useEditorPlugin`
-
-Get editor and plugin context.
-
-<API name="useEditorPlugin">
-<APIParameters>
-  <APIItem name="p" type="WithRequiredKey<P>">
-    The plugin or plugin configuration with a required key.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePluginContext">
-  <APIItem name="editor" type="PlateEditor">
-      The current editor instance.
-  </APIItem>
-  <APIItem name="plugin" type="PlatePlugin">
-      The plugin instance.
-  </APIItem>
-  <APIItem name="getOption" type="function">
-      Function to get a specific option value.
-  </APIItem>
-  <APIItem name="getOptions" type="function">
-      Function to get all options for the plugin.
-  </APIItem>
-  <APIItem name="setOption" type="function">
-      Function to set a specific option value.
-  </APIItem>
-  <APIItem name="setOptions" type="function">
-      Function to set multiple options.
-  </APIItem>
-  <APIItem name="store" type="PlateStore">
-      The Plate store for the editor.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useEditorRef`
-
-Get the Plate editor reference without re-rendering. The returned editor object is enhanced with a `store` property that provides access to the Plate store.
-
-<API name="useEditorRef">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    Editor ID used for accessing nested editors. When not provided, returns the closest editor instance in the React tree. Only use this parameter when working with nested editors to target a specific scope.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlateEditor & { store: PlateStore }">
-  The editor reference with attached store.
-</APIReturns>
-</API>
-
-### `useEditorSelector`
-
-Subscribe to a specific property of the editor.
-
-<API name="useEditorSelector">
-<APIParameters>
-  <APIItem name="selector" type="(editor: PlateEditor<V>, prev?: T) => T">
-    The selector function.
-  </APIItem>
-  <APIItem name="deps" type="DependencyList">
-    The dependency list for the selector function.
-  </APIItem>
-  <APIItem name="options" type="UseEditorSelectorOptions<T>" optional>
-    Options for the selector function.
-  </APIItem>
-</APIParameters>
-
-<APIOptions>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor. Useful only when nesting editors. Default is using the closest editor id.
-  </APIItem>
-  <APIItem name="equalityFn" type="(a: T, b: T) => boolean" optional>
-    Equality function to determine whether the result of the selector function has changed. Default is `(a, b) => a === b`.
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="T">
-  The return value of the selector function.
-</APIReturns>
-</API>
-
-### `useEditorState`
-
-Get the Plate editor reference with re-rendering.
-
-<API name="useEditorState">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor. Default is using the closest editor id.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlateEditor">
-  The editor reference.
-</APIReturns>
-</API>
-
-### `useEditorComposing`
-
-Get the editor's `composing` state.
-
-<API name="useEditorComposing">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  Whether the editor is composing.
-</APIReturns>
-</API>
-
-### `useEditorReadOnly`
-
-Get the editor's `readOnly` state.
-<API name="useEditorReadOnly">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  Whether the editor is read-only.
-</APIReturns>
-</API>
-
-### `useEditorMounted`
-
-Get the editor's `isMounted` state.
-
-<API name="useEditorMounted">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  Whether the editor is mounted.
-</APIReturns>
-</API>
-
-### `useEditorSelection`
-
-Get the editor's selection. Memoized so it does not re-render if the range is the same.
-
-<API name="useEditorSelection">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="TRange | null">
-The current selection in the editor.
-</APIReturns>
-</API>
-
-### `useEditorVersion`
-
-Get the version of the editor value. That version is incremented on each editor change.
-
-<API name="useEditorVersion">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="number">
-The current version of the editor value.
-</APIReturns>
-</API>  
-
-### `useSelectionVersion`
-
-Get the version of the editor selection. That version is incremented on each selection change (the range being different).
-
-<API name="useSelectionVersion">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    The ID of the plate editor.
-  </APIItem>
-</APIParameters>
-<APIReturns type="number">
-The current version of the editor selection.
-</APIReturns>
-</API>
-
-### `useSelectionCollapsed`
-
-<API name="useSelectionCollapsed">
-<APIReturns type="boolean">
-Whether the current selection is collapsed.
-</APIReturns>
-</API>
-
-### `useSelectionExpanded`
-
-<API name="useSelectionExpanded">
-<APIReturns type="boolean">
-Whether the current selection is expanded.
-</APIReturns>
-</API>
-
-### `useSelectionWithinBlock`
-
-<API name="useSelectionWithinBlock">
-<APIReturns type="boolean">
-Whether the current selection is within a single block.
-</APIReturns>
-</API>
-
-### `useSelectionAcrossBlocks`
-
-<API name="useSelectionAcrossBlocks">
-<APIReturns type="boolean">
-Whether the current selection spans across multiple blocks.
-</APIReturns>
-</API>
-
-### `useSelectionFragment`
-
-Returns the fragment of the current selection, optionally unwrapping structural nodes.
-
-<API name="useSelectionFragment">
-<APIReturns type="TElement[]">
-  The fragment of the current selection. Returns an empty array if the selection is not expanded or if no fragment is found.
-</APIReturns>
-</API>
-
-### `useSelectionFragmentProp`
-
-Returns a prop value derived from the current selection fragment.
-    
-<API name="useSelectionFragmentProp">
-<APIOptions type="GetSelectionFragmentOptions & GetFragmentPropOptions" optional>
-<APIItem name="key" type="string" optional>
-The key of the property to extract from each node.
-</APIItem>
-<APIItem name="defaultValue" type="string" optional>
-The default value to return if no valid prop is found.
-</APIItem>
-<APIItem name="getProp" type="(node: TElement | TText) => any" optional>
-Custom function to extract the prop value from a node.
-</APIItem>
-<APIItem name="mode" type="'all' | 'block' | 'text'" optional>
-Determines how to traverse the fragment:
-- 'all': Check both block and text nodes
-- 'block': Only check block nodes
-- 'text': Only check text nodes
-  
-- **Default**: `'block'`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-A value derived from the fragment nodes, or undefined if no consistent value is found across the specified nodes.
-</APIReturns>
-</API>
-
-### `useNodePath`
-
-Returns the path of a node in the editor.
-
-<API name="useNodePath">
-<APIParameters>
-  <APIItem name="node" type="TNode">
-    The node to find the path for.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  A memoized Path array representing the location of the node in the editor's tree structure.
-</APIReturns>
-</API>
-
-### `usePath`
-
-Get the memoized path of the closest element.
-
-<API name="usePath">
-<APIParameters>
-  <APIItem name="pluginKey" type="string" optional>
-    The key of the plugin to get the path for.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  The path of the element, or `undefined` if used outside of a node component's context.
-</APIReturns>
-</API>  
-
-### `usePluginOption`
-
-Hook to access plugin options from the plugin store. For usage inside `<Plate>`.
-
-<API name="usePluginOption">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    The plugin to get options from.
-  </APIItem>
-  <APIItem name="key" type="keyof (InferOptions<C> | InferSelectors<C>) | 'state'">
-    The key of the option or selector to access.
-  </APIItem>
-  <APIItem name="...args" type="any[]" optional>
-    Additional arguments:
-    - For selectors: The selector parameters
-    - Last argument can be an equality function `(a: T, b: T) => boolean`
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="T">
-  The value of the option or selector result:
-  - For 'state': Returns the entire state object
-  - For selector keys: Returns the selector's return value
-  - For option keys: Returns the option value
-</APIReturns>
-
-```tsx
-// Access a simple option
-const value = usePluginOption(plugin, 'value');
-// Access a selector with parameters
-const doubleValue = usePluginOption(plugin, 'doubleValue', 2);
-// Access with equality function
-const value = usePluginOption(plugin, 'value', (a, b) => a === b);
-// Access entire state
-const state = usePluginOption(plugin, 'state');
-```
-
-</API>
-
-### `useEditorPluginOption`
-
-Hook to access plugin options from the plugin store. For usage outside `<Plate>`.
-
-<API name="useEditorPluginOption">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    The editor instance.
-  </APIItem>
-  <APIItem name="plugin" type="PlatePlugin">
-    The plugin to get options from.
-  </APIItem>
-  <APIItem name="key" type="keyof (InferOptions<C> | InferSelectors<C>) | 'state'">
-    The key of the option or selector to access.
-  </APIItem>
-  <APIItem name="...args" type="any[]" optional>
-    Additional arguments:
-    - For selectors: The selector parameters
-    - Last argument can be an equality function `(a: T, b: T) => boolean`
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="T">
-  The value of the option or selector result:
-  - For 'state': Returns the entire state object
-  - For selector keys: Returns the selector's return value
-  - For option keys: Returns the option value
-</APIReturns>
-
-```tsx
-// Access a simple option
-const value = useEditorPluginOption(editor, plugin, 'value');
-// Access a selector with parameters
-const doubleValue = useEditorPluginOption(editor, plugin, 'doubleValue', 2);
-// Access with equality function
-const value = useEditorPluginOption(editor, plugin, 'value', (a, b) => a === b);
-// Access entire state
-const state = useEditorPluginOption(editor, plugin, 'state');
-```
-</API>
-
-
-### `useElement`
-
-Get the element by plugin key.
-
-<API name="useElement">
-<APIParameters>
-  <APIItem name="pluginKey" type="string" optional>
-    The key of the plugin to get the element for.
-    - **Default:** `'element'`
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  The element of type `T extends TElement`, or an empty object if used outside of a node component's context.
-</APIReturns>
-</API>
-
-## Core plugins
-
-### `DebugPlugin`
-Provides debugging capabilities with configurable log levels and error handling. 
-
-See [Debugging](/docs/debugging) for more details.
-
-### `SlateExtensionPlugin & SlateReactExtensionPlugin`
-Extend core apis and improve default functionality.
-
-`SlateExtensionPlugin` exposes `editor.api.isElementStateEmpty(element)`. It
-checks the element's own props, not its text content. By default, only `type`
-and props claimed by plugins through `node.isMetadataProp` are ignored; any other
-prop means the element carries state. `NodeIdPlugin` uses `node.isMetadataProp` for
-the configured NodeId key.
-
-```tsx
-editor.api.isElementStateEmpty({
-  children: [{ text: '' }],
-  type: 'p',
-}); // true
-
-editor.api.isElementStateEmpty({
-  children: [{ text: '' }],
-  listStyleType: 'disc',
-  type: 'p',
-}); // false
-
-const CustomMetadataPlugin = createSlatePlugin({
-  key: 'customMetadata',
-  node: {
-    isMetadataProp: ({ key }) => key === 'customId',
+### Schema plugins
+
+Define application-owned schema rules with `defineEditorSchema` or `schemaContribution` inside `plugins`.
+
+Omitting `root` preserves Plate's standard minimum-one paragraph grammar. Root
+grammar participates in the compiled fingerprint and generated value contract.
+
+When `schema` declares application policy, transaction commands and schema
+validation enforce the compiled root, property, and override rules at commit
+time.
+
+### `defineDocumentMigrations`
+
+Defines one target-version migration chain for a named application schema.
+Each numeric key is the schema version produced by that step.
+
+```ts
+import { type DocumentJSON, ParagraphPlugin } from "platejs";
+import { defineDocumentMigrations } from "platejs/migrations";
+
+const migrateDocumentV2 = ({ document }: { document: DocumentJSON }) => ({
+  document,
+});
+const migrateDocumentV3 = ({ document }: { document: DocumentJSON }) => ({
+  document,
+});
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin],
+  schema: { id: "app-document", version: 3 },
+  steps: {
+    2: migrateDocumentV2,
+    3: migrateDocumentV3,
   },
 });
 ```
 
-### `DOMPlugin & ReactPlugin`
-Integrates React-specific functionality into the editor.
+The definition compiles `plugins` and `schema` once into the immutable current
+target used by every step. Plate dispatches persisted envelopes by named schema
+`id` and `version`, rejects missing intermediate steps, wrong lineage IDs, and
+future versions, and validates same-version loads with a different fingerprint
+fail-closed against the current schema.
+
+Each step receives `{ document, legacy, from, to, target }` and returns
+`{ document, legacy?, mapRanges?, mapSelection? }`. `document` holds only
+`children`, `meta`, `roots` and `records`, and its type refuses any other key.
+`legacy` holds the stored document's other top-level fields until a step lifts
+them; a step that omits `legacy` passes it on unchanged. `mapRanges` maps
+external ranges passed through `migrateDocument` in one call; omitting it drops
+ranges to `null` when the step changes the document.
+
+### `migrateDocument`
+
+Converts one complete document into an exact current persisted envelope. The
+operation does not create or publish an editor.
+
+```ts
+import { migrateDocument } from "platejs/migrations";
+
+export function migrateStoredDocuments(
+  persisted: unknown,
+  legacyDocument: unknown
+) {
+  const { output, applied, source } = migrateDocument(persisted, {
+    migrations: EditorMigrations,
+  });
+
+  const imported = migrateDocument(legacyDocument, {
+    migrations: EditorMigrations,
+    source: 1,
+  });
+
+  return { applied, imported, output, source };
+}
+```
+
+`output` contains the migrated `DocumentJSON` and can be saved or passed to `createEditor`. `applied` lists the destination versions that ran, and
+`source` is the validated source version. Pass `anchors` (`CommentAnchors`) or legacy `ranges` (keyed by thread id, not both) to
+map saved comment targets through every step and the final fit;
+when supplied, the result also includes `anchors`, encoding migrated targets as
+`CommentAnchor` records (preserving unresolved anchors and mapping removed or collapsed
+ranges to `null`). A persisted envelope always migrates from its verified schema
+identity; `source: number | 'current'` supplies the fallback version for raw
+documents without an envelope. The runner rejects a different lineage, a future source, non-JSON data, invalid
+step results, a stored top-level field no step lifted, lossy same-version
+fingerprint drift, and malformed final output.
+
+`platejs/migrations` also exports `migrateV54` (the Plate v53.3.6 to v54 step,
+including deterministic `listId` assignment when `ListPlugin` is installed) and
+`extractLegacyCommentRanges` (the offline extractor for legacy `comment_*`
+marks).
+
+### `definePlugin`
+
+Defines a composable, configurable Plate plugin handle from a single specification object.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `spec` | `PluginSpec<O>` | Plugin specification `{ key, options?, requires?, conflicts?, build }`. `build({ options })` returns an array of `Plugin` items (facet provisions from `provide(...)`, command overrides from `override(...)`, schema helpers, or nested plugins). Returns a frozen `PluginNode & PluginHandle<O>` with `.configure(partial)`. |
+
+### `createEditor`
+
+Attaches React-side facet extensions (`nodeView`, `markView`, `keymap`, `provide(slotFacet, ...)`) onto a headless `PluginHandle` while preserving `.key`, `.configure()`, and strict option/store types.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `base` | `TBase extends PluginHandle` | The headless plugin handle to extend for React. |
+| `build` | `() => readonly Plugin[]` | Pure thunk returning React-side views, keymaps, or facet provisions to compose with `base`. |
+
+### `useCreateEditor`
+
+Creates a memoized Plate editor for React components.
+
+**Parameters**
+
+- `options` (`EditorOptions` *(optional)*): Configuration options for creating the Plate editor. Accepts the same options as React `createEditor`.
+- `deps` (`React.DependencyList` *(optional)*):
+
+  Additional dependencies for the useMemo hook.
+  - **Default:** `[]`
+
+### `getEditableElement`
+
+Returns the mounted DOM root element for the active editor, or `null` before mount. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
+
+### `getEditableElement`
+
+Returns the resolved scroll container element for the active editor, or `null` when unavailable. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
+
+
+
+### `getEditableElement`
+
+`getEditableElement(editor)` returns the mounted editable `HTMLElement` (or
+`null` before mount) for `scrollEditorIntoView(editor)` and viewport lookups.
+
+### `useEditor`
+
+`useEditor(): Editor` returns the nearest provider's selected editor and throws when no target exists. It rerenders when the provider changes targets without subscribing to document commits. Inside `PlateView`, it binds commands to that mount's root, DOM, and permissions.
+
+### `useOptionalEditor`
+
+`useOptionalEditor(): Editor | null` returns `null` without a provider or selected editor.
+
+### `useEditorSelector`
+
+`useEditorSelector(selector, options?)` derives a value from the selected editor or an explicit `options.editor` instance and rerenders when the result changes. The selector receives the editor inside a read transaction, and the options accept `dependsOn`, `editor`, and `equalityFn`. When the call passes no `equalityFn`, the hook compares each result with the earlier one by value, so a selector may return an object or a list. [Selector results](/docs/api/react-hooks#selector-results) gives the limits of that comparison.
+
+### `useEditorReadOnly`
+
+`useEditorReadOnly(): boolean` reads the selected view's current permission. Captured views become read-only after unmount; an empty controller is also read-only.
+
+### `Plate`
+
+`<Plate editor={editor}>` binds descendant controls to an existing editor; `editor={null}` represents no target. It creates no editable view.
+
+See [Editor Context](/docs/api/core/plate-store) and [Controller](/docs/api/core#controller-editorroot-and-plate).
+
+### `useSelectionFragmentProp`
+
+Returns a prop value derived from the current selection fragment.
+
+**Options** (`GetSelectionFragmentOptions & GetFragmentPropOptions`)
+
+- `key` (`string` *(optional)*): The key of the property to extract from each node.
+- `defaultValue` (`string` *(optional)*): The default value to return if no valid prop is found.
+- `getProp` (`(node: ElementNode | TextNode) => any` *(optional)*): Custom function to extract the prop value from a node.
+- `mode` (`'all' | 'block' | 'text'` *(optional)*):
+
+  Determines how to traverse the fragment (`'all'` checks block and text nodes, `'block'` checks block nodes, `'text'` checks text nodes).
+  - **Default:** `'block'`
+
+### `useNodeKey`
+
+Get the live path of the closest element, or a value derived from it, and
+throw outside a rendered element. Without a selector, the hook compares paths
+with `samePoint`. With one, it compares results by value, as
+[Selector results](/docs/api/react-hooks#selector-results) describes.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `selector` | `(path: Path) => T` *(optional)* | Derives a value from the path. |
+| `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(optional)* | `equalityFn` replaces the comparison of the selector's results. |
+
+### `usePluginStore`
+
+Subscribe to a plugin state field, named selector, or selector callback inside
+`<EditorRoot>`.
+
+Pass the plugin descriptor itself, not a `{ name }` object. The descriptor carries
+the state fields, selector arguments, and return types, so no generic arguments
+are needed.
+
+The hook compares each selected result with the earlier one by value, as
+[Selector results](/docs/api/react-hooks#selector-results) describes. For a
+selector callback, `equalityFn` replaces that comparison.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `plugin` | `Plugin` | The plugin whose editor-local store should be observed. |
+| `select` | `keyof StoreOf<P> \| ((state: Readonly<StoreOf<P>>) => T)` *(optional)* | A state field key or a selector callback. Omit to subscribe to the full store state. |
+| `equalityFn` | `(a: T, b: T) => boolean` *(optional)* | Custom equality check when passing a selector callback. |
+
+```tsx
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+import { usePluginStore } from "platejs/react";
+
+type CounterState = {
+  label: string;
+  value: number;
+};
+
+const CounterPlugin = definePlugin({
+  key: "counter",
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { label: "Count", value: 0 } satisfies CounterState,
+      key: "counter",
+    }),
+  ],
+});
+
+export function CounterSummary() {
+  const value = usePluginStore(CounterPlugin, "value");
+  const state = usePluginStore(CounterPlugin, (current) => current);
+  const pair = usePluginStore(
+    CounterPlugin,
+    (current) => [current.value, current.label] as const
+  );
+
+  return (
+    <span>
+      {pair[1]}: {value} ({state.value})
+    </span>
+  );
+}
+```
+
+### `useViewStore`
+
+Subscribe to a field or derived value from a plugin's view state on the active
+editor (from `EditorRoot` or `Plate`) or an
+explicit editor passed as the first argument. Every `EditorRoot` is one view,
+and the `PlateView` areas inside it share that view's state. A write in
+another view runs no selector here. Plate throws when the plugin is not
+installed.
+
+Pass the plugin descriptor itself. A `{ name }` object carries no view state
+contract.
+
+When passed a selector callback, the hook compares each result with the earlier
+one by value, as [Selector results](/docs/api/react-hooks#selector-results)
+describes. Pass `{ equalityFn }` to replace that comparison.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `plugin` | `PluginRef` | The plugin whose view state, declared by `initialViewState`, the hook reads. |
+| `select` | `keyof ViewStoreOf<P> \| ((state: Readonly<ViewStoreOf<P>>) => T)` *(optional)* | A view-state field key or a selector callback deriving a value from the view state. Omit to read the full view state. |
+| `equalityFn` | `(a: T, b: T) => boolean` *(optional)* | Custom equality check when passing a selector callback. |
+
+```tsx
+import { DetailsPlugin, getPluginViewStore } from "platejs";
+import { FormatPainterPlugin, useViewStore } from "platejs/react";
+
+export function ViewStoreExample({ detailsKey }: { detailsKey?: string }) {
+  const open = useViewStore(
+    DetailsPlugin,
+    (viewState) =>
+      detailsKey !== undefined &&
+      viewState.openKeys instanceof Set &&
+      viewState.openKeys.has(detailsKey)
+  );
+  const armed = useViewStore(FormatPainterPlugin, "armed");
+  const explicitArmed = getPluginViewStore(editor, FormatPainterPlugin).get(
+    "armed"
+  );
+
+  return (
+    <span>
+      {String(open)} / {String(armed)} / {String(explicitArmed)}
+    </span>
+  );
+}
+```
+
+### `useElement`
+
+Get the current element and throw when the matching provider is absent. Pass a
+plugin descriptor for configured schema inference. Call it without a descriptor
+only when deliberately working with the erased `ElementNode` shape.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `plugin` | `ElementDescriptor` *(optional)* | Plugin descriptor whose configured element provider and schema type should be inferred. |
+
+```tsx
+import { useElement } from "platejs/react";
+
+const element = useElement();
+```
+
+## Core plugins
+
+Required core plugins (`debug`, `html`, `override`, and `inputRules`) cannot be
+disabled; `createEditor` throws if any of them has `enabled: false`. Headless
+`createEditor` allows disabling `HistoryPlugin`, `createEditor`, and
+`TransferPlugin`; React `createEditor` requires `TransferPlugin`, so only
+`HistoryPlugin` and `createEditor` are optional. Statically disabled optional
+core plugins uninstall and subtract their namespaces from concrete `createEditor`
+types, respecting last-wins tuple order. Erased `Editor` parameters, callback
+`.configure()`, and `override` keep `CoreEditorApi` intact.
+
+### `createEditor`
+
+Provides debugging capabilities with configurable log levels and error handling.
+
+See [Debugging](/docs/debugging) for more details.
+
+### Element IDs
+
+Every block and inline element in every editor carries a persisted string `id`
+managed by the editor core (never text nodes). Core mints each `id` as
+`<scope>.<counter>` from a random 12-character scope per editor and a counter.
+No plugin is needed, and schemas cannot declare an element property named `id`.
+
+```ts
+import {
+  ParagraphPlugin,
+  byId,
+  createEditor,
+  deleteRange,
+  elementOf,
+  isElementNode,
+  removeNode,
+  span,
+  valueOf,
+} from "platejs";
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin],
+});
+
+const block = valueOf(editor).children[0];
+const entry =
+  block && isElementNode(block) && block.id ? byId(editor, block.id) : null;
+const intro = byId(editor, "intro");
+
+if (intro) {
+  const target = elementOf(editor, intro);
+  if (target) {
+    editor.update((tx) => {
+      deleteRange(tx, span(target.start, target.end, target.root));
+    });
+  }
+  editor.update((tx) => {
+    removeNode(tx, intro);
+  });
+}
+```
+
+Every editor finds and targets an element by its ID:
+
+- `byId(editor, id)`: the element that holds `id`, as
+  `{ key, node, path, root? }`, or `null`. `root` is present only when the
+  element lives in a named root.
+- `byId(tx, id)`: the same lookup inside an update, read from its draft.
+  It throws once its update ends.
+- `{ id }`: a node target, such as `nodes.path({ id })` on a read or
+  `at: { id }` on a transform, which names the element that holds the ID. Text,
+  mark, range and offset targets keep their point or range. A target is an ID
+  only as an object, not an array, whose one own key is a string `id`.
+
+A command, a plugin update method and every one-shot on `editor.update` or on
+a writable view's `update` look an ID up in the command's document. Over
+another author's pending suggestions, they reach a moved element's moved copy
+and change nothing for an ID that only a struck original holds. A path in
+`to`, `after` or `before`, and a child `position`, still names a place in the
+stored document. A raw `editor.update((tx) => ...)` looks the ID up in the
+stored draft, as it resolves a path or a key, so it reaches the struck
+original. An editor view answers from its own document, except a read while a
+command runs, which answers from the command's document. A view bound to a
+root reads an ID only in that root, while a node key reads the element in
+whichever root holds it. When no element holds the ID, a write changes nothing
+and a read returns its empty result. [Node identity](/docs/editor#node-identity)
+shows each route.
+
+Core enforces uniqueness across every root, so no commit or load leaves two
+elements with one ID. Current-document admission fills missing IDs with
+deterministic `fill.<n>` values before the editor is created, and refuses empty
+or non-string IDs. When two elements hold one ID on load, the first in document
+order keeps it and every later one gets a fresh ID. An insert or update that
+stores a held ID lands with a fresh one. The migration boundary refuses a
+document that holds one ID twice, so a historical migration step must convert
+numeric IDs, legacy property names or repeated IDs and define the application's
+collision policy. Readers type every returned element's `id` as `string`, while
+detached inputs (`DocumentJSON`) and element guards
+(`isElementNode`) keep `id` optional.
+
+### DOM operations
+
+Use standalone DOM helpers (`focusEditor`, `blurEditor`, `resolveDOMNode`, `scrollEditorIntoView`, `mountEditor`) from `platejs/dom` for DOM queries, focus, and mounting.
 
 ### `HistoryPlugin`
-Enables undo and redo functionality for the editor.
 
-### `InlineVoidPlugin`
-Manages inline and void elements in the editor.
+Provides linear local undo and redo history with configurable batch depth and merge window. Install `CollabHistoryPlugin` (from `platejs/history`) or `SyncPlugin` for collaborative OT rebasing and async effect replay.
 
-### `ParserPlugin`
-Handles parsing of content for the editor.
+### `createEditor`
 
-### `LengthPlugin`
-Enforces a maximum length for the editor content.
+Controls cursor movement, deletion, and mark continuation at mark and inline-element boundaries based on each plugin's `rules.selection.affinity` (`'default'`, `'directional'`, `'outward'`, or `'hard'`). Optional core plugin; disable with `createEditor.configure({ enabled: false })`.
 
 ### `HtmlPlugin`
-Enables HTML serialization and deserialization.
 
-### `AstPlugin`
-Handles Abstract Syntax Tree (AST) operations for the editor.
+Add `HtmlPlugin` to the editor kit to enable HTML serialization, deserialization and paste.
 
 ### `ParagraphPlugin`
+
 Provides paragraph formatting functionality.
-
-### `EventEditorPlugin`
-Manages editor events such as focus and blur.
-
-## Utils
-
-### `isType`
-
-Checks whether a node matches the provided type.
-
-<API name="isType">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor<V>">
-    The editor in which the node is present.
-  </APIItem>
-  <APIItem name="node" type="any">
-    The node to be checked.
-  </APIItem>
-  <APIItem name="key" type="string | string[]" optional>
-    The type or types to match the node against. Can be a string or an array of
-    strings.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  A boolean indicating whether the node's type matches the provided type or
-  types.
-</APIReturns>
-</API>
 
 ## Components
 
-### `<PlateElement>`
+### `<EditorElement>`
 
 Generic component for rendering an element.
 
-<API name="PlateElement">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    The CSS class to apply to the component.
-  </APIItem>
-  <APIItem name="editor" type="E">
-    The editor instance. Also available using `useEditorRef` hook.
-  </APIItem>
-  <APIItem name="element" type="TElement">
-    The element node. Also available using `useElement` hook.
-  </APIItem>
-  <APIItem name="path" type="Path">
-    The path of the element in the editor tree. Also available using `usePath` hook.
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    Attributes of the element to be spread on the top-level element.
-    <APISubList>
-      <APISubListItem parent="attributes" name="data-slate-node" type="'element'">
-        Always set to `'element'`.
-      </APISubListItem>
-      <APISubListItem parent="attributes" name="data-slate-inline" type="boolean" optional />
-      <APISubListItem parent="attributes" name="data-slate-void" type="boolean" optional />
-      <APISubListItem parent="attributes" name="dir" type="string" optional />
-      <APISubListItem parent="attributes" name="ref" type="any">
-        The reference to the element. If using your own reference, merge it with this one.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="children" type="any">
-    Necessary for rendering the node children.
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    The component type to render as.
-    - **Default:** `'div'`
-  </APIItem>
-</APIProps>
-</API>
+**Props**
 
-### `<PlateLeaf>`
+- `className` (`string` *(optional)*): The CSS class to apply to the component.
+- `editor` (`E`): The editor instance. Also available using the strict `useEditor` hook.
+- `element` (`ElementNode`): The element node. Also available using `useElement` hook.
+- `path` (`Path`):
+
+  The path of the element in the editor tree. Also available using `useNodeKey`
+  hook.
+- `attributes` (`HTMLAttributes<HTMLElement>`): Attributes of the element to be spread on the top-level element.
+- `attributes.data-editor-node` (`'element'`): Always set to `'element'`.
+- `attributes.data-editor-inline` (`boolean` *(optional)*)
+- `attributes.data-editor-void` (`boolean` *(optional)*)
+- `attributes.dir` (`string` *(optional)*)
+- `attributes.ref` (`any`):
+
+  The reference to the element. If using your own reference, merge it
+  with this one.
+- `children` (`any`): Necessary for rendering the node children.
+- `as` (`React.ElementType` *(optional)*):
+
+  The component type to render as.
+  - **Default:** `'div'`
+
+### `<EditorLeaf>`
 
 Generic component for rendering a leaf.
 
-<API name="PlateLeaf">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    The CSS class to apply to the component.
-  </APIItem>
-  <APIItem name="editor" type="E">
-    The editor context.
-  </APIItem>
-  <APIItem name="children" type="any">
-    Necessary for rendering the node children.
-  </APIItem>
-  <APIItem name="leaf" type="TText">
-    The leaf node.
-  </APIItem>
-  <APIItem name="text" type="TText">
-    The text node.
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    Attributes of the leaf to be spread on the top-level element.
-    <APISubList>
-      <APISubListItem parent="attributes" name="data-slate-leaf" type="true">
-        Always set to `true`.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    The component type to render as.
-    - **Default:** `'span'`
-  </APIItem>
-</APIProps>
-</API>
+**Props**
 
-### `<PlateText>`
+- `className` (`string` *(optional)*): The CSS class to apply to the component.
+- `editor` (`E`): The editor context.
+- `children` (`any`): Necessary for rendering the node children.
+- `leaf` (`TextNode`): The leaf node.
+- `text` (`TextNode`): The text node.
+- `attributes` (`HTMLAttributes<HTMLElement>`): Attributes of the leaf to be spread on the top-level element.
+- `attributes.data-editor-leaf` (`true`): Always set to `true`.
+- `as` (`React.ElementType` *(optional)*):
+
+  The component type to render as.
+  - **Default:** `'span'`
+
+### `<TextNode>`
 
 Generic component for rendering text.
 
-<API name="PlateText">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    The CSS class to apply to the component.
-  </APIItem>
-  <APIItem name="text" type="TText">
-    The text node.
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    Attributes of the text to be spread on the top-level element.
-  </APIItem>
-  <APIItem name="children" type="any">
-    Necessary for rendering the node children.
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    The component type to render as.
-    - **Default:** `'span'`
-  </APIItem>
-</APIProps>
-</API>
+**Props**
+
+- `className` (`string` *(optional)*): The CSS class to apply to the component.
+- `text` (`TextNode`): The text node.
+- `attributes` (`HTMLAttributes<HTMLElement>`): Attributes of the text to be spread on the top-level element.
+- `children` (`any`): Necessary for rendering the node children.
+- `as` (`React.ElementType` *(optional)*):
+
+  The component type to render as.
+  - **Default:** `'span'`
+
+## Controller (`EditorRoot` and `Plate`)
+
+Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorRoot` (`platejs/react`) so `useEditor()` and `useOptionalEditor()` follow the last focused or pressed view (falling back to the first mounted `primary` view; set `primary={false}` on secondary roots). Use `Plate` (`editor: Editor | null`) to bind a popover or portal to a captured editor target without creating an editable view. See [Editor Context](/docs/api/core/plate-store) for store subscriptions.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'pluginStoreFacet']} />
+
+<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'Plate', 'useCreateEditor']} />

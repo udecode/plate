@@ -3,7 +3,91 @@ import type { Registry } from 'shadcn/schema';
 export const registryBlocks: Registry['items'] = [
   {
     categories: ['Editors'],
-    dependencies: ['sonner'],
+    description: 'A lossless CommonMark + GFM Markdown editor',
+    files: [
+      {
+        path: 'blocks/editor-markdown/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-markdown/components/editor/markdown-editor.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-markdown',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description: 'An AI chat and agent prompt composer',
+    files: [
+      {
+        path: 'blocks/editor-prompt/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-context.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-defaults.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer-messages.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-prompt',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description: 'A compact comment box with mentions, emoji, and attachments',
+    files: [
+      {
+        path: 'blocks/editor-comment/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-comment/components/editor/comment-editor.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-comment',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description:
+      'A paginated document editor with ruler, headers, footers, and export',
+    files: [
+      {
+        path: 'blocks/editor-paged/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-paged/components/editor/paged-editor.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-paged/components/editor/paged-editor-value.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-paged',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
     description: 'An AI editor',
     files: [
       {
@@ -12,56 +96,15 @@ export const registryBlocks: Registry['items'] = [
         type: 'registry:page',
       },
       {
-        path: 'blocks/editor-ai/components/editor/plate-editor.tsx',
+        path: 'blocks/editor-ai/components/editor/rich-text-editor.tsx',
         type: 'registry:component',
       },
       {
-        path: 'blocks/editor-ai/components/editor/editor-kit.tsx',
+        path: 'blocks/editor-ai/components/editor/rich-text-editor-value.ts',
         type: 'registry:component',
       },
     ],
     name: 'editor-ai',
-    registryDependencies: [
-      '@plate/copilot-kit',
-      '@plate/media-uploadthing-api',
-      '@plate/plate-types',
-      '@plate/settings-dialog',
-
-      // editor-kit
-      '@plate/editor-base-kit',
-      '@plate/ai-kit',
-      '@plate/align-kit',
-      '@plate/autoformat-kit',
-      '@plate/basic-nodes-kit',
-      '@plate/block-menu-kit',
-      '@plate/block-placeholder-kit',
-      '@plate/callout-kit',
-      '@plate/code-block-kit',
-      '@plate/column-kit',
-      '@plate/comment-kit',
-      '@plate/cursor-overlay-kit',
-      '@plate/date-kit',
-      '@plate/discussion-kit',
-      '@plate/dnd-kit',
-      '@plate/docx-kit',
-      '@plate/emoji-kit',
-      '@plate/exit-break-kit',
-      '@plate/fixed-toolbar-kit',
-      '@plate/floating-toolbar-kit',
-      '@plate/font-kit',
-      '@plate/line-height-kit',
-      '@plate/link-kit',
-      '@plate/list-kit',
-      '@plate/markdown-kit',
-      '@plate/math-kit',
-      '@plate/media-kit',
-      '@plate/mention-kit',
-      '@plate/slash-kit',
-      '@plate/suggestion-kit',
-      '@plate/table-kit',
-      '@plate/toc-kit',
-      '@plate/toggle-kit',
-    ],
     type: 'registry:block',
   },
   {
@@ -79,12 +122,10 @@ export const registryBlocks: Registry['items'] = [
       descriptionSrc: '/docs/multi-select',
     },
     name: 'editor-select',
-    registryDependencies: ['@plate/select-editor-demo'],
     type: 'registry:block',
   },
   {
     categories: ['Editors'],
-    dependencies: ['@platejs/basic-nodes', '@platejs/basic-nodes'],
     description: 'A basic editor',
     files: [
       {
@@ -93,105 +134,34 @@ export const registryBlocks: Registry['items'] = [
         type: 'registry:page',
       },
       {
-        path: 'blocks/editor-basic/components/editor/plate-editor.tsx',
+        path: 'blocks/editor-basic/components/editor/rich-text-editor.tsx',
         type: 'registry:component',
       },
     ],
     name: 'editor-basic',
-    registryDependencies: [
-      '@plate/editor',
-      '@plate/basic-nodes-kit',
-      '@plate/basic-marks-kit',
-    ],
     type: 'registry:block',
   },
   {
     categories: ['Serializers'],
-    dependencies: ['next-themes'],
     files: [
       {
-        path: 'blocks/slate-to-html/page.tsx',
+        path: 'blocks/html-export/page.tsx',
         target: 'app/html/page.tsx',
         type: 'registry:page',
       },
       {
-        path: 'components/editor/slate-to-html.tsx',
+        path: 'components/editor/html-export.tsx',
         type: 'registry:component',
       },
       {
-        path: 'lib/create-html-document.ts',
-        type: 'registry:lib',
-      },
-      {
-        path: 'examples/values/align-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-blocks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-marks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/column-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/discussion-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/date-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/equation-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/font-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/indent-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/line-height-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/link-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/list-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/media-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/mention-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/table-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/toc-value.tsx',
-        type: 'registry:example',
+        path: 'blocks/html-export/components/editor/html-export-value.ts',
+        type: 'registry:component',
       },
     ],
     meta: {
       rsc: true,
     },
-    name: 'slate-to-html',
-    registryDependencies: ['@plate/editor-base-kit', 'button'],
+    name: 'html-export',
     type: 'registry:block',
   },
 ];

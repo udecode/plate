@@ -1,66 +1,87 @@
 'use client';
 
 import * as React from 'react';
-
 import type { RegistryItem } from 'shadcn/schema';
 
-import { BlockCode } from '@/components/block-viewer';
-import { ComponentPreviewPro } from '@/components/component-preview-pro';
+import { Index } from '@/__registry__';
+import { BlockCode, type BlockViewerContext } from '@/components/block-viewer';
 import {
+  createRegistryItemFallback,
+  generatedPropSchemas,
+  parseGeneratedItem,
+  parseGeneratedProp,
+  parseRegistryItem,
+} from '@/lib/generated-props';
+import { getNpmCommands } from '@/lib/npm-command';
+import {
+  toShellPackageArguments,
   getRegistryClipboardInstallCommand,
   getRegistryInstallCommand,
 } from '@/lib/registry-install';
 import { getRegistryTitle } from '@/lib/registry-utils';
 
+import { CodeBlockCommand } from './code-block-command';
 import { CodeBlock } from './codeblock';
 import { ComponentPreview } from './component-preview';
-import { H2, H3, Step, Steps } from './typography';
+import { H2, Step, Steps } from './typography';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
-type ComponentInstallationProps = {
-  __dependencies__?: string;
-  __highlightedFiles__?: string;
-  __item__?: string;
-  __previewDependencies__?: string;
-  __previewFiles__?: string;
-  __tree__?: string;
-  dependencies?: string[];
-  examples?: RegistryItem[];
-  highlightedFiles?: any;
-  inline?: boolean;
-  item?: any;
-  name?: string;
-  tree?: any;
-  usage?: string[];
-};
+type RegistryExample = Omit<RegistryItem, 'item'> &
+  Partial<Pick<BlockViewerContext, 'highlightedFiles' | 'item' | 'tree'>>;
 
 export function ComponentInstallation({
   __dependencies__: __registryDependencies__ = '[]',
   __highlightedFiles__: __highlightedFilesProp__ = '[]',
   __item__: __itemProp__ = '[]',
-  __previewDependencies__ = '[]',
-  __previewFiles__ = '[]',
   __tree__: __treeProp__ = '[]',
   examples,
   inline,
   name,
   usage,
   ...props
-}: ComponentInstallationProps) {
+}: {
+  __dependencies__?: string;
+  __highlightedFiles__?: string;
+  __item__?: string;
+  __tree__?: string;
+  dependencies?: string[];
+  examples?: RegistryExample[];
+  highlightedFiles?: BlockViewerContext['highlightedFiles'];
+  inline?: boolean;
+  item?: BlockViewerContext['item'];
+  name: string;
+  tree?: BlockViewerContext['tree'];
+  usage?: string[];
+}) {
   const dependencies =
-    props.dependencies ?? JSON.parse(__registryDependencies__) ?? [];
+    props.dependencies ??
+    parseGeneratedProp(
+      __registryDependencies__,
+      generatedPropSchemas.dependencies
+    ) ??
+    [];
 
   // Let React Compiler optimize these - no manual memoization needed
-  const item = props.item ?? JSON.parse(__itemProp__);
+  const registryEntry: unknown = Index[name];
+  const item =
+    props.item ??
+    parseGeneratedItem(__itemProp__) ??
+    parseRegistryItem(registryEntry) ??
+    createRegistryItemFallback(name);
   const highlightedFiles =
-    props.highlightedFiles ?? JSON.parse(__highlightedFilesProp__);
-  const tree = props.tree ?? JSON.parse(__treeProp__);
+    props.highlightedFiles ??
+    parseGeneratedProp(
+      __highlightedFilesProp__,
+      generatedPropSchemas.highlightedFiles
+    );
+  const tree =
+    props.tree ?? parseGeneratedProp(__treeProp__, generatedPropSchemas.tree);
 
-  const dependenciesString = dependencies.join(' ');
-  const installCommand = getRegistryInstallCommand(name ?? item.name);
-  const clipboardInstallCommand = getRegistryClipboardInstallCommand(
-    name ?? item.name
-  );
+  const dependenciesString = toShellPackageArguments(dependencies);
+  const installCommand = getRegistryInstallCommand(name);
+  const clipboardInstallCommand = getRegistryClipboardInstallCommand(name);
+  const installCommands = getNpmCommands(installCommand);
+  const clipboardInstallCommands = getNpmCommands(clipboardInstallCommand);
 
   return (
     <div className="mt-4 mb-12">
@@ -82,12 +103,20 @@ export function ComponentInstallation({
           </TabsTrigger>
         </TabsList>
         <TabsContent value="cli">
-          <CodeBlock
-            className="mt-6 mb-4"
-            value={installCommand}
-            copyValue={clipboardInstallCommand}
-            language="text"
-          />
+          {installCommands ? (
+            <CodeBlockCommand
+              className="mt-6 mb-4"
+              {...installCommands}
+              copyCommands={clipboardInstallCommands ?? undefined}
+            />
+          ) : (
+            <CodeBlock
+              className="mt-6 mb-4"
+              value={installCommand}
+              copyValue={clipboardInstallCommand}
+              language="text"
+            />
+          )}
         </TabsContent>
         <TabsContent value="manual">
           <Steps>
@@ -115,8 +144,8 @@ export function ComponentInstallation({
         <>
           <H2>Usage</H2>
 
-          {usage.map((value, index) => (
-            <CodeBlock key={index} value={value} language="tsx" />
+          {usage.map((value) => (
+            <CodeBlock key={value} value={value} language="tsx" />
           ))}
         </>
       )}
@@ -126,37 +155,24 @@ export function ComponentInstallation({
           <H2>Examples</H2>
 
           <div className="mb-12">
-            {examples.map((example) => {
-              const isPro = example.name.endsWith('-pro');
-
-              if (isPro) {
-                return (
-                  <React.Fragment key={example.name}>
-                    <H3>Plate Plus</H3>
-
-                    <ComponentPreviewPro
-                      id={example.name.replace('-pro', '')}
-                      description={example.description}
-                    />
-                  </React.Fragment>
-                );
-              }
-
-              return (
-                <ComponentPreview
-                  id={example.name.replace('-demo', '')}
-                  name={example.name}
-                  key={example.name}
-                  dependencies={example.dependencies}
-                  highlightedFiles={(example as any).highlightedFiles}
-                  item={{
-                    ...(example as any).item,
-                    description: getRegistryTitle(example as any),
-                  }}
-                  tree={(example as any).tree}
-                />
-              );
-            })}
+            {examples.map((example) => (
+              <ComponentPreview
+                id={example.name.replace('-demo', '')}
+                name={example.name}
+                key={example.name}
+                dependencies={example.dependencies}
+                highlightedFiles={example.highlightedFiles}
+                item={
+                  example.item
+                    ? {
+                        ...example.item,
+                        description: getRegistryTitle(example),
+                      }
+                    : undefined
+                }
+                tree={example.tree}
+              />
+            ))}
           </div>
         </>
       )}

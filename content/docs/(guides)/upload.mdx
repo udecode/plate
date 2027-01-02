@@ -1,0 +1,465 @@
+---
+title: Upload Files
+description: Upload local files with UploadPlugin through your upload handler or a copied Files SDK recipe, then store durable media URLs.
+---
+
+`UploadPlugin` owns draft slots, validation rules, and upload tasks. Your `upload`
+handler transfers bytes and resolves to a durable URL, whether backed by the
+copied Files SDK recipes, UploadThing, S3 presigned URLs, or your own endpoint.
+Add the [media plugins](/docs/media) for the completed image, video, audio, and
+file nodes.
+
+## Preview
+
+<DevelopmentOnly>
+
+### Cloudflare R2
+
+This local development preview stores files in the `plate-dev` R2 bucket.
+
+<ComponentPreview name="upload-demo" provider="r2" caption="Drop or pick an image or file to see draft upload progress, retry, and insertion into the editor." />
+
+</DevelopmentOnly>
+
+### Browser-local
+
+This preview keeps files in the current browser tab and releases them when the
+editor unmounts. The document opens with a failed upload you can retry or
+replace. Open Simulate to change the simulated upload time or fail the next
+upload, then click Try sample to inspect progress, cancellation, and in-place
+retry; Instant completes immediately.
+
+<ComponentPreview name="upload-demo" provider="browser" caption="Drop, pick, or trigger a sample image or file to inspect draft progress, cancellation, inline link embedding, and in-place retry." />
+
+## Installation
+
+Install the copied media UI, then choose one upload provider. Each provider
+installs the shared `upload` UI:
+
+<ComponentInstallation name="media" inline />
+
+### Browser-local
+
+<ComponentInstallation name="upload-browser" inline />
+
+Use this for demos and disposable editors. Files become object URLs in the
+current browser tab and disappear on refresh, unmount, or sharing.
+
+### Cloudflare R2
+
+<ComponentInstallation name="upload-r2" inline />
+
+### Amazon S3
+
+<ComponentInstallation name="upload-s3" inline />
+
+For manual setup without a provider recipe, install `platejs` (add `files-sdk` only when using the Files SDK recipes):
+
+```bash
+npm install platejs
+```
+
+The R2 recipe sets up `/api/files`. Set `FILES_R2_BUCKET`,
+`FILES_R2_ACCOUNT_ID`, `FILES_R2_ACCESS_KEY_ID`,
+`FILES_R2_SECRET_ACCESS_KEY`, a stable `FILES_API_SECRET` of at least 32
+characters, and a positive `FILES_MAX_UPLOAD_SIZE`. Implement
+`resolveFilesAccess` in the copied `lib/files.ts` for your session and document
+ACL before accepting requests. It checks read and write access, including on
+the proxy upload `PUT`. The route's `documentId` is an application document ID,
+not an authorization token. Use 1 to 128 letters, digits, underscores, or hyphens
+for that ID. Return a stable tenant/document namespace shared by authorized
+collaborators.
+
+The S3 recipe uses `FILES_S3_BUCKET` and `FILES_S3_REGION`. Supply credentials
+through the AWS credential chain. Both persistent providers reuse the same
+copied gateway policy in `lib/files.ts`; their route files only construct the
+selected adapter. Install `files-api` directly when building another provider
+recipe.
+
+## Configure the editor
+
+Supply an `upload` handler on `UploadPlugin` for the editor's document lifetime.
+The handler receives `(file, { onProgress, signal })` and resolves to the durable
+media URL. You can call any upload backend, including a copied `files-sdk` client:
+
+```tsx
+import { createFilesClient } from 'files-sdk/client';
+import { UploadPlugin } from 'platejs/upload';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+
+import { UploadElement } from '@/components/editor/upload';
+import { MediaKit } from '@/components/editor/media';
+
+export function createDocumentEditor(documentId: string, appOrigin: string) {
+  const endpoint = `/api/files?documentId=${encodeURIComponent(documentId)}`;
+  const client = createFilesClient({ endpoint });
+
+  return createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({ initialState: {
+                  onError: (failure) => console.error(failure),
+                  rules: {
+                    audio: { accept: ['audio/*'], maxBytes: 8 * 1024 * 1024, maxFiles: 1 },
+                    file: {
+                      accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
+                      maxBytes: 8 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    image: {
+                      accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                      maxBytes: 4 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    video: { accept: ['video/*'], maxBytes: 16 * 1024 * 1024, maxFiles: 1 },
+                  },
+                  upload: async (file, { onProgress, signal }) => {
+                    const { key } = await client.upload(file, { onProgress, signal });
+                    const url = new URL(endpoint, appOrigin);
+                    url.searchParams.set('op', 'download');
+                    url.searchParams.set('key', key);
+                    return url.href;
+                  },
+                } }),
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
+    ],
+  });
+}
+```
+
+`rules` is keyed by Plate's four upload kinds (`audio`, `file`, `image`, `video`).
+Each rule takes optional `accept` (standard HTML accept tokens such as
+`'image/png'`, `'image/*'`, `'.pdf'`, or `'*/*'`), `maxBytes`, and `maxFiles`.
+Omitting a kind disables uploading it: the copied `MediaToolbarButton` disables
+its upload action (leaving "Insert via URL" active), and `SlashCombobox` falls
+back to "Insert via URL" when `MediaUrlPlugin` is installed (or hides that
+kind's item otherwise). During automatic kind classification (when no explicit `kind`
+is passed), files in a configured media family (`image`, `video`, `audio`) that
+fail its rule do not fall through into `file`'s `*/*` wildcard unless
+`file.accept` explicitly matches them.
+
+With the Files SDK gateway, the gateway authorizes each download, then redirects
+to a short-lived storage URL or proxies trusted inline media.
+Return the durable gateway URL from `upload`, rather than a signed storage URL.
+Use same-origin cookies for browser media requests and proxy uploads; those
+requests do not inherit `FilesClient.headers`. To display private media inline,
+configure the copied gateway's `trustedInlineType` from validated bytes or a
+trusted ingestion record. Without that policy, files download as attachments.
+
+If you use the copied `UploadKit`, edit its endpoint inside `upload` to include
+the active `documentId`, as in the configuration above.
+
+## Submit, retry, and observe files
+
+```tsx
+import {
+  type Editor,
+  getPluginStore,
+  type NodeKey,
+} from 'platejs';
+import {
+  uploadCancel,
+  uploadFitsAfter,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
+} from 'platejs/upload';
+
+export function manageUploads(
+  editor: Editor,
+  files: FileList | File[],
+  blockKey: NodeKey,
+  draftKey: NodeKey
+) {
+  uploadSubmit(editor, files, { after: blockKey });
+  uploadSubmit(editor, files, { kind: 'image' });
+  uploadSubmit(editor, files, { slot: draftKey });
+  uploadRetry(editor, draftKey);
+  uploadCancel(editor, draftKey);
+  getPluginStore(editor, UploadPlugin).get('rules');
+  uploadFitsAfter(editor, draftKey);
+}
+```
+
+`submit` accepts `File[]` or `FileList`. It validates the whole batch before
+changing the document and starts one `upload` call per file after commit. Each
+upload starts once every commit listener has heard the commit that added its
+draft. A cancel, a removal of the draft, a later update that replaces the whole
+document, or a destroyed editor before then sends no request, and an undo that
+brings the draft back does not restart it. A `slot`
+option fills an existing draft; block placement options insert new drafts, and
+an optional `kind` option on non-slot submits requires every file in the batch
+to match that kind's rule.
+A slot submit of several files gives the draft the first file and inserts a
+draft for each other file after it. When those drafts do not fit there,
+`submit` refuses the batch as `does-not-fit`.
+Without a placement option, `submit` inserts at the selection and replaces the
+selection's block when it is empty, as a paste does.
+Cancellation leaves an idle draft. Dragging files onto an idle or failed draft
+fills that slot in place, and idle slots offer an inline **Embed link** action
+when the matching media plugin is installed. A failed live task keeps its `File`
+for in-place retry through `update.retry(draftKey)`, which skips batch
+admission and reuses the uploaded URL when only completion failed. The copied
+`UploadElement` shows determinate upload progress, keeps failed image previews
+visible with the failure reason, and shows sibling **Retry** and **Replace**
+buttons. Reloaded drafts have no local file and need a new file selection.
+
+The copied `UploadElement` subscribes to the task keyed by the draft
+element and reads `usePluginStore(UploadPlugin, 'accept', element.kind)` so the
+file picker stays in sync with `rules`. A custom renderer can read
+`uploadTask(editor, key)` (or `getPluginStore(editor, UploadPlugin).get('task', key)`) and subscribe through its
+`getSnapshot` and `subscribe` methods. Its progress is `UploadProgress`
+with `loaded`, `total`, and `fraction` (`0` to `1`).
+Unmounting a renderer does not restart an upload.
+
+`api.fitsAfter(draftKey)` says whether a second draft of the same kind fits
+after the draft, where a slot submit puts the draft of a second file. It writes
+nothing and returns `false` for a key that names no upload draft. It reads the
+committed document, so inside an update it does not see the drafts that update
+inserted. The copied `UploadElement` asks it each time its file picker opens, and
+the picker takes several files only when the answer is `true`. So a draft that is
+the only block its container holds, such as the draft in a board's
+[image shape](/docs/board#picture-files), picks one file.
+
+## Insert drafts yourself
+
+`submit` inserts its drafts as blocks. A container that wraps each draft in an
+element of its own, such as a gallery card or a board's
+[image shape](/docs/board#picture-files), inserts the drafts itself. In one
+update, check the batch with `admit`, insert the drafts it returns, then name
+each file's draft with `fill`:
+
+```ts
+import {
+  insertBlocks,
+  isElementNode,
+  point,
+  span,
+  type Editor,
+  type NodeKey,
+} from 'platejs';
+import { uploadAdmit } from 'platejs/upload';
+
+export function insertImageCards(editor: Editor, files: FileList | File[]) {
+  editor.update((tx) => {
+    const batch = uploadAdmit(tx, files, { kind: 'image' });
+
+    if (!batch || 'failure' in batch) return;
+
+    const draftType = batch.drafts[0]?.type;
+    if (!draftType) return;
+
+    const beforeSize = tx.state.doc.size();
+    insertBlocks(
+      tx,
+      batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
+      point(0)
+    );
+    const insertedSpan = span(0, tx.state.doc.size() - beforeSize);
+    const keys: NodeKey[] = [];
+    for (const [key, , node] of tx.state.doc.nodes(insertedSpan)) {
+      if (isElementNode(node) && node.type === draftType) {
+        keys.push(key);
+      }
+    }
+    batch.fill(keys);
+  });
+}
+```
+
+Here `card` is an element of your app whose content takes one `image` or
+`upload` element. The sample puts each draft in a card at the top of the
+document, then reads each draft's key from the place where it sits.
+
+`admit(files, { kind })` writes nothing and returns one of three values:
+
+| Value | When |
+| --- | --- |
+| `undefined` | There is nothing to do: the list is empty, the view is a preview, or the editor is read-only or destroyed. |
+| `{ failure }` | Upload refuses the batch. It passes `failure` to `onError` once, after the update commits. |
+| `{ drafts, fill }` | The batch passed. `drafts` holds one new draft per file, in file order. |
+
+With `kind`, a file that does not match `rules[kind]` refuses the batch before
+every other check. The failure is `unsupported-file-type`. Its `files` hold only
+the non-matching files and its `kind` holds the requested kind, so you can call
+`admit` again without those files. After that check, `admit` runs the checks
+that `submit` runs: `rules`, `maxFiles`, `upload`, and an installed media plugin
+for each kind.
+
+Upload does not track the drafts that `admit` returns. Insert them anywhere in
+the same update, then call `fill(keys)` with the node key of each file's draft,
+in file order. `fill` checks every key before it gives any file a draft:
+
+- It takes one key per file, and no key twice.
+- Each key names a live upload draft of its file's kind, outside a read-only
+  element.
+- No named draft got a file earlier in the same update, from `submit` or `fill`.
+- The batch has not been filled yet.
+
+A failed check throws an error that names `fill` and gives no file a draft, and
+a correct `fill` can follow a caught error. Each upload starts after the update
+commits, as with `submit`. A draft that no `fill` names stays an idle draft and
+uploads nothing. The batch lives for the update that admitted it, so call
+`fill` inside that update.
+
+## Dropped files
+
+The React `UploadPlugin` lands files dropped into the editor at the block edge
+under the pointer, through the same landing rules as a
+[block drag](/docs/dnd). A refused drop inserts nothing. The copied DnD kit
+draws the drop line while files hover. An editor with only `UploadPlugin`
+treats a dropped file like a pasted one. It replaces the empty block at the drop
+point or inserts after that block, without landing rules or vetoes, and HTML in
+the drop wins.
+
+To keep uploads but refuse dropped files, veto the files landing. The veto needs
+the React `UploadPlugin`:
+
+```tsx
+import { definePlugin } from 'platejs';
+
+
+export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
+```
+
+To handle dropped files yourself, list a plugin before `UploadPlugin` that
+claims both `dragover` and `drop`. Plugin handlers run in plugin order, and the
+first that returns `true` stops the rest:
+
+```tsx
+import { definePlugin, provide, transferFacet } from 'platejs';
+
+export const MyFileDropPlugin = definePlugin({
+  key: 'myFileDrop',
+  build: () => [
+    provide(transferFacet, {
+      allow: (operation) => operation !== 'drop',
+      pluginKey: 'myFileDrop',
+    }),
+  ],
+});
+```
+
+## Pasted pictures
+
+An editor whose `UploadPlugin` has an `upload` handler and an `image` rule
+uploads the pictures whose bytes come with a paste. These are
+raster `data` addresses in pasted HTML or in the editor's own clipboard, the
+pictures that [Word paste](/docs/docx#paste-from-word) rebuilds from the RTF
+copy, and pictures with a `blob` address, such as a picture copied from Word in
+Safari. A `blob` address works only in the tab that pasted it, so the paste
+reads its bytes while it runs. Each picture becomes an upload draft where it
+landed, so the document never stores its `data` or `blob` address. Its upload
+starts after the paste commits, and the finished image keeps the picture's alt
+text, width, and caption. Without both settings, pasted pictures stay as
+pasted. The copied `UploadKit` sets both.
+
+A `blob` picture uploads only when its bytes are a GIF, JPEG, PNG or WebP
+image. Its file takes that type from the bytes and a name such as `image.png`.
+A `blob` picture whose read fails, or whose bytes are of another kind, such as
+SVG, keeps its pasted address while the other pictures upload. The paste reads
+with a synchronous request. So a page whose Content Security Policy sets
+`connect-src` without `blob:` keeps every `blob` picture as pasted, and so does
+a page whose Permissions Policy blocks `sync-xhr` in Chromium. A real Word paste
+in Safari is not yet tested.
+
+The paste checks its pictures as one batch against `rules` and `maxFiles`, as
+`submit` does. When those rules refuse the batch, every picture keeps the
+address it was pasted with, and `onError` runs once. The paste reads its
+pictures in document order and stops once it holds more than the batch allows,
+so `onError` gets the pictures read up to then. The kit's image rule allows
+three files, so a paste of four or more pictures keeps them all as pasted. A
+picture whose address does not decode, or whose draft cannot sit where the
+picture landed, also stays as pasted while the other pictures upload.
+
+One undo removes the paste and its drafts and stops their uploads. Redo brings
+back the drafts without starting an upload. A paste in a Suggesting view or into
+a preview keeps every picture as pasted.
+
+A paste does not upload:
+
+- A picture with an `http` or `https` address. It keeps linking to that
+  address, and the image plugin turns a plain-text picture link into such an
+  image.
+- A picture that was in the document before the paste.
+- A picture inside a content root the paste adds, such as a copied card's body.
+  A paste that adds such a root also keeps every `blob` picture as pasted.
+
+An HTML drop uploads its pictures the same way. With the React `UploadPlugin`,
+a drop that carries files uploads those files instead, as
+[Dropped files](#dropped-files) describes.
+
+## Content-addressed workspace blobs
+
+For local-first or multi-document workspaces, use `createBlobUploadHandler` from `platejs/labs/workspace` as `UploadPlugin`'s `upload` handler. It streams browser `File` bytes into a content-addressed `BlobStore` with real byte progress and `AbortSignal` cancellation, then writes a canonical `blob:<sha256>` URI into the completed media node instead of an ephemeral tab-local URL or external bucket URL. Keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes) in the blob store rather than inline inside CRDT documents.
+
+```tsx title="blob-upload-editor.tsx" showLineNumbers
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { browserStore } from 'platejs/sync';
+import { UploadPlugin } from 'platejs/upload';
+import {
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  isBlobUri,
+} from 'platejs/labs/workspace';
+
+import { MediaKit } from '@/components/editor/media';
+import { UploadElement } from '@/components/editor/upload';
+
+export function createLocalBlobEditor() {
+  const store = createBlobStore({
+    storage: browserStore(),
+  });
+  const blobUrls = createBlobUrlCache(store);
+
+  const editor = createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            push: false,
+          }),
+        },
+      }),
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
+    ],
+  });
+
+  return { blobUrls, editor, isBlobUri, store };
+}
+```
+
+- **Media and paste integration:** Media plugins (`ImagePlugin`, `FilePlugin`, `BaseMediaPlugin`) accept canonical `blob:<sha256>` URIs by default without surfacing raw SHA-256 digests as filenames, and `UploadPlugin`'s paste interceptor leaves canonical `blob:<sha256>` handles untouched while still uploading ephemeral browser `blob:<origin>/...` and `data:` images.
+- **Rendering `blob:<sha256>` nodes:** Resolve stored `blob:<sha256>` URLs in your media component with `blobUrls.acquire(url, { signal })` and call `handle.release()` on unmount. `createBlobUrlCache` coalesces concurrent reads, runs `sniffSafeBlobMimeType` before creating an object URL, and revokes the URL when its reference count hits zero.
+- **Storage, sync, and garbage collection:** Use `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')` for disk vaults, `scanDocumentBlobRefs` to inspect document references, `syncWorkspaceBlobs` to push or pull blobs across a `BlobRemote`, and `collectWorkspaceBlobGarbage` for fail-closed cleanup. See [Workspace blob store](/docs/workspace#content-addressed-blob-store-platejslabsworkspace) for full store, URI helper (`isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`), and E2EE contracts.
+
+## API reference
+
+| Surface | Purpose |
+| --- | --- |
+| `UploadPlugin` from `platejs` | Headless draft schema, admission, task, and completion owner. |
+| `UploadPlugin` from `platejs` | React adapter that lands dropped files at the block edge under the pointer. |
+| `UploadPlugin.configure({ initialState })` | Set `upload: UploadHandler \| null`, `rules`, `maxFiles`, and `onError`. |
+| `uploadSubmit(editor, files, options)` | Insert a validated batch or fill a draft slot. Slot and block placement options are mutually exclusive; non-slot options accept an optional `kind`. |
+| `uploadRetry(editor, key)` | Retry a failed live task at `key` in place without re-running batch admission; reuses `url` on `completion-error`. |
+| `uploadAdmit(tx, files, { kind? })` | Check a batch for drafts the caller inserts itself. It writes nothing and returns `undefined`, an `UploadRefusal` or an `UploadAdmission`. |
+| `fill(keys)` of an `UploadAdmission` | Give each file the draft its node key names, in file order. It throws when a key fails a check. |
+| `uploadAccept(editor, kind)` | Return effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `uploadCancel(editor, key)` | Abort the live task for one draft. |
+| `uploadFitsAfter(editor, key)` | Say whether a second draft of the same kind fits after the draft at `key`. It writes nothing. |
+| `createBlobUploadHandler(store, options?)` from `platejs/labs/workspace` | Adapt a `BlobStore` into an `UploadHandler` that streams files with progress and `AbortSignal` support and resolves to `blob:<sha256>` (`options`: `{ maxBytes?, push? }`). |
+
+The draft has persisted type `upload` and a required `kind`, while its
+`File`, progress, and failure stay in editor state. Completed media stores a
+URL and ordinary media fields. JSON preserves unresolved drafts; external HTML,
+Markdown, and static rendering omit them. An editor that loads drafts for
+static rendering must include `UploadPlugin`; completed media alone needs only the media
+plugins.
+
+## Pro and Business
+
+[Plate Pro](/docs/pro) includes Cloudflare R2 `files-sdk` upload wiring inside the `Plate Space` and `Paper` [Pro Templates](/docs/pro/templates) and the `plate-deploy-cloudflare` deploy skill. [Plate Business](/docs/business) adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for SSRF-hardened raster media inlining into zero-network compliance PDFs and [Plate Verify CI](/docs/business/verify) for automated remote-media allowlist and import quarantine checks. See [Pricing](/pricing).

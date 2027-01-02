@@ -1,0 +1,157 @@
+---
+title: 深度研究
+description: 运行多步骤研究方案，并协同编辑带有引用来源的报告。
+docs:
+  - route: /docs/pro/slices/docs-press
+    title: 引用
+  - route: /docs/suggestion
+    title: 建议
+  - route: /docs/agent-automations
+    title: Agent 自动化
+---
+
+<ComponentPreview
+  name="deep-research-demo"
+  height="720px"
+  caption="Click any [1] pill to inspect the captured source quote and SHA-256 fingerprint. Open Plan & Rail to edit steps or change Effort, then click Run Research to propose a verified follow-up section as a tracked suggestion."
+/>
+
+Deep Research 在 Plate 现有的 [引用](/docs/pro/slices/docs-press)、[建议](/docs/suggestion) 和 [Agent Trace Drawer](/docs/ai) 之上组合了五个复制的原语：
+
+- `<ResearchPlanCard>` 允许用户在开始前编辑、重新排序、启用或添加步骤，并固定 `planDigestSha256`。
+- `<ResearchBudgetDial>` 在 `Quick`、`Standard`、`Deep` 和 `Persistent`（异步 Cron）预设之间切换，同时将请求限制在组织托管策略（Org Managed Policy）上限内。
+- `<ResearchProgressRail>` 显示步骤进度、受阻出站计数、CaMeL 污染状态、已验证来源卡片以及 `<AgentTraceDrawer />` 工具追踪。
+- `DeepResearchCitationKit` 渲染可点击的 IEEE `[1]` 胶囊标记，底层由 `<DeepResearchSourcesProvider>` 弹出层支持，展示 `"Snippet verified in fetched source"` 或 `"Workspace source verified"`、精确引用的摘录、可点击的来源 URL 以及快照哈希。
+- `<DeepResearchSummaryStatic>` 在零 JS 的服务端组件（Server Component）中渲染已批准的方案、预算上限和已验证来源账本。
+
+这五个组件均从 `platejs/agent/research` 导入无头的方案、出站和引用辅助函数。
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+从 [编辑器](/docs/editor)、[引用](/docs/pro/slices/docs-press) 和 [建议](/docs/suggestion) 开始。然后安装 Deep Research：
+
+```bash
+npx shadcn@latest add @plate/deep-research
+```
+
+<ComponentSource name="deep-research" />
+
+### 连接研究生成器 [#connect-a-research-producer]
+
+生成器接收经批准的 `plan`、`planDigestSha256` 和受限的 `budget`，并返回捕获的 `sources`、`steps` 以及带有逐字引用证据的 `report`：
+
+```tsx title="lib/research-producer.ts"
+import type { DeepResearchRunProducer } from '@/components/editor/deep-research';
+
+export const runResearchBrief: DeepResearchRunProducer = async ({
+  budget,
+  plan,
+  planDigestSha256,
+}) => {
+  const res = await fetch('/api/deep-research/runs', {
+    body: JSON.stringify({ budget, plan, planDigestSha256 }),
+    headers: { 'content-type': 'application/json' },
+    method: 'POST',
+  });
+  return res.json();
+};
+```
+
+### 挂载工作区 [#mount-the-workspace]
+
+`useDeepResearchWorkspace` 在通过 `AuthoredPlugin` 提议块之前，会针对捕获的快照验证每个断言的摘要片段，并将编辑器包裹在 `<DeepResearchWorkspace>` 中，使 IEEE `[1]` 胶囊标记与实时来源元数据保持同步。
+
+```tsx title="components/editor/research-brief-editor.tsx" showLineNumbers
+'use client';
+
+import { type OrgDeepResearchManagedPolicy, type ResearchPlan, type ResearchReportDraft, type ResearchSourceRecord, type ResearchStepRecord, buildCitedPlateReportValue } from 'platejs/agent/research';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import {
+  type DeepResearchRunProducer,
+  DeepResearchCitationKit,
+  DeepResearchWorkspace,
+  ResearchPlanCard,
+  ResearchProgressRail,
+  useDeepResearchWorkspace,
+} from '@/components/editor/deep-research';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+
+const PLUGINS = [
+  ...BasicNodesKit,
+  ...SuggestionKit,
+  ...DeepResearchCitationKit,
+];
+
+export function ResearchBriefEditor(props: {
+  orgPolicy: OrgDeepResearchManagedPolicy;
+  plan: ResearchPlan;
+  produce: DeepResearchRunProducer;
+  report: ResearchReportDraft;
+  sources: readonly ResearchSourceRecord[];
+  steps: readonly ResearchStepRecord[];
+}) {
+  const editor = useCreateEditor({
+    initialValue: buildCitedPlateReportValue(props.report) as never,
+    plugins: PLUGINS,
+  });
+  const research = useDeepResearchWorkspace({
+    editor,
+    initialPlan: props.plan,
+    initialReport: props.report,
+    initialSources: props.sources,
+    initialSteps: props.steps,
+    orgPolicy: props.orgPolicy,
+    produce: props.produce,
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <DeepResearchWorkspace
+        bibliography={research.bibliography}
+        invalidatedKeys={research.invalidatedKeys}
+        sources={research.sources}
+        verification={research.verification}
+      >
+        <SuggestionReviewBar />
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+        <ResearchPlanCard
+          budget={research.budget}
+          clampedFields={research.clampedFields}
+          onApprove={() => void research.runPlan()}
+          onEffortChange={research.setEffort}
+          onPlanChange={research.setPlan}
+          orgPolicy={props.orgPolicy}
+          plan={research.plan}
+          running={research.running}
+        />
+        <ResearchProgressRail
+          budget={research.budget}
+          costMicrosUsd={research.costMicrosUsd}
+          runId={research.report.runId}
+          sources={research.sources}
+          steps={research.steps}
+          taintState={research.taintState}
+          verification={research.verification}
+        />
+      </DeepResearchWorkspace>
+    </EditorRoot>
+  );
+}
+```
+
+</Steps>
+
+## Pro 与 Business [#pro-and-business]
+
+- **Plate Pro (`@plate-pro/deep-research`)** 增加了自托管的 Cloudflare D1 和 Cron 可恢复 Worker，具有原子级调度前租约与预算预留功能、5 个自带（BYO）搜索与抓取适配器（`tavily`、`exa`、`brave`、`firecrawl`、`mcp-search`）以及带 SSRF 检查的抓取、`Persistent` 异步完成、Playwright 证明测试套件，并通过 `plate-deploy-cloudflare` 实现一键部署。参见 [Deep Research 模块](/docs/pro/slices/deep-research) 和 [定价](/pricing)。
+- **Plate Business (`policy.deepResearch`)** 增加了服务端 `ResearchEgressFirewall`（双通道 provider 与 web-fetch 策略、双传输 SSRF 及逐跳重定向检查、单调 CaMeL 能力污染与多层机密 DLP、对称 CSPRNG Spotlighting、服务端解析的 `CloudSafe` 与摘要基线核对、内容绑定的单次使用 `onAdmit`、每次运行哈希链式 WORM `pr1.deep-research.` 凭证），并通过 `plate verify --suite ai-sandbox` 提供确定性 CI 反例。参见 [Agent 安全](/docs/business/agent-security)、[Plate Verify CI](/docs/business/verify) 和 [定价](/pricing)。

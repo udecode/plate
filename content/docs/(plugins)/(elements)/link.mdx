@@ -1,50 +1,46 @@
 ---
 title: Link
+description: Insert, edit, and validate hyperlinks with floating toolbar controls.
 docs:
-  - route: https://pro.platejs.org/docs/examples/link
-    title: Plus
-  - route: /docs/components/link-node
-    title: Link Element
-  - route: /docs/components/link-toolbar
-    title: Link Floating Toolbar
   - route: /docs/components/link-toolbar-button
     title: Link Toolbar Button
 ---
 
-<ComponentPreview name="link-demo" />
+<ComponentPreview name="link-demo" caption="Click a link to open its floating toolbar for copy, edit, or unlink, or paste a URL over selected text." />
 
 <PackageInfo>
 
 ## Features
 
-- Insert, edit, and remove hyperlinks.
-- Markdown shortcut: type `[text](url)` and close with `)` to turn it into a link.
-- Plain URL autolink: paste a URL, or type a URL then press space or `Enter`.
+- Insert, edit, copy, preview, and remove hyperlinks from a floating toolbar, toolbar button, or `Cmd/Ctrl+K`.
+- `Cmd/Ctrl+click` on a rendered link opens its destination in a new tab; a plain click places the caret for editing.
+- Markdown shortcut: type `[text](url)` (including balanced destination parentheses and formatted labels) and close with `)` to turn it into a link.
+- Plain URL autolink: paste a URL, or type a URL or `www.` domain then press space or `Enter` (surrounding wrappers and trailing sentence punctuation stay plain text). With `MediaKit`, a video or post link pasted alone on an empty line lands as a link, then converts into an embed above the empty line as [Media](/docs/media#input-rules) describes.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add link functionality is with the `LinkKit`, which includes pre-configured `LinkPlugin` with floating toolbar, autolink rules, and [Plate UI](/docs/installation/plate-ui) components.
+Install `LinkKit` to get pre-configured `linkPlugin`, floating toolbar UI, autolink rules, and [Plate UI](/docs/installation/plate-ui) components.
 
-<ComponentSource name="link-kit" />
+<ComponentSource name="link" />
 
-- [`LinkElement`](/docs/components/link-node): Renders link elements.
-- [`LinkFloatingToolbar`](/docs/components/link-toolbar): Provides floating toolbar for link editing.
+- [`LinkElement`](#components): Renders link elements with `Cmd/Ctrl+click` navigation.
+- [`LinkFloatingToolbar`](#components): Provides the link view popover (URL preview, copy, edit, remove) and edit/insert form.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { LinkKit } from '@/components/editor/plugins/link-kit';
+import { createEditor } from 'platejs';
+import { LinkKit } from '@/components/editor/link';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...LinkKit,
@@ -54,26 +50,24 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/link
+npm install platejs
 ```
 
-### Add Plugin
+### Add plugin
 
 Include `LinkPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { LinkRules } from '@platejs/link';
-import { LinkPlugin } from '@platejs/link/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     LinkPlugin,
@@ -81,40 +75,41 @@ const editor = createPlateEditor({
 });
 ```
 
-### Configure Plugin
+### Configure plugin
 
-Configure the plugin with floating toolbar and custom components.
+Configure the copied `linkPlugin` descriptor when attaching `LinkFloatingToolbar`, because the toolbar reads the floating UI state and actions owned by `linkPlugin`. Use `LinkPlugin.configure({ component: LinkElement })` when you only need link rendering without the floating toolbar.
 
 ```tsx
-import { LinkPlugin } from '@platejs/link/react';
-import { createPlateEditor } from 'platejs/react';
-import { LinkElement } from '@/components/ui/link-node';
-import { LinkFloatingToolbar } from '@/components/ui/link-toolbar';
+import { createEditor } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
+import {
+  LinkElement,
+  LinkFloatingToolbar,
+  linkPlugin,
+} from '@/components/editor/link';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    LinkPlugin.configure({
-      render: {
-        node: LinkElement,
-        afterEditable: () => <LinkFloatingToolbar />,
-      },
-    }),
+    linkPlugin,
+    nodeView({ component: LinkElement, type: linkPlugin.key }),
+    slotView('afterEditable', LinkFloatingToolbar),
   ],
 });
 ```
 
-- `render.afterEditable`: Renders [`LinkFloatingToolbar`](/docs/components/link-toolbar) after the editable area for link editing.
-- `render.node`: Assigns [`LinkElement`](/docs/components/link-node) to render link elements.
+- `slotView('afterEditable', LinkFloatingToolbar)`: Renders [`LinkFloatingToolbar`](#components) after the editable area.
+- `nodeView({ component: LinkElement, type: linkPlugin.key })`: Renders link elements with [`LinkElement`](#components).
 
-### Input Rules
+### Input rules
 
-Configure `LinkPlugin` to enable the built-in link input presets:
+Configure `LinkPlugin` (or `linkPlugin`) to enable the built-in link input presets:
 
 ```tsx
-import { LinkPlugin } from '@platejs/link/react';
+import { LinkRules } from 'platejs';
+import { createEditor, LinkPlugin } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     LinkPlugin.configure({
       inputRules: [
@@ -128,24 +123,29 @@ const editor = createPlateEditor({
 });
 ```
 
-- `LinkRules.autolink({ variant: 'paste' | 'space' | 'break' })`: Enables plain URL autolink.
-- `LinkRules.markdown()`: Enables `[text](url)` source-entry conversion on the closing `)`.
+- `LinkRules.autolink({ variant: 'paste' | 'space' | 'break' })`: Enables plain URL autolink. On space or `Enter`, leading wrappers and trailing sentence punctuation stay outside the link before `parseUrl` runs; on paste, exact clipboard text runs through `parseUrl`. The token becomes a link when `parseUrl` recognizes it and `allowedSchemes` allows the result.
+- `LinkRules.markdown()`: Turns `[text](url)` into a link on the closing `)`, preserving balanced parentheses in the destination and formatted text in the label. Image source (`![alt](src)`) and ranges containing inline elements stay text.
 
-### Add Toolbar Button
+### Add toolbar button
 
-You can add [`LinkToolbarButton`](/docs/components/link-toolbar-button) to your [Toolbar](/docs/toolbar) to insert and edit links.
+Add [`LinkToolbarButton`](/docs/components/link-toolbar-button) to your [Toolbar](/docs/toolbar) to insert a new link or edit the active link.
+
+When saving a new or changed URL, the floating link form keeps relative paths (`/`, `./`, `../`, `#`, `?`) and explicit schemes verbatim, normalizes bare emails to `mailto:`, normalizes `localhost` addresses to `http://`, and normalizes bare domains or IPv4 addresses to `https://`. It stays open with an inline alert on invalid input (such as a bare word or spaces) or when `allowedSchemes` refuses the scheme. Editing only the link text or new-tab setting keeps the stored URL, even if `allowedSchemes` no longer allows it.
+
+The floating toolbar hides when its anchor scrolls out of a clipping container in view mode. While the form is open, it stays mounted and tracks the selection so your draft is not lost.
 
 </Steps>
 
-## Keyboard Shortcuts
+## Keyboard shortcuts
 
 <KeyTable>
-  <KeyTableItem hotkey="Cmd + K">Add a link on the selected text.</KeyTableItem>
+  <KeyTableItem hotkey="Cmd + K">
+    Insert a link on the selection, or edit the active link.
+  </KeyTableItem>
+  <KeyTableItem hotkey="Cmd / Ctrl + Click">
+    Open the clicked link in a new tab.
+  </KeyTableItem>
 </KeyTable>
-
-## Plate Plus
-
-<ComponentPreviewPro name="link-pro" />
 
 ## Plugins
 
@@ -153,527 +153,195 @@ You can add [`LinkToolbarButton`](/docs/components/link-toolbar-button) to your 
 
 Plugin for link formatting.
 
-<API name="LinkPlugin">
-<APIOptions type="object">
-<APIItem name="forceSubmit" type="boolean" optional>
-Determines whether to force the submission of the link form.
-</APIItem>
-<APIItem name="rangeBeforeOptions" type="RangeBeforeOptions" optional>
-Allows custom configurations for rangeBeforeOptions.
-- **Default:**
-```ts
-{
-  matchString: ' ',
-  skipInvalid: true,
-  afterMatch: true,
+URL parsing and headless interaction behavior share one state contract:
+
+```tsx
+import { LinkPlugin } from 'platejs';
+
+LinkPlugin.configure({
+  initialState: {
+    allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+  },
+});
+```
+
+**Options** (`object`)
+
+- `allowedSchemes` (`readonly string[]` *(optional)*):
+
+  URL schemes the link feature accepts when inserting, typing, pasting, or importing a link, and that a rendered link may use. Relative URLs are always allowed. Add a scheme such as `vscode` for app deep links. Script-capable destinations (`javascript:`, `vbscript:`, `data:`, `blob:`) are never allowed. HTML and Markdown imports keep the label of a refused link and report the omitted destination. Stored links whose scheme is no longer allowed keep their URL, render without `href`, and export their stored URL.
+  - **Default:** `['http', 'https', 'mailto', 'tel']`
+- `defaultLinkAttributes` (`Record<string, unknown> & { className?: string; download?: boolean | string; rel?: string; target?: string; title?: string }` *(optional)*):
+
+  Default HTML attributes merged onto rendered link elements. Any `href` key is ignored; `href` comes only from the admitted link URL.
+  - **Default:** `{}`
+- `keepSelectedTextOnPaste` (`boolean` *(optional)*):
+
+  Keeps selected text as the link label when pasting a URL over an expanded selection. When `false`, pasting replaces the selection with a link whose text is the pasted URL.
+  - **Default:** `true`
+- `parseUrl` (`(text: string, defaultParseUrl: (text: string) => string | undefined) => string | undefined` *(optional)*):
+
+  Returns the href for typed or pasted text, or `undefined` when the text is not a link. Autolink rules call it; `upsert`, the form, and imports do not. `defaultParseUrl` accepts a whole token with an explicit scheme (such as `https://example.com` or `tel:+15551234`) or a `www.` domain (such as `www.example.com`, normalized to `https://www.example.com`). The returned href still has to pass `allowedSchemes`.
+  - **Default:** `(text, defaultParseUrl) => defaultParseUrl(text)`
+
+  ```tsx
+  import { LinkPlugin } from 'platejs';
+
+  LinkPlugin.configure({
+    initialState: {
+      parseUrl: (
+        text: string,
+        defaultParseUrl: (text: string) => string | undefined
+      ) => (text === 'example' ? 'https://example.com' : defaultParseUrl(text)),
+    },
+  });
+  ```
+
+## Updates
+
+`LinkPlugin` installs link updates on the editor. Types are inferred from the configured editor, so no editor argument or transaction helper is required.
+
+```tsx
+import { linkUnwrap, linkUpsert } from 'platejs';
+
+linkUpsert(editor, {
+  target: '_blank',
+  text: 'Plate',
+  url: 'https://platejs.org',
+});
+linkUnwrap(editor, { split: true });
+```
+
+| Update | Description |
+| --- | --- |
+| `linkUpsert(tx, options)` | Prepares URL input, then inserts, wraps, or updates a link at `options.at ?? selection`. Takes `{ url, text?, target?, at? }`. Passing `target: null` or `target: undefined` unsets `target`, while omitting `target` keeps an existing link's `target`. Passing `at` preserves the live selection. Over selected text crossing or covering links, existing links are replaced atomically per block so refused blocks (such as code blocks or ranges holding mentions) stay untouched. Returns `true` when the document changed, or `undefined` on no-op or refusal. |
+| `linkUnwrap(tx, options?)` | Unwraps matching links (`{ at?, mode?, split? }`). With `split`, unlinks only the selected text, or the whole link at a caret. Returns `true`, or `undefined` when no link was removed. |
+
+`upsert` encodes unescaped URI characters and checks the result against `allowedSchemes` before changing the document. It keeps valid percent escapes, stores a scheme-less URL as a relative link, and skips scheme admission when updating only `text` or `target` on an existing link whose URL is unchanged.
+
+```tsx
+import { linkUpsert } from 'platejs';
+
+export function insertUserLink(url: string) {
+  if (!linkUpsert(editor, { url })) {
+    // The URL is not allowed, there is no selection, or a link cannot go there.
+  }
 }
 ```
-</APIItem>
-<APIItem name="triggerFloatingLinkHotkeys" type="string | string[]" optional>
-Hotkeys to trigger floating link.
-- **Default:** **`'meta+k, ctrl+k'`**
-</APIItem>
-<APIItem name="allowedSchemes" type="string[]" optional>
-List of allowed URL schemes.
-- **Default:** **`['http', 'https', 'mailto', 'tel']`**
-</APIItem>
-<APIItem name="dangerouslySkipSanitization" type="boolean" optional>
-Determines whether the sanitation of links should be skipped.
-- **Default:** **`false`**
-</APIItem>
-<APIItem name="defaultLinkAttributes" type="AnchorHTMLAttributes&lt;HTMLAnchorElement&gt;" optional>
-Default HTML attributes for link elements.
-- **Default:** **`{}`**
-</APIItem>
-<APIItem name="keepSelectedTextOnPaste" type="boolean" optional>
-Keeps selected text on pasting links by default.
-- **Default:** **`true`**
-</APIItem>
-<APIItem name="isUrl" type="(text: string) => boolean" optional>
-Callback function to validate a URL.
-- **Default:** **`isUrl`**
-</APIItem>
-<APIItem name="getUrlHref" type="(url: string) => string | undefined" optional>
-Callback function to optionally get the href for a URL. It returns an optional link that is different from the text content. For example, returns `https://google.com` for `google.com`.
-</APIItem>
-<APIItem name="transformInput" type="(url: string | null) => string | undefined" optional>
-Callback function to optionally transform the submitted URL provided by the user to the URL input before validation.
-</APIItem>
-<APIItem name="getLinkUrl" type="(prevUrl: string | null) => Promise<string | null>" optional>
-On keyboard shortcut or toolbar mousedown, this function is called to get the link URL. The default behavior is to use the browser's native `prompt`.
-</APIItem>
-</APIOptions>
-</API>
-
-## Transforms
-
-### `tf.insert.link`
-
-Inserts a link node into the editor.
-
-<API name="insert.link">
-<APIParameters>
-  <APIItem name="options" type="object">
-    Options for inserting the link.
-  </APIItem>
-</APIParameters>
-<APIOptions type="InsertLinkOptions">
-  <APIItem name="createLinkNodeOptions" type="CreateLinkNodeOptions">
-    Options for creating the link node.
-  </APIItem>
-  <APIItem name="insertOptions" type="InsertNodesOptions" optional>
-    Additional options for inserting nodes.
-  </APIItem>
- </APIOptions>
-</API>
-
-## API
-
-### `api.floatingLink.hide`
-
-Hides the floating link and resets its state.
-
-### `api.floatingLink.reset`
-
-Resets the floating link state without changing the openEditorId.
-
-### `api.floatingLink.show`
-
-Shows the floating link for the specified mode and editor ID.
-
-<API name="floatingLink.show">
-<APIParameters>
-<APIItem name="mode" type="FloatingLinkMode">
-The mode to set for the floating link ('edit' or 'insert').
-</APIItem>
-<APIItem name="editorId" type="string">
-The ID of the editor where the floating link should be shown.
-</APIItem>
-</APIParameters>
-</API>
-
-### `api.link.getAttributes`
-
-Gets the attributes for a link element.
-
-<API name="link.getAttributes">
-<APIParameters>
-<APIItem name="element" type="TLinkElement">
-The link element for which to get attributes.
-</APIItem>
-</APIParameters>
-
-<APIReturns type="React.AnchorHTMLAttributes<HTMLAnchorElement>">
-The HTML attributes for the link element.
-</APIReturns>
-</API>
-
-### `api.link.submitFloatingLink`
-
-Inserts a link if the URL is valid, closes the floating link, and focuses the editor.
-
-<APIReturns type="boolean">
-Returns `true` if the link was inserted successfully.
-</APIReturns>
-
-### `insertLink`
-
-Inserts a link node into the editor.
-
-<API name="insertLink">
-<APIParameters>
-  <APIItem name="createLinkNodeOptions" type="CreateLinkNodeOptions">
-    Options for creating link node.
-  </APIItem>
-  <APIItem name="options" type="InsertNodesOptions" optional>
-    Additional options for node insertion.
-  </APIItem>
-</APIParameters>
-</API>
-
-### `submitFloatingLink`
-
-Inserts a link if the URL is valid, closes the floating link, and focuses the editor.
-
-- Insert link if url is valid.
-- Text is url if empty.
-- Close floating link.
-- Focus editor.
-
-<API name="submitFloatingLink">
-<APIReturns type="boolean">
-Returns `true` if the link was inserted.
-</APIReturns>
-</API>
-
-### `triggerFloatingLink`
-
-Triggers the floating link.
-
-<API name="triggerFloatingLink">
-<APIOptions type="object">
-<APIItem name="focused" type="boolean" optional>
-  Whether the floating link should be focused.
-</APIItem>
-</APIOptions>
-</API>
-
-### `triggerFloatingLinkEdit`
-
-Triggers the floating link edit.
-
-<API name="triggerFloatingLinkEdit">
-<APIReturns type="boolean">
-Returns `true` if the link was edited.
-</APIReturns>
-</API>
-
-### `triggerFloatingLinkInsert`
-
-Trigger floating link. Do not trigger when:
-- Selection is across blocks
-- Selection has more than one leaf node
-- Lowest selection is not text
-- Selection has a link node
-
-<API name="triggerFloatingLinkInsert">
-<APIOptions type="TriggerFloatingLinkOptions">
-  <APIItem name="focused" type="boolean" optional>
-    Whether the floating link should be focused.
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="boolean">
-  Returns `true` if the link was inserted.
-</APIReturns>
-</API>
-
-### `unwrapLink`
-
-Unwraps a link node.
-
-<API name="unwrapLink">
-<APIOptions type="UnwrapLinkOptions">
-  <APIItem name="split" type="boolean" optional>
-    If `true`, split the nodes if the selection is inside the link.
-  </APIItem>
-</APIOptions>
-</API>
-
-### `upsertLink`
-
-Insert or update a link node. The behavior depends on the current selection and options:
-
-- If selection is in a link or not a URL:
-  - With `insertTextInLink: true`, inserts URL as text in link
-  - Otherwise, if `text` is empty, sets it to URL
-  - Validates URL unless `skipValidation: true`
-- If selection is expanded or `update: true` in a link:
-  - Removes link node and gets link text
-- Then:
-  - Inserts link node with updated URL and target
-  - If `text` is provided, replaces link text
-
-<API name="upsertLink">
-<APIParameters>
-  <APIItem name="options" type="UpsertLinkOptions">
-    Options for upserting the link.
-  </APIItem>
-</APIParameters>
-
-<APIOptions type="UpsertLinkOptions">
-  <APIItem name="url" type="string">
-    The URL of the link.
-  </APIItem>
-  <APIItem name="text" type="string" optional>
-    The text content of the link.
-  </APIItem>
-  <APIItem name="target" type="string" optional>
-    The target attribute of the link.
-  </APIItem>
-  <APIItem name="insertTextInLink" type="boolean" optional>
-    If `true`, insert the URL as text in the link.
-  </APIItem>
-  <APIItem name="insertNodesOptions" type="InsertNodesOptions" optional>
-    The options for inserting nodes.
-  </APIItem>
-  <APIItem name="skipValidation" type="boolean" optional>
-    If `true`, skips URL validation.
-    - **Default:** `false`
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="boolean">
-  Returns `true` if the link was inserted or updated.
-</APIReturns>
-</API>
-
-### `upsertLinkText`
-
-If the text is different from the link above text, replaces the link children with a new text node. The new text node has the same marks as the first text node in the link.
-
-<API name="upsertLinkText">
-<APIOptions type="UpsertLinkTextOptions">
-      <APIItem name="text" type="string" optional>
-        The new text to replace the link children with.
-      </APIItem>
-</APIOptions>
-</API>
-
-### `validateUrl`
-
-Validates a URL based on the plugin options.
-
-<API name="validateUrl">
-<APIOptions type="ValidateUrlOptions">
-  <APIItem name="url" type="string">
-    The URL to validate.
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="boolean">
-  Returns `true` if the URL is valid.
-</APIReturns>
-</API>
-
-### `wrapLink`
-
-Wrap a link node with split.
-
-<API name="wrapLink">
-<APIOptions type="WrapLinkOptions">
-  <APIItem name="url" type="string">
-    The URL of the link.
-  </APIItem>
-  <APIItem name="target" type="string" optional>
-    The target attribute of the link.
-  </APIItem>
-</APIOptions>
-</API>
-
-### `CreateLinkNodeOptions`
-
-Options for creating a new link node.
-
-<API name="CreateLinkNodeOptions">
-<APIOptions type="object">
-  <APIItem name="url" type="string">
-    The URL of the link node that is being created.
-  </APIItem>
-  <APIItem name="text" type="string" optional>
-    The text that is displayed for the link node. If not provided, the URL is used as the display text.
-  </APIItem>
-  <APIItem name="target" type="string" optional>
-    Specifies where to open the URL:
-    - `_blank`: new tab
-    - `_self`: same frame
-    - `_parent`: parent frame
-    - `_top`: full window
-  </APIItem>
-  <APIItem name="children" type="TText[]" optional>
-    An array of text nodes that represent the link content.
-  </APIItem>
-</APIOptions>
-</API>
-
-## API Components
-
-### `FloatingLinkNewTabInput`
-
-The input component for controlling whether a link opens in a new tab.
-
-<API name="FloatingLinkNewTabInput">
-<APIState>
-  <APIItem name="checked" type="boolean">
-    Whether the link should open in a new tab.
-  </APIItem>
-  <APIItem name="setChecked" type="React.Dispatch<React.SetStateAction<boolean>>">
-    Function to update the checked state.
-  </APIItem>
-  <APIItem name="ref" type="RefObject<HTMLInputElement>">
-    Reference to the input element.
-  </APIItem>
-</APIState>
-</API>
-
-### `FloatingLinkUrlInput`
-
-The input component for entering and editing link URLs.
-
-<API name="FloatingLinkUrlInput">
-<APIState>
-  <APIItem name="ref" type="RefObject<HTMLInputElement>">
-    Reference to the input element.
-  </APIItem>
-</APIState>
-</API>
-
-### `LinkOpenButton`
-
-The button component for opening the link URL.
-
-<API name="LinkOpenButton">
-<APIState>
-  <APIItem name="element" type="TLinkElement">
-    The link element containing the URL to open.
-  </APIItem>
-</APIState>
-</API>
-
-### `useFloatingLinkEdit`
-
-The behavior hook for the floating link edit functionality.
-
-<API name="useFloatingLinkEdit">
-<APIState>
-  <APIItem name="floating" type="object" optional>
-    The virtual floating returned object.
-  </APIItem>
-</APIState>
-
-<APIReturns type="object">
-  <APIItem name="ref" type="function">
-    The ref callback for the floating element.
-  </APIItem>
-  <APIItem name="props" type="object">
-    Props for the floating element.
-    <APISubList>
-      <APISubListItem parent="props" name="style" type="object">
-        The style of the floating link.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="editButtonProps" type="object">
-    Props for the edit button.
-    <APISubList>
-      <APISubListItem parent="editButtonProps" name="onClick" type="function">
-        The function to call when the edit button is clicked.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="unlinkButtonProps" type="object">
-    Props for the unlink button.
-    <APISubList>
-      <APISubListItem parent="unlinkButtonProps" name="onClick" type="function">
-        The function to call when the unlink button is clicked.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useFloatingLinkEnter`
-
-Listens for the Enter key press event and submits the floating link in the editor.
-
-### `useFloatingLinkEscape`
-
-Listens for the Escape key press event and handles the behavior of the floating link in the editor.
-
-### `useFloatingLinkInsert`
-
-The behavior hook for inserting a link.
-
-<API name="useFloatingLinkInsert">
-<APIState>
-  <APIItem name="floating" type="ReturnType<typeof useFloatingLinkInsertState>">
-    The virtual floating returned object.
-  </APIItem>
-  <APIItem name="refClickOutside" type="React.Ref">
-    The ref of the floating element.
-  </APIItem>
-</APIState>
-
-<APIReturns type="object">
-  <APIItem name="ref" type="function">
-    The ref callback for the floating element.
-  </APIItem>
-  <APIItem name="props" type="object">
-    Props for the floating element.
-    <APISubList>
-      <APISubListItem parent="props" name="style" type="object">
-        The style of the floating link.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="textInputProps" type="object">
-    Props for the text input.
-    <APISubList>
-      <APISubListItem parent="textInputProps" name="onChange" type="function">
-        The function to call when the text input value changes.
-      </APISubListItem>
-      <APISubListItem parent="textInputProps" name="defaultValue" type="string">
-        The default value of the text input.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useLink`
-
-The behavior hook for the link element.
-
-<API name="useLink">
-<APIOptions type="UseLinkOptions">
-  <APIItem name="element" type="TLinkElement">
-    The link element.
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    Props for the link element.
-    <APISubList>
-      <APISubListItem parent="props" name="onMouseOver" type="function">
-        The function to call when the mouse is over the link.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useLinkToolbarButton`
-
-The behavior hook for the link toolbar button.
-
-<API name="useLinkToolbarButton">
-<APIState>
-  <APIItem name="pressed" type="boolean">
-    Whether the selection is in a link.
-  </APIItem>
-</APIState>
-
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    Props for the toolbar button.
-    <APISubList>
-      <APISubListItem parent="props" name="pressed" type="boolean">
-        Whether the link is pressed.
-      </APISubListItem>
-      <APISubListItem parent="props" name="onClick" type="function">
-        The function to call when the button is clicked.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useVirtualFloatingLink`
-
-Custom hook for managing virtual floating of a link.
-
-<API name="useVirtualFloatingLink">
-<APIOptions type="object">
-  <APIItem name="editorId" type="string">
-    The ID of the editor to which the link belongs.
-  </APIItem>
-  <APIItem name="floatingOptions" type="UseVirtualFloatingOptions" optional>
-    Options for virtual floating.
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="UseVirtualFloatingReturn">
-  The return value of the `useVirtualFloating` hook.
-</APIReturns>
-</API>
+
+## Plugin API
+
+Read link behavior through the installed plugin:
+
+| Method | Description |
+| --- | --- |
+| `api.getAttributes(link)` | Returns sanitized anchor attributes for a link element; `href` is absent when the URL is not allowed. |
+| `api.parseDraft(input)` | Parses a user-entered draft (bare domains, `localhost`, emails, relative or `#` anchors, and explicit schemes) with `allowedSchemes` and safe percent-encoding, returning `{ ok: true, url }` or `{ ok: false, reason: 'empty' \| 'invalid' \| 'disallowed' }`. |
+
+## API Reference
+
+### `getLinkHref`
+
+Returns the href a link may navigate to. The link feature runs the same check before rendering an `href`. Copied UI that renders a stored address as a link, such as a tag chip, calls it to link only what a link allows.
+
+```tsx
+import { getLinkHref } from 'platejs';
+import { LinkPlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
+
+export function SafeLink({ url }: { url: string }) {
+  const allowedSchemes = usePluginStore(LinkPlugin, (state) =>
+    Array.isArray(state.allowedSchemes)
+      ? (state.allowedSchemes as readonly string[])
+      : undefined
+  );
+  const href = getLinkHref(url, { allowedSchemes });
+
+  return href ? <a href={href}>{url}</a> : <span>{url}</span>;
+}
+```
+
+`usePluginStore` throws when the editor does not install `LinkPlugin`. Code that may run without it checks `hasPlugin(editor, LinkPlugin)` first, reads the store in a child component when installed, and otherwise calls `getLinkHref(url)` with the default schemes.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The stored or typed address. Surrounding spaces are trimmed. An address starting with `//` or holding a backslash or control character is refused. |
+| `options.allowedSchemes` | `readonly string[]` *(optional)* | Schemes allowed besides relative URLs. Defaults to `['http', 'https', 'mailto', 'tel']`. Pass `LinkPlugin`'s `allowedSchemes` when the editor installs it. Script-capable schemes such as `javascript:` and `data:` are always refused. |
+
+### `linkUrlValidation`
+
+Schema property validation contract for a stored navigation destination. Pass it to `property.string(linkUrlValidation)` (or spread it with `{ required: true, ...linkUrlValidation }`) on custom plugins that store a navigation URL, such as a tag chip, so they enforce the same storage floor and schema `validationVersion` as `LinkPlugin`.
+
+```tsx
+import { definePlugin, linkUrlValidation, schemaContribution } from 'platejs';
+
+export const TagPlugin = definePlugin({
+  key: 'tag',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            url: { kind: 'string', validate: linkUrlValidation.validate },
+            value: { kind: 'string', required: true },
+          },
+          void: true,
+        },
+      },
+      'tag'
+    ),
+  ],
+});
+```
+
+`linkUrlValidation.validate(value)` accepts the empty string, relative URLs outside `//`, and valid absolute URLs outside the script-capable floor (`javascript:`, `vbscript:`, `data:`, `blob:`, `filesystem:`), rejecting control characters and backslashes. Use `getLinkHref` when rendering to enforce `allowedSchemes`.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `validate` | `(value: unknown) => value is string` | Returns `true` when `value` passes the stored navigation URL floor. |
+| `validationVersion` | `number` | Version tracked in the editor's compiled schema fingerprint. |
+
+## Registry link UI
+
+The copied `link` item owns floating UI state (`ui: closed | view | form`), positioning, hotkeys, draft submission via `api.parseDraft`, lock and suggestion edit guards (`edit-guard`), persisted `#bookmark` and `#heading-<id>` anchor picking and jumping (`link-anchors`), SPA navigation (`LinkNavigationProvider`), page suggestions (`LinkSuggestionsProvider`), and toolbar commands. It exports the app-local `linkPlugin` descriptor and `LinkFloatingToolbar` component.
+
+<ComponentSource name="link" />
+
+Use the exported helper functions when another copied UI surface opens, submits, or closes the link toolbar.
+
+```tsx
+import {
+  submitLinkForm,
+  triggerLink,
+  triggerLinkEdit,
+  triggerLinkInsert,
+  unlinkLink,
+} from '@/components/editor/link';
+
+triggerLink(editor, { focused: true });
+triggerLinkEdit(editor);
+triggerLinkInsert(editor, { focused: true });
+submitLinkForm(editor);
+unlinkLink(editor);
+```
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/link
+```
+
+<ComponentProps name="link" />
+## Pro and Business
+
+For cross-document links that survive page renames, Plate Pro ships [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) with a D1 and in-memory backlink index, cycle-guarded transclusion, and workspace citation drift checks alongside the `Plate Space` and `Paper` flagship templates.
+
+For live inline GitHub PR, Linear issue, and HubSpot CRM status chips (`@plate/smart-chip`, where documents store canonical URLs only and Markdown exports degrade to plain links), Plate Pro ships [`@plate-pro/connectors`](/docs/pro/slices/connectors) (a self-hosted Cloudflare Worker connector and tenant-bound webhook cache) and Plate Business extends [`@plate-business/security-kernel`](/docs/business/security-kernel) and `plate verify` CI with AES-256-GCM AAD-bound per-viewer OAuth token isolation, SSRF guards, wire-level field redaction, and CRDT metadata smuggle protection. See [Pricing](/pricing).

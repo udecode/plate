@@ -1,0 +1,88 @@
+---
+title: Plate Pro
+description: Build a workspace with 3 web app templates, 20 TypeScript source packs, and 4 deploy and upgrade skills.
+---
+
+<TierCallout tier="pro" />
+
+- **The editor stays free and MIT.** Plate Pro adds finished workspace templates, deployable backend and UI source packs, and deploy/upgrade skills on top of the MIT `platejs` core.
+- **Own the source.** Copy templates and source packs into your repo, change them, and merge updates with `plate sync`.
+- **Host it yourself.** Deploy to your own Cloudflare, Vercel, or private infrastructure with your own LLM keys and cloud accounts.
+- **Upgrade smoothly.** Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
+
+## Flagship templates
+
+| Template | What you can build | Live demo |
+| --- | --- | --- |
+| [Plate Space](/docs/pro/templates#plate-space) | A shared workspace with nested pages, comments, and AI. | [Open Space](https://space.platejs.org) |
+| [Paper](/docs/pro/templates#paper) | A paginated DOCX editor with suggestions and comments. | [Open Paper](https://paper.platejs.org) |
+| [Plate Agent](/docs/pro/templates#plate-agent) | A chat app where agents edit docs, boards, and tables. | [Open Agent](https://agent.platejs.org) |
+
+Space also includes [desktop and mobile companions](/docs/pro/templates#plate-space) in Early preview.
+
+## 20 source packs
+
+Add one source pack at a time to an existing app:
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+```
+
+[Installation](/docs/pro/installation) covers the API key, registry setup, and merging updates with `plate sync`.
+
+### Collaboration and sync
+
+| Pack | What you can do | Demo |
+| --- | --- | --- |
+| [@plate-pro/collab-do](/docs/pro/slices/collab-do) | Deploy real-time rooms and end-to-end encrypted relays on Cloudflare Durable Objects, built on MIT `platejs/sync`. | No demo |
+| [@plate-pro/doc-share](/docs/pro/slices/doc-share) | Set guest permissions, expire links, and compare versions. | [Demo](/blocks/doc-share-demo) |
+| [@plate-pro/workspace-graph](/docs/pro/slices/workspace-graph) | Sync blocks across pages, index backlinks, and nest document tabs on Cloudflare Workers and D1, built on MIT `platejs/labs/workspace`. | [Demo](/blocks/synced-block-demo) |
+| [@plate-pro/vault-git](/docs/pro/slices/vault-git) | Sync vaults with GitHub or GitLab, serve them to agents over MCP, and back them up to R2 and D1, built on MIT `platejs/labs/workspace`. | [Demo](/blocks/vault-bridge-workbench-demo) |
+| [@plate-pro/connectors](/docs/pro/slices/connectors) | Connect live CRM and issue data or migrate a workspace. | [Demo](/blocks/smart-chip-demo) |
+| [@plate-pro/mobile-sync](/docs/pro/slices/mobile-sync) | Edit offline in an Expo app and sync on reconnect. | No demo |
+
+### AI agents
+
+| Pack | What you can do | Demo |
+| --- | --- | --- |
+| [@plate-pro/agent-starter](/docs/pro/slices/agent-starter) | Start a Next.js agent app with sign-in, chats, and approvals. | [Demo](/blocks/agent-starter-demo) |
+| [@plate-pro/agent-runtime](/docs/pro/slices/agent-runtime) | Resume agent tasks, rewind changes, and limit connectors. | [Demo](/blocks/agent-skills-tasks-demo) |
+| [@plate-pro/workspace-ai](/docs/pro/slices/workspace-ai) | Chat with selected pages and schedule content updates. | [Demo](/blocks/context-chips-demo) |
+| [@plate-pro/deep-research](/docs/pro/slices/deep-research) | Research within a budget and check citations. | [Demo](/blocks/deep-research-demo) |
+| [@plate-pro/live-blocks](/docs/pro/slices/live-blocks) | Stream interactive charts, tables, and checklists. | [Demo](/blocks/live-explainer-demo) |
+| [@plate-pro/mcp-apps](/docs/pro/slices/mcp-apps) | Run MCP widgets on a separate origin with signed access. | [Demo](/blocks/mcp-app-artifact-demo) |
+
+### Data and publishing
+
+| Pack | What you can do | Demo |
+| --- | --- | --- |
+| [@plate-pro/database-block](/docs/pro/slices/database-block) | Turn records into boards, calendars, and charts. | [Demo](/blocks/records-demo) |
+| [@plate-pro/board-workspace](/docs/pro/slices/board-workspace) | Add AI tools and live cursors to a whiteboard. | [Demo](/blocks/board-demo) |
+| [@plate-pro/docs-press](/docs/pro/slices/docs-press) | Publish websites, newsletters, Markdown, or PDFs. | [Demo](/blocks/emailpress-demo) |
+| [@plate-pro/deck](/docs/pro/slices/deck) | Present live and export slides as PDF or `.pptx`. | [Demo](/blocks/deck-demo) |
+| [@plate-pro/doc-voice](/docs/pro/slices/doc-voice) | Capture meetings without a bot or narrate documents. | [Demo](/blocks/doc-audio-demo) |
+
+### Review and testing
+
+| Pack | What you can do | Demo |
+| --- | --- | --- |
+| [@plate-pro/governance](/docs/pro/slices/governance) | Require approval and check writing rules before publishing. | [Demo](/blocks/approvals-demo) |
+| [@plate-pro/legal-redlines](/docs/pro/slices/legal-redlines) | Review Word redlines against clause playbooks. | [Demo](/blocks/playbook-demo) |
+| [@plate-pro/playwright-suite](/docs/pro/slices/playwright-suite) | Run 16 suites for editing, sync, and agent workflows. | No demo |
+
+## Skills
+
+| Skill | What it automates |
+| --- | --- |
+| `plate-deploy-cloudflare` | Deploy Workers and storage, then run smoke tests. |
+| `plate-deploy-expo` | Connect offline sync to your Expo app and configure EAS builds. |
+| `plate-deploy-vercel` | Deploy Next.js on Vercel with a Cloudflare or Postgres sync server. |
+| `plate-upgrade` | Merge updates, run migrations, and test your customized app. |
+
+[Installation](/docs/pro/installation) has the commands that sync these skills to your coding agent.
+
+## Get started
+
+1. Subscribe from [Pricing](/pricing?from=docs&tier=pro#pro), then create a `PLATE_API_KEY` and invite developers in [Account](/account).
+2. Follow [Installation](/docs/pro/installation), then clone a [template](/docs/pro/templates) or add a source pack.
+3. Check the [License](/docs/license) before you ship, and add [Plate Business](/docs/business) for server-side redaction and security checks.

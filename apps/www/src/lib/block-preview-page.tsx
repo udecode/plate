@@ -1,18 +1,42 @@
+import type { Metadata } from 'next';
+import { notFound, permanentRedirect } from 'next/navigation';
 import * as React from 'react';
 
-import type { Metadata } from 'next';
-
-import { notFound } from 'next/navigation';
-
+import { BlockPreviewClient } from '@/components/block-preview-client';
+import { hasDemoHost } from '@/components/demo-hosts/names';
+import {
+  BlockPreviewShell,
+  getBlockPreviewMetadata,
+  isEmbeddedPreviewSearchParams,
+} from '@/lib/block-preview-shell';
 import { getAllBlocks } from '@/lib/blocks';
-import { getRegistryInstallCommand } from '@/lib/registry-install';
-import { getRegistryComponent } from '@/lib/registry-component';
-import { getRegistryItem } from '@/lib/rehype-utils';
-import { cn } from '@/lib/utils';
+import { getRegistryDefinition } from '@/lib/rehype-utils';
+import {
+  getRetiredDemoAlias,
+  getRetiredDemoRedirectHref,
+} from '@/lib/retired-demo-aliases';
+import { getAppPreviewMetadata } from '@/previews/manifest';
 
-const getCachedRegistryItem = React.cache(
-  async (name: string) => await getRegistryItem(name, true)
+export { isEmbeddedPreviewSearchParams };
+
+const PREVIEW_TYPES = new Set(['registry:block', 'registry:example']);
+
+// Standalone static routes isolate heavy demos from the catch-all [name] chunk graph.
+const DEDICATED_BLOCK_ROUTES = new Set(['book-demo']);
+
+const HtmlExportPage = React.lazy(
+  () => import('@/registry/blocks/html-export/page')
 );
+
+export function hasRegistryPreviewComponent(
+  item: ReturnType<typeof getRegistryDefinition>
+): boolean {
+  if (!item) return false;
+  if (item.name === 'html-export') return true;
+  if (item.meta?.rsc || !PREVIEW_TYPES.has(item.type)) return false;
+
+  return Boolean(item.files?.[0]);
+}
 
 export async function generateBlockPreviewMetadata({
   params,
@@ -21,65 +45,120 @@ export async function generateBlockPreviewMetadata({
 }): Promise<Metadata> {
   const { name } = await params;
 
-  const item = await getCachedRegistryItem(name);
+  return getBlockPreviewMetadata(name);
+}
 
-  if (!item) {
-    return {};
+export function generateBlockPreviewStaticParams() {
+  if (
+    !process.env.VERCEL &&
+    !process.env.VERCEL_ENV &&
+    process.env.PLATE_WWW_BROWSER_PROD === '1'
+  ) {
+    return [{ name: 'editor-basic' }];
   }
 
-  const title = `${item.description ? `${item.description}` : ''}`;
-  const description = getRegistryInstallCommand(item.name);
+  return getAllBlocks()
+    .filter(({ name }) => !DEDICATED_BLOCK_ROUTES.has(name))
+    .map(({ name }) => ({
+      name,
+    }));
+}
+
+function resolvePreviewOptions(
+  resolved?: Record<string, string | string[] | undefined>
+) {
+  const rawTab = resolved?.tab;
+  const rawMode = resolved?.mode;
 
   return {
-    description,
-    openGraph: {
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description ?? '')}`,
-        },
-      ],
-    },
-    title,
-    twitter: {
-      card: 'summary_large_image',
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description ?? '')}`,
-        },
-      ],
-    },
+    defaultMode: Array.isArray(rawMode) ? rawMode[0] : rawMode,
+    defaultTab: Array.isArray(rawTab) ? rawTab[0] : rawTab,
   };
 }
 
-export async function generateBlockPreviewStaticParams() {
-  const blocks = await getAllBlocks();
+function renderBlockPreview({
+  defaultMode,
+  defaultTab,
+  id,
+  name,
+}: {
+  defaultMode?: string;
+  defaultTab?: string;
+  id: string;
+  name: string;
+}) {
+  if (name === 'html-export') {
+    return <HtmlExportPage />;
+  }
 
-  return blocks.map(({ name }) => ({
-    name,
-  }));
+  return (
+    <BlockPreviewClient
+      defaultMode={defaultMode}
+      defaultTab={defaultTab}
+      id={id}
+      name={name}
+    />
+  );
+}
+
+async function BlockPreviewRenderer({
+  id,
+  name,
+  searchParams,
+}: {
+  id: string;
+  name: string;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const resolved = searchParams ? await searchParams : undefined;
+  const { defaultMode, defaultTab } = resolvePreviewOptions(resolved);
+
+  return renderBlockPreview({ defaultMode, defaultTab, id, name });
 }
 
 export async function BlockPreviewPage({
   params,
+  searchParams,
+  showSiteHeader = false,
 }: {
   params: Promise<{ name: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  showSiteHeader?: boolean;
 }) {
   const { name } = await params;
-  const item = await getCachedRegistryItem(name);
-  const Component = getRegistryComponent(name);
+  const alias = getRetiredDemoAlias(name);
 
-  if (!item || !Component) {
-    return notFound();
+  if (alias) {
+    permanentRedirect(
+      getRetiredDemoRedirectHref(alias, showSiteHeader ? '/blocks' : '/view')
+    );
   }
 
+  const item = getRegistryDefinition(name);
+  const preview = item ? undefined : getAppPreviewMetadata(name);
+  const hasComponent =
+    hasDemoHost(name) ||
+    (item ? hasRegistryPreviewComponent(item) : Boolean(preview));
+
+  if ((!item && !preview) || !hasComponent) {
+    notFound();
+  }
+
+  const containerClassName =
+    item?.meta?.containerClassName ?? preview?.containerClassName;
+
   return (
-    <div
-      className={cn(
-        'themes-wrapper bg-background **:data-block-hide:hidden',
-        item.meta?.containerClassName ?? 'size-full'
-      )}
+    <BlockPreviewShell
+      containerClassName={containerClassName}
+      name={name}
+      searchParams={searchParams}
+      showSiteHeader={showSiteHeader}
     >
-      {React.createElement(Component, { id: name.replace('-demo', '') })}
-    </div>
+      <BlockPreviewRenderer
+        id={name.replace('-demo', '')}
+        name={name}
+        searchParams={searchParams}
+      />
+    </BlockPreviewShell>
   );
 }

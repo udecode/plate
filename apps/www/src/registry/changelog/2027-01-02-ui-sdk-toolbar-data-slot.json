@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-ui-sdk-toolbar-data-slot",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-ui-sdk-toolbar-data-slot.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Preserve caller data-slot on UI SDK toolbar and keep open menus dismissible when hovering sibling tooltips",
+  "targets": [
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-toolbar-preserve-caller-data-slot-207d55ff",
+      "kind": "fix",
+      "summary": "Preserve caller data-slot attributes on UI SDK toolbar controls",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-ui-sdk-toolbar-data-slot",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-editor-tooltip-suppress-external-overlay-hover-a4c9e12b",
+      "kind": "fix",
+      "summary": "Cancel UI SDK hover/focus tooltips outside an open menu, popover, or select overlay so clicking a sibling control still dismisses the open overlay",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-tooltip"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-ui-sdk-toolbar-data-slot",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

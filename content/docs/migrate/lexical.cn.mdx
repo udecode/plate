@@ -1,0 +1,230 @@
+---
+title: Lexical
+description: 将 Lexical JSON 编辑器状态导入 Plate，支持位掩码格式化、内联 CSS 样式、表格、折叠块以及自定义节点映射器。
+docs:
+  - route: /docs/migrate
+    title: 切换编辑器
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+使用 `platejs/migrations` 中的 `importLexical` 将序列化的 Lexical 编辑器状态（`editor.getEditorState().toJSON()`，结构为 `{ root: { type: 'root', children } }`）转换为标准的 Plate 文档。
+
+在浏览器中使用[预选了 Lexical 的文档迁移转换器](/blocks/document-migration?format=lexical)体验转换你的 Lexical JSON。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="lexical" />
+
+## 快速开始 [#quick-start]
+
+```ts title="src/migrations/lexical-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  EquationPlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  InlineEquationPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  MentionPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { importLexical } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openLexicalDocument(rawLexicalJson: unknown) {
+  const result = importLexical(rawLexicalJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+    ],
+  });
+}
+```
+
+## 格式检测 [#format-detection]
+
+当输入是普通对象且满足 `root.type === 'root'` 和 `Array.isArray(root.children)`，并且没有冲突的顶层键（`ops`、`blocks`、`children`、`content`、`type`）时，`detectDocumentFormat` 会自动返回 `'lexical'`。
+
+## 节点与格式映射 [#node-and-format-mapping]
+
+### 节点 [#nodes]
+
+| Lexical 节点 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `paragraph`（`format` 对齐方式 `1..6` 或字符串，`indent`） | `{ type: 'paragraph', textAlign?, indent? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin`, `IndentPlugin` (`platejs/react`) | 非 `ltr` 的 `direction` 会触发 `dropped-property`；空段落上的非零 `textFormat` 或 `textStyle` 会触发 `dropped-property`。 |
+| `heading` (`tag: 'h1'..'h6'`, `format`) | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | 非零 `indent` 会触发 `dropped-property`。 |
+| `quote` | `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | 非零 `format` 或 `indent` 会触发 `dropped-property`。 |
+| `code` (`language`) + `text`, `code-highlight`, `linebreak`, `tab` | `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | 代码子节点上的非零 `format` 会触发 `dropped-mark`；其他子节点类型通过 `fallback-block` 扁平化展开。 |
+| `horizontalrule` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | 未知属性会触发 `dropped-property`。 |
+| `list` (`listType: 'bullet' \| 'number' \| 'check'`, `start`) + `listitem` (`indent`, `checked`, `format`) | 缩进的 `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | 嵌套的 `list` 节点会增加缩进；非 `listitem` 子节点会触发 `fallback-block`。 |
+| `table` (`colWidths`), `tablerow` (`height`), `tablecell` (`colSpan`, `rowSpan`, `backgroundColor`, `headerState`) | `{ type: 'table', columnWidths?, children: [tableRow { height? } -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `headerState > 0` 会设置 `header: true`；非数值的 `headerState` 会触发 `dropped-property`。 |
+| `link`, `autolink` (`url`, `target`, `rel`, `isUnlinked`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | `isUnlinked: true` 和非标准 `rel` 会触发 `dropped-property`。 |
+| `image`（`src` 或 `url`，`altText` 或 `alt`，`width`，`caption`） | `{ type: 'image', url, alt?, width?, children: [{ text: caption }] }` | `ImagePlugin` (`platejs/media`) | 接受字符串 `caption` 或嵌套的 `{ editorState: { root } }`；嵌套 caption 内的富文本格式会被扁平化为纯文本并触发 `dropped-mark`。 |
+| `mention`（`mentionName` 或 `ref`，`text`） | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs`) | `ref` 读取 `mentionName ?? ref ?? text`；非空的 `format` 或 `style` 会触发 `dropped-property`。 |
+| `equation`（`equation` 或 `latex`，`inline?: boolean`） | `inline: true` -> `{ type: 'inlineEquation', latex }`，否则 `{ type: 'equation', latex }` | `EquationPlugin`, `InlineEquationPlugin` (`platejs`) | 缺少 `inline` 时默认为块级 `equation`。 |
+| `youtube`（`videoID` 或 `url`），`embed` (`url`) | `{ type: 'mediaEmbed', provider: 'youtube'?, url }` | `MediaEmbedPlugin` (`platejs/media`) | `videoID` 展开为 `https://www.youtube.com/watch?v=<videoID>`。 |
+| `collapsible-container` (`open`) + `collapsible-title` + `collapsible-content` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | 非 title/content 的子节点会转换为 body。 |
+| `linebreak`, `tab` | `'\n'` 或 `'\t'` 文本叶子节点 | 内置文本 | `tab` 上的非空 `format` 或 `style` 会触发 `dropped-property`。 |
+
+### 文本格式位掩码和内联 CSS 样式 [#text-format-bitmask-and-inline-css-styles]
+
+Lexical 将文本格式存储在数字 `format` 位掩码以及内联 CSS `style` 字符串中：
+
+| Lexical `text` 字段 | Plate 文本标记 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `format` 位 `1`、`2`、`4`、`8`、`16`、`128` | `bold`, `italic`, `strikethrough`, `underline`, `code`, `highlight` | `BoldPlugin`, `ItalicPlugin`, `StrikethroughPlugin`, `UnderlinePlugin`, `CodePlugin`, `HighlightPlugin` (`platejs`) | 大于 `255` 的位会触发 `dropped-mark`。 |
+| `format` 位 `32` (`subscript`)、`64` (`superscript`) | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | 在同一个文本节点上同时设置 `32` 和 `64` 会触发 `dropped-mark`。 |
+| `style` (`color`, `background-color`, `font-family`, `font-size`) | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | 不支持的 CSS 属性或不安全的 CSS 值会触发 `dropped-property`。 |
+
+`text` 节点上的非零 `detail` 或非 normal 的 `mode` 会触发 `dropped-property`。
+
+## 映射自定义 Lexical 节点和 CSS 标记 [#map-custom-lexical-nodes-and-css-marks]
+
+Lexical 自定义节点将字段直接存储在节点的顶层，与 `type` 和 `version` 并列。`customMarks` 既可用于格式位名称（`bold`、`highlight` 等），也可用于来自 `node.style` 的小写 CSS 属性名称（`letter-spacing`、`text-transform` 等）：
+
+```ts showLineNumbers title="src/migrations/lexical-custom.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importLexical,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const PollPlugin = definePlugin({
+  key: 'poll',
+  build: () => [
+    nodeSchema(
+      {
+        properties: {
+          options: { kind: 'array' },
+          question: { kind: 'string', required: true },
+        },
+        type: 'poll',
+        void: true,
+      },
+      'poll'
+    ),
+  ],
+});
+
+const mapPollNode: ExternalNodeMapper = (node) => {
+  const question = typeof node.question === 'string' ? node.question : '';
+  const options = Array.isArray(node.options) ? node.options : [];
+  if (!question) return null;
+
+  return {
+    children: [{ text: '' }],
+    options,
+    question,
+    type: 'poll',
+  };
+};
+
+const mapLetterSpacing: ExternalMarkMapper = (mark) => {
+  if (typeof mark.value !== 'string') return null;
+  return { letterSpacing: mark.value };
+};
+
+export function importCustomLexical(rawState: unknown) {
+  return importLexical(rawState, {
+    customMarks: {
+      'letter-spacing': mapLetterSpacing,
+    },
+    customNodes: {
+      poll: mapPollNode,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
+
+使用 `lossPolicy: 'reject'` 校验存储的 Lexical JSON 状态，隔离包含未映射自定义节点或不支持 CSS 的文档，并将干净的文档传递给 `migrateDocument`：
+
+```ts showLineNumbers title="src/migrations/lexical-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importLexical,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredLexicalRow {
+  readonly editorState: unknown;
+  readonly id: string;
+}
+
+const lexicalMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'note-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'lexical' },
+      },
+    }),
+  },
+});
+
+export function migrateLexicalRows(rows: readonly StoredLexicalRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importLexical(row.editorState, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: lexicalMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

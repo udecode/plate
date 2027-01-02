@@ -1,0 +1,265 @@
+---
+title: Live Blocks
+description: Render interactive Generative UI blocks from JSON with CRDT sync.
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/board
+    title: Board
+---
+
+<ComponentPreview name="live-explainer-demo" defaultTab="blocks" caption="Toggle billing, adjust seats, cycle checklist statuses, switch between Collaborative and Personal state, press Undo, or stream a live SpecStream block." />
+
+<PackageInfo>
+
+## Features
+
+- **CSP-safe declarative rendering:** Renders sanitized [`@json-render/core`](https://github.com/vercel-labs/json-render) specs through copied shadcn/ui primitives using `defineRegistry` with zero `eval`, zero `new Function`, zero iframes, and zero runtime JSX compilation.
+- **Collaborative vs Personal CRDT state:** Persists interactive control state in typed document records (`liveBlockDocStateSet`, shared across peers and undoable in one step) or session records (`liveBlockSessionStateSet`, local to the viewer), with automatic session fallback on locked blocks and inert display on pending suggestions.
+- **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `createLiveBlockAgentAdapter` and `liveBlockToolSchema`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
+- **Progressive SpecStream streaming:** Applies RFC 6902 JSONL patches line by line with `applyLiveBlockSpecStreamLine` and `applySafeLiveBlockSpecPatches`, blocking prototype keys, sparse array indexes, and cyclic graphs.
+- **Zero-JS RSC static export:** Ships `live-block-shell.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
+- **Data-bound interactive explainers:** Connects `Slider`, `Chart`, `Diagram`, and `Formula` components directly to exact-decimal `Records` tables (`bindings`), local What-If evaluation for read-only viewers, sanitized `<img src="data:image/svg+xml;base64,...">` Mermaid/SVG walkthroughs, and two-way `Plate Board` sync.
+
+</PackageInfo>
+
+## Data-bound interactive explainers
+
+<ComponentPreview name="live-explainer-demo" caption="Drag the Seats or Unit Price sliders to update exact-decimal Records formulas, live SVG charts, and KaTeX math in one undoable step, switch to Reader What-If mode, step through the architecture diagram, or click Sync to Board." />
+
+Bind any `liveBlock` to document `LedgerTable` workbooks via `element.bindings` (`cell`, `summary`, `chart`, and `diagramStatus` targets addressed by stable `tableId` and `rowId`):
+
+- **Single authority and one-step undo:** Bound `$record` paths read from live workbook evaluation (`documentWorkbookIndex`) and are never duplicated into `liveBlockDocStateSet`. Dragging a writable `Slider` previews locally and commits one atomic `writeLedgerTableCell` edit on release while refusing formula, header, merged, locked, or propose-only cells.
+- **Reader What-If mode:** In read-only, propose-only, locked, or Personal (`stateMode: 'local'`) views, writable sliders evaluate a detached in-memory copy of the workbook (`evaluateExplainerWhatIfWorkbook`) so readers see live KPIs, charts, and formulas without mutating the shared document.
+- **Sanitized diagrams and Board sync:** `Diagram` and `CodeBlockDiagram` validate Mermaid and SVG sources with `sanitizeExplainerSvg` (strict allowlist AST re-serializer) and render exclusively via `<img src="data:image/svg+xml;base64,...">`. Step-through comments (`%% step: Title | nodes: A,B | Caption`) render walkthrough controls, and deterministic shape IDs sync Mermaid flowcharts two-way with `Plate Board` without duplicating shapes or overwriting user layout.
+- **Reactive KaTeX formulas:** `Formula` validates LaTeX templates and scalar `{{param}}` values with `interpolateExplainerLatex`, blocking raw command injection while rendering with `trust: false, maxExpand: 100, maxSize: 10`.
+- **Headless edge-safe engine (`platejs/labs/explainer`):** Import `validateExplainerDiagramSource`, `sanitizeExplainerSvg`, `svgToSafeDataUrl`, `parseMermaidFlowchart`, `serializeMermaidFlowchart`, `renderMermaidFlowchartSvg`, `applyRecordsStatusToMermaid`, `syncMermaidToBoardGraph`, `syncBoardGraphToMermaid`, `resolveExplainerRecordBindings`, `diffExplainerRecordMutations`, `computeSensitivityMatrix`, `interpolateExplainerLatex`, `sanitizeStatePath`, `isSafeLiveBlockUrl`, `LIVE_BLOCK_COMPUTED_FUNCTIONS`, `sanitizeLiveBlockSpecCore`, `sanitizeSpecPatch`, `mergeLiveBlockState`, `buildExplainerWorkbookSnapshot`, `evaluateExplainerWhatIfWorkbook`, and `explainerChartPointsToProjection` directly in browsers, Workers, or servers with zero Node or external dependencies.
+
+## Installation
+
+<ComponentInstallation name="live-block" inline />
+
+The registry item installs `@json-render/core` and `@json-render/react` into your application (using `platejs/labs/explainer` for the headless SVG/Mermaid/LaTeX engine) and copies three files you own:
+
+- `components/editor/live-block-schema.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog` including `Slider`, `Chart`, `Diagram`, `Formula`), headless plugin built with `createBaseLiveBlockPlugin` (`platejs/ai`), CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), `insertLiveBlock`, catalog sanitizer/exporter glue over `platejs/labs/explainer`, and `createLiveBlockAgentAdapter`.
+- `components/editor/live-block.tsx`: Client `LiveBlockElement`, `LiveBlockPlugin`, `LiveBlockKit`, and `applyLiveBlockSpecStreamLine` bound to your copied shadcn/ui components.
+- `components/editor/live-block-shell.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
+
+## Usage
+
+### Add `LiveBlockKit` to your editor
+
+```tsx
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { LiveBlockKit } from '@/components/editor/live-block';
+import {
+  LIVE_BLOCK_TYPE,
+  type LiveBlockSpec,
+} from '@/components/editor/live-block-schema';
+
+const pricingSpec: LiveBlockSpec = {
+  elements: {
+    card: {
+      children: ['total', 'addSeat'],
+      props: { description: 'Adjust seats live.', title: 'Pro plan' },
+      type: 'Card',
+    },
+    addSeat: {
+      children: [],
+      on: {
+        press: {
+          action: 'stepState',
+          params: { delta: 1, max: 99, min: 1, statePath: '/seats' },
+        },
+      },
+      props: { label: 'Add seat', size: 'sm', variant: 'default' },
+      type: 'Button',
+    },
+    root: {
+      children: ['card'],
+      props: { direction: 'vertical', gap: 'md' },
+      type: 'Stack',
+    },
+    total: {
+      children: [],
+      props: {
+        caption: 'Active seats',
+        label: 'Seats',
+        value: { $state: '/seats' },
+      },
+      type: 'Metric',
+    },
+  },
+  root: 'root',
+  state: { seats: 5 },
+  title: 'Pricing calculator',
+};
+
+const initialValue = [
+  {
+    children: [{ text: 'Q4 Pricing Brief' }],
+    level: 2,
+    type: 'heading',
+  },
+  {
+    children: [{ text: '' }],
+    id: 'pricing-1',
+    spec: pricingSpec as unknown as import('platejs').Json,
+    stateMode: 'document',
+    stateVersion: 1,
+    title: 'Pricing calculator',
+    type: LIVE_BLOCK_TYPE,
+  },
+] satisfies readonly import('platejs').NodeJSON[];
+
+export function LiveBlockEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LiveBlockKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+### Insert a block and seed collaborative state
+
+Use `insertLiveBlock` to sanitize a spec, insert the `liveBlock` void node, and seed `liveBlockDocStateSet` inside one undoable transaction:
+
+```ts
+import {
+  insertLiveBlock,
+  type LiveBlockSpec,
+} from '@/components/editor/live-block-schema';
+
+const spec: LiveBlockSpec = {
+  elements: {
+    root: {
+      children: ['progress'],
+      props: { direction: 'vertical', gap: 'sm' },
+      type: 'Stack',
+    },
+    progress: {
+      children: [],
+      props: { label: 'Launch readiness', value: 75 },
+      type: 'Progress',
+    },
+  },
+  root: 'root',
+  title: 'Launch checklist',
+};
+const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
+```
+
+## Collaborative vs Personal state
+
+Every `liveBlock` stores its static layout tree in `element.spec` and its live control values in flattened JSON Pointer keys (`'/billing'`, `'/seats'`, `'/status_t1'`) inside typed editor records:
+
+- **Collaborative (`stateMode: 'document'`):** Writes to `liveBlockDocStateSet` (`scope: 'document'`). Concurrent edits to independent controls merge without clobbering sibling fields, and each user interaction creates one undo step (text input merges within 500ms).
+- **Personal (`stateMode: 'local'`):** Writes to `liveBlockSessionStateSet` (`scope: 'session'`). Viewers can test calculator inputs or filter lists privately without mutating the shared document.
+- **Locked, read-only, and pending suggestions:** Locked blocks automatically fall back to session state so viewers can still interact safely without triggering lock errors. Read-only and propose-only views keep changes in local memory. Blocks with a pending insert suggestion render inert until accepted.
+
+## Unified AI agent integration
+
+Pass `blocks` to `createEditorAI` or `useEditorAI` so the agent can insert, update, and read `liveBlock` nodes through the built-in `editor_edit` and `editor_read` tools without adding separate tool definitions:
+
+```ts
+import {
+  LIVE_BLOCK_TYPE,
+  createEditorAI,
+  createLiveBlockAgentAdapter,
+} from 'platejs/ai';
+
+import {
+  applySafeLiveBlockSpecPatches,
+  sanitizeLiveBlockSpec,
+  type LiveBlockSpec,
+} from '@/components/editor/live-block-schema';
+
+const liveBlockInput = createLiveBlockAgentAdapter({
+  applyPatches: (spec, patches, opts) =>
+    applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
+  sanitizeSpec: sanitizeLiveBlockSpec,
+});
+
+const ai = createEditorAI(editor, {
+  access: 'suggest',
+  allowMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
+  authorId: 'ai',
+  blocks: { [LIVE_BLOCK_TYPE]: liveBlockInput },
+  lens: 'allow-all',
+});
+
+const tools = ai.tools;
+```
+
+When an agent updates an existing `liveBlock`, `editor_edit` updates the node's properties in place so its `id` and collaborative record state survive `suggest`, `accept`, and `reject`. Remote media URLs inside `spec` pass through `allowMediaUrl` (default-deny).
+
+## Streaming SpecStream patches
+
+Apply newline-delimited RFC 6902 JSON patches from a streaming endpoint with `applyLiveBlockSpecStreamLine`. Invalid patches, prototype-pollution segments (`__proto__`, `constructor`, `prototype`), sparse array indexes, unknown components, and unsafe URLs return `null` so the previous valid spec stays rendered:
+
+```ts
+import { applyLiveBlockSpecStreamLine } from '@/components/editor/live-block';
+
+export function applyPatchLine(
+  currentSpec: Parameters<typeof applyLiveBlockSpecStreamLine>[0]
+) {
+  return applyLiveBlockSpecStreamLine(
+    currentSpec,
+    '{"op":"replace","path":"/title","value":"Enterprise Pricing"}'
+  );
+}
+```
+
+## Zero-JS React Server Components and static export
+
+Import `BaseLiveBlockKit` from `@/components/editor/live-block-shell` in React Server Components, static pages, or route handlers. It depends only on `@json-render/core` and `platejs/static` and never imports `@json-render/react`:
+
+```tsx
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { EditorStatic, renderStaticHtml } from 'platejs/static';
+
+import { BaseLiveBlockKit } from '@/components/editor/live-block-shell';
+
+const editor = createEditor({
+  initialValue,
+  plugins: [ParagraphPlugin, ...BaseLiveBlockKit],
+});
+
+// Server Component rendering:
+export function StaticDocument() {
+  return <EditorStatic editor={editor} />;
+}
+
+// Or server-side HTML string export:
+const { data: html } = await renderStaticHtml(editor);
+```
+
+## Security model
+
+`sanitizeLiveBlockSpec` validates every spec at write time, stream time, and render time:
+
+- **Allowlisted catalog and null-prototype dispatch:** Only components declared in `liveBlockCatalog` render, and component/function lookups run on null-prototype maps.
+- **Bounded graph traversal:** Rejects cyclic element references, depth above 12, expanded node counts above 250, `slots`, and `repeat` arrays above 100 items.
+- **Post-resolution URL allowlist:** Evaluates `$state`, `$template`, `$cond`, and `$computed` expressions before checking URL props (`href`, `src`, `poster`, `url`, `action`, `formAction`). Blocks `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml`; remote media URLs default-deny unless permitted by `allowMediaUrl`.
+- **No dynamic handlers or watchers:** Strips `watch`, `pattern` (ReDoS guard), and navigation actions (`navigate`, `push`, `replace`, `openUrl`). Only `setState`, `toggleState`, `stepState`, `cycleState`, and `resetState` execute inside the base catalog.
+
+## Pro and Business
+
+<TemplateSpotlight id="live-block" />
+
+- **Plate Pro (`@plate-pro/live-blocks`):** Extends the free catalog with 40+ styled dashboard, chart, form, and workflow components, a zero-`platejs` Cloudflare Worker for streaming SpecStream + multimodal sketch-to-spec generation, typed `onAction` handlers with `If-Match` optimistic concurrency and idempotency keys, and Records/smart-chip bindings.
+- **Plate Business (`@plate-business/security-kernel`):** Adds per-role catalog and action `onAdmit` enforcement, zero-bypass cycle/SSRF/prototype firewalls across both node and record mutations, out-of-document confidential state projections, per-invocation Worker action authorization, mutation budgets, separation-of-duties approvals, signed WORM audit receipts, and adversarial CI security verification.

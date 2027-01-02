@@ -1,268 +1,435 @@
 'use client';
 
+import { cn } from 'cn';
+import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
+import { byId, elementOf, point, select } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
+import { authoredEditor, AuthoredPlugin } from 'platejs/authored';
+import { MarkdownPlugin } from 'platejs/markdown';
+import { createEditor, EditorRoot } from 'platejs/react';
+import {
+  loopbackTransport,
+  memoryStore,
+  type SyncGrant,
+  SyncPlugin,
+  syncSetOnline,
+  syncSetPresence,
+  syncWhenSynced,
+} from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
+import { createSyncServer } from 'platejs/sync/server';
 import * as React from 'react';
 
-import type { UnifiedProvider } from '@platejs/yjs';
-import { YjsPlugin } from '@platejs/yjs/react';
-import { RefreshCw } from 'lucide-react';
-import { nanoid } from 'nanoid';
-import {
-  Plate,
-  useEditorRef,
-  usePlateEditor,
-  usePluginOption,
-} from 'platejs/react';
-
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { EditorKit } from '@/registry/components/editor/editor-kit';
-import { useMounted } from '@/registry/hooks/use-mounted';
-import { Editor, EditorContainer } from '@/registry/ui/editor';
-import { RemoteCursorOverlay } from '@/registry/ui/remote-cursor-overlay';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
+import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { ListKit } from '@/registry/components/editor/list';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  CollaborationPlugin,
+  resolveRemoteCursorStyle,
+} from '@/registry/components/editor/remote-cursor-overlay';
+import { SyncReview } from '@/registry/components/editor/sync-review';
+import { SyncStatusIndicator } from '@/registry/components/editor/sync-status-indicator';
+import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-const INITIAL_VALUE = [
-  {
-    children: [{ text: 'This is the initial content loaded into the Y.Doc.' }],
-    type: 'p',
-  },
+const ROOM = 'collaboration-demo';
+const TITLE = 'Checkout v3 Launch Notes';
+const AI_ID = 'ai-coauthor';
+const AI_DRAFT_DELAY_MS = 450;
+const AI_ATTRIBUTION_HOLD_MS = 2400;
+const SCHEMA = { id: ROOM, version: 2 } as const;
+const DOC = [
+  `# ${TITLE}`,
+  'Enterprise rollout opens **November 18** at 09:00 UTC. Traffic ramps from 10% to 100% once retry latency clears.',
+  '## Release Checklist',
+  '- **Payments:** idempotency keys verified against the processor sandbox.',
+  '- **Support:** refund macros and the launch runbook are live in the help center.',
+  '- **Infra:** retry queue alerts page on-call above a 2% failure rate.',
+  '## Rollback Plan',
+  'Draft: confirm automatic rollback threshold and status page response window before go-live.',
 ];
 
-export default function CollaborativeEditingDemo(): React.ReactNode {
-  const mounted = useMounted();
-  const { generateNewRoom, roomName, handleRoomChange } =
-    useCollaborationRoom();
-  const { cursorColor, username } = useCollaborationUser();
+const INITIAL_VALUE = DOC.map((line, index) => {
+  const level = /^#+ /u.exec(line)?.[0].length;
+  return {
+    children: line
+      .replace(/^(?:#+|-) /u, '')
+      .split('**')
+      .flatMap((text, i) =>
+        text ? [i % 2 ? { bold: true, text } : { text }] : []
+      ),
+    id: index === DOC.length - 1 ? 'collab-rollback' : `collab-${index}`,
+    type: level ? 'heading' : 'paragraph',
+    ...(level ? { level: level - 1 } : {}),
+    ...(line.startsWith('- ') ? { indent: 1, listType: 'bulleted' } : {}),
+  };
+});
 
-  const editor = usePlateEditor(
-    {
+const ROLLBACK = [
+  '**Auto-rollback:** revert to v2 when checkout errors pass 1% for 5 minutes. The status page updates within 10 minutes, and support pauses refund macros until recovery.',
+  '**Auto-rollback:** revert to v2 when checkout errors pass 0.5% or p95 latency doubles for 5 minutes. Lin owns the call; the status page updates within 10 minutes.',
+];
+const PLUGINS = [...BasicNodesKit, ...ListKit, MarkdownPlugin, AuthoredPlugin];
+const PEERS = [
+  { caret: [1, 2, 13], id: 'ada', name: 'Ada', role: 'Product' },
+  { caret: [5, 1, 51], id: 'lin', name: 'Lin', role: 'Engineering' },
+].map((peer) => ({ ...peer, ...resolveRemoteCursorStyle(peer.id) }));
+const DEMO_USERS = {
+  [AI_ID]: { id: AI_ID, name: 'AI Co-author' },
+  ada: { id: 'ada', name: 'Ada' },
+  lin: { id: 'lin', name: 'Lin' },
+};
+const AI_GRANT: SyncGrant = {
+  access: 'suggest',
+  actor: AI_ID,
+  decide: false,
+};
+
+const createDemoRuntime = () => {
+  const server = createSyncServer({
+    authorize: ({ token }): SyncGrant =>
+      token === AI_ID
+        ? AI_GRANT
+        : {
+            access: 'edit',
+            actor: token || 'guest',
+            decide: true,
+          },
+    plugins: PLUGINS,
+    store: () => memoryStore(),
+    value: () => ({ children: structuredClone(INITIAL_VALUE) }),
+  });
+  const editors = PEERS.map((peer) =>
+    createEditor({
+      id: `collaboration-demo-${ROOM}-${peer.id}-${SCHEMA.version}`,
+      initialValue: structuredClone(INITIAL_VALUE),
       plugins: [
-        ...EditorKit,
-        YjsPlugin.configure({
-          options: {
-            cursors: {
-              data: { color: cursorColor, name: username },
-            },
-            providers: [
-              {
-                options: {
-                  name: roomName,
-                  url: 'ws://localhost:8888',
-                },
-                type: 'hocuspocus',
-              },
-              {
-                options: {
-                  maxConns: 9, // Limit to 10 total participants
-                  roomName,
-                  signaling: [
-                    process.env.NODE_ENV === 'production'
-                      ? // Use public signaling server just for demo purposes
-                        'wss://signaling.yjs.dev'
-                      : 'ws://localhost:4444',
-                  ],
-                },
-                type: 'webrtc',
-              },
-            ],
-          },
-          render: {
-            afterEditable: RemoteCursorOverlay,
-          },
+        ...PLUGINS,
+        CollaborationPlugin.create({
+          room: ROOM,
+          transport: loopbackTransport(server, { token: peer.id }),
         }),
       ],
-      skipInitialization: true,
-    },
-    [roomName]
+      userId: peer.id,
+    })
   );
+  const aiPeer = createEditor({
+    id: `collaboration-demo-${ROOM}-${AI_ID}-${SCHEMA.version}`,
+    plugins: [
+      ...PLUGINS,
+      SyncPlugin.configure({
+        room: ROOM,
+        transport: loopbackTransport(server, { token: AI_ID }),
+      }),
+    ],
+    userId: AI_ID,
+  });
+  const coauthor = createEditorAI(aiPeer, {
+    access: 'suggest',
+    authorId: AI_ID,
+    lens: 'allow-all',
+  });
+  // Park each teammate's caret on its own block so each pane opens with the other's live cursor.
+  void Promise.all(editors.map((editor) => syncWhenSynced(editor)))
+    .then(() => {
+      for (const [index, editor] of editors.entries()) {
+        const [block, leaf, offset] = PEERS[index].caret;
+        const pt = editor.doc.point([block, leaf], offset);
+        if (!pt) continue;
+        editor.update((tx) => {
+          select(tx, pt);
+        });
+      }
+    })
+    .catch(() => {});
+  const destroy = () => {
+    aiPeer.destroy();
+    for (const editor of editors) editor.destroy();
+  };
+  return { aiPeer, coauthor, destroy, editors, server };
+};
+
+type DemoRuntime = ReturnType<typeof createDemoRuntime>;
+type DemoEditor = DemoRuntime['editors'][number];
+type DemoPeer = (typeof PEERS)[number];
+
+export default function CollaborativeEditingDemo(): React.ReactNode {
+  const [runtime, setRuntime] = React.useState<DemoRuntime>();
+  const [aiBusy, setAiBusy] = React.useState(false);
+  const [aiError, setAiError] = React.useState<string | null>(null);
+  const clearPresenceTimerRef = React.useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
-    if (!mounted) return;
-
-    editor.getApi(YjsPlugin).yjs.init({
-      id: roomName,
-      autoSelect: 'end',
-      value: INITIAL_VALUE,
+    mountedRef.current = true;
+    const next = createDemoRuntime();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setRuntime(next);
     });
-
     return () => {
-      editor.getApi(YjsPlugin).yjs.destroy();
+      active = false;
+      mountedRef.current = false;
+      if (clearPresenceTimerRef.current) {
+        clearTimeout(clearPresenceTimerRef.current);
+        clearPresenceTimerRef.current = null;
+      }
+      next.destroy();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, mounted]);
+  }, []);
+
+  const askCoauthor = async () => {
+    if (!runtime || aiBusy) return;
+    const { aiPeer, coauthor: ai } = runtime;
+    if (clearPresenceTimerRef.current) {
+      clearTimeout(clearPresenceTimerRef.current);
+      clearPresenceTimerRef.current = null;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      await syncWhenSynced(aiPeer);
+      if (!mountedRef.current) return;
+
+      const read = ai.read();
+      const blocks = read.ok ? read.blocks : [];
+      const target =
+        blocks.find((b) => b.id === 'collab-rollback') ?? blocks.at(-1);
+      if (!target) {
+        setAiError('Could not read the doc.');
+        return;
+      }
+
+      const targetKey = byId(aiPeer, target.id);
+      const targetBlock = targetKey ? elementOf(aiPeer, targetKey) : null;
+      if (targetBlock) {
+        aiPeer.update(
+          (tx) => {
+            select(tx, point(targetBlock.end, targetBlock.root));
+          },
+          { save: false }
+        );
+      }
+      syncSetPresence(aiPeer, {
+        label: 'Drafting rollback plan',
+        state: 'writing',
+      });
+
+      const nextMarkdown = ROLLBACK[target.markdown.includes('1%') ? 1 : 0];
+      await new Promise((resolve) => {
+        setTimeout(resolve, AI_DRAFT_DELAY_MS);
+      });
+      if (!mountedRef.current) return;
+
+      const edit = ai.edit(
+        [
+          {
+            blockId: target.id,
+            markdown: nextMarkdown,
+            mode: 'replace',
+            revision: target.revision,
+          },
+        ],
+        { delivery: 'suggest', reason: 'Update rollback threshold' }
+      );
+      if (!edit.ok) {
+        setAiError(edit.reason ?? 'Could not update the rollback plan.');
+        syncSetPresence(aiPeer, null);
+        return;
+      }
+
+      clearPresenceTimerRef.current = setTimeout(() => {
+        clearPresenceTimerRef.current = null;
+        syncSetPresence(aiPeer, null);
+      }, AI_ATTRIBUTION_HOLD_MS);
+    } finally {
+      if (mountedRef.current) setAiBusy(false);
+    }
+  };
 
   return (
-    <div className="flex flex-col">
-      <div className="rounded-md bg-muted p-4 text-muted-foreground text-sm">
-        <div className="flex items-center gap-2">
-          <div className="flex-1">
-            <label className="mb-1 block font-medium text-xs" htmlFor="room-id">
-              Room ID (share this to collaborate)
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                id="room-id"
-                className="h-[28px] bg-background px-1.5 py-1"
-                value={roomName}
-                onChange={handleRoomChange}
-                type="text"
-              />
-              <Button
-                size="icon"
-                variant="outline"
-                onClick={generateNewRoom}
-                title="Generate new room"
-              >
-                <RefreshCw className="h-4 w-4" />
-              </Button>
-            </div>
+    <UserDirectoryProvider initialUsers={DEMO_USERS}>
+      <div
+        className="mx-auto flex w-full max-w-6xl flex-col p-4 lg:h-full"
+        data-collaboration-demo="local-sync-room"
+        data-editor-count="2"
+      >
+        <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-background lg:min-h-0 lg:flex-1">
+          <RoomHeader
+            aiBusy={aiBusy}
+            aiError={aiError}
+            editors={runtime?.editors}
+            onAskCoauthor={() => void askCoauthor()}
+          />
+          <div className="grid min-w-0 grid-cols-1 divide-y divide-border lg:min-h-0 lg:flex-1 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            {runtime?.editors.map((editor, index) => (
+              <EditorRoot editor={authoredEditor(editor)} key={PEERS[index].id}>
+                <PeerPane editor={editor} peer={PEERS[index]} />
+              </EditorRoot>
+            ))}
           </div>
         </div>
-        <p className="mt-2">
-          You can{' '}
-          <a
-            className="underline underline-offset-4 transition-colors hover:text-primary"
-            href={typeof window === 'undefined' ? '#' : window.location.href}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            open this page in another tab
-          </a>{' '}
-          or share your Room ID with others to test real-time collaboration.
-          Each instance will have a different cursor color for easy
-          identification.
-        </p>
-        <div className="mt-2">
-          <strong>About this demo:</strong>
-          <ul className="mt-1 list-inside list-disc">
-            <li>
-              Share your Room ID with others to collaborate in the same document
-            </li>
-            <li>Limited to 10 concurrent participants per room</li>
-            <li>
-              Using WebRTC with public signaling servers - for demo purposes
-              only
-            </li>
-          </ul>
-        </div>
       </div>
+    </UserDirectoryProvider>
+  );
+}
 
-      <div className="flex-1 overflow-hidden border-t">
-        <Plate editor={editor}>
-          <CollaborativeEditor cursorColor={cursorColor} username={username} />
-        </Plate>
+function RoomHeader({
+  aiBusy,
+  aiError,
+  editors,
+  onAskCoauthor,
+}: {
+  aiBusy: boolean;
+  aiError: string | null;
+  editors?: readonly DemoEditor[];
+  onAskCoauthor: () => void;
+}) {
+  const adaStatus = useSyncStatus(editors?.[0] ?? null);
+  const linStatus = useSyncStatus(editors?.[1] ?? null);
+  const statuses = [adaStatus, linStatus];
+  const offlineFlags = editors
+    ? statuses.map((status) => status.connection === 'offline')
+    : PEERS.map(() => false);
+  const offlineCount = offlineFlags.filter(Boolean).length;
+  const onlineCount = PEERS.length - offlineCount;
+  const statusSummary =
+    offlineCount > 0
+      ? `${onlineCount} editing · ${offlineCount} offline`
+      : aiBusy
+        ? `${onlineCount} editing · AI drafting`
+        : `${onlineCount} editing`;
+  const dotClass =
+    offlineCount === PEERS.length
+      ? 'before:bg-destructive'
+      : offlineCount > 0
+        ? 'before:bg-amber-600 dark:before:bg-amber-400'
+        : 'before:bg-emerald-600 dark:before:bg-emerald-400';
+
+  return (
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-1">
+          {PEERS.map(({ color, id, labelColor, name }, index) => {
+            const isOffline = offlineFlags[index];
+
+            return (
+              <span
+                aria-hidden
+                className={cn(
+                  'flex size-6 items-center justify-center rounded-full text-[11px] font-semibold transition-colors',
+                  isOffline && 'bg-muted text-foreground/80 ring-1 ring-border'
+                )}
+                data-offline={isOffline ? '' : undefined}
+                data-peer-avatar={id}
+                key={id}
+                style={
+                  isOffline
+                    ? undefined
+                    : { backgroundColor: color, color: labelColor }
+                }
+                title={isOffline ? `${name} (Offline)` : name}
+              >
+                {name[0]}
+              </span>
+            );
+          })}
+        </div>
+        <span className="truncate text-sm font-medium">{TITLE}</span>
+        <span
+          className={cn(
+            'hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full sm:inline-flex',
+            dotClass
+          )}
+          data-room-status=""
+        >
+          {statusSummary}
+        </span>
       </div>
+      {aiError && (
+        <span
+          className="text-xs text-destructive"
+          data-ai-collab-status=""
+          role="alert"
+        >
+          {aiError}
+        </span>
+      )}
+      <Button
+        data-ai-collab-action="edit"
+        disabled={aiBusy || !editors}
+        onClick={onAskCoauthor}
+        size="sm"
+      >
+        {aiBusy ? (
+          <Loader2Icon className="animate-spin" data-icon="inline-start" />
+        ) : (
+          <PlateAiIcon data-icon="inline-start" />
+        )}
+        {aiBusy ? 'Drafting…' : 'Ask AI co-author'}
+      </Button>
     </div>
   );
 }
 
-function CollaborativeEditor({
-  cursorColor,
-  username,
-}: {
-  cursorColor: string;
-  username: string;
-}): React.ReactNode {
-  const editor = useEditorRef();
-  const providers = usePluginOption(YjsPlugin, '_providers');
-  const isConnected = usePluginOption(YjsPlugin, '_isConnected');
-
-  const toggleConnection = () => {
-    if (editor.getOptions(YjsPlugin)._isConnected) {
-      return editor.getApi(YjsPlugin).yjs.disconnect();
-    }
-
-    editor.getApi(YjsPlugin).yjs.connect();
-  };
+function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
+  const status = useSyncStatus(editor);
+  const offline = status.connection === 'offline';
 
   return (
-    <>
-      <div className="bg-muted px-4 py-2 font-medium">
-        Connected as <span style={{ color: cursorColor }}>{username}</span>
-        <div className="mt-1 flex items-center gap-2 text-xs">
-          {providers.map((provider: UnifiedProvider) => (
-            <span
-              key={provider.type}
-              className={`rounded px-2 py-0.5 ${
-                provider.isConnected
-                  ? 'bg-green-100 text-green-800'
-                  : 'bg-red-100 text-red-800'
-              }`}
-            >
-              {provider.type.charAt(0).toUpperCase() + provider.type.slice(1)}:{' '}
-              {provider.isConnected ? 'Connected' : 'Disconnected'}
+    <section
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden lg:h-full"
+      data-peer={peer.id}
+    >
+      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: peer.color }}
+          />
+          <span className="font-medium">{peer.name}</span>
+          <span className="text-xs text-muted-foreground">{peer.role}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {offline && status.pending > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {status.pending} queued
             </span>
-          ))}
+          )}
+          <SyncStatusIndicator editor={editor} />
           <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={toggleConnection}
+            aria-label={`${offline ? 'Reconnect' : 'Disconnect'} ${peer.name}`}
+            className="h-6 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-2"
+            data-connection-action={offline ? 'connect' : 'disconnect'}
+            onClick={() => syncSetOnline(editor, offline)}
+            size="xs"
+            title={offline ? 'Reconnect' : 'Go offline'}
+            variant="ghost"
           >
-            {isConnected ? 'Disconnect' : 'Connect'}
+            {offline ? (
+              <RefreshCwIcon className="size-3.5" />
+            ) : (
+              <UnplugIcon className="size-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {offline ? 'Reconnect' : 'Go offline'}
+            </span>
           </Button>
         </div>
-      </div>
-
-      <EditorContainer variant="demo">
-        <Editor autoFocus />
+      </header>
+      <SyncReview className="px-3 pt-3 empty:hidden" editor={editor} />
+      <EditorContainer className="h-auto lg:min-h-0 lg:flex-1">
+        <Editor
+          aria-busy={status.connection === 'joining'}
+          aria-label={`${peer.name} collaborative editor`}
+          className="min-h-full w-full px-5 pt-4 pb-6 text-sm leading-relaxed sm:px-6 lg:pb-8 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
+          variant="none"
+        />
       </EditorContainer>
-    </>
+    </section>
   );
 }
-
-// Hook for managing room state
-function useCollaborationRoom() {
-  const [roomName, setRoomName] = React.useState(() => {
-    if (typeof window === 'undefined') return '';
-
-    const storedRoomId = localStorage.getItem('demo-room-id');
-    if (storedRoomId) return storedRoomId;
-
-    const newRoomId = nanoid();
-    localStorage.setItem('demo-room-id', newRoomId);
-    return newRoomId;
-  });
-
-  const handleRoomChange = React.useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const newRoomId = e.target.value;
-      localStorage.setItem('demo-room-id', newRoomId);
-      setRoomName(newRoomId);
-    },
-    []
-  );
-
-  const generateNewRoom = React.useCallback(() => {
-    const newRoomId = nanoid();
-    localStorage.setItem('demo-room-id', newRoomId);
-    setRoomName(newRoomId);
-  }, []);
-
-  return {
-    generateNewRoom,
-    roomName,
-    handleRoomChange,
-  };
-}
-
-// Hook for managing user/cursor state
-function useCollaborationUser() {
-  const [username] = React.useState(
-    () => `user-${Math.floor(Math.random() * 1000)}`
-  );
-  const [cursorColor] = React.useState(() => getRandomColor());
-
-  return {
-    cursorColor,
-    username,
-  };
-}
-
-const getRandomColor = (): string => {
-  const letters = '0123456789ABCDEF';
-  let color = '#';
-  for (let i = 0; i < 6; i++) {
-    color += letters[Math.floor(Math.random() * 16)];
-  }
-  return color;
-};

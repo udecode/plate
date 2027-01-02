@@ -1,0 +1,198 @@
+---
+title: Live Markdown
+description: 使用光标显隐语法和视图模式编辑纯文本 Markdown。
+---
+
+<ComponentPreview
+  name="live-markdown-demo"
+  caption="Click any formatted span to reveal its Markdown delimiters in place, click checkboxes to toggle tasks, or switch between Live, Source, and Read modes without mutating the document."
+/>
+
+<PackageInfo>
+
+## 特性 [#features]
+
+- 保留纯文本 `paragraph` 节点及未篡改的 Markdown 源码，同时在光标离开标记（token）时隐藏语法定界符（`# `、`**`、`_`、`` ` ``、`~~`、`[label](url)`、`> `、`- [ ] `、`---`），并在光标进入时将其显现。
+- 通过 `viewStore`（`useViewStore(LiveMarkdownPlugin, 'mode')`）在每个挂载的视图中独立切换 `Live`、`Source` 和 `Read` 模式，使分栏视图可以显示同一文档的独立视角，且 `Read` 模式会强制视图为只读状态。
+- 仅读取编辑可能影响的块，而非整个文档；折叠光标移动时最多只更新两个块。
+- 支持标题、粗体、斜体、粗斜体、行内代码、删除线、链接、跨块引用链接、图片、列表、交互式任务复选框、嵌套块引用、水平分割线、自动闭合围栏代码块、对齐的 GFM 管道表格（`:---`、`:---:`、`---:`）、软换行（`\n`），以及可选的 `==highlight==`、`[[wikilink]]` 和 `$math$` 语法。
+- 按 `Enter` 延续列表、有序列表（序号自增）、任务和块引用；在空项上按 `Enter` 退出或减少缩进；按 `Tab` / `Shift+Tab` 增加或减少列表缩进，或在表格单元格间导航；在 `live` 模式下按 `Backspace` 可一键清除块前缀。
+- 在 `text/plain` 剪贴板复制和剪切时保留原始 Markdown，在指针拖拽或 IME 输入法合成时延迟显现，跨模式切换时保留光标和滚动位置，并在 `EditorStatic` 和 `renderStaticHtml` 中渲染干净的只读输出。
+
+</PackageInfo>
+
+## 选择 Markdown 模式 [#choosing-a-markdown-mode]
+
+Plate 提供了三种不同的 Markdown 方案：
+
+| 方案 | 文档模型 | 适用场景 |
+| --- | --- | --- |
+| `LiveMarkdownPlugin` (`platejs/markdown/react`) | 纯文本 Markdown 段落 | Bear 2 和 Obsidian 风格的 Live Preview 编辑，保留精确的 `.md` 文本并使用光标感应显隐定界符 |
+| [`MarkdownPlugin`](/docs/markdown) (`platejs/markdown`) | 富文本 Plate AST（`heading`、`table`、`codeBlock`、标记） | Notion 风格的所见即所得编辑，支持无损 Markdown 导入与导出 |
+| [自定义 `decoration` 源](/docs/decorations) (`/blocks/preview-markdown-demo`) | 带有始终可见样式标记的纯文本段落 | 自定义语法高亮或极简阅读器示例 |
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+```bash
+npx shadcn@latest add @plate/live-markdown
+```
+
+### 添加套件 [#add-kit]
+
+将 `LiveMarkdownKit` 与 `ParagraphPlugin` 一同注册，并在工具栏中渲染 `<LiveMarkdownModeToolbarButton />`：
+
+```tsx
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
+
+import {
+  LiveMarkdownKit,
+  LiveMarkdownModeToolbarButton,
+} from '@/components/editor/live-markdown';
+import { Toolbar } from '@/components/editor/toolbar';
+
+export function NotesEditor() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: '# Release 4.2' }], type: 'paragraph' },
+      {
+        children: [{ text: 'Ships **Thursday** behind `sync-v2`.' }],
+        type: 'paragraph',
+      },
+    ],
+    plugins: [ParagraphPlugin, ...LiveMarkdownKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <Toolbar>
+        <LiveMarkdownModeToolbarButton />
+      </Toolbar>
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+`LiveMarkdownKit` 通过 `render.contentAttributes` 为每个 `data-live-markdown*` 属性应用样式，在 `pointerdown`（触控设备上为 `click`，在 `read` 模式下禁用）时通过单个事务切换 `- [ ] ` 复选框状态，在编辑模式下按 `Mod+Click` 或在 `read` 模式下直接单击/轻点打开经过安全过滤的链接，并支持通过 `Mod+B`、`Mod+I` 和 `Mod+E` 对单词、选区及空标记对进行包裹或取消包裹。
+
+<ComponentSource name="live-markdown" />
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+将 `platejs/markdown/react` 中的 `LiveMarkdownPlugin` 直接挂载在基础的 `EditorRoot` 上，无需额外的处理阶段或应用 Provider：
+
+```tsx
+import { liveMarkdownSetMode } from 'platejs/markdown';
+import { LiveMarkdownPlugin } from 'platejs/markdown';
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+  useViewStore,
+} from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
+
+export function BareLiveMarkdown() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: 'Hello **world**' }], type: 'paragraph' },
+    ],
+    plugins: [ParagraphPlugin, LiveMarkdownPlugin],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <ModeControls />
+      <PlateView />
+    </EditorRoot>
+  );
+}
+
+function ModeControls() {
+  const mode = useViewStore(LiveMarkdownPlugin, 'mode');
+
+  return <span>{mode}</span>;
+}
+```
+
+如需在无头环境、SSR 或 `renderStaticHtml` 中使用且不引入 React 或 DOM 依赖，可直接从 `platejs/markdown` 导入 `LiveMarkdownPlugin`、`liveMarkdownGetMode` 和 `liveMarkdownSetMode`。
+
+### 选项 [#options]
+
+使用 `.configure()` 配置显隐粒度、默认视图模式及可选语法方言：
+
+```tsx
+LiveMarkdownPlugin.configure({
+  defaultMode: 'live',
+  reveal: 'token',
+  syntax: {
+    highlight: true,
+    math: true,
+    wikilink: true,
+  },
+});
+```
+
+- `defaultMode`：视图局部的初始模式（`'live' | 'source' | 'read'`）。默认为 `'live'`。
+- `reveal`：`'live'` 模式下的定界符显隐粒度：`'token'`（Bear 2 / Obsidian 风格，包含外边界）、`'line'`（当前活动行）或 `'always'`（始终显示弱化标记）。默认为 `'token'`。
+- `syntax`：切换可选的 `==highlight==`、`$math$` / `$$math$$` 和 `[[wikilink]]` 解析开关。三者默认均为 `true`。
+
+### 视图作用域与样式契约 [#view-scope-and-styling-contract]
+
+模式保存在每个视图的 `viewStore` 中。调用 `liveMarkdownSetMode(viewEditor, 'read')` 仅会将该视图切换为只读呈现，而不会影响同一文档的其他同级视图。
+
+`LiveMarkdownPlugin` 会输出中立的 `data-live-markdown*` 属性，且不包含任何硬编码颜色：
+
+- 块级属性（`kind: 'node'`）：`data-live-markdown-block`（`heading`、`blockquote`、`task`、`list-item`、`hr`、`code-fence`、`code-block`、`math-fence`、`math-block`、`table-header`、`table-delimiter`、`table-row`、`paragraph`）、`data-live-markdown-level`、`data-live-markdown-quote-depth`、`data-live-markdown-checked`、`data-live-markdown-indent`、`data-live-markdown-lang`、`data-live-markdown-mode` 和 `data-live-markdown-active`。
+- 行内标记（`kind: 'mark'`）：`data-live-markdown="syntax"`、`data-live-markdown="list-number"`、`data-live-markdown="table-cell"`、`data-live-markdown-align`（`center`、`right`）、`data-live-markdown-table-pipe`（`start`、`inner`、`end`）、`data-live-markdown-heading`、`data-live-markdown-bold`、`data-live-markdown-italic`、`data-live-markdown-strike`、`data-live-markdown-code`、`data-live-markdown-highlight`、`data-live-markdown-math`、`data-live-markdown-math-var`、`data-live-markdown-link`、`data-live-markdown-href`（仅允许打开的地址）、`data-live-markdown-wikilink`、`data-live-markdown-target` 以及 `data-live-markdown-task-done`。
+- 行内隐藏定界符（`kind: 'replace'`，`atomic: false`）：`data-live-markdown="hidden"`、`data-live-markdown="task-marker"`（包含 `data-checked` 和 `data-live-markdown-task-offset`）以及 `data-live-markdown="list-bullet"`。
+
+当链接的协议被 Link 的 `allowedSchemes` 允许时即可打开。若未启用 `LinkPlugin`，则默认允许打开 `http`、`https`、`mailto` 和 `tel` 地址。
+
+## 键盘交互行为 [#keyboard-behavior]
+
+| 快捷键 | 行为 |
+| --- | --- |
+| `Enter` | 延续无序列表（`- `、`* `、`+ `）、有序列表（序号自增）、任务（`- [ ] `）和块引用（`> `、`> > `）；退出或减少空项缩进；自动闭合起始代码围栏；添加或退出 GFM 表格行。 |
+| `Shift+Enter` | 在当前块内插入软换行符（`\n`），而不分割当前块。 |
+| `Tab` / `Shift+Tab` | 增加或减少列表和任务行的缩进，或在 GFM 表格单元格间跳转（在最后一个单元格后按 Tab 将插入新行）。 |
+| `Backspace` | 在 `Live` 模式下，若光标位于 `# `、`- `、`1. `、`- [ ] ` 或 `> ` 之后的内容开头，则作为一个整体删除块前缀（或剥除一级缩进/引用层级）；在 `Source` 模式下则删除单个字符。 |
+| `Mod+B` | 在 `Live` 和 `Source` 模式下包裹或取消包裹当前单词、选区或空标记对（`**`），且不会将 `****` 误解析为水平分割线。 |
+| `Mod+I` | 在 `Live` 和 `Source` 模式下包裹或取消包裹当前单词、选区或空标记对（使用 `_`，在单词内部时自动切换为 `*`）。 |
+| `Mod+E` | 在 `Live` 和 `Source` 模式下包裹或取消包裹当前单词、选区或空标记对（`` ` ``）。 |
+| `Mod+Shift+E` | 在 `Live`、`Source` 和 `Read` 模式之间循环切换当前视图，同时保留光标和滚动位置。 |
+| `Mod+Click` / `Click` | 在 `Live` 和 `Source` 模式下按 `Mod+Click`，或在 `Read` 模式下直接单击/轻点，即可在新标签页中打开 `[label](url)` 链接。 |
+
+## API 参考 [#api-reference]
+
+可从 `platejs/markdown` 导入独立辅助函数，与 `LiveMarkdownPlugin`（`platejs/markdown/react`）或 `LiveMarkdownPlugin`（`platejs/markdown`）配合使用。
+
+| 方法 | 返回结果 | 用途 |
+| --- | --- | --- |
+| `liveMarkdownGetMode(editor)` | `LiveMarkdownMode` | 读取当前视图的活动局部模式（`'live' \| 'source' \| 'read'`）。 |
+| `liveMarkdownSetMode(editor, mode)` | `LiveMarkdownMode` | 设置当前视图的活动局部模式，并在设为 `'read'` 时同步视图的只读状态。 |
+
+## 导出 [#exports]
+
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+<ApiReference entrypoint="platejs/markdown/react" runtimeOnly />
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了用于生成差异极小的 GitHub 与 GitLab `.md`/`.mdx` Pull Request、本地 Markdown 保险库桥接以及保留 frontmatter 的 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，以及用于 `/llms.txt` 和逐页 `.md` 发布的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)。详情请参阅[定价](/pricing)。

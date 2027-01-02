@@ -1,0 +1,20 @@
+---
+id: 2027-01-01-table-controls
+date: 2027-01-01
+status: draft
+kind: behavior
+summary: 'Resize, reorder and insert table rows and columns with one set of controls'
+change: { 'type': 'source', 'date': '2027-01-01', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-01-table-controls-table","kind":"behavior","migrationNotes":["Reinstall `@plate/table` and `@plate/table-toolbar-button` together. The menus and the floating toolbar moved to `table-menus.tsx`, and both toolbars share their menu items."]} -->
+
+- **`table`**, **`table-toolbar-button`**: Drag rows and columns in a table with merged cells, and add them only where no merged cell is in the way.
+<!-- entry: {"id":"2027-01-01-table-controls-header","kind":"fix","migrationNotes":[]} -->
+- **`table`**: Fix "Repeat header on pages" in an open document.
+<!-- entry: {"id":"2027-01-01-table-controls-access","kind":"fix","migrationNotes":[]} -->
+- **`table`**: Fix the row and column controls for screen readers, which could not reach them.
+<!-- entry: {"id":"2027-01-01-table-controls-dialog","kind":"fix","migrationNotes":[]} -->
+- **`editor-dropdown-menu`**: Fix Radix and Base UI menus in a modal dialog, which opened behind it.

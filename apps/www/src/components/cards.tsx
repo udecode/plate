@@ -1,5 +1,3 @@
-import type { HTMLAttributes, ReactNode } from 'react';
-
 import {
   BoldIcon,
   CodeIcon,
@@ -15,8 +13,10 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import Link from 'next/link';
+import type { HTMLAttributes, ReactNode } from 'react';
 
 import { cn } from '@/lib/utils';
+import { toLinkHref } from '@/lib/withLocale';
 
 // Icon registry for Card components
 const iconRegistry = {
@@ -49,17 +49,21 @@ export function Cards(props: HTMLAttributes<HTMLDivElement>) {
   );
 }
 
-export type CardProps = Omit<HTMLAttributes<HTMLElement>, 'title'> & {
+export function Card({
+  children,
+  className,
+  description,
+  href,
+  icon,
+  title,
+  ...props
+}: Omit<HTMLAttributes<HTMLElement>, 'title'> & {
   title: ReactNode;
   description?: ReactNode;
   external?: boolean;
   href?: string;
   icon?: ReactNode | string;
-};
-
-export function Card({ description, icon, title, ...props }: CardProps) {
-  const E = props.href ? (Link as any) : 'div';
-
+}) {
   // Resolve icon if it's a string
   let IconComponent: React.ReactNode = null;
   if (typeof icon === 'string') {
@@ -69,30 +73,47 @@ export function Card({ description, icon, title, ...props }: CardProps) {
     IconComponent = icon;
   }
 
-  return (
-    <E
-      {...props}
-      className={cn(
-        '@max-lg:col-span-full block rounded-lg border bg-card p-4 text-card-foreground shadow-md transition-colors',
-        props.href && 'hover:bg-accent/80',
-        props.className
-      )}
-      data-card
-    >
+  const content = (
+    <>
       {IconComponent ? (
         <div className="mb-2 w-fit rounded-md border bg-muted p-1.5 text-muted-foreground [&_svg]:size-4">
           {IconComponent}
         </div>
       ) : null}
-      <h3 className="mb-1 font-medium text-sm">{title}</h3>
+      <h3 className="mb-1 text-sm font-medium">{title}</h3>
       {description ? (
-        <p className="!my-0 text-muted-foreground text-sm">{description}</p>
+        <p className="!my-0 text-sm text-muted-foreground">{description}</p>
       ) : null}
-      {props.children ? (
-        <div className="text-muted-foreground text-sm **:leading-normal">
-          {props.children}
+      {children ? (
+        <div className="text-sm text-muted-foreground **:leading-normal">
+          {children}
         </div>
       ) : null}
-    </E>
+    </>
+  );
+
+  const cardClassName = cn(
+    '@max-lg:col-span-full block rounded-lg border bg-card p-4 text-card-foreground transition-colors',
+    href && 'hover:bg-accent/80',
+    className
+  );
+
+  if (href) {
+    return (
+      <Link
+        {...props}
+        className={cardClassName}
+        data-card
+        href={toLinkHref(href)}
+      >
+        {content}
+      </Link>
+    );
+  }
+
+  return (
+    <div {...props} className={cardClassName} data-card>
+      {content}
+    </div>
   );
 }

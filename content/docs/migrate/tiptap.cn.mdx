@@ -1,0 +1,244 @@
+---
+title: Tiptap
+description: 将 Tiptap JSON 文档导入 Plate，支持扩展映射、自定义节点映射器以及严格的批量迁移。
+docs:
+  - route: /docs/migrate
+    title: 切换编辑器
+  - route: /docs/migrate/prosemirror
+    title: ProseMirror
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+使用 `platejs/migrations` 中的 `importTiptap` 将 Tiptap JSON（`editor.getJSON()`，结构为 `{ type: 'doc', content }`）转换为标准 Plate 文档。
+
+在浏览器中使用[已预选 Tiptap 的文档迁移转换器](/blocks/document-migration?format=tiptap)尝试转换你的 Tiptap JSON。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="tiptap" />
+
+## 快速开始 [#quick-start]
+
+```ts title="src/migrations/tiptap-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CalloutPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  EquationPlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  InlineEquationPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  MentionPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { importTiptap } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openTiptapDocument(rawTiptapJson: unknown) {
+  const result = importTiptap(rawTiptapJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+      CalloutPlugin,
+    ],
+  });
+}
+```
+
+## 格式检测 [#format-detection]
+
+`detectDocumentFormat` 对 Tiptap 文档返回 `null`，因为 Tiptap 和 ProseMirror 共享 `{ type: 'doc', content }` 外层结构。请始终显式调用 `importTiptap`，或让用户在导入界面中手动选择 Tiptap。
+
+## 扩展与节点映射 [#extension-and-node-mapping]
+
+### 块级与行内节点 [#block-and-inline-nodes]
+
+| Tiptap 节点 / 扩展 | Plate 元素结构 | Plate 插件导入 | 说明与有损转换诊断 |
+| --- | --- | --- | --- |
+| `paragraph` (`attrs.textAlign`) | `{ type: 'paragraph', textAlign? }` | `ParagraphPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | 未知的 `attrs` 会触发 `dropped-property`。 |
+| `heading` (`attrs.level`, `attrs.textAlign`) | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | 无效的层级会被限制在 `1..6` 范围内并触发 `dropped-property`。 |
+| `blockquote` | `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | 行内子节点会被包裹在 `paragraph` 中。 |
+| `codeBlock` / `code_block` (`attrs.language` or `attrs.params`) | `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | 代码子节点内部的 mark 会触发 `dropped-mark`；非文本节点会通过 `fallback-block` 扁平化。 |
+| `horizontalRule` / `horizontal_rule` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | 非空的 `content` 或 `attrs` 会触发 `dropped-property`。 |
+| `bulletList`, `orderedList` (`attrs.start` or `attrs.order`), `taskList` + `listItem`, `taskItem` (`attrs.checked`) | 缩进 `paragraph` (`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent`, `listStart?`, `checked?`) | `ListPlugin`, `IndentPlugin` (`platejs/react`) | 拒绝 `indent` 的嵌套块会触发 `dropped-property`；`attrs.tight` 会作为布尔值进行校验。 |
+| `table`, `tableRow`, `tableCell`, `tableHeader` (`attrs.colspan`, `attrs.rowspan`, `attrs.colwidth`, `attrs.backgroundColor`) | `{ type: 'table', columnWidths?, children: [tableRow -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin` (`platejs/table`) | `tableHeader` 会设置 `header: true`；超出 `colspan` 的 `colwidth` 项会触发 `dropped-property`。 |
+| `image` (`attrs.src`, `attrs.alt`, `attrs.title`, `attrs.width`) | `{ type: 'image', url, alt?, width?, children: [{ text: title }] }` | `ImagePlugin` (`platejs/media`) | 不安全的 `src` 会触发 `unsafe-url` 并回退到 title 或 `alt` 文本。 |
+| `youtube` (`attrs.src`, `attrs.width`) | `{ type: 'mediaEmbed', provider: 'youtube', url, width? }` | `MediaEmbedPlugin` (`platejs/media`) | 非零的 `attrs.start` 会触发 `dropped-property`。 |
+| `mention` (`attrs.id`, `attrs.label`) | `{ type: 'mention', ref, label? }` | `MentionPlugin` (`platejs`) | `ref` 读取 `attrs.id ?? attrs.label`；非 `@` 的 `attrs.mentionSuggestionChar` 会触发 `dropped-property`。 |
+| `inlineMath`, `mathematics` (`attrs.latex`) | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs`) | 非空的 `content` 会触发 `dropped-property`。 |
+| `blockMath` (`attrs.latex`) | `{ type: 'equation', latex }` | `EquationPlugin` (`platejs`) | 非空的 `content` 会触发 `dropped-property`。 |
+| `details` (`attrs.open`) + `detailsSummary` + `detailsContent` | `{ type: 'details', open?, children: [summary, ...body] }` | `DetailsPlugin`, `DetailsSummaryPlugin` (`platejs`) | 非 `detailsSummary`/`detailsContent` 的子节点会转换为 body。 |
+| `callout` (`attrs.backgroundColor`, `attrs.icon`, `attrs.variant`) | `{ type: 'callout', backgroundColor?, icon?, variant?, children }` | `CalloutPlugin` (`platejs`) | 不安全的 `backgroundColor` 会触发 `dropped-property`。 |
+| `hardBreak` / `hard_break` | 文本叶子节点中的 `'\n'` | 内置文本 | 保留附加的 mark 和链接。 |
+
+### Marks
+
+| Tiptap mark | Plate 文本 mark / 行内元素 | Plate 插件导入 | 说明与有损转换诊断 |
+| --- | --- | --- | --- |
+| `bold` / `strong`, `italic` / `em`, `underline`, `strike`, `code`, `kbd` | `{ bold: true }`, `{ italic: true }`, `{ underline: true }`, `{ strikethrough: true }`, `{ code: true }`, `{ kbd: true }` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`); `KbdPlugin` (`platejs/react`) | 布尔类型 mark 上意外的 `attrs` 会触发 `dropped-property`。 |
+| `subscript`, `superscript` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | 同一文本节点上同时存在两者时保留后者并触发 `dropped-mark`。 |
+| `highlight` (`attrs.color?`) | `{ highlight: true, backgroundColor? }` | `HighlightPlugin` (`platejs`), `FontBackgroundColorPlugin` (`platejs/react`) | 不安全的 `color` 会触发 `dropped-property`。 |
+| `textStyle` (`attrs.color`, `attrs.backgroundColor`, `attrs.fontFamily`, `attrs.fontSize`) | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | 未知的 `textStyle` 属性或不安全的 CSS 会触发 `dropped-property`。 |
+| `link` (`attrs.href`, `attrs.target`, `attrs.rel`, `attrs.class`) | `{ type: 'link', url, target?, children }` | `LinkPlugin` (`platejs`) | 具有相同 `url` 和 `target` 的相邻链接会合并；`class` 和非标准 `rel` 会触发 `dropped-property`。 |
+
+包含子节点或文本的未知块级节点会通过 `fallback-block` 回退为段落；未知的行内节点会通过 `fallback-block` 解包；空的未知节点会触发 `unsupported-node`。非文本块级节点上的节点级 `marks` 会触发 `dropped-mark`。
+
+## 映射自定义 Tiptap 扩展 [#map-custom-tiptap-extensions]
+
+`customNodes` 接收每个原始 Tiptap 节点（`{ type, attrs?, content? }`），在列表项、表格行以及表格单元格时也会被调用。请读取 `attrs` 中所有有意义的字段，并通过 `ctx.convertChildren` 转换 `node.content`，以保证未读取字段的跟踪过程无损：
+
+```ts showLineNumbers title="src/migrations/tiptap-custom.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importTiptap,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const TicketCardPlugin = definePlugin({
+  key: 'ticketCard',
+  build: () => [
+    nodeSchema(
+      {
+        defaults: { status: 'open' },
+        properties: {
+          status: { kind: 'string' },
+          ticketId: { kind: 'string', required: true },
+        },
+        type: 'ticketCard',
+        void: true,
+      },
+      'ticketCard'
+    ),
+  ],
+});
+
+const mapTicketCard: ExternalNodeMapper = (node) => {
+  const attrs = node.attrs as Record<string, unknown> | undefined;
+  const ticketId = typeof attrs?.ticketId === 'string' ? attrs.ticketId : '';
+  const status = typeof attrs?.status === 'string' ? attrs.status : 'open';
+
+  if (!ticketId) return null;
+
+  return {
+    children: [{ text: '' }],
+    status,
+    ticketId,
+    type: 'ticketCard',
+  };
+};
+
+const mapCommentMark: ExternalMarkMapper = (mark) => {
+  const attrs = mark.attrs as Record<string, unknown> | undefined;
+  if (typeof attrs?.threadId !== 'string') return null;
+  return { commentThreadId: attrs.threadId };
+};
+
+export function importCustomTiptap(rawDoc: unknown) {
+  return importTiptap(rawDoc, {
+    customMarks: {
+      comment: mapCommentMark,
+    },
+    customNodes: {
+      ticketCard: mapTicketCard,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## 数据库批量迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
+
+对存储的数据行以 `lossPolicy: 'reject'` 运行 `importTiptap`，隔离报告有损诊断的行，并将干净的文档传递给 `migrateDocument` 以打上 Plate schema 外层结构：
+
+```ts showLineNumbers title="src/migrations/tiptap-batch.ts"
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  importTiptap,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredTiptapRow {
+  readonly id: string;
+  readonly payload: unknown;
+}
+
+const docMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, LinkPlugin, BoldPlugin],
+  schema: { id: 'workspace-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'tiptap' },
+      },
+    }),
+  },
+});
+
+export function migrateTiptapRows(rows: readonly StoredTiptapRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importTiptap(row.payload, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: docMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

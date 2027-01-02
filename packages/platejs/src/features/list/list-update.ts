@@ -1,0 +1,543 @@
+import {
+  type Block,
+  blockOf,
+  contributionFacet,
+  type Editor,
+  type ElementNode,
+  facet,
+  isCollapsed,
+  type Json,
+  lastBlock,
+  type NodeKey,
+  point,
+  rangeOf,
+  schemaFacet,
+  select,
+  setProps,
+  type Span,
+  span,
+  type Transaction,
+  valueOf,
+  visitBlocks,
+} from '../../core';
+import { siblingBlocks } from '../../core/read';
+import { num } from '../../html/engine/list';
+import {
+  type BlockUpsertOptions,
+  selectedBlocks,
+  upsertBlockInTx,
+} from '../basic/block-utils';
+import { lockedIndentTarget } from './indent-commands';
+import { collectSameListTargets } from './list-targets';
+import {
+  type DefaultListStyleScheme,
+  isCompatibleListLevelLabel,
+  isCompatibleListLevelStyle,
+  isPlainListLevels,
+  type ListType,
+  listKindOf,
+  readListLevelsObj,
+  resolveDefaultListStyle,
+} from './markers';
+import { readListMarker } from './numbering';
+
+const freshListId = (): string => {
+  const raw = globalThis.crypto?.randomUUID?.().replace(/-/g, '');
+  return raw
+    ? raw.slice(0, 10)
+    : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+};
+
+const supportsIndent = (tx: Transaction, type: string): boolean => {
+  const specs = facet(tx, schemaFacet).properties.get('indent');
+  if (!specs) return type === 'paragraph' || type === 'heading';
+  return specs.some((s) => !s.targets || s.targets.includes(type));
+};
+
+const assignInsertedListId = (
+  tx: Transaction,
+  block: Block,
+  listType: ListType
+) => {
+  const previous = siblingBlocks(tx.state, block, -1).next().value;
+  const id =
+    previous && listKindOf(previous.node) === listType
+      ? previous.node.listId
+      : freshListId();
+  if (id !== undefined) setProps(tx, block.key, { listId: id });
+};
+
+export function createListUpdateActions(ctx: {
+  readonly editor: Editor;
+  readonly store?: {
+    readonly get: () => { defaultLevelStyles?: DefaultListStyleScheme };
+  };
+  readonly tx: Transaction;
+}) {
+  const { editor, store, tx } = ctx;
+
+  return {
+    clear: (options?: {
+      readonly at?: NodeKey | Span;
+      readonly preserveProps?: boolean;
+    }): boolean => {
+      const blocks = selectedBlocks(tx, options?.at);
+      let changed = false;
+      for (const block of blocks) {
+        if (lockedIndentTarget(block.node)) continue;
+        if (block.node.listType !== undefined) {
+          setProps(tx, block.key, {
+            ...(options?.preserveProps ? {} : { checked: null }),
+            indent: null,
+            listId: null,
+            listLevels: null,
+            listRestart: null,
+            listStart: null,
+            listStyle: null,
+            listType: null,
+          });
+          changed = true;
+        }
+      }
+      return changed;
+    },
+
+    continue: (opts?: { readonly at?: NodeKey | Span }): boolean => {
+      const blocks = selectedBlocks(tx, opts?.at);
+      let changed = false;
+      for (const block of blocks) {
+        if (lockedIndentTarget(block.node)) continue;
+        if (listKindOf(block.node) !== 'numbered') continue;
+        const { state } = tx;
+        for (const prev of siblingBlocks(state, block, -1)) {
+          if (
+            listKindOf(prev.node) !== 'numbered' ||
+            prev.node.indent !== block.node.indent
+          ) {
+            continue;
+          }
+          if (prev.node.listId !== block.node.listId) {
+            const rest = siblingBlocks(state, block, 1);
+            let next: Block | undefined = block;
+            while (
+              next?.node.listType &&
+              next.node.listId === block.node.listId
+            ) {
+              if (!lockedIndentTarget(next.node)) {
+                setProps(tx, next.key, { listId: prev.node.listId ?? null });
+                changed = true;
+              }
+              next = rest.next().value;
+            }
+          }
+          break;
+        }
+        if (
+          block.node.listRestart !== undefined ||
+          block.node.listStart !== undefined
+        ) {
+          setProps(tx, block.key, { listRestart: null, listStart: null });
+          changed = true;
+        }
+      }
+      return changed;
+    },
+
+    insert: (
+      props?: {
+        readonly checked?: boolean;
+        readonly indent?: number;
+        readonly type?: ListType;
+        readonly [key: string]: Json | undefined;
+      },
+      opts?: BlockUpsertOptions
+    ): boolean => {
+      const listType = props?.type ?? 'bulleted';
+      const newNode: ElementNode = {
+        ...(listType === 'task' ? { checked: props?.checked ?? false } : {}),
+        children: [{ text: '' }],
+        indent: typeof props?.indent === 'number' ? props.indent : 1,
+        listType,
+        type: 'paragraph',
+      };
+      const ok = upsertBlockInTx(tx, newNode, {
+        replaceEmpty: true,
+        ...opts,
+        reuse: false,
+      });
+      if (!ok) return false;
+      const inserted = blockOf(tx);
+      if (inserted) assignInsertedListId(tx, inserted, listType);
+      return true;
+    },
+
+    ordinal: (node: ElementNode) =>
+      readListMarker(valueOf(tx).children, node)?.ordinal,
+
+    restart: (opts?: {
+      readonly at?: NodeKey | Span;
+      readonly start?: number;
+    }): boolean => {
+      const startVal = opts?.start ?? 1;
+      const blocks = selectedBlocks(tx, opts?.at);
+      let changed = false;
+      for (const block of blocks) {
+        if (listKindOf(block.node) !== 'numbered') continue;
+        if (
+          lockedIndentTarget(block.node) ||
+          facet(editor, contributionFacet).some(
+            (c) =>
+              c.id === 'content.non-writable' &&
+              typeof c.value === 'function' &&
+              (c.value as (node: ElementNode) => boolean)(block.node)
+          )
+        ) {
+          continue;
+        }
+        if (block.node.listRestart !== startVal) {
+          setProps(tx, block.key, { listRestart: startVal });
+          changed = true;
+        }
+      }
+      return changed;
+    },
+
+    set: (props?: {
+      readonly at?: NodeKey | Span;
+      readonly checked?: boolean;
+      readonly indent?: number;
+      readonly levels?: unknown;
+      readonly style?: string | null;
+      readonly type?: ListType;
+      readonly [key: string]: unknown;
+    }): boolean => {
+      const range = rangeOf(tx.state.selection);
+      const rawBlocks = selectedBlocks(tx, props?.at);
+      const validLevels =
+        props?.levels === null
+          ? null
+          : isPlainListLevels(props?.levels)
+            ? props.levels
+            : undefined;
+      const applyLevels = validLevels !== undefined;
+      const currentTargetsAreTask = rawBlocks.some(
+        (b) => listKindOf(b.node) === 'task'
+      );
+      const targets =
+        (!props?.at &&
+          range &&
+          isCollapsed(range) &&
+          props?.style !== undefined) ||
+        applyLevels ||
+        props?.style === 'decimal-outline' ||
+        ((props?.type === 'task' || currentTargetsAreTask) &&
+          props?.style !== undefined)
+          ? collectSameListTargets(tx, rawBlocks)
+          : rawBlocks;
+      const defaultLevelStyles = store?.get()?.defaultLevelStyles;
+      const splitIdByOld = new Map<string, string>();
+      let freshAnonListId: string | undefined;
+      if (applyLevels && validLevels !== null) {
+        const root = targets[0]?.root;
+        const targetKeys = new Set(targets.map((b) => b.key));
+        const targetKindById = new Map<string, Set<string>>();
+        for (const b of targets) {
+          const id =
+            typeof b.node.listId === 'string' && b.node.listId.length > 0
+              ? b.node.listId
+              : undefined;
+          const kind = props?.type ?? listKindOf(b.node);
+          if (id && (kind === 'bulleted' || kind === 'numbered')) {
+            let kinds = targetKindById.get(id);
+            if (!kinds) {
+              kinds = new Set();
+              targetKindById.set(id, kinds);
+            }
+            kinds.add(kind);
+          }
+        }
+        if (targetKindById.size > 0) {
+          visitBlocks(tx, span(0, tx.state.doc.size(root), root), (other) => {
+            if (targetKeys.has(other.key)) return;
+            const otherId =
+              typeof other.node.listId === 'string' &&
+              other.node.listId.length > 0
+                ? other.node.listId
+                : undefined;
+            if (!otherId || !targetKindById.has(otherId)) return;
+            const otherKind = listKindOf(other.node);
+            if (
+              otherKind &&
+              !targetKindById.get(otherId)?.has(otherKind) &&
+              !splitIdByOld.has(otherId)
+            ) {
+              splitIdByOld.set(otherId, freshListId());
+            }
+          });
+        }
+      }
+      let changed = false;
+
+      for (const block of targets) {
+        const el = block.node;
+        if (
+          (props?.type !== undefined || props?.indent !== undefined) &&
+          !supportsIndent(tx, el.type)
+        ) {
+          continue;
+        }
+        if (lockedIndentTarget(el)) continue;
+        const patch: Record<string, Json> = {};
+        const currentKind = listKindOf(el);
+        const effectiveType = props?.type ?? currentKind;
+        if (props?.type !== undefined) {
+          patch.listType = props.type;
+          if (typeof el.indent !== 'number' || el.indent <= 0) {
+            patch.indent = 1;
+          }
+        }
+        if (applyLevels) {
+          if (effectiveType === 'bulleted' || effectiveType === 'numbered') {
+            patch.listLevels = (validLevels ?? null) as Json;
+            if (validLevels !== null) {
+              const curId =
+                typeof el.listId === 'string' && el.listId.length > 0
+                  ? el.listId
+                  : undefined;
+              if (curId && splitIdByOld.has(curId)) {
+                patch.listId = splitIdByOld.get(curId) ?? null;
+              } else if (!curId) {
+                freshAnonListId ??= freshListId();
+                patch.listId = freshAnonListId;
+              }
+            }
+          } else if (el.listLevels !== undefined) {
+            patch.listLevels = null;
+          }
+        } else if (
+          el.listLevels !== undefined &&
+          (effectiveType === 'task' ||
+            (props?.type !== undefined &&
+              currentKind !== undefined &&
+              effectiveType !== currentKind))
+        ) {
+          patch.listLevels = null;
+        }
+        if (props?.indent !== undefined) {
+          patch.indent = props.indent;
+        }
+        const nextDepth = Math.max(
+          1,
+          typeof (patch.indent ?? el.indent) === 'number' &&
+            ((patch.indent ?? el.indent) as number) > 0
+            ? Math.floor((patch.indent ?? el.indent) as number)
+            : 1
+        );
+        const nextLevels =
+          'listLevels' in patch
+            ? readListLevelsObj(patch.listLevels)
+            : readListLevelsObj(el.listLevels);
+        const nextLevelRule = nextLevels?.[String(nextDepth)];
+        if (props?.style !== undefined) {
+          if (effectiveType === 'task') {
+            patch.listStyle =
+              props.style === 'no-strikethrough' ? 'no-strikethrough' : null;
+          } else if (props.style === null) {
+            patch.listStyle = null;
+          } else {
+            const inheritedStyle =
+              effectiveType &&
+              isCompatibleListLevelStyle(effectiveType, nextLevelRule?.style)
+                ? nextLevelRule?.style
+                : effectiveType
+                  ? resolveDefaultListStyle(
+                      effectiveType,
+                      nextDepth,
+                      defaultLevelStyles
+                    )
+                  : undefined;
+            const hasLevelLabel = Boolean(
+              effectiveType &&
+              isCompatibleListLevelLabel(effectiveType, nextLevelRule?.label)
+            );
+            const matchesDefault =
+              ((effectiveType === 'numbered' && props.style === 'decimal') ||
+                (effectiveType === 'bulleted' && props.style === 'disc')) &&
+              inheritedStyle === props.style &&
+              !hasLevelLabel;
+            patch.listStyle = matchesDefault ? null : props.style;
+          }
+        } else if (
+          props?.type === 'task' &&
+          el.listStyle !== undefined &&
+          el.listStyle !== 'no-strikethrough'
+        ) {
+          patch.listStyle = null;
+        }
+        if (props?.checked !== undefined) {
+          patch.checked = props.checked;
+        } else if (props?.type === 'task' && el.checked === undefined) {
+          patch.checked = false;
+        } else if (
+          props?.type !== undefined &&
+          props.type !== 'task' &&
+          el.checked !== undefined
+        ) {
+          patch.checked = null;
+        }
+        if (
+          Object.entries(patch).some(
+            ([key, value]) => (el[key] ?? null) !== value
+          )
+        ) {
+          setProps(tx, block.key, patch);
+          changed = true;
+        }
+      }
+      return changed;
+    },
+
+    toggle: (opts?: {
+      readonly at?: NodeKey | Span;
+      readonly type?: ListType;
+    }): boolean => {
+      const listType = opts?.type ?? 'bulleted';
+      const blocks = [...selectedBlocks(tx, opts?.at)];
+      if (!blocks.length) return false;
+      let batchListId: string | undefined;
+      const allocateBatchListId = (): string => {
+        if (!batchListId) batchListId = freshListId();
+        return batchListId;
+      };
+
+      if (!opts?.at && blocks.length === 1) {
+        const block = blocks[0];
+        if (block) {
+          const current = listKindOf(block.node);
+          const realHeading = facet(editor, contributionFacet).some(
+            (c) => c.id === 'heading.canonical'
+          );
+          if (
+            current &&
+            current !== listType &&
+            !(realHeading && block.node.type === 'heading')
+          ) {
+            for (const side of [-1, 1] as const) {
+              let last = block;
+              for (const sib of siblingBlocks(tx.state, block, side)) {
+                if (
+                  listKindOf(sib.node) !== current ||
+                  sib.node.listId !== block.node.listId ||
+                  sib.node.indent !== block.node.indent ||
+                  (realHeading && sib.node.type === 'heading')
+                ) {
+                  break;
+                }
+                const { node } = side === 1 ? sib : last;
+                if (
+                  node.listRestart !== undefined ||
+                  node.listStart !== undefined
+                ) {
+                  break;
+                }
+                blocks.push(sib);
+                last = sib;
+              }
+            }
+          }
+        }
+      }
+
+      let converted = false;
+      for (const block of blocks) {
+        const { node } = block;
+        if (!supportsIndent(tx, node.type) || lockedIndentTarget(node)) {
+          continue;
+        }
+        const curKind = listKindOf(node);
+        if (curKind === listType) {
+          setProps(tx, block.key, {
+            checked: null,
+            indent: num(node.indent) > 1 ? num(node.indent) - 1 : null,
+            listId: null,
+            listLevels: null,
+            listRestart: null,
+            listStart: null,
+            listStyle: null,
+            listType: null,
+          });
+        } else {
+          let resolvedListId =
+            typeof node.listId === 'string' && node.listId.length > 0
+              ? node.listId
+              : undefined;
+          if (!resolvedListId) {
+            for (const side of [-1, 1] as const) {
+              const sib = siblingBlocks(tx.state, block, side).next().value;
+              if (
+                sib &&
+                listKindOf(sib.node) === listType &&
+                typeof sib.node.listId === 'string' &&
+                sib.node.listId.length > 0
+              ) {
+                resolvedListId = sib.node.listId;
+                break;
+              }
+            }
+          }
+          setProps(tx, block.key, {
+            ...(listType === 'task'
+              ? { checked: Boolean(node.checked) }
+              : { checked: null }),
+            indent:
+              typeof node.indent === 'number' && node.indent > 0
+                ? node.indent + (curKind ? 0 : 1)
+                : 1,
+            listId: resolvedListId ?? allocateBatchListId(),
+            listType,
+          });
+        }
+        converted = true;
+      }
+      return converted;
+    },
+
+    upsert: (
+      props?: {
+        readonly checked?: boolean;
+        readonly indent?: number;
+        readonly type?: ListType;
+        readonly [key: string]: Json | undefined;
+      },
+      opts?: BlockUpsertOptions
+    ): boolean => {
+      const listType = props?.type ?? 'bulleted';
+      const currentBlock =
+        !opts?.after && !opts?.before && !opts?.at ? blockOf(tx) : null;
+      if (currentBlock && listKindOf(currentBlock.node) === listType) {
+        if (opts?.select) {
+          select(tx, point(currentBlock.start, currentBlock.root));
+        }
+        return true;
+      }
+      const newNode: ElementNode = {
+        ...(listType === 'task' ? { checked: props?.checked ?? false } : {}),
+        children: [{ text: '' }],
+        indent:
+          typeof props?.indent === 'number' && props.indent > 0
+            ? props.indent
+            : 1,
+        listType,
+        type: 'paragraph',
+      };
+      const ok = upsertBlockInTx(tx, newNode, {
+        replaceEmpty: true,
+        ...opts,
+      });
+      if (!ok) return false;
+      const inserted = blockOf(tx) ?? lastBlock(tx, opts?.root);
+      if (inserted) assignInsertedListId(tx, inserted, listType);
+      return true;
+    },
+  };
+}

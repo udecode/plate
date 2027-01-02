@@ -1,90 +1,84 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const aiValue: any = (
+export const aiValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>AI 菜单</hh2>
-    <hp>使用 AI 生成和优化内容。</hp>
-    <hp>可以通过多种方式访问 AI 菜单：</hp>
-    <hp indent={1} listStyleType="decimal">
-      <htext>按下 "⌘ + J"。</htext>
-    </hp>
-    <hp indent={1} listStart={2} listStyleType="decimal">
-      <htext>选择文本并点击浮动工具栏中的"询问 AI"</htext>
-    </hp>
-    <hp indent={1} listStart={3} listStyleType="decimal">
-      <htext>右键点击块并选择"询问 AI"</htext>
-    </hp>
-    <hp indent={1} listStart={4} listStyleType="decimal">
-      <htext>在空白块中按空格键。试一试：</htext>
-    </hp>
-    <hp indent={2} listStyleType="disc">
-      <htext />
-    </hp>
-    <hp>打开后，你可以：</hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>在输入框中搜索命令：</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>使用方向键导航，回车键选择</htext>
-    </hp>
+    <hheading level={2}>Q4 发布简报：Meridian Sync</hheading>
     <hp>
-      <htext>生成命令：</htext>
+      Meridian Sync 将于 11 月 12 日向所有 Team 和 Business 工作区上线。它用
+      Meridian 与 Salesforce 之间的实时双向同步，取代每晚的 CSV 导出。
     </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>继续写作</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>添加摘要</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>解释</htext>
-    </hp>
+    <hcallout variant="warning">
+      <hp>
+        <htext bold>未决风险：</htext>Salesforce 对每个组织的 API
+        调用量设有上限，因此记录数超过 40,000 的账户将保留在 beta 开关下，直到
+        10 月下旬批量写入上线。
+      </hp>
+    </hcallout>
     <hp>
-      <htext>生成建议：</htext>
+      Beta 团队每周核对 CRM
+      的时间从约六小时降到不到一小时，关于管道数据过期的支持工单减少了一半。发布公告以节省的时间开篇，而不是罗列集成功能。
     </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>接受</htext>
+    <hheading level={3}>里程碑</hheading>
+    <htable>
+      <htr>
+        <hth>
+          <hp>阶段</hp>
+        </hth>
+        <hth>
+          <hp>负责人</hp>
+        </hth>
+        <hth>
+          <hp>目标日期</hp>
+        </hth>
+      </htr>
+      <htr>
+        <htd>
+          <hp>私测收尾</hp>
+        </htd>
+        <htd>
+          <hp>Priya Shah</hp>
+        </htd>
+        <htd>
+          <hp>10 月 15 日</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>定价与文档冻结</hp>
+        </htd>
+        <htd>
+          <hp>Marcus Lee</hp>
+        </htd>
+        <htd>
+          <hp>10 月 29 日</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>正式发布</hp>
+        </htd>
+        <htd>
+          <hp>Dana Ortiz</hp>
+        </htd>
+        <htd>
+          <hp>11 月 12 日</hp>
+        </htd>
+      </htr>
+    </htable>
+    <hheading level={3}>上线清单</hheading>
+    <hp indent={1} listType="bulleted">
+      发布当天为 10% 的工作区开启同步
     </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>放弃</htext>
+    <hp indent={1} listType="bulleted">
+      发布 Salesforce 配置指南和 API 限额常见问题
     </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>重试</htext>
-    </hp>
-    <hp>
-      <htext>编辑命令：</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>改进写作</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>加长或缩短</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>修正拼写和语法</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>简化语言</htext>
-    </hp>
-    <hp>编辑建议：</hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>替换选中内容</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>在下方插入</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>放弃</htext>
-    </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>重试</htext>
-    </hp>
-    <hp>
-      <htext>注意：聊天历史会保留到菜单关闭为止。</htext>
+    <hp indent={1} listType="bulleted">
+      正式发布前向支持团队讲解回滚流程
     </hp>
   </fragment>
 );

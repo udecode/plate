@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-drop-v53-document-names",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-drop-v53-document-names.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "remove",
+  "summary": "Remove the v53 document names that components read beside the v54 names",
+  "targets": [
+    {
+      "name": "code-block",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-highlight.ts",
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot",
+      "files": ["apps/www/src/registry/components/editor/copilot.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-shell.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "format-blocks",
+      "files": [
+        "apps/www/src/registry/components/editor/format-blocks-shell.tsx",
+        "apps/www/src/registry/components/editor/format-blocks.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "indent-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/indent-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-ruler",
+      "files": [
+        "apps/www/src/registry/components/editor/page-ruler-math.ts",
+        "apps/www/src/registry/components/editor/page-ruler.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-shell.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "template",
+      "files": [
+        "apps/www/src/registry/components/editor/template-plugin.ts",
+        "apps/www/src/registry/components/editor/template.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "basic-marks",
+      "files": ["apps/www/src/registry/components/editor/basic-marks.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/mark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "more-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/more-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-registry.tsx",
+        "apps/www/src/registry/components/editor/live-block-schema.ts",
+        "apps/www/src/registry/components/editor/live-block-shared.ts",
+        "apps/www/src/registry/components/editor/live-block-shell.tsx",
+        "apps/www/src/registry/components/editor/live-block-store.ts",
+        "apps/www/src/registry/components/editor/live-block-widgets.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field",
+      "files": [
+        "apps/www/src/registry/components/editor/field.tsx",
+        "apps/www/src/registry/components/editor/word-field-format.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace-static",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-shell.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-drop-v53-document-names-components",
+      "kind": "remove",
+      "summary": "Remove support for v53 node types and properties, such as `h2`, `td`, `code_block`, `listStyleType` and `texExpression`.",
+      "details": [],
+      "migrationNotes": [
+        "Run `migrateV54` from `platejs/migrations` on each stored document that still has a v53 name."
+      ],
+      "targets": [
+        "code-block",
+        "copilot",
+        "deck",
+        "document-tabs",
+        "format-blocks",
+        "guardrails",
+        "indent-toolbar-button",
+        "lint",
+        "page-ruler",
+        "records",
+        "template"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-v53-document-names-script",
+      "kind": "remove",
+      "summary": "Rename the script shortcuts to `sub` and `sup`.",
+      "details": [],
+      "migrationNotes": [
+        "Rename the `subscript` and `superscript` keys in the `ScriptPlugin` keymap to `sub` and `sup`. Update `basic-marks`, `mark-toolbar-button` and `more-toolbar-button` together."
+      ],
+      "targets": ["basic-marks", "mark-toolbar-button", "more-toolbar-button"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-v53-document-names-live-block",
+      "kind": "remove",
+      "summary": "Remove the layout upgrade of specs with `schemaVersion` below 2.",
+      "details": [],
+      "migrationNotes": ["Insert the preset again to get its current layout."],
+      "targets": ["live-block"],
+      "source": {
+        "line": 18,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-v53-document-names-field",
+      "kind": "remove",
+      "summary": "Replace `fieldUpdate` with `fieldSet`.",
+      "details": [],
+      "migrationNotes": [
+        "Replace `fieldUpdate` with `fieldSet`. The arguments are the same."
+      ],
+      "targets": ["field"],
+      "source": {
+        "line": 20,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-v53-document-names-artifact-tables-and-lists",
+      "kind": "fix",
+      "summary": "Render tables and lists of a v54 document, number lists as the editor does, and show tasks with a checkbox.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace-static"],
+      "source": {
+        "line": 22,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-v53-document-names-building-block-properties",
+      "kind": "fix",
+      "summary": "Keep every property that the editor declares, such as `columnWidths`, `header`, `checked` and `listStyle`, when a Building Block is inserted.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["format-blocks"],
+      "source": {
+        "line": 24,
+        "row": 6,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-v53-document-names",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

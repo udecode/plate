@@ -55,19 +55,19 @@ export type RegistryChangelogEvent = {
     path: string;
   };
   change: {
-    commits: {
+    commits: Array<{
       committedAt: string;
       date: string;
       sha: string;
       shortSha: string;
       subject: string;
       url: string;
-    }[];
+    }>;
     date: string;
     pullRequest?: {
       mergedAt?: string;
       number: number;
-      state: 'MERGED' | 'OPEN' | string;
+      state: string;
       title: string;
       url: string;
     };
@@ -83,18 +83,18 @@ export type RegistryChangelogEvent = {
 
 export type RegistryChangelogIndex = {
   schemaVersion: 1;
-  events: {
+  events: Array<{
     id: string;
     href: string;
     status: RegistryChangelogEvent['status'];
     kind: string;
     summary: string;
     change: RegistryChangelogEvent['change'];
-    diagnostics: Pick<RegistryChangelogDiagnostic, 'code' | 'severity'>[];
+    diagnostics: Array<Pick<RegistryChangelogDiagnostic, 'code' | 'severity'>>;
     entries: number;
     release: RegistryChangelogRelease;
     targets: string[];
-  }[];
+  }>;
 };
 
 export type RegistryChangelogComponents = {
@@ -103,8 +103,16 @@ export type RegistryChangelogComponents = {
 };
 
 const registryChangelogDirCandidates = [
-  path.join(process.cwd(), 'src/registry/changelog'),
-  path.join(process.cwd(), 'apps/www/src/registry/changelog'),
+  path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'src/registry/changelog'
+  ),
+  path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'apps/www/src/registry/changelog'
+  ),
 ];
 
 function getRegistryChangelogDir() {
@@ -119,30 +127,138 @@ function getRegistryChangelogDir() {
   return directory;
 }
 
-function readRegistryChangelogJson<T>(fileName: string): T {
+function readRegistryChangelogJson(fileName: string): unknown {
   return JSON.parse(
-    fs.readFileSync(path.join(getRegistryChangelogDir(), fileName), 'utf8')
-  ) as T;
+    fs.readFileSync(
+      /* turbopackIgnore: true */
+      path.join(getRegistryChangelogDir(), fileName),
+      'utf-8'
+    )
+  );
 }
 
+const AGGREGATE_FILE_NAMES = new Set(['components.json', 'index.json']);
+
+function deriveRegistryChangelogAggregates(directory: string): {
+  components: RegistryChangelogComponents;
+  index: RegistryChangelogIndex;
+} {
+  const eventFiles = fs
+    .readdirSync(directory, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() &&
+        entry.name.endsWith('.json') &&
+        !AGGREGATE_FILE_NAMES.has(entry.name)
+    )
+    .map((entry) => entry.name)
+    .sort();
+
+  const events = eventFiles
+    .map(
+      (fileName) =>
+        JSON.parse(
+          fs.readFileSync(
+            /* turbopackIgnore: true */
+            path.join(directory, fileName),
+            'utf-8'
+          )
+        ) as RegistryChangelogEvent
+    )
+    .sort((a, b) => b.change.date.localeCompare(a.change.date));
+
+  const index: RegistryChangelogIndex = {
+    schemaVersion: 1,
+    events: events.map((event) => ({
+      change: event.change,
+      diagnostics: event.diagnostics.map(({ code, severity }) => ({
+        code,
+        severity,
+      })),
+      entries: event.entries.length,
+      href: `/registry/changelog/${event.id}.json`,
+      id: event.id,
+      kind: event.kind,
+      release: event.release,
+      status: event.status,
+      summary: event.summary,
+      targets: event.targets.map((target) => target.name),
+    })),
+  };
+
+  const components: RegistryChangelogComponents = {
+    components: {},
+    schemaVersion: 1,
+  };
+
+  for (const event of events) {
+    for (const target of event.targets) {
+      components.components[target.name] ??= [];
+      components.components[target.name].push(event.id);
+    }
+  }
+
+  return { components, index };
+}
+
+let cachedIndex: RegistryChangelogIndex | null = null;
+let cachedEventIds: Set<string> | null = null;
+let cachedComponents: RegistryChangelogComponents | null = null;
+
 export function getRegistryChangelogIndex() {
-  return readRegistryChangelogJson<RegistryChangelogIndex>('index.json');
+  if (!cachedIndex) {
+    const directory = getRegistryChangelogDir();
+    const indexPath = path.join(directory, 'index.json');
+    if (fs.existsSync(indexPath)) {
+      cachedIndex = JSON.parse(
+        fs.readFileSync(
+          /* turbopackIgnore: true */
+          indexPath,
+          'utf-8'
+        )
+      ) as RegistryChangelogIndex;
+    } else {
+      const derived = deriveRegistryChangelogAggregates(directory);
+      cachedIndex = derived.index;
+      cachedComponents ??= derived.components;
+    }
+  }
+
+  return cachedIndex;
 }
 
 export function getRegistryChangelogComponents() {
-  return readRegistryChangelogJson<RegistryChangelogComponents>(
-    'components.json'
-  );
+  if (!cachedComponents) {
+    const directory = getRegistryChangelogDir();
+    const componentsPath = path.join(directory, 'components.json');
+    if (fs.existsSync(componentsPath)) {
+      cachedComponents = JSON.parse(
+        fs.readFileSync(
+          /* turbopackIgnore: true */
+          componentsPath,
+          'utf-8'
+        )
+      ) as RegistryChangelogComponents;
+    } else {
+      const derived = deriveRegistryChangelogAggregates(directory);
+      cachedComponents = derived.components;
+      cachedIndex ??= derived.index;
+    }
+  }
+
+  return cachedComponents;
 }
 
 export function getRegistryChangelogEvent(id: string) {
   const eventId = id.endsWith('.json') ? id.slice(0, -'.json'.length) : id;
 
-  if (
-    !getRegistryChangelogIndex().events.some((event) => event.id === eventId)
-  ) {
+  cachedEventIds ??= new Set(
+    getRegistryChangelogIndex().events.map((event) => event.id)
+  );
+
+  if (!cachedEventIds.has(eventId)) {
     return null;
   }
 
-  return readRegistryChangelogJson<RegistryChangelogEvent>(`${eventId}.json`);
+  return readRegistryChangelogJson(`${eventId}.json`) as RegistryChangelogEvent;
 }

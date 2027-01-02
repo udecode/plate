@@ -1,0 +1,37 @@
+---
+title: Agent 运行时
+description: 自托管实时 Agent 工件工作区，提供轮次检查点、支持无痕模式和分支线程的可搜索项目记忆，以及带有「始终询问」审批的定时 Agent 自动化任务。
+---
+
+<ProSliceInfo name="agent-runtime" />
+
+## 包含内容 [#what-it-includes]
+
+- **工件工作区与检查点：** 用于实时 Plate Agent 工件的 Cloudflare Worker 和 D1 存储，提供不可变的逐轮检查点、安全的历史记录回溯以及带版本的只读分享链接。
+- **项目、记忆与线程分支：** 用于项目指令和置顶文件的 D1 或 Postgres 持久化存储、带来源溯源引用的 FTS5 可搜索记忆、记忆导入、无痕（Incognito）零持久化会话，以及线程分支检查点。
+- **技能、定时任务与工具审批：** 用于用户自创 Agent 技能的 Cloudflare Worker、D1 存储和 Cron 运行时，支持生成可追踪工件 diff 的周期性任务、持久化的「始终询问」（Always Ask）暂停与恢复令牌，以及面向 GitHub、Slack 和 MCP HTTP 端点的加密连接器保险库。
+
+## 安装与部署 [#install-and-deploy]
+
+```bash
+npx shadcn@latest add @plate-pro/agent-runtime
+npx @platejs/cli sync @plate-pro/agent-runtime
+```
+
+使用 `plate-deploy-cloudflare` Pro skill 中的 `deploy-agent-runtime-worker.mjs` 部署到 Cloudflare Workers。
+
+## 包含的私有参考文档 [#private-reference-included]
+
+安装或同步时会复制 `@lib/agent-runtime/README.md`，其中包含已安装的文件映射、导出的 D1 和 Postgres schema 常量名称、Worker 路由前缀、依赖项以及 `deploy-agent-runtime-worker.mjs --check` 命令。
+
+## 配套 Business 扩展包 [#pairing-business-pack]
+
+- [`@plate-business/agent-security`](/docs/business/agent-security)：`agent-workspace`、`agent-artifact-workspace`、`agent-memory` 防投毒与 GDPR 被遗忘回执，以及 `agent-automations` 始终询问暂停防火墙。
+
+## 相关内容 [#related]
+
+- [Agent 自动化](/docs/agent-automations)
+- [Agent 记忆](/docs/agent-memory)
+- [AI](/docs/ai)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

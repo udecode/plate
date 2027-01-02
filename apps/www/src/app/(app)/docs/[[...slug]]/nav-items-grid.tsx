@@ -1,80 +1,102 @@
 'use client';
 
-import { createElement, useState } from 'react';
-
-import type { SidebarNavItem } from '@/types/nav';
-
-import { CircleDashedIcon } from 'lucide-react';
+import { FileTextIcon, SearchIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
+import {
+  createElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { DocBreadcrumb } from '@/app/(app)/docs/[[...slug]]/doc-breadcrumb';
 import { Icons } from '@/components/icons';
-import { H3 } from '@/components/typography';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group';
 import { getDocIcon } from '@/config/docs-icons';
 import { useDedupeNavItems } from '@/hooks/use-dedupe-nav-items';
+import { useSlashFocus } from '@/hooks/use-slash-focus';
 import { useLocale } from '@/hooks/useLocale';
-import {
-  getDocsCategoryGroups,
-  getDocSections,
-  getLocalizedNavTitle,
-} from '@/lib/docs-nav-metadata';
+import { getLocalizedNavTitle } from '@/lib/docs-nav-helpers';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
+import type { SidebarNavItem } from '@/types/nav';
 
-// Recursive function to flatten nested items
-const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
-  const result: SidebarNavItem[] = [];
+import { failInvariant } from '../../../../lib/failInvariant';
+import {
+  countNavCards,
+  filterNavSections,
+  getNavSectionId,
+  getNavSections,
+} from './nav-items-filter';
+import { NavItemsSectionStrip } from './nav-items-section-strip';
 
-  for (const item of items) {
-    if (item.href) {
-      // Add the item itself if it has an href
-      result.push(item);
-    }
+/** A shorter list is faster to read than to filter. */
+const FILTER_MIN_ITEMS = 7;
 
-    // Recursively flatten nested items
-    if (item.items?.length) {
-      result.push(...flattenItems(item.items));
-    }
+function clearStaleHash() {
+  if (window.location.hash) {
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}`
+    );
   }
+}
 
-  return result;
+const CATEGORY_HEADERS: Record<
+  string,
+  { description: string; descriptionCn: string; title: string; titleCn: string }
+> = {
+  api: {
+    description: 'Browse Plate core, React, and document APIs.',
+    descriptionCn: '浏览 Plate 核心、React 与文档 API。',
+    title: 'API',
+    titleCn: 'API',
+  },
+  example: {
+    description: 'Browse runnable Plate integration examples.',
+    descriptionCn: '浏览可运行的 Plate 集成示例。',
+    title: 'Examples',
+    titleCn: '示例',
+  },
+  plugin: {
+    description: 'Browse editor plugins, behaviors, and UI primitives.',
+    descriptionCn: '浏览编辑器功能插件与 UI 原语。',
+    title: 'Plugins',
+    titleCn: '插件',
+  },
 };
 
-// Recursive function to filter items including nested ones
-const filterItems = (
-  items: SidebarNavItem[],
-  filter: string
-): SidebarNavItem[] => {
-  return items.reduce<SidebarNavItem[]>((acc, item) => {
-    const itemMatches =
-      item.title?.toLowerCase().includes(filter) ||
-      item.titleCn?.toLowerCase().includes(filter) ||
-      item.description?.toLowerCase().includes(filter);
-
-    // If the parent item matches, include ALL its children without filtering
-    // Otherwise, recursively filter nested items
-    const filteredNestedItems = item.items
-      ? itemMatches
-        ? item.items // Show all children if parent matches
-        : filterItems(item.items, filter) // Filter children if parent doesn't match
-      : undefined;
-
-    // Include the item if it matches OR has matching nested items
-    if (
-      itemMatches ||
-      (filteredNestedItems && filteredNestedItems.length > 0)
-    ) {
-      acc.push({
-        ...item,
-        ...(filteredNestedItems && { items: filteredNestedItems }),
-      });
-    }
-
-    return acc;
-  }, []);
-};
+const GRID_COPY = {
+  cn: {
+    anchor: (title: string) => `${title}的链接`,
+    clear: '清除筛选',
+    count: (shown: number, total: number) => `显示 ${shown} / ${total}`,
+    empty: (query: string) => `没有与 "${query}" 匹配的结果`,
+    emptyHint: '试试更短的关键词，或清除筛选查看全部内容。',
+    label: '按标题、描述或分类筛选',
+    placeholder: '筛选...',
+    sections: '分类',
+  },
+  en: {
+    anchor: (title: string) => `Link to ${title}`,
+    clear: 'Clear filter',
+    count: (shown: number, total: number) => `Showing ${shown} of ${total}`,
+    empty: (query: string) => `No results for "${query}"`,
+    emptyHint: 'Try a shorter term, or clear the filter to see everything.',
+    label: 'Filter by title, description, or section',
+    placeholder: 'Filter...',
+    sections: 'Sections',
+  },
+} as const;
 
 export function NavItemCard({
   category,
@@ -84,26 +106,42 @@ export function NavItemCard({
   item: SidebarNavItem;
 }) {
   const locale = useLocale();
-  const Icon = getDocIcon(item, category) ?? CircleDashedIcon;
+  const showIcon = category !== 'api';
+  const Icon = showIcon ? (getDocIcon(item, category) ?? FileTextIcon) : null;
   const title = getLocalizedNavTitle(item, locale);
 
   return (
     <Link
       key={item.href}
-      className="rounded-lg"
-      href={hrefWithLocale(item.href!, locale)}
+      className="block min-w-0 rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      href={hrefWithLocale(
+        item.href ?? failInvariant('Expected value to be defined'),
+        locale
+      )}
     >
-      <Card className="h-full bg-muted/30 p-0 transition-shadow duration-200 hover:shadow-md">
-        <CardContent className="flex gap-2 p-2">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-white">
-            {createElement(Icon, { className: 'size-5 text-neutral-800' })}
-          </div>
-          <div className="space-y-0">
-            <CardTitle className="mt-0.5 line-clamp-1 font-medium text-base">
+      <Card className="h-full min-w-0 border-border/70 bg-card/60 p-0 shadow-none transition-colors hover:border-foreground/20 hover:bg-muted/40">
+        <CardContent
+          className={cn(
+            'flex min-w-0 items-start',
+            showIcon ? 'gap-3 p-3' : 'px-4 py-3.5'
+          )}
+        >
+          {Icon ? (
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background">
+              {createElement(Icon, { className: 'size-5 text-foreground/80' })}
+            </div>
+          ) : null}
+          <div
+            className={cn(
+              'min-w-0 flex-1',
+              showIcon ? 'space-y-0.5' : 'space-y-1'
+            )}
+          >
+            <CardTitle className="text-sm leading-snug font-medium wrap-anywhere">
               {title}
             </CardTitle>
             {item.description && (
-              <p className="line-clamp-1 text-muted-foreground text-sm">
+              <p className="line-clamp-2 text-xs leading-snug text-pretty text-muted-foreground">
                 {item.description}
               </p>
             )}
@@ -116,83 +154,235 @@ export function NavItemCard({
 
 export function NavItemsGrid({
   category,
-  showFilter = true,
+  footer,
+  groups: initialGroups,
+  roots,
 }: {
   category: string;
-  showFilter?: boolean;
+  groups: SidebarNavItem[];
+  footer?: ReactNode;
+  roots?: SidebarNavItem[];
 }) {
   const [filter, setFilter] = useState('');
+  const filterRef = useRef<HTMLInputElement>(null);
   const locale = useLocale();
-  const items = useDedupeNavItems(getDocsCategoryGroups(category));
+  const copy = GRID_COPY[locale === 'cn' ? 'cn' : 'en'];
+  const groups = useDedupeNavItems(initialGroups);
 
-  const filteredItems = showFilter
-    ? items
-        .map((group) => ({
-          ...group,
-          items: group.items
-            ? filterItems(group.items, filter.toLowerCase())
-            : undefined,
-        }))
-        .filter((group) => group.items && group.items?.length > 0)
-    : items;
+  useSlashFocus(filterRef);
+
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+
+    if (!hash) return;
+
+    let id = hash;
+
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      // Keep raw hash when it contains invalid percent-encoding.
+    }
+
+    const target = document.getElementById(id);
+
+    if (target) {
+      target.scrollIntoView({ block: 'start' });
+    }
+  }, []);
+
+  const allSections = useMemo(() => {
+    const lastGroup = groups.at(-1);
+
+    return getNavSections(
+      lastGroup && roots?.length
+        ? [
+            ...groups.slice(0, -1),
+            { ...lastGroup, items: [...(lastGroup.items ?? []), ...roots] },
+          ]
+        : groups
+    );
+  }, [groups, roots]);
+  const query = filter.trim();
+  const sections = useMemo(
+    () => filterNavSections(allSections, query),
+    [allSections, query]
+  );
+  const shownCount = countNavCards(sections);
+  const totalCount = countNavCards(allSections);
+  const showFilter = totalCount >= FILTER_MIN_ITEMS;
+
+  const clearFilter = () => {
+    clearStaleHash();
+    setFilter('');
+    filterRef.current?.focus();
+  };
+
+  const header = CATEGORY_HEADERS[category];
+  const pageTitle = header
+    ? locale === 'cn'
+      ? header.titleCn
+      : header.title
+    : undefined;
+  const pageDescription = header
+    ? locale === 'cn'
+      ? header.descriptionCn
+      : header.description
+    : undefined;
 
   return (
-    <div className="py-6 lg:py-8">
-      <div className="mb-6 space-y-4">
-        <div className="font-bold">
-          <DocBreadcrumb
-            value={category}
-            placeholder="Search"
-            items={getDocSections()}
-          />
-        </div>
-        {showFilter && (
-          <Input
-            className={cn(
-              'h-10 max-w-sm rounded-lg bg-muted/50 px-3 py-1 text-base text-muted-foreground shadow-none focus-visible:ring-transparent'
-            )}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter..."
-          />
-        )}
-      </div>
-      <div className="space-y-16">
-        {filteredItems.map((group, index) => (
-          <div key={index}>
-            {group.title && (
-              <div className="group relative">
-                <H3
-                  id={group.title.toLowerCase().replace(/ /g, '-')}
-                  className="mb-4 scroll-mt-20"
-                >
-                  <a
-                    className={cn(
-                      'opacity-0 hover:opacity-100 group-hover:opacity-100'
-                    )}
-                    onClick={(e) => e.stopPropagation()}
-                    href={`#${group.title.toLowerCase().replace(/ /g, '-')}`}
-                  >
-                    <div className="-left-5 -translate-y-1/2 absolute top-1/2 pr-1 leading-none">
-                      <Icons.pragma className="size-4 text-muted-foreground" />
-                    </div>
-                  </a>
-                  {getLocalizedNavTitle(group, locale)}
-                </H3>
-              </div>
-            )}
-            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-              {group.items &&
-                flattenItems(group.items).map((item) => (
-                  <NavItemCard
-                    key={item.href}
-                    category={category}
-                    item={item}
-                  />
-                ))}
-            </div>
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-6 lg:py-8">
+        {pageTitle ? (
+          <div className="mb-6 flex flex-col gap-2">
+            <h1 className="scroll-m-24 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-balance sm:text-3xl">
+              {pageTitle}
+            </h1>
+            {pageDescription ? (
+              <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-base sm:text-balance">
+                {pageDescription}
+              </p>
+            ) : null}
           </div>
-        ))}
+        ) : null}
+        {showFilter && (
+          <div className="mb-4">
+            <InputGroup className="h-10 rounded-lg bg-background shadow-none sm:h-9 sm:max-w-sm pointer-coarse:h-10">
+              <InputGroupAddon>
+                <SearchIcon aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={filterRef}
+                aria-keyshortcuts="/"
+                aria-label={copy.label}
+                autoComplete="off"
+                className="scroll-mt-32 text-base md:text-sm pointer-coarse:text-base"
+                placeholder={copy.placeholder}
+                spellCheck={false}
+                value={filter}
+                onChange={(event) => {
+                  clearStaleHash();
+                  setFilter(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return;
+                  if (filter) {
+                    clearStaleHash();
+                    setFilter('');
+                  } else {
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              {filter ? (
+                <InputGroupAddon align="inline-end">
+                  {query ? (
+                    <span
+                      aria-hidden
+                      className="text-xs font-normal whitespace-nowrap tabular-nums"
+                    >
+                      {copy.count(shownCount, totalCount)}
+                    </span>
+                  ) : null}
+                  <InputGroupButton
+                    aria-label={copy.clear}
+                    className="extend-touch-target"
+                    size="icon-xs"
+                    title={copy.clear}
+                    onClick={clearFilter}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : (
+                <InputGroupAddon
+                  aria-hidden
+                  align="inline-end"
+                  className="hidden group-focus-within/input-group:hidden md:flex pointer-coarse:hidden"
+                >
+                  <kbd className="pointer-events-none flex h-5 min-w-5 items-center justify-center border bg-muted/60 px-1 font-sans text-[0.7rem]">
+                    /
+                  </kbd>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+            <p className="sr-only" role="status">
+              {query ? copy.count(shownCount, totalCount) : ''}
+            </p>
+          </div>
+        )}
+        {allSections.length > 1 && sections.length > 0 ? (
+          <NavItemsSectionStrip
+            label={copy.sections}
+            locale={locale}
+            sections={sections}
+          />
+        ) : null}
+        {query && shownCount === 0 ? (
+          <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed px-6 py-12 text-center">
+            <div className="flex max-w-full flex-col gap-1">
+              <p className="text-sm font-medium wrap-anywhere">
+                {copy.empty(query)}
+              </p>
+              <p className="text-sm text-pretty text-muted-foreground">
+                {copy.emptyHint}
+              </p>
+            </div>
+            <Button
+              className="pointer-coarse:h-9"
+              size="sm"
+              variant="outline"
+              onClick={clearFilter}
+            >
+              {copy.clear}
+            </Button>
+          </div>
+        ) : null}
+        <div className="space-y-12">
+          {sections.map(({ cards, group }, sectionIndex) => {
+            const groupTitle = getLocalizedNavTitle(group, locale);
+            const hideDuplicateHeading =
+              sectionIndex === 0 &&
+              Boolean(pageTitle) &&
+              groupTitle === pageTitle;
+            const groupId = getNavSectionId(group);
+
+            return (
+              <section key={group.title ?? group.items?.[0]?.href}>
+                {group.title && !hideDuplicateHeading && (
+                  <h2
+                    id={groupId}
+                    className="group mb-4 flex scroll-mt-30 items-baseline gap-2 font-heading text-xl font-semibold tracking-tight"
+                  >
+                    <span className="min-w-0 text-balance wrap-anywhere">
+                      {groupTitle}
+                    </span>
+                    <span className="shrink-0 text-sm font-normal tracking-normal text-muted-foreground tabular-nums">
+                      {cards.length}
+                    </span>
+                    <a
+                      aria-label={copy.anchor(groupTitle ?? group.title)}
+                      className="extend-touch-target mt-0.5 -ml-1 shrink-0 self-start rounded-sm p-1 text-muted-foreground/35 transition-colors outline-none group-hover:text-muted-foreground hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none pointer-coarse:text-muted-foreground"
+                      href={`#${groupId}`}
+                    >
+                      <Icons.pragma aria-hidden className="size-4" />
+                    </a>
+                  </h2>
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {cards.map((item) => (
+                    <NavItemCard
+                      key={item.href}
+                      category={category}
+                      item={item}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+        {footer}
       </div>
     </div>
   );

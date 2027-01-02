@@ -1,0 +1,57 @@
+---
+title: "Serialize"
+description: "Serialize Plate documents to JSON strings with incremental per-page caching."
+---
+
+Import `serializeJson` from `platejs/serialize` when saving or transmitting a document as JSON text instead of calling `JSON.stringify(valueOf(editor))`.
+
+```typescript
+import { type Editor, hasEdits } from "platejs";
+import { serializeJson } from "platejs/serialize";
+
+export function watchSerializedDraft(
+  editor: Editor,
+  onSave: (json: string) => void
+) {
+  return editor.subscribe((receipt) => {
+    if (!hasEdits(receipt)) return;
+    onSave(serializeJson(editor));
+  });
+}
+```
+
+## API
+
+#### `serializeJson(reader: Reader, part?: 'document' | 'children') => string`
+
+Return the JSON text for what `valueOf(reader)` produces, or only its `children` array when `part` is `'children'`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `reader` | `Reader` | Required | An `Editor`, `EditorState`, or `Transaction`. |
+| `part` | `'document' \| 'children'` | `'document'` | Pass `'document'` for the full `DocumentJSON` object or `'children'` for only `value.children`. |
+
+```typescript
+import { createEditor, ParagraphPlugin } from "platejs";
+import { serializeJson } from "platejs/serialize";
+
+const editor = createEditor({
+  initialValue: [{ type: "paragraph", children: [{ text: "Draft" }] }],
+  plugins: [ParagraphPlugin],
+});
+
+const documentJson = serializeJson(editor);
+const childrenJson = serializeJson(editor, "children");
+```
+
+## Incremental caching
+
+`serializeJson` produces the exact same string as `JSON.stringify(valueOf(reader))` (or `JSON.stringify(valueOf(reader).children)` for `'children'`), while avoiding full-document re-serialization on every save:
+
+- **Per-page tree cache:** Unchanged eligible pages of the main `children` tree (up to 32,768 UTF-16 code units per leaf) keep their serialized JSON across edits. Oversized leaves above that cap and top-level fields outside `children` (such as named `roots`, `meta`, or `records`) are serialized again on a fresh document snapshot, while preserving exact output parity with `JSON.stringify(valueOf(reader))`.
+- **Snapshot reuse:** The editor host caches the latest serialized `children` and `document` strings for the current `valueOf(reader)` snapshot. Repeated calls on an unchanged snapshot return the cached string without extra work.
+- **Plugin export contributions:** When a plugin modifies the exported `DocumentJSON` through a `core.exportValue` contribution, `serializeJson` falls back to `JSON.stringify` on the modified value so custom exports stay accurate.
+
+## Exports
+
+<ApiReference entrypoint="platejs/serialize" symbols={['serializeJson']} />

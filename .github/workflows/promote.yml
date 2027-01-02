@@ -8,6 +8,11 @@ on:
         required: false
         default: true
         type: boolean
+      absorb_main_ours:
+        description: 'GA cutover only: verify origin/v53 exists and merge origin/main into next with -s ours before creating the promote PR.'
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -19,6 +24,7 @@ jobs:
   promote:
     name: Promote next to main
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.ref == 'refs/heads/next'
     permissions:
       contents: write
@@ -34,12 +40,50 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       - name: 📥 Checkout next
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: next
           fetch-depth: 0
           persist-credentials: false
           token: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+
+      - name: 🧬 Absorb main history (-s ours)
+        if: inputs.absorb_main_ours
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if ! git ls-remote --exit-code --heads "$REPO_URL" refs/heads/v53 >/dev/null 2>&1; then
+            echo "::error::refs/heads/v53 does not exist. Cut and push the v53 legacy maintenance branch from origin/main before running promote.yml with absorb_main_ours=true."
+            exit 1
+          fi
+
+          git fetch --no-tags "$REPO_URL" \
+            "+refs/heads/v53:refs/remotes/origin/v53" \
+            "+refs/heads/main:refs/remotes/origin/main"
+
+          if ! git merge-base --is-ancestor origin/main origin/v53; then
+            echo "::error::origin/v53 does not contain origin/main. Update or recut v53 from origin/main before absorbing main into next."
+            exit 1
+          fi
+
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "origin/main is already an ancestor of next; skipping -s ours absorb."
+            exit 0
+          fi
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run: verified refs/heads/v53 contains origin/main; would run git merge -s ours origin/main."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit -s ours origin/main -m "chore: absorb v53 main history keeping v54 next tree for GA [skip release]"
 
       - name: 📦 Monorepo install
         uses: ./.github/actions/pnpm-install
@@ -52,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ -f .changeset/pre.json ]]; then
+          if [[ -f .changeset/pre.json ]] && grep -q '"mode"[[:space:]]*:[[:space:]]*"pre"' .changeset/pre.json; then
             pnpm changeset pre exit
           else
             echo "Already out of pre-release mode."
@@ -63,7 +107,7 @@ jobs:
       - name: 🔎 Read stable version
         id: version
         run: |
-          VERSION=$(node -e "const { version } = require('./packages/plate/package.json'); console.log(version.split('-')[0]);")
+          VERSION=$(node -e "const { version } = require('./packages/platejs/package.json'); console.log(version.split('-')[0]);")
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Promoting to v${VERSION}."
 
@@ -83,14 +127,19 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git add -A
 
           if git diff --cached --quiet; then
             echo "No version changes to commit."
           else
             git commit -m "chore: exit beta pre-release mode for v${VERSION} [skip release]"
-            git push origin next
+          fi
+
+          AHEAD_COUNT=$(git rev-list --count origin/next..HEAD)
+          if [[ "$AHEAD_COUNT" -gt 0 ]]; then
+            git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" next
+          else
+            echo "No new commits on next to push."
           fi
 
       - name: 🔀 Create promote PR
@@ -111,6 +160,7 @@ jobs:
 
       - name: 🧾 Summary
         env:
+          ABSORB_MAIN_OURS: ${{ inputs.absorb_main_ours }}
           DRY_RUN: ${{ inputs.dry_run }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -119,11 +169,8 @@ jobs:
             echo ""
             echo "- Version: \`v${VERSION}\`"
             echo "- Dry run: \`${DRY_RUN}\`"
+            echo "- Absorb main (-s ours): \`${ABSORB_MAIN_OURS}\`"
             echo "- Next: review and merge the promote PR with **Create a merge commit**."
             echo ""
-            echo "After the promote PR lands on main and release.yml publishes latest, run the release-lanes skill to sync main into next and verify the beta lane:"
-            echo '```bash'
-            echo 'release-lanes sync'
-            echo "# then follow the release-lanes skill"
-            echo '```'
+            echo "After the promote PR lands on main and release.yml publishes latest, run the release-lanes skill in sync mode. It syncs main directly into next, restores beta pre mode in the sync commit when needed, and verifies the beta lane."
           } >> "$GITHUB_STEP_SUMMARY"

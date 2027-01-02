@@ -1,254 +1,439 @@
 ---
 title: 插件快捷键
-description: 学习如何配置键盘快捷键。
+description: 在 Plate 插件上配置键盘快捷键。
 ---
 
-键盘快捷键是实现快速高效编辑工作流的关键。Plate 允许您轻松为编辑器插件定义和自定义快捷键。
+插件快捷键将按键组合映射到通过 `definePlugin({ build })` 中的 `keymap(...)` 贡献的处理程序。本指南涵盖快捷键绑定、覆盖、优先级、只读模式启用以及 UI 快捷键标签。
 
-## 定义快捷键
+## 文档编辑快捷键 [#document-edit-shortcuts]
 
-在创建或配置插件时（例如使用 `createPlatePlugin().extend({...})` 或 `ExistingPlugin.configure({...})`），您可以为任何插件添加或修改快捷键。快捷键定义在插件配置的 `shortcuts` 字段中。
+在 `build()` 内部使用 `keymap` 声明快捷键，并在处理程序中执行文档编辑：
 
-有两种主要方式定义快捷键行为：
+```tsx title="plugins/signature-plugin.tsx" showLineNumbers
+import { definePlugin, keymap, insertText } from 'platejs';
 
-### 1. 关联插件方法（推荐）
-
-创建快捷键最直接的方式是将其关联到插件中已有的方法。这可以是 [transform 方法](/docs/plugin-methods#extendtransforms) 或 [API 方法](/docs/plugin-methods#extendapi)。transform 是修改编辑器状态的函数（例如切换标记、插入元素），而 API 方法提供其他功能。
-
-操作步骤：
-1. 确保 `shortcuts` 配置对象中的快捷键名称与方法名称匹配（例如名为 `toggle` 的快捷键会查找名为 `toggle` 的 transform，如果没有 transform 则查找名为 `toggle` 的 API 方法）。
-2. 提供快捷键的 `keys`（按键组合）。
-
-当按下指定按键时，Plate 会自动找到并调用对应方法。
-
-```tsx title="plugins/my-document-plugin.ts"
-import { createPlatePlugin, Key } from 'platejs/react';
-
-// 示例：包含 transform 和 API 的简化插件
-export const MyDocumentPlugin = createPlatePlugin({
-  key: 'doc',
-})
-// 定义 editor.tf.doc.format()
-.extendTransforms(({ editor, type }) => ({
-  format: () => {
-    editor.tf.normalize({ force: true });
-  },
-}))
-// 定义 editor.api.doc.format()
-.extendApi(({ editor, type }) => ({
-  save: async () => {
-    // 保存文档
-    // await fetch(...);
-  },
-}))
-.extend({ // 或使用 .configure() 扩展现有插件
-  shortcuts: {
-    // 这会调用 editor.tf.doc.format()
-    format: {
-      keys: [[Key.Mod, Key.Shift, 'f']], // 例如 Cmd/Ctrl + Shift + F
-    },
-    // 这会调用 editor.api.doc.save()
-    save: {
-      keys: [[Key.Mod, 's']], // 例如 Cmd/Ctrl + S
-    },
-  },
+export const SignaturePlugin = definePlugin({
+  key: 'signature',
+  build: () => [
+    keymap('signature', {
+      insertSignature: {
+        handler: ({ editor }) => {
+          editor.update((tx) => {
+            insertText(tx, ' - Signed');
+          });
+          return true;
+        },
+        keys: 'mod+shift+s',
+      },
+    }),
+  ],
 });
 ```
 
-<Callout type="info">
-  快捷键名称（例如示例中的 `toggle`）非常重要，Plate 用它来定位插件上的匹配方法。它首先查找 transform 方法，如果没有找到则回退到 API 方法。
+按下 `Mod+Shift+S` 会执行 `insertSignature`，该函数通过 `editor.update(...)` 编辑文档。
+
+## 快捷键的解析机制 [#how-shortcuts-resolve]
+
+Plate 在插件设置期间会编译一个不可变的有序表，并为每个可编辑根安装一个分发器（dispatcher）。从 `build()` 中使用 `keymap(pluginKey, shortcuts)` 贡献按键绑定。在解析时，Plate 会将每个快捷键以 `${pluginKey}.${shortcutName}` 命名空间化。
+
+| 字段 | 含义 |
+| --- | --- |
+| `keys` | 由 Plate 的 realm 感知匹配器编译的按键组合。可以使用字符串（如 `'mod+b'`），或数组（如 `['mod+b', 'ctrl+b']`）以支持多种组合。设置为 `null` 可清除该命名绑定的按键。 |
+| `handler` | 接收 `{ editor, event, options, state, store, viewStore }` 的回调函数。 |
+| `priority` | 快捷键局部优先级。默认为 `0`。 |
+| `readOnly` | 可选布尔值，允许快捷键在只读、块只读和作者预览视图中运行。默认为 `false`。 |
+| `null` | 从插件中移除该命名快捷键。 |
+
+如果按键事件报告 `isComposing` 或携带 keyCode `229`（WebKit 在确认 IME 输入法组合的 Enter 键时发送的代码），Plate 不会运行任何快捷键。插件的 `on.keyDown` 处理程序仍会接收该事件。
+
+与 `mod` 绑定的单个数字键会匹配美式键盘布局上的该数字键，无论 Shift 或键盘布局赋予它什么字符。因此，`mod+shift+0` 会在 Windows 上触发（在 Windows 上 Shift 会让该键报告 `)`），而 `mod+1` 会在法语键盘上触发（在该键盘上该键报告 `&`）。在 Windows 和 Linux 上（`mod` 为 Control），添加了 `alt` 的绑定仅在按键实际输入该数字时才匹配。Windows 会将 Control 配合 Alt 识别为 AltGr，这在许多布局上用于输入字符。在 Apple 平台上，当 Option 产生变音符号或特殊字符时，`Cmd+Option+<letter>` 和 `Ctrl+Option+<letter>` 会回退到物理键码；单纯的 `Cmd+<letter>` 和裸 `Option+<letter>` 则绝不会回退，因此 AZERTY 和 QWERTZ 布局能保持无冲突。若要根据物理位置绑定按键（无论其输入什么字符），请编写其键码，例如 `mod+alt+digit1` 或 `mod+alt+keyc`。
+
+## 只读辅助函数快捷键 [#read-only-helper-shortcuts]
+
+在 `keymap` 处理程序中直接调用独立的读取或检查辅助函数，并在快捷键应在只读视图中运行时设置 `readOnly: true`。
+
+```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
+import {
+  type Editor,
+  definePlugin,
+  keymap,
+  span,
+  textOf,
+} from 'platejs';
+
+export const logEditorText = (editor: Editor) => {
+  console.info('Editor text:', textOf(editor, span(0, editor.doc.size())));
+};
+
+export const InspectPlugin = definePlugin({
+  key: 'inspect',
+  build: () => [
+    keymap('inspect', {
+      logText: {
+        handler: ({ editor }) => {
+          logEditorText(editor);
+        },
+        keys: 'mod+alt+l',
+        readOnly: true,
+      },
+    }),
+  ],
+});
+```
+
+按下 `Mod+Alt+L` 会调用 `logEditorText(editor)`。
+
+<Callout type="info" title="复用独立辅助函数">
+  导出独立函数（例如 `logEditorText(editor)`），并直接从 `keymap` 处理程序和工具栏按钮中调用它们。
 </Callout>
 
-### 2. 使用自定义处理函数
+## 自定义处理程序 [#custom-handlers]
 
-对于需要更复杂逻辑、依赖键盘事件或没有与现有 transform 名称直接一对一映射的操作，您可以提供自定义 `handler` 函数。当快捷键激活时，此函数将被执行。
+当快捷键不适用于当前选区或编辑器状态时，从处理程序返回 `false`，这样 Plate 会尝试下一个匹配的绑定，或让浏览器处理该按键。
 
-```tsx title="plugins/custom-logger-plugin.ts"
-import { createPlatePlugin, Key } from 'platejs/react';
+```tsx title="plugins/draft-plugin.tsx" showLineNumbers
+import { definePlugin, keymap, span, textOf } from 'platejs';
 
-export const CustomLoggerPlugin = createPlatePlugin({
-  key: 'customLogger',
-}).extend({
-  shortcuts: {
-    logEditorState: {
-      keys: [[Key.Mod, Key.Alt, 's']], // 例如 Cmd/Ctrl + Alt + S
-      handler: ({ editor, event, eventDetails }) => {
-        // 'editor' 是 PlateEditor 实例
-        // 'event' 是原始 KeyboardEvent
-        // 'eventDetails' 提供来自热键库的更多上下文
-        console.info('当前编辑器值:', editor.children);
-        console.info('按下的按键:', eventDetails.keys);
-        // 您可能希望阻止其他操作或浏览器默认行为
-        // event.preventDefault();
+export const DraftPlugin = definePlugin({
+  key: 'draft',
+  build: () => [
+    keymap('draft', {
+      saveDraft: {
+        handler: ({ editor }) => {
+          const text = textOf(editor, span(0, editor.doc.size()));
+
+          if (text.trim().length === 0) return false;
+
+          console.info('Draft text:', text);
+
+          return true;
+        },
+        keys: 'mod+s',
       },
-    },
-  },
+    }),
+  ],
 });
 ```
 
-## 快捷键配置属性
+| 处理程序返回值 | 行为 |
+| --- | --- |
+| `false` | 未处理。Plate 不干预事件并尝试下一个匹配的快捷键。 |
+| 任何其他值 | 已处理。Plate 调用 `event.preventDefault()` 和 `event.stopPropagation()`，因此该按键不会传递给其他按键处理程序。 |
 
-定义或配置快捷键时，可以在其配置对象中使用以下属性：
+Plate 在 keydown 时运行快捷键。在插件 `keyFacet` 的 `keyDown` 处理程序中，即使处理程序返回 `undefined`，调用 `event.preventDefault()` 也会阻止内置编辑器的键盘操作；如果在调用 `event.preventDefault()` 之后仍希望后续处理程序和内置键盘操作继续运行，请显式返回 `false`。
 
--   `keys`: **必填。** 触发快捷键的按键组合。
-    - 可以是字符串如 `'mod+b'` 或使用 `Key` 枚举的数组以获得更明确的控制（例如 `[[Key.Mod, Key.Shift, 'x']]`）。
-    - `Key.Mod` 是一种便捷方式，在 macOS 上指定 `Cmd`，在其他操作系统上指定 `Ctrl`。
--   `handler`: （可选）当快捷键激活时调用的函数。其签名为：
-    `({ editor: PlateEditor; event: KeyboardEvent; eventDetails: HotkeysEvent; }) => void;`
-    如果省略 `handler`，Plate 将尝试调用与快捷键名称匹配的 transform。
-    **注意**：如果您的 transform 或 handler 返回 `false`（例如未处理），将不会调用 `preventDefault`，允许其他处理程序或浏览器默认行为接管。任何其他返回值将使用默认的 `preventDefault` 行为。
--   `preventDefault`: （可选）布尔值。如果设置为 `true`，则阻止该按键组合的浏览器默认行为（例如 `Mod+B` 通常在浏览器中会加粗文本）。**默认为 `true`**。这适用于大多数编辑器特定的快捷键。设置为 `false` 如果您需要允许浏览器的默认行为或让其他处理程序处理事件，特别是如果您的处理程序可能不总是执行操作（例如在当前上下文中不应用的缩进命令）。
--   `priority`: （可选）数字。如果多个插件为完全相同的 `keys` 定义了快捷键，具有更高 `priority` 数字的快捷键将优先。这对于解决冲突很有用。
--   *（其他选项）*: 您还可以包含与底层 `@udecode/react-hotkeys` 库的 `useHotkeys` 钩子兼容的其他选项，例如 `enabled`、`enableOnContentEditable` 等，以微调行为。
+## 让浏览器处理按键 [#let-the-browser-handle-a-key]
 
-## Plate 插件中的默认快捷键
+已处理的快捷键始终会阻止浏览器自身的默认操作，并且处理程序未返回 `false` 的第一个匹配快捷键将接管该按键。绑定该按键的每个插件都必须允许其穿透。要在每次按键时都保留浏览器的操作，可以通过 `keymap(Plugin.key, { tab: null })` 用 `null` 禁用该快捷键。如果仅希望在某些情况下保留它，请覆盖快捷键处理程序，并在浏览器应该处理该按键时返回 `false`：
 
-许多官方 Plate 插件为其常见操作预配置了快捷键。这些默认值通常链接到插件的内部 transform 方法。目前，以下基本标记插件包含默认快捷键：
+```tsx title="plugins/indent-plugin.tsx" showLineNumbers
+import {
+  IndentPlugin,
+  blockOf,
+  definePlugin,
+  indentIncrease,
+  keymap,
+} from 'platejs';
 
--   **BoldPlugin**: `Mod+B`
--   **ItalicPlugin**: `Mod+I`
--   **UnderlinePlugin**: `Mod+U`
+export const AppIndentPlugin = definePlugin({
+  key: 'appIndent',
+  requires: [IndentPlugin],
+  build: () => [
+    keymap(IndentPlugin.key, {
+      tab: {
+        keys: 'tab',
+        handler: ({ editor }) => {
+          const block = blockOf(editor);
 
-其他插件，如 `CodePlugin`、`StrikethroughPlugin` 等，提供可以轻松链接到快捷键的 transform（例如，`toggle` 快捷键将链接到 `editor.tf.<pluginKey>.toggle()`），但您需要为它们明确定义快捷键 `keys`。
+          if (block?.at === 0) return false;
 
-<Callout type="note">
-  粗体、斜体和下划线的特定默认按键组合在每个插件的默认配置中定义。您始终可以覆盖这些默认值或为其他插件定义快捷键，如果它们不符合您的需求（参见下面的“覆盖和禁用快捷键”）。
-</Callout>
-
-## 管理多个快捷键
-
-单个插件不限于一个快捷键；您可以根据需要定义任意数量：
-
-```tsx title="plugins/my-formatting-tools.ts"
-import { createPlatePlugin, Key } from 'platejs/react';
-
-export const MyFormattingTools = createPlatePlugin({
-  key: 'myFormatting',
-  // 假设存在 transform 如 editor.tf.myFormatting.applyHeader
-  // 和 editor.tf.myFormatting.applyCodeStyle。
-})
-.extend({
-  shortcuts: {
-    applyHeader: {
-      keys: [[Key.Mod, Key.Alt, '1']],
-    },
-    applyCodeStyle: {
-      keys: [[Key.Mod, Key.Alt, 'c']],
-    },
-    // 带有自定义处理函数的快捷键
-    logSomething: {
-      keys: [[Key.Mod, 'l']],
-      handler: () => console.info('来自 MyFormattingTools 的日志记录！'),
-    },
-  },
-});
-```
-
-## 快捷键优先级
-
-如果多个快捷键（可能来自不同插件）配置为使用完全相同的按键组合（例如 `Mod+Shift+P`），快捷键配置对象中的 `priority` 属性决定执行哪个快捷键的操作。
-
-数字越大优先级越高。如果未在快捷键上显式设置 `priority`，则使用其父插件的 `priority` 作为回退。这允许在按键组合重叠时精细控制哪个操作优先。
-
-```tsx
-const PluginA = createPlatePlugin({ key: 'pluginA', priority: 10 }).extend({
-  shortcuts: {
-    doSomethingImportant: {
-      keys: 'mod+shift+p',
-      handler: () => console.info('插件 A: 在 Mod+Shift+P 上的重要操作！'),
-      priority: 100, // 显式，此特定快捷键的高优先级
-    }
-  }
-});
-
-const PluginB = createPlatePlugin({ key: 'pluginB', priority: 20 }).extend({
-  shortcuts: {
-    doSomethingLessImportant: {
-      keys: 'mod+shift+p', // 与 PluginA 的快捷键相同的按键组合
-      handler: () => console.info('插件 B: 在 Mod+Shift+P 上的不太重要的操作。'),
-      // 没有显式的快捷键优先级，将使用 PluginB 的优先级 (20)
-    }
-  }
-});
-
-// 如果两个插件都激活，按下 Mod+Shift+P 将执行 PluginA 的 'doSomethingImportant' 处理程序
-// 因为其快捷键具有更高的优先级 (100 vs 20)。
-```
-
-## 覆盖和禁用快捷键
-
-在配置特定插件时，您可以更改或禁用其快捷键。
-
-**更改插件的快捷键：**
-在配置插件时（例如 `BoldPlugin.configure({ ... })`），您可以通过其名称（如 `toggle`）定义快捷键。如果插件已有该名称的快捷键（可能是默认的），您的新配置将用于该插件。您可以更改其 `keys`，提供新的 `handler`，或调整其他属性。
-
-```tsx
-import { BoldPlugin, Key } from '@platejs/basic-nodes/react';
-
-// BoldPlugin 有一个名为 'toggle' 的默认快捷键（通常是 Mod+B）。
-// 让我们将 BoldPlugin 的按键组合更改为 Mod+Shift+B。
-const MyCustomBoldPlugin = BoldPlugin.configure({
-  shortcuts: {
-    toggle: { // 这会重新配置 BoldPlugin 的 'toggle' 快捷键
-      keys: [[Key.Mod, Key.Shift, 'b']], // 新的按键组合
-      // 原始处理程序（链接到 'toggle' transform）通常会被保留
-      // 除非在此处指定新的 'handler'。
-    },
-  },
-});
-```
-
-**禁用插件的快捷键：**
-在该插件的 `shortcuts` 对象中将快捷键配置设置为 `null`。这将移除该特定快捷键（例如 `ItalicPlugin` 的 `toggle`）。
-
-```tsx
-import { ItalicPlugin } from '@platejs/basic-nodes/react';
-
-// 示例：禁用 ItalicPlugin 的 'toggle' 快捷键
-const MyCustomItalicPlugin = ItalicPlugin.configure({
-  shortcuts: {
-    toggle: null, // 这将移除/禁用 ItalicPlugin 的 'toggle' 快捷键。
-  },
-});
-```
-
-## 全局快捷键（编辑器级别）
-
-除了插件特定的快捷键，您还可以在使用 `createPlateEditor` 创建编辑器时直接在编辑器实例上定义全局快捷键。这些快捷键的行为类似于插件快捷键。
-
-```tsx title="editor-config.ts"
-import { createPlateEditor, Key } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [/* ...您的插件数组... */],
-  shortcuts: {
-    // 全局快捷键，可能用于保存文档
-    saveDocument: {
-      keys: [[Key.Mod, 's']],
-      handler: ({ editor, event }) => {
-        console.info('尝试保存文档内容:', editor.children);
-        // 由于此快捷键的 preventDefault 设置为 false，
-        // 浏览器的保存对话框将默认出现。
-        // 如果您想有条件地阻止浏览器的默认行为
-        // （例如，仅在满足某些条件时阻止保存），
-        // 您可以在处理程序中根据需要调用 event.preventDefault()：
-        // if (shouldPrevent) event.preventDefault();
+          return indentIncrease(editor);
+        },
       },
-      preventDefault: false,
-    },
-    anotherGlobalAction: {
-      keys: [[Key.Ctrl, Key.Alt, 'g']],
-      handler: () => alert('全局操作触发！'),
-    }
-  },
+    }),
+  ],
 });
 ```
-编辑器级别的快捷键通常具有较高的默认优先级，但如果存在冲突，仍可能受到单个插件快捷键的 `priority` 设置的影响。
 
-## 最佳实践
+当 `IndentPlugin` 是 Tab 键的唯一拥有者时，第一个块中的 Tab 键将留给浏览器处理，而在任何其他块中的 Tab 键将对其进行缩进。其他插件也会绑定 Tab 键，例如 `ListPlugin`、`TablePlugin` 和 `CodeBlockPlugin`，因此在安装它们时需要以相同的方式包装它们的 Tab 快捷键。
 
--   **链接到 Transform**：为了清晰和保持代码 DRY，通过将快捷键名称与 transform 名称匹配，将快捷键链接到现有的 transform 方法。
--   **`preventDefault`**：大多数编辑器快捷键应阻止该按键组合的浏览器默认行为。Plate 通过默认将 `preventDefault` 设置为 `true` 来处理此问题。您通常不需要显式设置它。但是，如果您的快捷键处理程序有条件地执行操作（例如仅在满足某些条件时应用的缩进命令），并且您希望在其他操作不运行时让其他处理程序或浏览器的默认行为接管，请为该快捷键设置 `preventDefault: false`。
--   **保持一致性**：努力实现直观且一致的按键组合。考虑流行文本编辑器中找到的标准快捷键或在应用程序上下文中合乎逻辑的快捷键。
--   **管理冲突的优先级**：如果您预期或遇到多个插件可能尝试处理相同按键组合的情况，请使用 `priority` 属性明确定义哪个快捷键应优先。
--   **提供用户反馈**：对于不立即可见的操作触发的快捷键（如“保存”操作），考虑提供某种形式的用户反馈，例如简短的 [toast](https://ui.shadcn.com/docs/components/sonner) 通知。
+## 只读和查看器快捷键 [#read-only-and-viewer-shortcuts]
+
+插件快捷键默认不会在只读、块只读或作者预览视图中运行。对于查看器安全的操作（例如添加评论或复制链接），请在快捷键上设置 `readOnly: true`。
+
+```tsx title="plugins/viewer-comment-plugin.tsx" showLineNumbers
+import { definePlugin, keymap } from 'platejs';
+import { CommentsPlugin } from 'platejs/comments';
+
+export const ViewerCommentsPlugin = definePlugin({
+  key: 'viewerComments',
+  requires: [CommentsPlugin],
+  build: () => [
+    keymap(CommentsPlugin.key, {
+      comment: {
+        keys: 'mod+shift+m',
+        readOnly: true,
+      },
+    }),
+  ],
+});
+```
+
+- 使用 `keymap(Plugin.key, ...)` 重新映射 `keys` 或 `priority` 会保留 `readOnly: true`；替换 `handler` 会重置 `readOnly`，除非你再次设置 `readOnly: true`。
+- 禁用的编辑器（`<PlateView disabled />`）会阻止所有快捷键和 keydown 处理程序，包括 `readOnly: true` 的快捷键。
+- 未禁用的只读编辑器在编辑器根获得焦点时，以及当焦点在交互控件之外而浏览器选区位于只读编辑器内部时，都会分发查看器快捷键。
+
+## 配置现有快捷键 [#configure-existing-shortcuts]
+
+配置命名快捷键以更改其按键组合。
+
+```tsx title="plugins/basic-marks.tsx" showLineNumbers
+import { BoldPlugin, definePlugin, keymap } from 'platejs';
+
+export const AppBoldPlugin = definePlugin({
+  key: 'appBold',
+  requires: [BoldPlugin],
+  build: () => [
+    keymap(BoldPlugin.key, {
+      toggle: {
+        keys: 'mod+shift+b',
+      },
+    }),
+  ],
+});
+```
+
+已配置的快捷键会保留你省略的每个字段。
+
+将快捷键设置为 `null` 可将其移除。
+
+```tsx title="plugins/basic-marks.tsx" showLineNumbers
+import { ItalicPlugin, definePlugin, keymap } from 'platejs';
+
+export const AppItalicPlugin = definePlugin({
+  key: 'appItalic',
+  requires: [ItalicPlugin],
+  build: () => [
+    keymap(ItalicPlugin.key, {
+      toggle: null,
+    }),
+  ],
+});
+```
+
+`null` 值会从已编译的快捷键集中移除 `italic.toggle`。
+
+## 在 UI 中显示快捷键 [#show-a-shortcut-in-ui]
+
+从 `pluginShortcuts(editor, plugin)` 读取插件的按键，而不是重新编写它们，这样重新绑定的快捷键会自动更改其标签，而移除的快捷键则不会显示任何内容。
+
+在复制的 Plate UI 组件中，将解析后的按键传递给来自 `@/hooks/use-shortcut-props` 的 `useShortcutProps`。它会计算 `aria-keyshortcuts`，格式化 Apple 修饰符符号（`⇧⌘X`）或 `Ctrl+...` 标签，并在挂载后将快捷键附加到提示框（tooltip）：
+
+```tsx title="components/clear-formatting-button.tsx" showLineNumbers
+'use client';
+
+import { hasPlugin, pluginShortcuts } from 'platejs';
+import {
+  FormattingPlugin,
+  formattingClear,
+} from 'platejs';
+import {
+  useEditor,
+  useEditorReadOnly,
+} from 'platejs/react';
+
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function ClearFormattingButton() {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const disabled = readOnly || !hasPlugin(editor, FormattingPlugin);
+  const tooltipProps = { tooltip: 'Clear formatting' };
+  const clearKeys = disabled
+    ? undefined
+    : pluginShortcuts(editor, FormattingPlugin).find((s) => s.name === 'clear')
+        ?.keys;
+  const shortcutProps = useShortcutProps(tooltipProps, clearKeys);
+
+  return (
+    <ToolbarButton
+      {...tooltipProps}
+      {...shortcutProps}
+      disabled={disabled}
+      onClick={() => formattingClear(editor)}
+    >
+      Clear
+    </ToolbarButton>
+  );
+}
+```
+
+对于无样式按钮（headless buttons）或自定义事件处理程序，从 `platejs/dom` 导入 `ariaKeyShortcuts`、`usesAppleDOMHotkeys` 和 `isHotkey`。`ariaKeyShortcuts` 将按键转换为 ARIA `aria-keyshortcuts` 值，例如 `Control+Shift+X`。`isHotkey(spec, event)` 使用与插件快捷键相同的 realm 感知且对 AltGr 安全的匹配器来检查键盘事件：
+
+```tsx title="components/bold-button.tsx" showLineNumbers
+'use client';
+
+import { hasPlugin, pluginShortcuts } from 'platejs';
+import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
+import { BoldPlugin, boldToggle } from 'platejs';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+export function BoldButton() {
+  const editor = useEditor();
+  const keys = hasPlugin(editor, BoldPlugin)
+    ? pluginShortcuts(editor, BoldPlugin).find((s) => s.name === 'toggle')?.keys
+    : undefined;
+  const [platform, setPlatform] = React.useState<'apple' | 'standard'>();
+
+  React.useEffect(() => {
+    setPlatform(usesAppleDOMHotkeys(window) ? 'apple' : 'standard');
+  }, []);
+
+  const shortcuts =
+    keys && platform ? ariaKeyShortcuts(keys, { platform }) : undefined;
+
+  return (
+    <button
+      type="button"
+      aria-keyshortcuts={shortcuts}
+      disabled={!hasPlugin(editor, BoldPlugin)}
+      title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
+      onClick={() => boldToggle(editor)}
+      onKeyDown={(event) => {
+        if (keys && isHotkey(keys, event)) {
+          event.preventDefault();
+          boldToggle(editor);
+        }
+      }}
+    >
+      B
+    </button>
+  );
+}
+```
+
+通过 `hasPlugin(editor, plugin)` 门控 UI 快捷键读取，以便未安装的插件显示禁用控件且不显示快捷键提示（对于未安装的插件，`pluginShortcuts` 返回 `{}`）。服务器端没有平台概念，因此标签会等待浏览器中的首次渲染。[`MarkToolbarButton`](/docs/components/mark-toolbar-button) 为每个 mark 按钮使用 `useShortcutProps`，并在 Apple 设备上将按键显示为 `⇧⌘X`。
+
+## 多个快捷键 [#multiple-shortcuts]
+
+一个插件可以声明多个快捷键名称。保持每个名称与其应该调用的方法一致。
+
+```tsx title="plugins/review-plugin.tsx" showLineNumbers
+import { definePlugin, keymap } from 'platejs';
+
+export const ReviewPlugin = definePlugin({
+  key: 'review',
+  build: () => [
+    keymap('review', {
+      accept: {
+        handler: () => true,
+        keys: 'mod+alt+a',
+      },
+      reject: {
+        handler: () => true,
+        keys: 'mod+alt+r',
+      },
+    }),
+  ],
+});
+```
+
+这将创建编译后的快捷键 ID `review.accept` 和 `review.reject`。
+
+## 优先级 [#priority]
+
+快捷键优先级默认为 `0`。当两个处理程序使用相同的按键组合且其中一个应该胜出时，请在快捷键上设置优先级。
+
+```tsx title="plugins/priority-plugin.tsx" showLineNumbers
+import { definePlugin, keymap } from 'platejs';
+
+export const PriorityPlugin = definePlugin({
+  key: 'commandMenu',
+  build: () => [
+    keymap('commandMenu', {
+      openCommandMenu: {
+        handler: () => {
+          console.info('Open command menu');
+
+          return true;
+        },
+        keys: 'mod+k',
+        priority: 200,
+      },
+    }),
+  ],
+});
+```
+
+Plate 按照快捷键优先级、插件应用顺序以及声明顺序对编译表进行排序。匹配输入字符（`event.key`）或显式代码的绑定会优先于数字位置或 Apple Option 回退运行，因此在法语键盘上，当 Control 配合 6 键报告 `-` 时，`mod+-` 胜过 `mod+6`。
+
+## 编辑器级别快捷键 [#editor-level-shortcuts]
+
+不属于任何功能插件的编辑器级全局命令可以放在一个小型的应用插件中。
+
+```tsx title="editor.ts" showLineNumbers
+import { createEditor, definePlugin, keymap, span, textOf } from 'platejs';
+
+const WordCountPlugin = definePlugin({
+  key: 'wordCount',
+  build: () => [
+    keymap('wordCount', {
+      reportWordCount: {
+        handler: ({ editor }) => {
+          const words = textOf(editor, span(0, editor.doc.size()))
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+
+          console.info('Word count:', words.length);
+
+          return true;
+        },
+        keys: 'mod+shift+c',
+      },
+    }),
+  ],
+});
+
+export const editor = createEditor({ plugins: [WordCountPlugin] });
+```
+
+这将创建编译后的快捷键 ID `wordCount.reportWordCount`。
+
+## 默认快捷键 [#default-shortcuts]
+
+| 插件 | 快捷键名称 | 按键组合 | 只读 |
+| --- | --- | --- | --- |
+| `BoldPlugin` | `toggle` | `mod+b` | 否 |
+| `ItalicPlugin` | `toggle` | `mod+i` | 否 |
+| `UnderlinePlugin` | `toggle` | `mod+u` | 否 |
+| `FormattingPlugin` | `clear` | `mod+\` | 否 |
+| `FormatPainterPlugin` | `copy` / `disarm` / `paste` | `mod+alt+keyc`, `escape`, `mod+alt+keyv` | `copy` 和 `disarm` |
+| `ParagraphPlugin` | `toggle` | `mod+alt+digit0`, `mod+shift+digit0` | 否 |
+| `NonPrintingPlugin` | `toggle` | `mod+shift+p`, `mod+shift+8` | 是 |
+| `CommentsPlugin` | `comment` | `mod+shift+m` | 是 |
+| `CopilotPlugin` | `accept` | `tab` | 否 |
+| `CopilotPlugin` | `reject` | `escape` | 否 |
+
+其他插件通常提供 `toggle`、`insert` 或特定功能的变换（transforms），但不带默认按键。当这些命令需要支持键盘访问时，可以在你的应用中添加快捷键。
+
+## Pro 和 Business [#pro-and-business]
+
+对于在 CI 中强制执行仅查看（viewer-only）和仅建议（suggestion-only）边界的团队，Plate Business 提供了 [`plate verify`](/docs/business/verify)（`plate verify --suite editor`），它会针对 `readOnly`、`proposeOnly` 和 `accepted` 预览视图对已安装的插件 API、事务和 `readOnly: true` 快捷键进行探测，以捕获意外的文档修改。详见[定价](/pricing)。
+
+## API 参考 [#api-reference]
+
+```ts title="PluginShortcutSpec type"
+
+
+interface KeymapShortcutSpec {
+  readonly handler?: (context: { editor: Editor; event: KeyboardEvent }) => boolean | void;
+  readonly keys?: string | readonly string[] | null;
+  readonly priority?: number;
+  readonly readOnly?: boolean;
+}
+```
+
+传入快捷键规范对象、以按键组合字符串为键的纯处理函数（例如 `{ Tab: ({ editor }) => ... }`），或传入 `null` 以移除绑定。

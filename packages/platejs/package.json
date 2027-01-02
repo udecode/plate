@@ -1,0 +1,744 @@
+{
+  "name": "platejs",
+  "version": "54.0.0",
+  "description": "The document editor SDK with collaboration, AI, and shadcn/ui.",
+  "keywords": [
+    "ai",
+    "collaboration",
+    "document-editor",
+    "docx",
+    "editor",
+    "markdown",
+    "mcp",
+    "offline",
+    "plate",
+    "react",
+    "rich-text-editor",
+    "shadcn",
+    "typescript"
+  ],
+  "homepage": "https://platejs.org",
+  "bugs": {
+    "url": "https://github.com/udecode/plate/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/udecode/plate.git",
+    "directory": "packages/platejs"
+  },
+  "files": [
+    "dist/**/*",
+    "!dist/**/*.map",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "imports": {
+    "#dnd-platform": {
+      "workerd": "./dist/dnd/platform.js",
+      "worker": "./dist/dnd/platform.js",
+      "browser": "./dist/dnd/browser-platform.js",
+      "node": "./dist/dnd/platform.js",
+      "default": "./dist/dnd/platform.js"
+    },
+    "#dnd-platform-source": {
+      "workerd": "./src/features/dnd/platform.ts",
+      "worker": "./src/features/dnd/platform.ts",
+      "browser": "./src/features/dnd/dnd-pointer.ts",
+      "node": "./src/features/dnd/platform.ts",
+      "default": "./src/features/dnd/platform.ts"
+    },
+    "#markdown-entities": {
+      "workerd": "./dist/markdown/entities-server.js",
+      "worker": "./dist/markdown/entities-server.js",
+      "browser": "./dist/markdown/entities-browser.js",
+      "node": "./dist/markdown/entities-server.js",
+      "default": "./dist/markdown/entities-server.js"
+    },
+    "#markdown-entities-source": {
+      "workerd": "./src/markdown/grammar/entities.server.ts",
+      "worker": "./src/markdown/grammar/entities.server.ts",
+      "browser": "./src/markdown/grammar/entities.browser.ts",
+      "node": "./src/markdown/grammar/entities.server.ts",
+      "default": "./src/markdown/grammar/entities.server.ts"
+    },
+    "#react-markup": {
+      "workerd": "./dist/react/server-markup.js",
+      "worker": "./dist/react/server-markup.js",
+      "browser": "./dist/react/browser-markup.js",
+      "node": "./dist/react/server-markup.js",
+      "default": "./dist/react/server-markup.js"
+    },
+    "#react-markup-source": {
+      "workerd": "./src/react/server-markup.ts",
+      "worker": "./src/react/server-markup.ts",
+      "browser": "./src/react/browser-markup.ts",
+      "node": "./src/react/server-markup.ts",
+      "default": "./src/react/server-markup.ts"
+    },
+    "#html-parser": {
+      "workerd": "./dist/html/server-parser.js",
+      "worker": "./dist/html/server-parser.js",
+      "browser": "./dist/html/browser-parser.js",
+      "node": "./dist/html/server-parser.js",
+      "default": "./dist/html/server-parser.js"
+    },
+    "#html-parser-source": {
+      "workerd": "./src/html/server-parser.ts",
+      "worker": "./src/html/server-parser.ts",
+      "browser": "./src/html/browser-parser.ts",
+      "node": "./src/html/server-parser.ts",
+      "default": "./src/html/server-parser.ts"
+    }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./agent/artifacts": {
+      "types": "./dist/agent/artifacts/index.d.ts",
+      "import": "./dist/agent/artifacts/index.js",
+      "default": "./dist/agent/artifacts/index.js"
+    },
+    "./agent/canvas": {
+      "types": "./dist/agent/canvas/index.d.ts",
+      "import": "./dist/agent/canvas/index.js",
+      "default": "./dist/agent/canvas/index.js"
+    },
+    "./agent/memory": {
+      "types": "./dist/agent/memory/index.d.ts",
+      "import": "./dist/agent/memory/index.js",
+      "default": "./dist/agent/memory/index.js"
+    },
+    "./agent/policy": {
+      "types": "./dist/agent/policy/index.d.ts",
+      "import": "./dist/agent/policy/index.js",
+      "default": "./dist/agent/policy/index.js"
+    },
+    "./agent/prompt": {
+      "types": "./dist/agent/prompt/index.d.ts",
+      "import": "./dist/agent/prompt/index.js",
+      "default": "./dist/agent/prompt/index.js"
+    },
+    "./agent/react": {
+      "types": "./dist/agent/react/index.d.ts",
+      "import": "./dist/agent/react/index.js",
+      "default": "./dist/agent/react/index.js"
+    },
+    "./agent/research": {
+      "types": "./dist/agent/research/index.d.ts",
+      "import": "./dist/agent/research/index.js",
+      "default": "./dist/agent/research/index.js"
+    },
+    "./agent/runs": {
+      "types": "./dist/agent/runs/index.d.ts",
+      "import": "./dist/agent/runs/index.js",
+      "default": "./dist/agent/runs/index.js"
+    },
+    "./agent/starter": {
+      "types": "./dist/agent/starter/index.d.ts",
+      "import": "./dist/agent/starter/index.js",
+      "default": "./dist/agent/starter/index.js"
+    },
+    "./ai": {
+      "types": "./dist/ai/index.d.ts",
+      "import": "./dist/ai/index.js",
+      "default": "./dist/ai/index.js"
+    },
+    "./ai/react": {
+      "types": "./dist/ai/react/index.d.ts",
+      "import": "./dist/ai/react/index.js",
+      "default": "./dist/ai/react/index.js"
+    },
+    "./authored": {
+      "types": "./dist/authored/index.d.ts",
+      "import": "./dist/authored/index.js",
+      "default": "./dist/authored/index.js"
+    },
+    "./authored/react": {
+      "types": "./dist/authored/react/index.d.ts",
+      "import": "./dist/authored/react/index.js",
+      "default": "./dist/authored/react/index.js"
+    },
+    "./board": {
+      "types": "./dist/board/index.d.ts",
+      "import": "./dist/board/index.js",
+      "default": "./dist/board/index.js"
+    },
+    "./board/export": {
+      "types": "./dist/board/export/index.d.ts",
+      "import": "./dist/board/export/index.js",
+      "default": "./dist/board/export/index.js"
+    },
+    "./board/react": {
+      "types": "./dist/board/react/index.d.ts",
+      "import": "./dist/board/react/index.js",
+      "default": "./dist/board/react/index.js"
+    },
+    "./code-block/codemirror": {
+      "types": "./dist/code-block/codemirror/index.d.ts",
+      "import": "./dist/code-block/codemirror/index.js",
+      "default": "./dist/code-block/codemirror/index.js"
+    },
+    "./comments": {
+      "types": "./dist/comments/index.d.ts",
+      "import": "./dist/comments/index.js",
+      "default": "./dist/comments/index.js"
+    },
+    "./comments/react": {
+      "types": "./dist/comments/react/index.d.ts",
+      "import": "./dist/comments/react/index.js",
+      "default": "./dist/comments/react/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js",
+      "default": "./dist/core/index.js"
+    },
+    "./database": {
+      "types": "./dist/database/index.d.ts",
+      "import": "./dist/database/index.js",
+      "default": "./dist/database/index.js"
+    },
+    "./database/react": {
+      "types": "./dist/database/react/index.d.ts",
+      "import": "./dist/database/react/index.js",
+      "default": "./dist/database/react/index.js"
+    },
+    "./database/records": {
+      "types": "./dist/database/records/index.d.ts",
+      "import": "./dist/database/records/index.js",
+      "default": "./dist/database/records/index.js"
+    },
+    "./diff": {
+      "types": "./dist/diff/index.d.ts",
+      "import": "./dist/diff/index.js",
+      "default": "./dist/diff/index.js"
+    },
+    "./dnd": {
+      "types": "./dist/dnd/index.d.ts",
+      "import": "./dist/dnd/index.js",
+      "default": "./dist/dnd/index.js"
+    },
+    "./dnd/react": {
+      "types": "./dist/dnd/react/index.d.ts",
+      "import": "./dist/dnd/react/index.js",
+      "default": "./dist/dnd/react/index.js"
+    },
+    "./docx": {
+      "types": "./dist/docx/index.d.ts",
+      "import": "./dist/docx/index.js",
+      "default": "./dist/docx/index.js"
+    },
+    "./docx/paste": {
+      "types": "./dist/docx/paste/index.d.ts",
+      "import": "./dist/docx/paste/index.js",
+      "default": "./dist/docx/paste/index.js"
+    },
+    "./dom": {
+      "types": "./dist/dom/index.d.ts",
+      "import": "./dist/dom/index.js",
+      "default": "./dist/dom/index.js"
+    },
+    "./field": {
+      "types": "./dist/field/index.d.ts",
+      "import": "./dist/field/index.js",
+      "default": "./dist/field/index.js"
+    },
+    "./field/react": {
+      "types": "./dist/field/react/index.d.ts",
+      "import": "./dist/field/react/index.js",
+      "default": "./dist/field/react/index.js"
+    },
+    "./history": {
+      "types": "./dist/history/index.d.ts",
+      "import": "./dist/history/index.js",
+      "default": "./dist/history/index.js"
+    },
+    "./serialize": {
+      "types": "./dist/serialize/index.d.ts",
+      "import": "./dist/serialize/index.js",
+      "default": "./dist/serialize/index.js"
+    },
+    "./html": {
+      "types": "./dist/html/index.d.ts",
+      "import": "./dist/html/index.js",
+      "default": "./dist/html/index.js"
+    },
+    "./ink": {
+      "types": "./dist/ink/index.d.ts",
+      "import": "./dist/ink/index.js",
+      "default": "./dist/ink/index.js"
+    },
+    "./ink/ai": {
+      "types": "./dist/ink/ai/index.d.ts",
+      "import": "./dist/ink/ai/index.js",
+      "default": "./dist/ink/ai/index.js"
+    },
+    "./ink/export": {
+      "types": "./dist/ink/export/index.d.ts",
+      "import": "./dist/ink/export/index.js",
+      "default": "./dist/ink/export/index.js"
+    },
+    "./ink/react": {
+      "types": "./dist/ink/react/index.d.ts",
+      "import": "./dist/ink/react/index.js",
+      "default": "./dist/ink/react/index.js"
+    },
+    "./labs/approvals": {
+      "types": "./dist/labs/approvals/index.d.ts",
+      "import": "./dist/labs/approvals/index.js",
+      "default": "./dist/labs/approvals/index.js"
+    },
+    "./labs/calc": {
+      "types": "./dist/labs/calc/index.d.ts",
+      "import": "./dist/labs/calc/index.js",
+      "default": "./dist/labs/calc/index.js"
+    },
+    "./labs/citations": {
+      "types": "./dist/labs/citations/index.d.ts",
+      "import": "./dist/labs/citations/index.js",
+      "default": "./dist/labs/citations/index.js"
+    },
+    "./labs/database/automations": {
+      "types": "./dist/labs/database/automations/index.d.ts",
+      "import": "./dist/labs/database/automations/index.js",
+      "default": "./dist/labs/database/automations/index.js"
+    },
+    "./labs/deck": {
+      "types": "./dist/labs/deck/index.d.ts",
+      "import": "./dist/labs/deck/index.js",
+      "default": "./dist/labs/deck/index.js"
+    },
+    "./labs/doc-audio": {
+      "types": "./dist/labs/doc-audio/index.d.ts",
+      "import": "./dist/labs/doc-audio/index.js",
+      "default": "./dist/labs/doc-audio/index.js"
+    },
+    "./labs/doc-share": {
+      "types": "./dist/labs/doc-share/index.d.ts",
+      "import": "./dist/labs/doc-share/index.js",
+      "default": "./dist/labs/doc-share/index.js"
+    },
+    "./labs/e2ee-vault": {
+      "types": "./dist/labs/e2ee-vault/index.d.ts",
+      "import": "./dist/labs/e2ee-vault/index.js",
+      "default": "./dist/labs/e2ee-vault/index.js"
+    },
+    "./labs/emailpress": {
+      "types": "./dist/labs/emailpress/index.d.ts",
+      "import": "./dist/labs/emailpress/index.js",
+      "default": "./dist/labs/emailpress/index.js"
+    },
+    "./labs/explainer": {
+      "types": "./dist/labs/explainer/index.d.ts",
+      "import": "./dist/labs/explainer/index.js",
+      "default": "./dist/labs/explainer/index.js"
+    },
+    "./labs/format-blocks": {
+      "types": "./dist/labs/format-blocks/index.d.ts",
+      "import": "./dist/labs/format-blocks/index.js",
+      "default": "./dist/labs/format-blocks/index.js"
+    },
+    "./labs/guardrails": {
+      "types": "./dist/labs/guardrails/index.d.ts",
+      "import": "./dist/labs/guardrails/index.js",
+      "default": "./dist/labs/guardrails/index.js"
+    },
+    "./labs/lens": {
+      "types": "./dist/labs/lens/index.d.ts",
+      "import": "./dist/labs/lens/index.js",
+      "default": "./dist/labs/lens/index.js"
+    },
+    "./labs/lint": {
+      "types": "./dist/labs/lint/index.d.ts",
+      "import": "./dist/labs/lint/index.js",
+      "default": "./dist/labs/lint/index.js"
+    },
+    "./labs/mcp-apps": {
+      "types": "./dist/labs/mcp-apps/index.d.ts",
+      "import": "./dist/labs/mcp-apps/index.js",
+      "default": "./dist/labs/mcp-apps/index.js"
+    },
+    "./labs/meeting-docs": {
+      "types": "./dist/labs/meeting-docs/index.d.ts",
+      "import": "./dist/labs/meeting-docs/index.js",
+      "default": "./dist/labs/meeting-docs/index.js"
+    },
+    "./labs/playbook": {
+      "types": "./dist/labs/playbook/index.d.ts",
+      "import": "./dist/labs/playbook/index.js",
+      "default": "./dist/labs/playbook/index.js"
+    },
+    "./labs/prompt-editor": {
+      "types": "./dist/labs/prompt-editor/index.d.ts",
+      "import": "./dist/labs/prompt-editor/index.js",
+      "default": "./dist/labs/prompt-editor/index.js"
+    },
+    "./labs/reference": {
+      "types": "./dist/labs/reference/index.d.ts",
+      "import": "./dist/labs/reference/index.js",
+      "default": "./dist/labs/reference/index.js"
+    },
+    "./labs/smart-chip": {
+      "types": "./dist/labs/smart-chip/index.d.ts",
+      "import": "./dist/labs/smart-chip/index.js",
+      "default": "./dist/labs/smart-chip/index.js"
+    },
+    "./labs/template": {
+      "types": "./dist/labs/template/index.d.ts",
+      "import": "./dist/labs/template/index.js",
+      "default": "./dist/labs/template/index.js"
+    },
+    "./labs/workspace": {
+      "types": "./dist/labs/workspace/index.d.ts",
+      "import": "./dist/labs/workspace/index.js",
+      "default": "./dist/labs/workspace/index.js"
+    },
+    "./labs/workspace/branch-inbox": {
+      "types": "./dist/labs/workspace/branch-inbox/index.d.ts",
+      "import": "./dist/labs/workspace/branch-inbox/index.js",
+      "default": "./dist/labs/workspace/branch-inbox/index.js"
+    },
+    "./labs/workspace/document-tabs": {
+      "types": "./dist/labs/workspace/document-tabs/index.d.ts",
+      "import": "./dist/labs/workspace/document-tabs/index.js",
+      "default": "./dist/labs/workspace/document-tabs/index.js"
+    },
+    "./labs/workspace/gitsync": {
+      "types": "./dist/labs/workspace/gitsync/index.d.ts",
+      "import": "./dist/labs/workspace/gitsync/index.js",
+      "default": "./dist/labs/workspace/gitsync/index.js"
+    },
+    "./labs/workspace/migrator": {
+      "types": "./dist/labs/workspace/migrator/index.d.ts",
+      "import": "./dist/labs/workspace/migrator/index.js",
+      "default": "./dist/labs/workspace/migrator/index.js"
+    },
+    "./labs/workspace/query": {
+      "types": "./dist/labs/workspace/query/index.d.ts",
+      "import": "./dist/labs/workspace/query/index.js",
+      "default": "./dist/labs/workspace/query/index.js"
+    },
+    "./labs/workspace/react": {
+      "types": "./dist/labs/workspace/react/index.d.ts",
+      "import": "./dist/labs/workspace/react/index.js",
+      "default": "./dist/labs/workspace/react/index.js"
+    },
+    "./labs/workspace/server": {
+      "types": "./dist/labs/workspace/server/index.d.ts",
+      "import": "./dist/labs/workspace/server/index.js",
+      "default": "./dist/labs/workspace/server/index.js"
+    },
+    "./labs/workspace/supertags": {
+      "types": "./dist/labs/workspace/supertags/index.d.ts",
+      "import": "./dist/labs/workspace/supertags/index.js",
+      "default": "./dist/labs/workspace/supertags/index.js"
+    },
+    "./lock": {
+      "types": "./dist/lock/index.d.ts",
+      "import": "./dist/lock/index.js",
+      "default": "./dist/lock/index.js"
+    },
+    "./lock/react": {
+      "types": "./dist/lock/react/index.d.ts",
+      "import": "./dist/lock/react/index.js",
+      "default": "./dist/lock/react/index.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown/index.d.ts",
+      "import": "./dist/markdown/index.js",
+      "default": "./dist/markdown/index.js"
+    },
+    "./markdown/react": {
+      "types": "./dist/markdown/react/index.d.ts",
+      "import": "./dist/markdown/react/index.js",
+      "default": "./dist/markdown/react/index.js"
+    },
+    "./media": {
+      "types": "./dist/media/index.d.ts",
+      "import": "./dist/media/index.js",
+      "default": "./dist/media/index.js"
+    },
+    "./migrations": {
+      "types": "./dist/migrations/index.d.ts",
+      "import": "./dist/migrations/index.js",
+      "default": "./dist/migrations/index.js"
+    },
+    "./page-chrome": {
+      "types": "./dist/page-chrome/index.d.ts",
+      "import": "./dist/page-chrome/index.js",
+      "default": "./dist/page-chrome/index.js"
+    },
+    "./pagination": {
+      "types": "./dist/pagination/index.d.ts",
+      "import": "./dist/pagination/index.js",
+      "default": "./dist/pagination/index.js"
+    },
+    "./pagination/react": {
+      "types": "./dist/pagination/react/index.d.ts",
+      "import": "./dist/pagination/react/index.js",
+      "default": "./dist/pagination/react/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js",
+      "default": "./dist/react/index.js"
+    },
+    "./react/external-text": {
+      "types": "./dist/react/external-text/index.d.ts",
+      "import": "./dist/react/external-text/index.js",
+      "default": "./dist/react/external-text/index.js"
+    },
+    "./static": {
+      "types": "./dist/static/index.d.ts",
+      "import": "./dist/static/index.js",
+      "default": "./dist/static/index.js"
+    },
+    "./sync": {
+      "types": "./dist/sync/index.d.ts",
+      "import": "./dist/sync/index.js",
+      "default": "./dist/sync/index.js"
+    },
+    "./sync/e2ee": {
+      "types": "./dist/sync/e2ee/index.d.ts",
+      "import": "./dist/sync/e2ee/index.js",
+      "default": "./dist/sync/e2ee/index.js"
+    },
+    "./sync/react": {
+      "types": "./dist/sync/react/index.d.ts",
+      "import": "./dist/sync/react/index.js",
+      "default": "./dist/sync/react/index.js"
+    },
+    "./sync/server": {
+      "types": "./dist/sync/server/index.d.ts",
+      "import": "./dist/sync/server/index.js",
+      "default": "./dist/sync/server/index.js"
+    },
+    "./table": {
+      "types": "./dist/table/index.d.ts",
+      "import": "./dist/table/index.js",
+      "default": "./dist/table/index.js"
+    },
+    "./table/react": {
+      "types": "./dist/table/react/index.d.ts",
+      "import": "./dist/table/react/index.js",
+      "default": "./dist/table/react/index.js"
+    },
+    "./test": {
+      "types": "./dist/test/index.d.ts",
+      "import": "./dist/test/index.js",
+      "default": "./dist/test/index.js"
+    },
+    "./upload": {
+      "types": "./dist/upload/index.d.ts",
+      "import": "./dist/upload/index.js",
+      "default": "./dist/upload/index.js"
+    },
+    "./virtualized": {
+      "types": "./dist/virtualized/index.d.ts",
+      "import": "./dist/virtualized/index.js",
+      "default": "./dist/virtualized/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "imports": {
+      "#dnd-platform": {
+        "workerd": "./dist/dnd/platform.js",
+        "worker": "./dist/dnd/platform.js",
+        "browser": "./dist/dnd/browser-platform.js",
+        "node": "./dist/dnd/platform.js",
+        "default": "./dist/dnd/platform.js"
+      },
+      "#markdown-entities": {
+        "workerd": "./dist/markdown/entities-server.js",
+        "worker": "./dist/markdown/entities-server.js",
+        "browser": "./dist/markdown/entities-browser.js",
+        "node": "./dist/markdown/entities-server.js",
+        "default": "./dist/markdown/entities-server.js"
+      },
+      "#react-markup": {
+        "workerd": "./dist/react/server-markup.js",
+        "worker": "./dist/react/server-markup.js",
+        "browser": "./dist/react/browser-markup.js",
+        "node": "./dist/react/server-markup.js",
+        "default": "./dist/react/server-markup.js"
+      },
+      "#html-parser": {
+        "workerd": "./dist/html/server-parser.js",
+        "worker": "./dist/html/server-parser.js",
+        "browser": "./dist/html/browser-parser.js",
+        "node": "./dist/html/server-parser.js",
+        "default": "./dist/html/server-parser.js"
+      }
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "brl": "echo 'No barrels to generate'",
+    "build": "node scripts/build-vnext.mjs",
+    "build:watch": "bun --watch scripts/build-vnext.mjs",
+    "clean": "node ../../tooling/scripts/plate-pkg.cjs p:clean",
+    "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",
+    "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
+    "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
+    "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
+    "test:partition:agent": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent",
+    "test:partition:agent-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-artifacts",
+    "test:partition:agent-canvas": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-canvas",
+    "test:partition:agent-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-memory",
+    "test:partition:agent-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-policy",
+    "test:partition:agent-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-prompt",
+    "test:partition:agent-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-react",
+    "test:partition:agent-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-research",
+    "test:partition:agent-runs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-runs",
+    "test:partition:agent-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-starter",
+    "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
+    "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
+    "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored",
+    "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
+    "test:partition:board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board",
+    "test:partition:board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs board-react",
+    "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
+    "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs core",
+    "test:partition:database": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database",
+    "test:partition:database-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-react",
+    "test:partition:database-records": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs database-records",
+    "test:partition:date": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs date",
+    "test:partition:details": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs details",
+    "test:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs diff",
+    "test:partition:dnd-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dnd-react",
+    "test:partition:docx-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core",
+    "test:partition:docx-export": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-export",
+    "test:partition:docx-import": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-import",
+    "test:partition:docx-paste": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-paste",
+    "test:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs dom",
+    "test:partition:edge-crypto": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs edge-crypto",
+    "test:partition:features-basic": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs features-basic",
+    "test:partition:field": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs field",
+    "test:partition:find": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs find",
+    "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
+    "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
+    "test:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html",
+    "test:partition:ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink",
+    "test:partition:ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ink-react",
+    "test:partition:labs-approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-approvals",
+    "test:partition:labs-calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-calc",
+    "test:partition:labs-database-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-database-automations",
+    "test:partition:labs-doc-audio": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-doc-audio",
+    "test:partition:labs-doc-share": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-doc-share",
+    "test:partition:labs-e2ee-vault": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-e2ee-vault",
+    "test:partition:labs-explainer": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-explainer",
+    "test:partition:labs-format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-format-blocks",
+    "test:partition:labs-lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lens",
+    "test:partition:labs-lint": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lint",
+    "test:partition:labs-mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-mcp-apps",
+    "test:partition:labs-meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-meeting-docs",
+    "test:partition:labs-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace",
+    "test:partition:labs-workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-branch-inbox",
+    "test:partition:labs-workspace-document-tabs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-document-tabs",
+    "test:partition:labs-workspace-gitsync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-gitsync",
+    "test:partition:labs-workspace-migrator": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-migrator",
+    "test:partition:labs-workspace-query": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-query",
+    "test:partition:labs-workspace-server": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-server",
+    "test:partition:labs-workspace-supertags": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-supertags",
+    "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
+    "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
+    "test:partition:markdown-grammar": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-grammar",
+    "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
+    "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
+    "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
+    "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",
+    "test:partition:migrations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs migrations",
+    "test:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination",
+    "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react",
+    "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
+    "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
+    "test:partition:safety": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs safety",
+    "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
+    "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
+    "test:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-cloudflare",
+    "test:partition:sync-e2ee": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-e2ee",
+    "test:partition:sync-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-react",
+    "test:partition:sync-server-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-server-core",
+    "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
+    "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
+    "test:partition:test": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs test",
+    "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
+    "test:partition:virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs virtualized",
+    "test:partition:workspace-synced-block": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace-synced-block",
+    "test:shard:features": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments,database,database-react,database-records,date,details,dnd-react,field,find,footnote,labs-database-automations,labs-doc-audio,labs-format-blocks,labs-lint,lock --shard-task=test:shard:features",
+    "test:shard:tables-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs docx-core,docx-export,docx-import,docx-paste,math,pagination,table,table-react --shard-task=test:shard:tables-docs",
+    "test:watch": "node ../../tooling/scripts/plate-pkg.cjs p:test:watch",
+    "typecheck": "node ../../tooling/scripts/typecheck.mjs platejs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@babel/core": "7.29.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.2.15",
+    "@types/use-sync-external-store": "1.7.0",
+    "@zip.js/zip.js": "2.28.0",
+    "commonmark-spec": "0.31.2",
+    "entities": "9.0.0",
+    "fast-check": "^3.23.2",
+    "katex": "0.19.1",
+    "linkedom": "0.18.15",
+    "lowlight": "^3.3.0",
+    "nanoid": "^5.1.16",
+    "parse5": "^8.1.1",
+    "perfect-freehand": "1.2.3",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "tabbable": "^6.5.3",
+    "use-sync-external-store": "1.7.0"
+  },
+  "peerDependencies": {
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/state": "^6.7.2",
+    "@codemirror/view": "^6.41.0",
+    "entities": "^9.0.0",
+    "parse5": "^8.1.1",
+    "perfect-freehand": "^1.2.3",
+    "react": ">=19.2.0",
+    "react-dom": ">=19.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@codemirror/language": {
+      "optional": true
+    },
+    "@codemirror/state": {
+      "optional": true
+    },
+    "@codemirror/view": {
+      "optional": true
+    },
+    "entities": {
+      "optional": true
+    },
+    "parse5": {
+      "optional": true
+    },
+    "perfect-freehand": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  }
+}

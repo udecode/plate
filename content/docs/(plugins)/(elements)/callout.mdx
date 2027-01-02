@@ -1,25 +1,109 @@
 ---
 title: Callout
+description: Highlight important information or notes inside styled callout blocks.
 docs:
-  - route: https://pro.platejs.org/docs/components/callout-node
-    title: Plus
-  - route: /docs/components/callout
-    title: Callout Element
+  - route: /docs/components/procedure-runner
+    title: Procedure Runner
+  - route: /pricing
+    title: Pro & Business
 ---
 
-<ComponentPreview name="callout-demo" />
+<ComponentPreview name="callout-demo" caption="Edit inside the callout block and pick a variant or emoji icon from its header controls." />
 
 <PackageInfo>
 
 ## Features
 
-- Customizable callout blocks for highlighting important information
-- Support for different callout variants (e.g., info, warning, error)
-- Ability to set custom icons or emojis for callouts
+- Multi-block callout container holding paragraphs, lists, code blocks, quotes, and nested blocks
+- Neutral optional `variant`, `icon`, `backgroundColor`, and `actions` document properties with copied-UI styling, background color swatches, emoji picker, and clickable workflow buttons
+- Wrap, unwrap, toggle, insert, and upsert transforms
+- Dual Markdown serialization: GitHub Flavored Markdown Alerts (`> [!NOTE]` .. `> [!CAUTION]`) with `<callout>` MDX fallback for custom icons, colors, workflow actions, and extra properties
 
 </PackageInfo>
 
-## Kit Usage
+## Document model
+
+A Callout node is a block container (`blockContent`, `min: 1`) with optional neutral metadata and optional declarative workflow `actions`:
+
+```tsx
+const value = [
+  {
+    type: 'callout',
+    variant: 'warning',
+    actions: [
+      {
+        id: 'trigger-rollback',
+        label: 'Rollback release',
+        kind: 'webhook',
+        confirm: 'Roll back production to the previous build?',
+        payload: { webhookKey: 'deploy-rollback' },
+      },
+    ],
+    children: [
+      { type: 'paragraph', children: [{ text: 'First paragraph.' }] },
+      {
+        type: 'paragraph',
+        indent: 1,
+        listType: 'bulleted',
+        children: [{ text: 'Nested list item.' }],
+      },
+    ],
+  },
+];
+```
+
+`CalloutPlugin` sets no default `icon`, `variant`, `backgroundColor`, or `actions` on the node. When `actions` is set, it must be a non-empty array of 1 to 16 `CalloutAction` objects with unique non-empty `id` values, non-empty `label` strings, optional `kind` and `confirm` strings, and optional plain-JSON `payload` objects (without prototype-polluting keys). Remove the `actions` property with `unset('actions')` instead of storing an empty array.
+
+Copied UI (`CalloutElement` and `CalloutElementStatic`) owns visual styling, fallback icons, and button rendering. HTML serialization stores valid `actions` in `data-editor-html-callout-actions` and omits malformed values on import. For Word export, `exportDocx` keeps callouts neutral by default, applies per-variant tint shading and a left accent border when `styles.callout.variants` is provided (configured in `DOCX_EXPORT_STYLES`), and appends a readable `Actions: [Label]` paragraph with a `lossy-content` diagnostic when `actions` are present.
+
+## Markdown serialization
+
+`CalloutPlugin` registers two Markdown mappings:
+
+- **GFM Alerts (priority `5`):** Decodes GitHub alert blockquotes (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`) into `callout` nodes with lowercase `variant`. Encodes clean alert callouts (one of those five variants and no custom `icon`, `backgroundColor`, `actions`, or extra block properties) back to GFM alert syntax.
+- **`<callout>` MDX fallback (priority `0`):** Decodes and encodes `<callout>` flow elements when custom `icon`, `backgroundColor`, `actions` (encoded as a quoted JSON attribute), custom `variant`, or extra block properties (such as `indent`) are present.
+
+A custom Markdown mapping at priority `10` overrides both built-in mappings.
+
+## Workflow actions and run view
+
+Wrap an editor in `CalloutActionProvider` from `@/components/editor/callout` to handle clickable workflow buttons, runtime disabled or completed states, and inline confirmation prompts. Set `mode="run"` to hide author-only variant, color, emoji, and action-editing controls while keeping workflow buttons interactive inside a read-only run view.
+
+```tsx
+import type * as React from 'react';
+
+import {
+  type CalloutActionHandler,
+  CalloutActionProvider,
+} from '@/components/editor/callout';
+
+export function CalloutRunWrapper({
+  children,
+  onRunAction,
+}: {
+  children: React.ReactNode;
+  onRunAction: CalloutActionHandler;
+}) {
+  return (
+    <CalloutActionProvider
+      mode="run"
+      getActionState={(_calloutId, _action) => ({
+        disabled: false,
+        status: 'idle',
+      })}
+      onAction={onRunAction}
+    >
+      {children}
+    </CalloutActionProvider>
+  );
+}
+```
+
+For repeatable checklists, diagnostic branches, and runbooks whose runs stay separate from the authored template, install [Procedure Runner](/docs/components/procedure-runner) (`@plate/procedure-runner`, exporting `ProcedureRunView` and pure runner helpers) alongside `CalloutKit`, `ListKit`, `DetailsKit`, and `FieldKit`.
+
+<ComponentPreview name="procedure-demo" caption="Switch between Template and Run View, complete the Stop Step, answer the diagnostic field to reveal a branch, and trigger the confirmed workflow callout button without mutating the template." />
+
+## Kit usage
 
 <Steps>
 
@@ -27,19 +111,19 @@ docs:
 
 The fastest way to add the callout plugin is with the `CalloutKit`, which includes pre-configured `CalloutPlugin` with the [Plate UI](/docs/installation/plate-ui) component.
 
-<ComponentSource name="callout-kit" />
+<ComponentSource name="callout" />
 
-- [`CalloutElement`](/docs/components/callout-node): Renders callout elements.
+- [`CalloutElement`](#components): Renders callout elements.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { CalloutKit } from '@/components/editor/plugins/callout-kit';
+import { createEditor } from 'platejs';
+import { CalloutKit } from '@/components/editor/callout';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...CalloutKit,
@@ -49,25 +133,25 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/callout
+npm install platejs
 ```
 
-### Add Plugin
+### Add plugin
 
 Include `CalloutPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { CalloutPlugin } from '@platejs/callout/react';
-import { createPlateEditor } from 'platejs/react';
+import { CalloutPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     CalloutPlugin,
@@ -75,31 +159,28 @@ const editor = createPlateEditor({
 });
 ```
 
-### Configure Plugin
+### Configure plugin
 
 You can configure the `CalloutPlugin` with a custom component to render callout elements.
 
 ```tsx
-import { CalloutPlugin } from '@platejs/callout/react';
-import { createPlateEditor } from 'platejs/react';
-import { CalloutElement } from '@/components/ui/callout-node';
+import { CalloutPlugin } from 'platejs';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { CalloutElement } from '@/components/editor/callout';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CalloutPlugin.withComponent(CalloutElement),
-  ],
+    CalloutPlugin,
+    nodeView({ component: CalloutElement, type: CalloutPlugin.key }),
+    ],
 });
 ```
 
-- `withComponent`: Assigns [`CalloutElement`](/docs/components/callout-node) to render callout elements.
+- `component`: Assigns [`CalloutElement`](#components) to render callout elements.
 
 </Steps>
-
-
-## Plate Plus
-
-<ComponentPreviewPro name="callout-pro" />
 
 ## Plugins
 
@@ -109,84 +190,79 @@ Callout element plugin.
 
 ## Transforms
 
-### `tf.insert.callout`
+Import standalone callout helpers from `platejs`.
 
-Insert a callout element into the editor.
+### `calloutInsert`
 
-<API name="callout">
-<APIOptions type="object">
-  <APIItem name="variant" type="string" optional>
-    The variant of the callout to insert.
-  </APIItem>
-  <APIItem name="...InsertNodesOptions" type="InsertNodesOptions<V>">
-    Other options from `InsertNodesOptions`.
-  </APIItem>
-</APIOptions>
-</API>
+Insert a multi-block callout element seeded with one empty paragraph.
 
-## Hooks
+**Parameters**
 
-### `useCalloutEmojiPicker`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `props` | `NodeProps<CalloutElement>` *(optional)* | Optional callout properties. |
+| `props.variant` | `string` *(optional)* | Optional callout variant token (for example `'note'`, `'tip'`, `'important'`, `'warning'`, `'caution'`). |
+| `props.icon` | `string` *(optional)* | Optional callout icon or emoji. Omitted unless set. |
+| `props.backgroundColor` | `string` *(optional)* | Optional background color override. |
+| `props.actions` | `readonly CalloutAction[]` *(optional)* | Optional non-empty list of 1 to 16 declarative workflow actions. |
+| `options` | `BlockInsertOptions` *(optional)* | Standard block insertion options such as `at`, `after`, `before`, and `select`. |
 
-Manage the emoji picker functionality for callouts.
+### `calloutUpsert`
 
-<API name="useCalloutEmojiPicker">
-<APIOptions type="UseCalloutEmojiPickerOptions">
-  <APIItem name="isOpen" type="boolean">
-    Whether the emoji picker is open.
-  </APIItem>
-  <APIItem name="setIsOpen" type="(isOpen: boolean) => void">
-    Function to set the open state of the emoji picker.
-  </APIItem>
-</APIOptions>
+Insert a callout or reuse an empty single-paragraph callout at the current selection without nesting.
 
-<APIReturns type="object">
-  <APIItem name="emojiToolbarDropdownProps" type="object">
-    Props for the emoji toolbar dropdown.
-    <APISubList>
-      <APISubListItem parent="emojiToolbarDropdownProps" name="isOpen" type="boolean">
-        Whether the emoji picker is open.
-      </APISubListItem>
-      <APISubListItem parent="emojiToolbarDropdownProps" name="setIsOpen" type="(v: boolean) => void">
-        Function to set the open state of the emoji picker, respecting read-only mode.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="props" type="object">
-    Props for the emoji picker component.
-    <APISubList>
-      <APISubListItem parent="props" name="isOpen" type="boolean">
-        Whether the emoji picker is open.
-      </APISubListItem>
-      <APISubListItem parent="props" name="setIsOpen" type="(isOpen: boolean) => void">
-        Function to set the open state of the emoji picker.
-      </APISubListItem>
-      <APISubListItem parent="props" name="onSelectEmoji" type="(options: { emojiValue?: any; icon?: any }) => void">
-        Function called when an emoji is selected. It updates the callout's icon and closes the picker.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+### `calloutWrap`
+
+Wrap the selected blocks (or the block at `at`) in a callout container. Returns `false` with no mutation if the schema refuses any target block (such as a Details summary) or if any target is already inside a callout.
+
+### `calloutUnwrap`
+
+Unwrap the selected callout containers, keeping their direct child blocks in place.
+
+### `calloutToggle`
+
+Unwrap when every selected block is inside a callout; otherwise wrap the selected blocks in a callout.
 
 ## Types
 
-### `TCalloutElement`
+### `CalloutElement`
 
 ```typescript
-interface TCalloutElement extends TElement {
-  variant?: string;
-  icon?: string;
-}
+import type { CalloutAction, CalloutElement } from 'platejs';
 ```
 
-<API name="TCalloutElement">
-<APIAttributes>
-  <APIItem name="variant" type="string" optional>
-    The variant of the callout.
-  </APIItem>
-  <APIItem name="icon" type="string" optional>
-    The icon or emoji to display.
-  </APIItem>
-</APIAttributes>
-</API>
+`CalloutElement` is derived from `CalloutPlugin`. Its schema holds block children (`min: 1`) and exposes optional `actions`, `backgroundColor`, `icon`, and `variant` properties.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `variant` | `string` *(optional)* | Optional variant token of the callout. |
+| `icon` | `string` *(optional)* | Optional icon or emoji to display. |
+| `backgroundColor` | `string` *(optional)* | Optional background color override. |
+| `actions` | `readonly CalloutAction[]` *(optional)* | Optional non-empty list of 1 to 16 declarative workflow actions. |
+
+### `CalloutAction`
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Required unique trimmed action identifier within the callout (up to 64 characters). |
+| `label` | `string` | Required non-empty trimmed button label (up to 120 characters). |
+| `kind` | `string` *(optional)* | Optional action category token such as `'webhook'`, `'approve'`, `'notify'`, or `'run'` (up to 64 characters). |
+| `confirm` | `string` *(optional)* | Optional confirmation prompt text shown before running the action (up to 500 characters). |
+| `payload` | `Readonly<Record<string, EditorJsonValue>>` *(optional)* | Optional plain-JSON metadata object (depth up to 6, up to 64 keys, no prototype-polluting keys). |
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/callout
+```
+
+<ComponentProps name="callout" />
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/governance`](/docs/pro/slices/governance) with canonical template and rules SHA-256 revision pinning, Stop-Step DAG enforcement, `platejs/field` branch gating, workflow callout builders, and human and agent run tools. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-owned `ProcedureRunStore` persistence (Memory, DO SQLite, Postgres), WORM audit recovery, separation-of-duties sign-offs, and SSRF-safe signed webhooks, verified by `plate verify --suite ai-sandbox`. See [Pricing](/pricing).

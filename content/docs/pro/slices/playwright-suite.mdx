@@ -1,0 +1,81 @@
+---
+title: Playwright Suite
+description: Run real-browser Playwright checks for typing, IME input, slash menus, tables, Ink strokes, two-tab sync, local-first E2EE sync, FTS5 workspace search, branch review merges, and mobile viewports.
+---
+
+<ProSliceInfo name="playwright-suite" />
+
+## What it solves
+
+Ships 16 runnable Playwright proof suites across 18 files (including a shared workspace helper and guide):
+
+- **Core editor & mobile:** Verifies typing, IME composition, slash commands, table Tab navigation, Ink strokes, two-tab sync, and narrow mobile viewports.
+- **Workspaces & local-first E2EE:** Covers offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, post-revocation key-epoch refusal, FTS5 search latency, and atomic multi-document branch review merges.
+- **Agents, sharing & publishing:** Tests agent workspaces and Queue/Steer composers, MCP Apps and workspace AI, supertag types and migration, plus document sharing, Page Chrome, and Format Blocks.
+- **Audio, memory & research:** Verifies document audio playback, inline Audio Summary triggers, voice dictation, agent project memory, Incognito mode, thread branching, Always Ask automations, and deep research citations.
+- **Drop-in self-hosted runner:** Accepts standard Playwright `Page` and `APIRequestContext` instances with configurable routes and selectors, running locally and in your own CI with zero external traffic.
+
+## Quickstart
+
+```ts title="tests/editor.spec.ts"
+import { expect, test } from '@playwright/test';
+
+import {
+  runMobileViewportProof,
+  runSlashCommandProof,
+  runTypingAndImeProof,
+} from './e2e/plate-proof-suite';
+
+const config = { baseUrl: 'http://localhost:3000', editorPath: '/editor' };
+
+test('verifies core editor flows', async ({ page }) => {
+  const typing = await runTypingAndImeProof(page, config);
+  const slash = await runSlashCommandProof(page, config);
+  const mobile = await runMobileViewportProof(page, config);
+
+  expect([typing, slash, mobile].every((r) => r.passed)).toBe(true);
+});
+```
+
+### Local-first workspace, E2EE relay, FTS5 search, and branch review
+
+```ts title="tests/workspace-local-sync.spec.ts"
+import { test } from '@playwright/test';
+
+import { defineWorkspaceLocalSyncProofSuite } from './e2e/workspace-local-sync-proof-suite';
+
+defineWorkspaceLocalSyncProofSuite({
+  baseUrl: 'http://localhost:3000',
+  blindRelay: {
+    editToken: process.env.RELAY_EDIT_TOKEN ?? '',
+    plaintextCanaries: ['Quarterly pricing draft'],
+    relayBaseUrl: 'http://127.0.0.1:8787',
+    revokedToken: process.env.RELAY_REVOKED_TOKEN,
+  },
+  branchReview: {
+    blockedDocId: 'private-comp',
+    routePath: '/workspace/branch-review',
+  },
+  offlineReload: {
+    routePath: '/workspace/local-sync',
+    useBrowserOffline: true,
+  },
+  test,
+  workspaceQuery: {
+    expectedInitialHitText: 'release',
+    initialQuery: 'release',
+    routePath: '/workspace/search',
+  },
+});
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/playwright-suite` or updating with `npx @platejs/cli sync @plate-pro/playwright-suite` also copies `~/tests/e2e/plate-proof-suite.md` beside the test helpers in your repository. That private reference documents core proof functions, selector overrides, timeouts, and CI integration notes.
+
+## Related
+
+- [Unit Testing](/docs/unit-testing)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

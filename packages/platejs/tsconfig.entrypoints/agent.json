@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/agent",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/agent.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/agent/artifacts/**/*",
+    "../src/agent/canvas/**/*",
+    "../src/agent/memory/**/*",
+    "../src/agent/policy/**/*",
+    "../src/agent/prompt/**/*",
+    "../src/agent/react/**/*",
+    "../src/agent/research/**/*",
+    "../src/agent/runs/**/*",
+    "../src/agent/starter/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/agent/**/*"],
+  "references": [
+    {
+      "path": "./edge-cron.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./safety.json"
+    }
+  ]
+}

@@ -5,27 +5,29 @@ description: Configure common editing behaviors.
 
 Plugin Rules control how editor nodes respond to common user actions. Instead of overriding the editor methods, you can configure these behaviors directly on a plugin's `rules` property.
 
-This guide shows you how to use `rules.break`, `rules.delete`, `rules.merge`, `rules.normalize`, `rules.selection`
- and `rules.match` to create intuitive editing experiences.
+This guide shows you how to use `rules.break`, `rules.delete`, `rules.merge`,
+`rules.normalize`, and `rules.selection` to create intuitive editing
+experiences.
 
-<ComponentPreview name="plugin-rules-demo" />
+<ComponentPreview name="plugin-rules-demo" caption="Test Enter, Backspace, and Delete inside headings, blockquotes, and lists to observe plugin rules." />
 
 ## Actions
 
 Plugin rules use specific action names to define behavior:
 
-- **`'default'`**: Default Slate behavior.
+- **`'default'`**: Default Plate behavior.
 - **`'reset'`**: Changes the current block to a default paragraph, keeping content.
-- **`'exit'`**: Exits the current block, inserting a new paragraph after it. See [Exit Break](/docs/exit-break) to learn more about this behavior.
+- **`'exit'`**: Leaves the nearest structure and inserts its parent's default block after it, such as a paragraph. See [Exit Break](/docs/exit-break) for how it picks the structure.
 - **`'lift'`**: Lifts the current block out of the nearest matching ancestor container, changing one structural level at a time.
-- **`'deleteExit'`**: Deletes content then exits the block.
+- **`'deleteExit'`**: Deletes backward, then exits as `'exit'` does.
 - **`'lineBreak'`**: Inserts a line break (`\n`) instead of splitting the block.
+- **`'none'`**: Suppresses the default action and leaves the document unchanged (`rules.break.default` and `rules.break.empty`).
 
 ### `default`
 
-Standard Slate behavior. For `rules.break`, splits the block. For `rules.delete`, merges with the previous block.
+Standard Plate behavior. For `rules.break`, splits the block. For `rules.delete`, merges with the previous block.
 
-```tsx
+```xml
 <p>
   Hello world|
 </p>
@@ -33,7 +35,7 @@ Standard Slate behavior. For `rules.break`, splits the block. For `rules.delete`
 
 After pressing `Enter`:
 
-```tsx
+```xml
 <p>Hello world</p>
 <p>
   |
@@ -42,7 +44,7 @@ After pressing `Enter`:
 
 After pressing `Backspace`:
 
-```tsx
+```xml
 <p>Hello world|</p>
 ```
 
@@ -50,15 +52,15 @@ After pressing `Backspace`:
 
 Converts the current block to a default paragraph while preserving content. Custom properties are removed.
 
-```tsx
-<h3 listStyleType="disc">
+```xml
+<h3 align="center">
   |
 </h3>
 ```
 
 After pressing `Enter` with `rules: { break: { empty: 'reset' } }`:
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -66,9 +68,9 @@ After pressing `Enter` with `rules: { break: { empty: 'reset' } }`:
 
 ### `exit`
 
-Exits the current block structure by inserting a new paragraph after it.
+Leaves the nearest structure and inserts its parent's default block after it, as [Exit Break](/docs/exit-break) describes.
 
-```tsx
+```xml
 <blockquote>
   |
 </blockquote>
@@ -76,7 +78,7 @@ Exits the current block structure by inserting a new paragraph after it.
 
 After pressing `Enter` with `rules: { break: { empty: 'exit' } }`:
 
-```tsx
+```xml
 <blockquote>
   <text />
 </blockquote>
@@ -89,7 +91,7 @@ After pressing `Enter` with `rules: { break: { empty: 'exit' } }`:
 
 Lifts the current block out of the nearest matching ancestor container.
 
-```tsx
+```xml
 <blockquote>
   <p>
     |
@@ -99,7 +101,7 @@ Lifts the current block out of the nearest matching ancestor container.
 
 After pressing `Enter` with `rules: { break: { empty: 'lift' } }`:
 
-```tsx
+```xml
 <p>
   |
 </p>
@@ -107,18 +109,18 @@ After pressing `Enter` with `rules: { break: { empty: 'lift' } }`:
 
 ### `deleteExit`
 
-Deletes content then exits the block.
+Deletes backward, then exits as `'exit'` does.
 
-```tsx
+```xml
 <blockquote>
   line1
   |
 </blockquote>
 ```
 
-After pressing `Enter` with `rules: { break: { emptyLineEnd: 'deleteExit' } }`:
+After pressing `Enter` with `rules: { break: { empty: 'deleteExit' } }` or `rules: { break: { default: 'deleteExit' } }`:
 
-```tsx
+```xml
 <blockquote>line1</blockquote>
 <p>
   |
@@ -129,7 +131,7 @@ After pressing `Enter` with `rules: { break: { emptyLineEnd: 'deleteExit' } }`:
 
 Inserts a soft line break (`\n`) instead of splitting the block.
 
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
@@ -137,12 +139,16 @@ Inserts a soft line break (`\n`) instead of splitting the block.
 
 After pressing `Enter` with `rules: { break: { default: 'lineBreak' } }`:
 
-```tsx
+```xml
 <blockquote>
   Hello
   |
 </blockquote>
 ```
+
+### `none`
+
+Suppresses the default `Enter` action and leaves the document unchanged (`rules.break.default` and `rules.break.empty`).
 
 ## `rules.break`
 
@@ -151,22 +157,38 @@ Controls what happens when users press `Enter` within specific block types.
 ### Configuration
 
 ```tsx
-CalloutPlugin.configure({
-  rules: {
-    break: {
-      // Action when Enter is pressed normally
-      default: 'default' | 'lineBreak' | 'exit' | 'deleteExit',
-      
-      // Action when Enter is pressed in an empty block
-      empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit',
-      
-      // Action when Enter is pressed at end of empty line
-      emptyLineEnd: 'default' | 'exit' | 'deleteExit',
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  insertBlocks,
+  override,
+  pluginElementType,
+  textOf,
+} from 'platejs';
 
-      // If true, the new block after splitting will be reset
-      splitReset: boolean,
-    },
-  },
+const CalloutBreakPlugin = definePlugin({
+  key: 'calloutBreak',
+  requires: [CalloutPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const block = blockOf(tx);
+      if (
+        block &&
+        block.node.type === pluginElementType(tx, CalloutPlugin) &&
+        textOf(tx, block.key).length === 0
+      ) {
+        insertBlocks(
+          tx,
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          block.key
+        );
+        return true;
+      }
+      return next();
+    }),
+  ],
 });
 ```
 
@@ -177,6 +199,7 @@ Each property controls a specific scenario:
   - [`'lineBreak'`](#linebreak)
   - [`'exit'`](#exit)
   - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
 - `empty`
   - [`'default'`](#default)
@@ -184,11 +207,7 @@ Each property controls a specific scenario:
   - [`'exit'`](#exit)
   - [`'lift'`](#lift)
   - [`'deleteExit'`](#deleteexit)
-
-- `emptyLineEnd`
-  - [`'default'`](#default)
-  - [`'exit'`](#exit)
-  - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
 - `splitReset`: If `true`, resets the new block to the default type after a split. This is useful for exiting a formatted block like a heading.
 
@@ -197,23 +216,29 @@ Each property controls a specific scenario:
 **Reset heading on break:**
 
 ```tsx
-import { H1Plugin } from '@platejs/heading/react';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  override,
+  setBlock,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  H1Plugin.configure({
-    rules: {
-      break: {
-        splitReset: true,
-      },
-    },
+  HeadingPlugin,
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || !/^h[1-6]$/.test(block.node.type)) return next();
+    const handled = next();
+    setBlock(tx, { type: 'paragraph' });
+    return handled;
   }),
 ];
 ```
 
 Before pressing `Enter`:
 
-```tsx
+```xml
 <h1>
   Heading|text
 </h1>
@@ -221,7 +246,7 @@ Before pressing `Enter`:
 
 After (split and reset):
 
-```tsx
+```xml
 <h1>
   Heading
 </h1>
@@ -233,69 +258,47 @@ After (split and reset):
 **Callout with line breaks and smart exits:**
 
 ```tsx
-import { CalloutPlugin } from '@platejs/callout/react';
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  insertText,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      break: {
-        default: 'lineBreak',
-        empty: 'reset',
-        emptyLineEnd: 'deleteExit',
-      },
-    },
+  CalloutPlugin,
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || block.node.type !== pluginElementType(tx, CalloutPlugin)) {
+      return next();
+    }
+    if (textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    insertText(tx, '\n');
+    return true;
   }),
 ];
 ```
 
 Before pressing `Enter` in callout:
-```tsx
+```xml
 <callout>
   Quote text|
 </callout>
 ```
 
 After (line break):
-```tsx
+```xml
 <callout>
   Quote text
   |
 </callout>
-```
-
-**Code block with custom empty handling:**
-
-```tsx
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-
-const plugins = [
-  // ...otherPlugins,
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: { empty: 'reset' },
-      match: ({ editor, rule }) => {
-        return rule === 'delete.empty' && isCodeBlockEmpty(editor);
-      },
-    },
-  }),
-];
-```
-
-Before pressing `Backspace` in empty code block:
-```tsx
-<code_block>
-  <code_line>
-    |
-  </code_line>
-</code_block>
-```
-
-After (reset):
-```tsx
-<p>
-  |
-</p>
 ```
 
 ## `rules.delete`
@@ -305,16 +308,36 @@ Controls what happens when users press `Backspace` at specific positions.
 ### Configuration
 
 ```tsx
-HeadingPlugin.configure({
-  rules: {
-    delete: {
-      // Action when Backspace is pressed at block start
-      start: 'default' | 'reset' | 'lift',
-      
-      // Action when Backspace is pressed in empty block
-      empty: 'default' | 'reset',
-    },
-  },
+import {
+  Delete,
+  HeadingPlugin,
+  blockOf,
+  definePlugin,
+  override,
+  rangeOf,
+  setBlock,
+  textOf,
+} from 'platejs';
+
+const HeadingDeletePlugin = definePlugin({
+  key: 'headingDelete',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(Delete, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      const range = rangeOf(tx.state.selection);
+      if (
+        input.backward &&
+        block &&
+        /^h[1-6]$/.test(block.node.type) &&
+        (range?.anchor.pos === block.start || textOf(tx, block.key).length === 0)
+      ) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
 });
 ```
 
@@ -334,27 +357,43 @@ Each property controls a specific scenario:
 **Reset callouts at start:**
 
 ```tsx
-import { CalloutPlugin } from '@platejs/callout/react';
+import {
+  CalloutPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  rangeOf,
+  setBlock,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      delete: { start: 'reset' },
-    },
+  CalloutPlugin,
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block?.node.type === pluginElementType(tx, CalloutPlugin) &&
+      range?.anchor.pos === block.start
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
   }),
 ];
 ```
 
 Before pressing `Backspace` at start:
-```tsx
+```xml
 <callout>
   |Callout content
 </callout>
 ```
 
 After (reset):
-```tsx
+```xml
 <p>
   |Callout content
 </p>
@@ -363,33 +402,89 @@ After (reset):
 **List items with start reset:**
 
 ```tsx
-import { ListPlugin } from '@platejs/list/react';
+import {
+  Delete,
+  ListPlugin,
+  blockOf,
+  override,
+  rangeOf,
+  setProps,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  ListPlugin.configure({
-    rules: {
-      delete: { start: 'reset' },
-      match: ({ rule, node }) => {
-        return rule === 'delete.start' && Boolean(node.listStyleType);
-      },
-    },
+  ListPlugin,
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block?.node.listType &&
+      range?.anchor.pos === block.start
+    ) {
+      setProps(tx, block.key, { listId: null, listType: null });
+      return true;
+    }
+    return next();
   }),
 ];
 ```
 
 Before pressing `Backspace` at start of list item:
-```tsx
-<p listStyleType="disc">
+```xml
+<p listType="bulleted">
   |List item content
 </p>
 ```
 
 After (reset):
-```tsx
+```xml
 <p>
   |List item content
 </p>
+```
+
+**Code block with custom empty handling:**
+
+```tsx
+import {
+  CodeBlockPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
+
+const plugins = [
+  CodeBlockPlugin,
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    if (
+      input.backward &&
+      block?.node.type === pluginElementType(tx, CodeBlockPlugin) &&
+      textOf(tx, block.key).length === 0
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
+];
+```
+
+Before pressing `Backspace` in empty code block:
+```xml
+<codeBlock>
+  |
+</codeBlock>
+```
+
+After (reset):
+```xml
+<paragraph>
+  |
+</paragraph>
 ```
 
 ## `rules.merge`
@@ -399,13 +494,19 @@ Controls how blocks behave when merging with previous blocks.
 ### Configuration
 
 ```tsx
-ParagraphPlugin.configure({
-  rules: {
-    merge: {
-      // Whether to remove empty blocks when merging
-      removeEmpty: boolean,
-    },
-  },
+import {
+  Delete,
+  ParagraphPlugin,
+  definePlugin,
+  override,
+} from 'platejs';
+
+const ParagraphMergePlugin = definePlugin({
+  key: 'paragraphMerge',
+  requires: [ParagraphPlugin],
+  build: () => [
+    override(Delete, ({ next }) => next()),
+  ],
 });
 ```
 
@@ -414,68 +515,85 @@ ParagraphPlugin.configure({
 Only paragraph and heading plugins enable removal by default. Most other plugins use `false`:
 
 ```tsx
-import { H1Plugin, ParagraphPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
+import { ParagraphPlugin } from 'platejs';
 
 const plugins = [
   // ...otherPlugins,
-  H1Plugin, // rules.merge: { removeEmpty: true } by default
+  HeadingPlugin, // rules.merge: { removeEmpty: true } by default
   ParagraphPlugin, // rules.merge: { removeEmpty: true } by default
 ];
 ```
 
 Before pressing `Backspace` at start:
-```tsx
-<p>
-  <text />
-</p>
+```xml
 <h1>
-  |Heading content
+  <text />
 </h1>
+<p>
+  |Paragraph content
+</p>
 ```
 
-After (empty paragraph removed):
-```tsx
-<h1>
-  |Heading content
-</h1>
+After (empty heading removed):
+```xml
+<p>
+  |Paragraph content
+</p>
 ```
+
+`Backspace` runs the current block's `rules.delete.start` before merging, so pressing `Backspace` at the start of a heading resets it to a paragraph before a later `Backspace` removes an empty block above.
+
+An empty block in a required `schema.content.prefix` slot, such as a title, is
+the exception. When the next sibling's content fits that slot as it stands, no
+required block has to be built in its place and the update has not moved the
+empty block into its slot or replaced it, the merge keeps the empty block and moves
+the content in, whatever `removeEmpty` returns. The next sibling may hold only
+text and inlines and may own no content root, neither block may be a void, an
+atom or read-only, and an empty next sibling must carry the empty block's text
+properties. In an editor
+with [`AuthoredPlugin`](/docs/authored-changes), `removeEmpty` decides as usual.
+So Enter at the start of a required title, then one `Backspace`, gives the
+title back.
 
 **Callout with removal disabled:**
 
 ```tsx
-import { CalloutPlugin } from '@platejs/callout/react';
+import { CalloutPlugin, Delete, blockOf, override, pluginElementType } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CalloutPlugin.configure({
-    rules: {
-      merge: { removeEmpty: false }, // Default
-    },
+  CalloutPlugin,
+  override(Delete, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (block?.node.type === pluginElementType(tx, CalloutPlugin)) {
+      return true;
+    }
+    return next();
   }),
 ];
 ```
 
 Before pressing `Backspace` at start:
-```tsx
-<p>
-  <text />
-</p>
+```xml
 <callout>
-  |Callout content
+  <text />
 </callout>
+<p>
+  |Paragraph content
+</p>
 ```
 
-After (empty paragraph preserved):
-```tsx
-<p>
-  |Code content
-</p>
+After (empty callout preserved):
+```xml
+<callout>
+  |Paragraph content
+</callout>
 ```
 
 **Table cells preserve structure during merge:**
 
 ```tsx
-import { TablePlugin } from '@platejs/table/react';
+import { TablePlugin } from 'platejs/table';
 
 const plugins = [
   // ...otherPlugins,
@@ -484,7 +602,7 @@ const plugins = [
 ```
 
 Before pressing `Delete` at end of paragraph:
-```tsx
+```xml
 <p>
   Content|
 </p>
@@ -501,7 +619,7 @@ Before pressing `Delete` at end of paragraph:
 ```
 
 After (cell content merged, structure preserved):
-```tsx
+```xml
 <p>
   Content|Cell data
 </p>
@@ -520,7 +638,7 @@ After (cell content merged, structure preserved):
 ```
 
 <Callout>
-Slate's default is `true` since the default block (paragraph) is first-class, while Plate plugins are likely used to define other node behaviors that shouldn't automatically remove empty predecessors.
+Plate's default for custom plugins is `false` so structured blocks keep their containers on merge, while `ParagraphPlugin` and `HeadingPlugin` explicitly set `removeEmpty: true`.
 </Callout>
 
 ## `rules.normalize`
@@ -530,13 +648,18 @@ Controls how nodes are normalized during the normalization process.
 ### Configuration
 
 ```tsx
-LinkPlugin.configure({
-  rules: {
-    normalize: {
-      // Whether to remove nodes with empty text
-      removeEmpty: boolean,
-    },
-  },
+import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
+
+const LinkNormalizePlugin = definePlugin({
+  key: 'linkNormalize',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(correctionFacet, {
+      check: () => [],
+      id: 'link-remove-empty',
+      type: LinkPlugin.key,
+    }),
+  ],
 });
 ```
 
@@ -545,20 +668,20 @@ LinkPlugin.configure({
 **Remove empty link nodes:**
 
 ```tsx
-import { LinkPlugin } from '@platejs/link/react';
+import { LinkPlugin, correctionFacet, provide } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  LinkPlugin.configure({
-    rules: {
-      normalize: { removeEmpty: true },
-    },
+  LinkPlugin,
+  provide(correctionFacet, {
+    check: () => [],
+    id: 'link-remove-empty',
+    type: LinkPlugin.key,
   }),
 ];
 ```
 
 Before normalization:
-```tsx
+```xml
 <p>
   <a href="http://google.com">
     <text />
@@ -568,134 +691,133 @@ Before normalization:
 ```
 
 After normalization (empty link removed):
-```tsx
+```xml
 <p>
   <cursor />
 </p>
 ```
 
-## `rules.match`
+## Conditional rule leaves
 
-The `match` function in plugin rules allows you to override the default behavior of specific plugins based on node properties beyond just type matching. This is particularly useful when you want to extend existing node types with new behaviors.
+Each structural rule leaf accepts either its action directly or a resolver.
+The resolver receives the owning plugin context plus the current `node` and
+`path`. Return an action to decide that leaf, or `undefined` to let the next
+contributor decide it. Boolean `false` is a terminal value for boolean leaves.
 
-### Examples
-
-**Code block with custom empty detection:**
+Use a resolver on the exact behavior that needs a condition:
 
 ```tsx
-import { CodeBlockPlugin } from '@platejs/code-block/react';
+import {
+  CodeBlockPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: { empty: 'reset' },
-      match: ({ rule, node }) => {
-        return rule === 'delete.empty' && isCodeBlockEmpty(editor);
-      },
-    },
+  CodeBlockPlugin,
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || block.node.type !== pluginElementType(tx, CodeBlockPlugin)) {
+      return next();
+    }
+    if (input.backward && textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    if (block.node.keepDuringMerge) return true;
+    return next();
   }),
 ];
 ```
 
-Since the list plugin extends existing blocks that already have their own plugin configuration (e.g. `ParagraphPlugin`), using `rules.match` allows you to override those behaviors.
+Resolvers from other plugins run in plugin priority and source order. If they
+all return `undefined`, Plate resolves the same leaf from the plugin compiled
+for the node's persisted type. A condition on one leaf cannot shadow unrelated
+break, delete, merge, or normalize behavior.
 
-**List override for paragraphs:**
+## Feature-specific reset commands
+
+The `reset` rule action converts the current block to Plate's default block type. If a feature needs a different structural change, expose that behavior as a plugin transaction command and call it explicitly.
+
+`CodeBlockPlugin` ships `codeBlock.toggle()`, which unwraps a selected code block into paragraphs:
 
 ```tsx
-import { ListPlugin } from '@platejs/list/react';
+import {
+  CodeBlockPlugin,
+  blockOf,
+  codeBlockToggle,
+  createEditor,
+  pluginElementType,
+} from 'platejs';
+
+const editor = createEditor({
+  plugins: [CodeBlockPlugin],
+});
+
+editor.update((tx) => {
+  const block = blockOf(tx);
+  if (block?.node.type === pluginElementType(tx, CodeBlockPlugin)) {
+    codeBlockToggle(tx);
+  }
+});
+```
+
+## Combining rules
+
+You can combine different rules for combined block behavior:
+
+```tsx
+import {
+  Delete,
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  override,
+  rangeOf,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  ListPlugin.configure({
-    rules: {
-      match: ({ editor, rule }) => {
-        return rule === 'delete.empty' && isCodeBlockEmpty(editor);
-      },
-    },
+  HeadingPlugin,
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (block && /^h[1-6]$/.test(block.node.type) && textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
   }),
-];
-```
-
-## Custom Reset Logic
-
-Some plugins need special reset behavior beyond the standard paragraph conversion. You can override the `resetBlock` transform:
-
-**List plugin reset (outdents instead of converting to paragraph):**
-
-```tsx
-const ListPlugin = createPlatePlugin({
-  key: 'list',
-  // ... other config
-}).overrideEditor(({ editor, tf: { resetBlock } }) => ({
-  transforms: {
-    resetBlock(options) {
-      if (editor.api.block(options)?.[0]?.listStyleType) {
-        outdentList();
-        return;
-      }
-      
-      return resetBlock(options);
-    },
-  },
-}));
-```
-
-**Code block reset (unwraps instead of converting):**
-
-```tsx
-const CodeBlockPlugin = createPlatePlugin({
-  key: 'code_block',
-  // ... other config
-}).overrideEditor(({ editor, tf: { resetBlock } }) => ({
-  transforms: {
-    resetBlock(options) {
-      if (editor.api.block({
-        at: options?.at,
-        match: { type: 'code_block' },
-      })) {
-        unwrapCodeBlock();
-        return;
-      }
-      
-      return resetBlock(options);
-    },
-  },
-}));
-```
-
-## Combining Rules
-
-You can combine different rules for comprehensive block behavior:
-
-```tsx
-import { H1Plugin } from '@platejs/heading/react';
-
-const plugins = [
-  // ...otherPlugins,
-  H1Plugin.configure({
-    rules: {
-      break: {
-        empty: 'reset',
-        splitReset: true,
-      },
-      delete: {
-        start: 'reset',
-      },
-    },
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block &&
+      /^h[1-6]$/.test(block.node.type) &&
+      range?.anchor.pos === block.start
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
   }),
 ];
 ```
 
 **Line break behavior (default):**
-```tsx
+```xml
 <blockquote>
   Hello|
 </blockquote>
 ```
 
 After `Enter`:
-```tsx
+```xml
 <blockquote>
   Hello
   |
@@ -703,27 +825,27 @@ After `Enter`:
 ```
 
 **Empty reset behavior:**
-```tsx
+```xml
 <blockquote>
   |
 </blockquote>
 ```
 
 After `Enter`:
-```tsx
+```xml
 <p>
   |
 </p>
 ```
 
 **Start reset behavior:**
-```tsx
+```xml
 <blockquote>
   |Quote content
 </blockquote>
 ```
 After `Backspace`:
-```tsx
+```xml
 <p>
   |Quote content
 </p>
@@ -731,48 +853,21 @@ After `Backspace`:
 
 ## Advanced
 
-For complex scenarios beyond simple rules, you can override editor transforms directly using [`.overrideEditor`](/docs/plugin-methods#overrideeditor). This gives you complete control over transforms like [`resetBlock`](/docs/plugin-methods#extendtransforms) and [`insertExitBreak`](/docs/plugin-methods#extendtransforms):
+Use a Plate command handler when behavior must compose with the built-in Enter,
+Delete, or text-input command pipeline. Declare the handler through the
+constructor's root `commands` field; return `false` when the plugin does not own
+the command.
 
 ```tsx
-const CustomPlugin = createPlatePlugin({
-  key: 'custom',
-  // ... other config
-}).overrideEditor(({ editor, tf: { insertBreak, deleteBackward, resetBlock } }) => ({
-  transforms: {
-    insertBreak() {
-      const block = editor.api.block();
-      
-      if (/* Custom condition */) {
-        // Custom behavior
-        return;
-      }
-      
-      // Default behavior
-      insertBreak();
-    },
-    
-    deleteBackward(unit) {
-      const block = editor.api.block();
-      
-      if (/* Custom condition */) {
-        // Custom behavior
-        return;
-      }
-      
-      deleteBackward(unit);
-    },
-    
-    resetBlock(options) {
-      if (/* Custom condition */) {
-        // Custom behavior
-        return true;
-      }
-      
-      return resetBlock(options);
-    },
-  },
-}));
+import { InsertBreak, definePlugin, override } from 'platejs';
+
+const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [override(InsertBreak, () => true)],
+});
 ```
+
+This handler consumes hard and soft breaks with an empty transaction. The same command behavior applies to keyboard, programmatic, and test callers.
 
 ## `rules.selection`
 
@@ -781,26 +876,27 @@ Controls how cursor positioning and text insertion behave at node boundaries, pa
 ### Configuration
 
 ```tsx
-BoldPlugin.configure({
-  rules: {
-    selection: {
-      // Define selection behavior at boundaries
-      affinity: 'default' | 'directional' | 'outward' | 'hard',
-    },
-  },
+import { BoldPlugin, InsertText, definePlugin, override } from 'platejs';
+
+const BoldAffinityPlugin = definePlugin({
+  key: 'boldAffinity',
+  requires: [BoldPlugin],
+  build: () => [
+    override(InsertText, ({ next }) => next()),
+  ],
 });
 ```
 
-### Affinity Options
+### Affinity options
 
 The `affinity` property determines how the cursor behaves when positioned at the boundary between different marks or inline elements:
 
 #### `default`
 
-Uses Slate's default behavior. For marks, the cursor has outward affinity at the start edge (typing before the mark doesn't apply it) and inward affinity at the end edge (typing after the mark extends it).
+Uses Plate's default behavior. For marks, the cursor has outward affinity at the start edge (typing before the mark doesn't apply it) and inward affinity at the end edge (typing after the mark extends it).
 
 **At end of mark (inward affinity):**
-```tsx
+```xml
 <p>
   <text bold>Bold text|</text><text>Normal text</text>
 </p>
@@ -809,7 +905,7 @@ Uses Slate's default behavior. For marks, the cursor has outward affinity at the
 Typing would extend the bold formatting to new text.
 
 **At start of mark (outward affinity):**
-```tsx
+```xml
 <p>
   <text>Normal text|</text><text bold>Bold text</text>
 </p>
@@ -822,27 +918,23 @@ Typing would not apply bold formatting to new text.
 Selection affinity is determined by the direction of cursor movement. When the cursor moves to a boundary, it maintains the affinity based on where it came from.
 
 ```tsx
-import { BoldPlugin } from '@platejs/basic-nodes/react';
+import { BoldPlugin, InsertText, override } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  BoldPlugin.configure({
-    rules: {
-      selection: { affinity: 'directional' },
-    },
-  }),
+  BoldPlugin,
+  override(InsertText, ({ next }) => next()),
 ];
 ```
 
 **Movement from right (inward affinity):**
-```tsx
+```xml
 <p>
   <text>Normal</text><text bold>B|old text</text>
 </p>
 ```
 
 After pressing `←`:
-```tsx
+```xml
 <p>
   <text>Normal</text><text bold>|Bold text</text>
 </p>
@@ -850,101 +942,70 @@ After pressing `←`:
 
 Typing would extend the bold formatting, which is not possible with `default` affinity.
 
-```tsx
-import { LinkPlugin } from '@platejs/link/react';
-
-const plugins = [
-  // ...otherPlugins,
-  LinkPlugin.configure({
-    rules: {
-      selection: { affinity: 'directional' },
-    },
-  }),
-];
-```
-
-**Movement from right (outward affinity):**
-```tsx
-<p>
-  Visit <a href="https://example.com">our website</a> |for more information text.
-</p>
-```
-
-After pressing `←`:
-```tsx
-<p>
-  Visit <a href="https://example.com">our website</a>| for more information text.
-</p>
-```
-
-Cursor movement direction determines whether new text extends the link or creates new text outside it.
-
 #### `outward`
 
 Forces outward affinity, automatically clearing marks when typing at their boundaries. This creates a natural "exit" behavior from formatted text.
 
 ```tsx
-import { CommentPlugin } from '@platejs/comment/react';
+import { HighlightPlugin, InsertText, override, setMark } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CommentPlugin.configure({
-    rules: {
-      selection: { affinity: 'outward' },
-    },
+  HighlightPlugin,
+  override(InsertText, ({ next, tx }) => {
+    setMark(tx, 'highlight', null);
+    return next();
   }),
 ];
 ```
 
 **At end of marked text:**
-```tsx
+```xml
 <p>
-  <text comment>Commented text|</text><text>Normal</text>
+  <text highlight>Highlighted text|</text><text>Normal</text>
 </p>
 ```
 
 After typing:
-```tsx
+```xml
 <p>
-  <text comment>Commented text</text><text>x|Normal</text>
+  <text highlight>Highlighted text</text><text>x|Normal</text>
 </p>
 ```
 
-Users automatically exit comment formatting by typing at the end of commented text.
+Users automatically exit highlight formatting by typing at the end of highlighted text.
 
 #### `hard`
 
 Creates a "hard" edge that requires two key presses to move across. This provides precise cursor control for elements that need exact positioning.
 
 ```tsx
-import { CodePlugin } from '@platejs/basic-nodes/react';
+import { CodePlugin, InsertText, override, setMark } from 'platejs';
 
 const plugins = [
-  // ...otherPlugins,
-  CodePlugin.configure({
-    rules: {
-      selection: { affinity: 'hard' },
-    },
+  CodePlugin,
+  override(InsertText, ({ next, tx }) => {
+    setMark(tx, 'code', null);
+    return next();
   }),
 ];
 ```
 
 **Moving across hard edges:**
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code|</text><text>After</text>
 </p>
 ```
 
 First `→` press changes affinity:
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code</text>|<text>After</text>
 </p>
 ```
 
 Second `→` press moves cursor:
-```tsx
+```xml
 <p>
   <text>Before</text><text code>code</text><text>A|fter</text>
 </p>

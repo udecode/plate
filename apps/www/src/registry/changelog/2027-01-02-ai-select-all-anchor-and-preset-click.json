@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-ai-select-all-anchor-and-preset-click",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-ai-select-all-anchor-and-preset-click.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix inline AI select-all anchoring and in-flow preset clicks",
+  "targets": [
+    {
+      "name": "ai",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-kit-core.tsx",
+        "apps/www/src/registry/components/editor/ai-lazy-kit.tsx",
+        "apps/www/src/registry/components/editor/ai-lazy-runtime.tsx",
+        "apps/www/src/registry/components/editor/ai.tsx",
+        "apps/www/src/registry/components/editor/lazy-kit-helpers.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-menu-host.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-items.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-preview.tsx",
+        "apps/www/src/registry/components/editor/ai-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-ai-fix-inline-select-all-0b40d004",
+      "kind": "fix",
+      "summary": "Fix inline AI select-all anchoring and in-flow preset clicks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai", "ai-menu", "ai-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-ai-select-all-anchor-and-preset-click",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

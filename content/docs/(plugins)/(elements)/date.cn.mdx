@@ -1,155 +1,220 @@
 ---
-title: 日期
-docs:
-  - route: /docs/components/date-node
-    title: 日期元素
+title: Date
+description: 带有单个自定义字符串值的行内 void 日期元素。
 ---
 
-<ComponentPreview name="date-demo" />
+Date 添加了在文本中显示日期标签的行内 void 元素。一个必需的 `value` 属性可保留规范的 `YYYY-MM-DD` 日期或自定义文本（例如 `sometime next week`）。
+
+<ComponentPreview name="date-demo" caption="Click a date chip or type /date to pick a new date from the inline calendar popover." />
 
 <PackageInfo>
 
-## 功能特性
+## Features
 
-- 使用内联日期元素在文本中插入和显示日期
-- 可通过日历界面轻松选择和修改这些日期
+- 行内 void `date` 元素。
+- `date.insert` 事务命令与 `/date` 斜杠命令。
+- 用于规范日期或自定义日期文本的单一必需 `value`。
+- Registry UI 中带有月份和年份下拉导航的日历弹出框。
+- 用于只读输出与导出的静态渲染器。
+- 通过 `<date value="YYYY-MM-DD" />` 和 `<date text="…" />` 实现 Markdown 双向往返转换，并支持读取 `<date>` 子文本。
+- 通过 `<time data-editor-html-date="true" data-editor-html-date-value="…" datetime="YYYY-MM-DD">`、Google Docs 日期智能芯片粘贴以及 DOCX 文本导出实现 HTML 双向往返转换。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 使用 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 添加 kit [#add-the-kit]
 
-最快捷添加日期功能的方式是使用 `DateKit`，它包含了预配置的 `DatePlugin` 和 [Plate UI](/docs/installation/plate-ui) 组件。
+`DateKit` 会安装包含 registry `DateElement` 的 `DatePlugin`。
 
-<ComponentSource name="date-kit" />
-
-- [`DateElement`](/docs/components/date-node): 渲染内联日期元素
-
-### 添加套件
-
-将套件添加到你的插件中：
+<ComponentSource name="date" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { DateKit } from '@/components/editor/plugins/date-kit';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    ...DateKit,
-  ],
+import { DateKit } from '@/components/editor/date';
+
+export const editor = createEditor({
+  plugins: DateKit,
 });
+```
+
+### 渲染元素 [#render-the-element]
+
+`date` 负责行内包装器、标签、弹出框以及日历选择器。
+
+<ComponentSource name="date" />
+
+### 添加插入操作 [#add-an-insert-action]
+
+Registry 插入工具栏将 `PLUGINS.date` 映射到插件自带的更新方法。
+
+```tsx title="components/editor/transforms.ts"
+import { dateInsert, type Editor, PLUGINS } from 'platejs';
+
+export const insertInlineMap = {
+  [PLUGINS.date]: (editor: Editor) =>
+    dateInsert(editor, {}, { select: true }),
+};
 ```
 
 </Steps>
 
-## 手动配置
+## 归属关系 [#ownership]
+
+| 层级 | 归属 | 作用 |
+|-------|-------|--------------|
+| `platejs` | Package | 导出 `DatePlugin`、`formatDateValue` 和 `parseCanonicalDateValue`，并映射 Markdown、HTML 与 DOCX 格式。 |
+| `platejs` | Package | 导出 `DatePlugin`。 |
+| `date` | Registry | 添加 `DatePlugin.configure({ component: DateElement })` 并渲染标签与日历弹出框。 |
+| `date-static` | Registry | 添加 `DatePlugin.configure({ component: DateElementStatic })` 并渲染完整日期标签。 |
+| `platejs/markdown` | Package | 在解析或序列化 Markdown 时运行 `DatePlugin` 的 `<date>` 映射。 |
+| `platejs/docx` | Package | 在 Word 导出期间运行 `DatePlugin` 的 DOCX 文本编码器。 |
+
+`DatePlugin` 为行内且 void。其文本子节点仅用于满足 Plate 的元素结构要求。
+
+## 手动使用 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装包 [#install-package]
 
 ```bash
-npm install @platejs/date
+npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-the-plugin]
 
-在创建编辑器时将 `DatePlugin` 包含到 Plate 插件数组中。
+当编辑器渲染日历弹出框时，请使用 React 插件。
 
 ```tsx
-import { DatePlugin } from '@platejs/date/react';
-import { createPlateEditor } from 'platejs/react';
+import { DatePlugin } from 'platejs';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    DatePlugin,
-  ],
+import { DateElement } from '@/components/editor/date';
+
+export const editor = createEditor({
+  plugins: [DatePlugin, nodeView({ component: DateElement, type: DatePlugin.key })],
 });
 ```
 
-### 配置插件
+### 添加静态渲染 [#add-static-rendering]
 
-使用自定义组件配置插件来渲染日期元素。
+使用 `platejs/static` 渲染只读输出时，请使用基础 kit。
 
-```tsx
-import { DatePlugin } from '@platejs/date/react';
-import { createPlateEditor } from 'platejs/react';
-import { DateElement } from '@/components/ui/date-node';
+<ComponentSource name="date-static" />
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    DatePlugin.withComponent(DateElement),
-  ],
-});
-```
+### 插入日期 [#insert-a-date]
 
-- `withComponent`: 指定 [`DateElement`](/docs/components/date-node) 来渲染内联日期元素
-
-### 插入工具栏按钮
-
-你可以将此项目添加到 [插入工具栏按钮](/docs/toolbar#insert-toolbar-button) 来插入日期元素：
+`DatePlugin` 通过 `date` 事务组提供日期插入功能。
 
 ```tsx
-{
-  focusEditor: true,
-  icon: <CalendarIcon />,
-  label: '日期',
-  value: KEYS.date,
-}
+editor.update((tx) =>
+  dateInsert(tx, { value: '2026-03-23' }, { select: true })
+);
 ```
 
 </Steps>
 
-## 插件
+## 数据结构 [#value-shape]
 
-### `DatePlugin`
+日期元素存储一个非空的自定义字符串。解析逻辑直接派生自该值，而不是作为第二个字段持久化存储。
 
-用于向文档添加日期元素的插件。
+```tsx
+const value = [
+  {
+    children: [
+      { text: 'Due ' },
+      {
+        children: [{ text: '' }],
+        type: 'date',
+        value: '2026-03-23',
+      },
+      { text: '.' },
+    ],
+    type: 'paragraph',
+  },
+];
+```
 
-## API
+| 字段 | 类型 | 说明 |
+|-------|------|-------|
+| `type` | `'date'` | 由 `DatePlugin` 拥有的持久化元素类型。 |
+| `children` | `[{ text: '' }]` | 行内 void 元素必需的 Plate 子节点。 |
+| `value` | `string` | 必需的规范日期或自定义日期文本。 |
 
-### `isPointNextToNode`
+## 日期值 [#date-values]
 
-检查一个点是否邻近特定类型的节点。
+`update.insert` 存储一个字符串。
 
-<API name="isPointNextToNode">
-<APIParameters>
-  <APIItem name="nodeType" type="string">
-    要检查邻近性的节点类型（例如 'date' 表示内联日期元素）
-  </APIItem>
-  <APIItem name="options" type="object">
-    检查邻近性的选项
-  </APIItem>
-</APIParameters>
+| 输入 | 存储的值 |
+|-------|--------------|
+| 无 `value` | 当地当天的日期，格式为 `YYYY-MM-DD`。 |
+| `Date` 对象 | `formatDateValue(value)`；无效的 `Date` 不会插入任何内容。 |
+| 字符串 | 去除两端空格后的字符串，例如 `2026-03-23` 或 `sometime next week`；空字符串不会插入任何内容。 |
 
-<APIOptions type="object">
-  <APIItem name="at" type="Point" optional>
-    检查的起始位置。如未提供则使用当前选区锚点
-  </APIItem>
-  <APIItem name="reverse" type="boolean">
-    检查方向。为 true 时检查前一个节点，为 false 时检查后一个节点
-  </APIItem>
-</APIOptions>
-</API>
+`parseCanonicalDateValue(value)` 对有效的 `YYYY-MM-DD` 日期返回 `Date`，对自定义文本返回 `undefined`。传入 `insert` 的字符串会按原样存储，因此如需存储特定日期，请传入 `Date` 对象。
 
-## 转换操作
+v54 迁移和 Markdown 读取器会在星期匹配时，将 `toDateString()` 文本（例如 `Mon Mar 23 2026`）读取为日期 `2026-03-23`。其他文本保持原样。
 
-### `tf.insert.date`
+复制到本地的每个组件会自行构建显示标签。对于临近日期的天数，`DateElement` 会显示 `Today`、`Yesterday` 或 `Tomorrow`，否则显示完整日期（如 `March 23, 2026`）。它在渲染时读取当前时间，因此服务端 HTML 使用的是服务端的当前日期。`DateElementStatic` 始终输出完整日期，因此导出内容永远不会失效。两者默认输出美式英语；修改复制出的本地代码中的 `dateFormat` 和文字即可更改语言。
 
-<API name="insert.date">
-<APIParameters>
-  <APIItem name="date" type="string" optional>
-    要插入的日期字符串，格式为 'YYYY-MM-DD'
-    - **默认值:** 当前日期
-  </APIItem>
-  <APIItem name="options" type="InsertNodesOptions" optional>
-    插入节点的选项
-  </APIItem>
-</APIParameters>
-</API>
+## 选择器行为 [#picker-behavior]
+
+在只读模式下，`DateElement` 渲染为无交互的行内 `<span>`。在可编辑模式下，点击行内标签会打开带有月份和年份下拉菜单的日历弹出框。
+
+| 状态 | 行为 |
+|-------|----------|
+| 规范 `value` | 触发器在临近日期显示 `Today`、`Yesterday` 或 `Tomorrow`，其他日期显示完整日期。 |
+| 其他 `value` | 触发器显示自定义字符串。 |
+| 日历选择 | 将节点设置为 `{ value: formatDateValue(date) }`，关闭弹出框并将焦点返回到编辑器中日期元素之后的位置。 |
+
+Registry 元素在行内包装器上使用了 `contentEditable={false}`，因此用户通过日历来编辑日期，而不是在 void 节点内部直接输入文本。
+
+## 格式支持 [#formats]
+
+### Markdown
+
+规范值会序列化为带有 `value` 属性的自闭合 date 标签，并在 UTC 下进行校验，以防宿主时区改变输出结果。
+
+```md
+Date: <date value="2026-03-23" />
+```
+
+其他自定义值则会序列化为带有 `text` 属性的标签，读取器会将其保持原样。如果作为子文本则可能无法完整保留，因为 Markdown 解析可能会修改它（例如在空行或 emoji 短代码处）。
+
+```md
+Date: <date text="sometime next week" />
+```
+
+读取器也支持读取子文本，例如 `<date>sometime next week</date>`。当星期匹配时，它会将 `value` 属性或子文本中的 `toDateString()` 格式文本（如 `<date>Mon Mar 23 2026</date>`）读取为 `value: '2026-03-23'`。
+
+### HTML 与 DOCX [#html-and-docx]
+
+HTML 序列化会输出 `<time data-editor-html-date="true" data-editor-html-date-value="…">…</time>`，并在规范日历日期中包含标准属性 `datetime="YYYY-MM-DD"`。HTML 解析能够无损双向往返转换 Plate 的 `<time data-editor-html-date="true">` 标签，并将粘贴的 Google Docs 日期智能芯片（`<span data-rich-links="…">`）导入为规范 UTC 日历日期，同时将非日期富链接保留为文本。
+
+DOCX 导出将 `node.value` 作为纯行内文本输出。
+
+## API 参考 [#api-reference]
+
+| API | 包 | 用途 |
+|-----|---------|-----|
+| `DatePlugin` | `platejs` | Headless 行内 void 日期插件。 |
+| `DatePlugin` | `platejs` | React 日期插件。 |
+| `dateInsert(target, input?, options?)` | `platejs` | 从 `Date` 或字符串 `value` 插入日期，支持节点放置选项。 |
+| `formatDateValue(date)` | `platejs` | 将 `Date` 对象的本地日期格式化为 `YYYY-MM-DD`。 |
+| `parseCanonicalDateValue(value)` | `platejs` | 对有效的 `YYYY-MM-DD` 日期返回 `Date`，否则返回 `undefined`。 |
+| `DateElement` | `platejs` | 带有单个必需 `value` 的元素结构。 |
+
+## 组件 [#components]
+
+安装该插件复制到本地的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/date
+```
+
+<ComponentProps name="date" />

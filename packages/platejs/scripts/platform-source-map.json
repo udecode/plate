@@ -1,0 +1,10 @@
+{
+  "dnd/browser-platform": "features/dnd/dnd-pointer.ts",
+  "dnd/platform": "features/dnd/platform.ts",
+  "html/browser-parser": "html/browser-parser.ts",
+  "html/server-parser": "html/server-parser.ts",
+  "markdown/entities-browser": "markdown/grammar/entities.browser.ts",
+  "markdown/entities-server": "markdown/grammar/entities.server.ts",
+  "react/browser-markup": "react/browser-markup.ts",
+  "react/server-markup": "react/server-markup.ts"
+}

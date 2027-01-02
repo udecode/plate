@@ -1,0 +1,225 @@
+---
+title: Find
+description: Search and replace text across content roots with highlights and shortcuts.
+---
+
+<ComponentPreview name="find-demo" caption="Press Mod+F to search across the document, step through matches, or replace matching text." />
+
+<PackageInfo>
+
+## Features
+
+- Opens from `<FindToolbarButton>` in `FixedToolbar`, a standalone Find button when no toolbar opener is mounted, or `Mod+F` (`Cmd+Shift+H` on macOS / `Ctrl+H` elsewhere for Replace) in the main editor or a nested Editable (such as a board note), seeding the query from the active view's expanded selection.
+- Floats top-right over desktop content with zero layout shift and sticks at the top on narrow mobile viewports so the first line stays clear above the soft keyboard.
+- Supports literal, case-sensitive (`Aa`), whole-word (`Ab`), and regular-expression (`.*`) queries across the main document and every named content root in document reading order.
+- Replaces the active match or replaces every writable, content-only match in one undo step, with optional Preserve Case (`AB`) and regex capture-group expansion (`$&`, `$1` to `$99`, `$<name>`, `$$`), hiding Replace in read-only and authored preview views and skipping locked ranges, inline voids, and struck suggestions.
+- Highlights every match per mounted view without writing marks into the document or history, and activates any match when clicked in edit or read-only mode.
+- Steps between results with `Enter`, `Shift+Enter`, `Mod+G`, `Shift+Mod+G`, `F3`, `Shift+F3`, or the arrow buttons, keeping each match clear of the bar and revealing culled targets such as off-camera board notes.
+- Pressing `Escape` selects the active match (when writable) and focuses its root view so you can continue editing where you landed.
+- Updates results incrementally after each document change, rescanning only the edited root's changed block and keeping the active result on its match through edits.
+- Opens independently in each mounted editor presentation, with `openFind`, `closeFind`, `useFind`, and `<FindToolbarButton>` for custom controls.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+```bash
+npx shadcn@latest add @plate/find
+```
+
+### Add kit
+
+Install `FindKit` with the rest of your editor plugins:
+
+```tsx
+import { useCreateEditor } from 'platejs/react';
+
+import { FindKit } from '@/components/editor/find';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...FindKit,
+  ],
+});
+```
+
+`FindPlugin` owns the current query, query options, private per-root match index, navigation, replacement commands, and transient decoration data. `FindKit` supplies the floating Find & Replace bar, shortcuts, click-a-match activation, deferred input, and presentation-scoped `<FindToolbarButton>` bridge (with a fallback corner button when no toolbar opener is mounted). Matches paint on the `find` and `find-active` highlight channels; style them with `::highlight(editor-find)` and `::highlight(editor-find-active)`. Each mounted presentation owns its open bar, draft, and focus, and scrolls a match clear of its bar only when needed. Views of the same editor share committed queries and results; opening one bar does not open another. Open bars follow the committed query when they have no pending draft. Only the focused bar scrolls its view. Detaching a view preserves the shared search. Search state stays outside the document and history.
+
+<ComponentSource name="find" />
+
+</Steps>
+
+## Manual usage
+
+Use the headless feature for search and replacement without the copied bar:
+
+```ts
+import {
+  createEditor,
+  findGetMatches,
+  findMove,
+  FindPlugin,
+  findReplace,
+  findReplaceAll,
+  findSearch,
+  findSelect,
+  getPluginStore,
+} from 'platejs';
+
+const editor = createEditor({ plugins: [FindPlugin] });
+findSearch(editor, 'example', { caseSensitive: true, wholeWord: true });
+findMove(editor, 1);
+findGetMatches(editor);
+getPluginStore(editor, FindPlugin).get('activeMatch');
+findSelect(editor);
+findReplace(editor, 'sample', { preserveCase: true });
+findReplaceAll(editor, 'sample', { preserveCase: true });
+```
+
+`api.search(query, options?)` applies a query across the main document and every
+named content root in document reading order (merging each named root at its
+first owner's position). An empty query clears results. Omitted `FindOptions`
+fields (`caseSensitive`, `wholeWord`, `regexp`) default to `false`. Main-root
+matches keep rootless `Range` coordinates, and named-root matches carry `root`
+on both `anchor` and `focus`. Inline voids break text runs so matches never
+bridge across them.
+
+`api.move(1 | -1)` wraps through the current results without searching again,
+and `api.setActiveIndex(index)` selects a result by zero-based reading-order
+index (returning `false` when out of range). `api.matches(options?)` returns a
+frozen snapshot of matches in reading order (or for one `{ root }`), and
+`api.matchAt(point)` resolves the match and global index covering `point`
+(inclusive of range endpoints).
+
+Every commit that changes the main document or any named root updates the
+results, including when no view is mounted. It searches again only the edited
+root's smallest changed block, such as the paragraph the user types in, and
+refreshes decoration observers only for affected roots. A commit that leaves
+every root's content unchanged, such as a selection change, searches only when
+the results went stale: after a schema change or after a search inside an update
+that threw. `api.search` searches every root even when called on a named root's
+view.
+
+`update.select()` selects the active match in its root from any view and returns
+whether it did; view focus remains the caller's responsibility.
+`update.replace(replacement, options?)` replaces the active match as its own undo
+step (when no history tag is already set) and advances the active match past the
+replacement end. Pass `{ preserveCase: true }` to match the replaced match's
+capitalization (ALL CAPS for 2 or more cased letters, lowercase, Capitalized,
+whitespace Title Case, or lower-leading mixed case; locale-insensitive), or pass
+`{ expandCaptures: true }` while `regexp: true` is active to expand `$&`,
+`$1` to `$99`, `$<name>`, and `$$` against each match's pre-mutation text run (by
+default replacement stays literal). When `expandCaptures` expands dynamic capture
+references, the expanded output takes precedence over `preserveCase`; static and
+`$$`-only strings still preserve case. When the resolved replacement already
+equals the matched text (including across formatted leaves or inline elements) or
+touches a locked range, inline void, or non-content leaf (such as a struck
+suggestion), `update.replace` returns `false` with zero document writes and zero
+undo steps and advances `activeIndex` to the next match when more than one match
+exists.
+`update.replaceAll(replacement, options?)` resolves every writable, content-only
+match against its pre-mutation text run, applies non-identical replacements in
+reverse document order per root as one undo step, and returns the number of
+matches mutated. Calling either command on a read-only view or an authored
+preview view throws a read-only view error (while synced `read` grants refuse
+the write without mutating); both skip identical replacements, locked ranges,
+inline voids, and non-content leaves. Composed transactions that roll back leave
+committed search state and highlights unchanged.
+
+The active result follows its match through edits. It stays on that match while
+the search still finds the same text there. When an edit breaks the match, the
+active result moves to the first match that ends after where the old one
+started, or wraps to the first match. A new query starts on its first match.
+
+`FindPluginState` holds scalar `query`, `caseSensitive`, `wholeWord`, `regexp`,
+`activeIndex`, `error`, and `version`. The `count` and `activeMatch` read-only
+store selectors read the plugin's private index. Each `FindMatch` contains a
+range and an opaque ID preserved across unrelated edits and block shifts. A
+commit that leaves every match, the active result, and `error` unchanged
+notifies no store subscriber. Match data is transient and never stored as
+document marks. Both ordinary and active matches paint with zero DOM wrapper
+elements through the CSS Custom Highlight API (`::highlight(editor-find)` and
+`::highlight(editor-find-active)`), with default styles in `@layer platejs`.
+Browsers without the CSS Custom Highlight API and views in Review Accessibility
+Mode fall back to `<mark data-highlight="find">` and
+`<mark data-highlight="find-active" data-highlight-key="...">` elements, while
+print and static HTML renders (`renderStaticHtml`) omit transient search
+highlights.
+
+## Custom controls
+
+`FixedToolbarButtons` includes `<FindToolbarButton />`, which renders only when `FindKit` is installed and works in editing, suggesting, viewing, and read-only modes. When no `<FindToolbarButton />` is mounted in the presentation, `FindKit` shows a fallback corner button instead.
+
+From a menu, command bar, or sibling header outside `<Editor>`, call `openFind(editor, options?)` or `closeFind(editor)` (passing either the view from `useEditor()` inside an `<EditorRoot>` or the document owner from `useCreateEditor()`):
+
+```tsx
+import { closeFind, openFind } from '@/components/editor/find';
+
+openFind(editor);
+openFind(editor, {
+  focus: false,
+  preserveCase: true,
+  query: 'draft',
+  replace: true,
+  replacement: 'final',
+});
+closeFind(editor);
+```
+
+`openFind` returns `false` when `FindKit` is not installed or no presentation is mounted. When `query` is omitted, it seeds from the active selection; an explicit `query` (including `''`) overrides selection seeding. Optional `replacement` and `preserveCase` seed the Replace row, and `focus: false` opens the bar without moving keyboard focus or scrolling. In read-only or authored preview views, `replace: true` opens Find without arming Replace. `closeFind` cancels a pending open request or closes an open bar (selecting the active match when writable and refocusing its root view) and returns `false` when no bar is open or pending.
+
+For an opening control inside an Editable's `beforeEditable` or `afterEditable` slot, call `useFind()`:
+
+```tsx
+import { useFind } from '@/components/editor/find';
+
+export function FindButton() {
+  const { open } = useFind();
+
+  return (
+    <button onClick={() => open({ replace: true })} type="button">
+      Find and replace
+    </button>
+  );
+}
+```
+
+In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongside `wrapRoot: FindRoot`. A sibling of `<Editor>` outside those slots uses `<FindToolbarButton />` instead of `useFind()`.
+
+`open(queryOrOptions?)` opens and focuses this view's bar (accepting a query string or `{ query?, replace? }`). `close()` selects the active match when writable, closes this view's bar, clears the shared query, and returns focus to the active match's root view (or the originating editable when no match is active). Typing stays local until the bar applies its deferred query, and Replace flushes any pending draft before mutating the document.
+
+Search controls call standalone helpers from `platejs` (`findSearch`, `findMove`, `findReplace`, `findReplaceAll`, `findMatches`). Controls that display results can subscribe with `usePluginStore(FindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
+
+## Keyboard behavior
+
+| Key | Behavior |
+| --- | --- |
+| `Mod+F` | Open Find from the main editor or a nested Editable. The active view's expanded selection seeds the query. |
+| `Cmd+Shift+H` (macOS) / `Ctrl+H` | Open Find with the Replace row expanded when the active view is writable. |
+| `Enter` / `Mod+G` / `F3` | Move to the next result in reading order and scroll to it within the focused presentation (clearing the Find bar when open, and scrolling directly when closed while a query is active). Inside the Replace input, plain `Enter` replaces the active match. |
+| `Mod+Enter` | Inside the Replace input, replace every writable matching result in one undo step. |
+| `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | Move to the previous result in reading order and scroll to it within the focused presentation (clearing the Find bar when open, and scrolling directly when closed while a query is active). |
+| `Escape` | From the Find bar or a focused editor while the bar is open, select the active match (when writable), close Find, clear the shared query, and focus the active match's root view or originating editable. |
+
+
+## Verified behavior
+
+<SpecList spec="find" />
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/find
+```
+
+<ComponentProps name="find" />
+## Pro and Business
+
+In-document Find and Replace stays free under MIT. Plate Pro ships the `Plate Space` and `Paper` flagship templates wiring `FindKit` alongside workspace search. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) wire-level read redaction so restricted sections and document tabs never reach unauthorized clients or their in-document Find index, verified in CI by `plate verify`. See [Pricing](/pricing).

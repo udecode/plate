@@ -7,8 +7,6 @@ import {
   renderDocPage,
 } from '@/app/(app)/docs/[[...slug]]/doc-page';
 
-export const dynamic = 'force-static';
-
 export function generateStaticParams() {
   return generateDocStaticParams('en');
 }
@@ -17,6 +15,6 @@ export function generateMetadata(props: DocPageProps): Promise<Metadata> {
   return generateDocMetadata(props, 'en');
 }
 
-export default function DocPage(props: DocPageProps) {
-  return renderDocPage(props, 'en');
+export default async function DocPage(props: DocPageProps) {
+  return await renderDocPage(props, 'en');
 }

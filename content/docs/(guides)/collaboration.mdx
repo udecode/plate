@@ -1,0 +1,207 @@
+---
+title: Collaboration
+description: Combine real-time sync, comments, suggestions, authored changes, and block locks in one collaborative editor.
+docs:
+  - route: /docs/sync
+    title: Sync
+  - route: /docs/local-sync
+    title: Local Sync
+  - route: /docs/workspace
+    title: Workspace
+  - route: /docs/comment
+    title: Comments
+  - route: /docs/suggestion
+    title: Suggestions
+  - route: /docs/discussion
+    title: Discussion
+  - route: /docs/authored-changes
+    title: Authored Changes
+  - route: /docs/lock
+    title: Block Lock
+---
+
+Build collaborative editing by composing independent layers instead of coupling transport, comments, and review UI into one monolith. Start with the smallest layer your product needs and add the rest without changing your document format.
+
+<ComponentPreview name="collaboration-demo" caption="Type in either editor to see live sync, remote cursors, offline queuing, and conflict recovery." />
+
+## Choose your stack
+
+| Need | Entrypoint or kit | Guide |
+| --- | --- | --- |
+| Real-time rooms, reconnect buffer, multi-tab coordination, and remote cursors | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | [Sync](/docs/sync) |
+| PostgreSQL or Cloudflare Durable Objects room storage | `platejs/sync/server` | [Sync](/docs/sync) |
+| Offline persistence, local stores, and WebCrypto E2EE | `platejs/sync` (`SyncPlugin`, `browserStore`, `memoryStore`), `platejs/labs/e2ee-vault` | [Local Sync](/docs/local-sync) |
+| Multi-document graph, backlinks, indexes, transactions, Shape sync, and live IVM queries | `platejs/labs/workspace`, `platejs/labs/workspace/query`, `platejs/labs/workspace/react`, `platejs/labs/workspace/server` | [Workspace](/docs/workspace) |
+| Proposed edits and review decisions in the document | `platejs/authored`, `SuggestionKit` | [Suggestions](/docs/suggestion), [Authored Changes](/docs/authored-changes) |
+| Anchored comment threads, replies, and range/line-box anchor geometry | `platejs/comments`, `platejs/comments/react`, `platejs/react` | [Comments](/docs/comment) |
+| Combined per-block popovers and right-margin discussion cards | `DiscussionKit`, `FloatingDiscussionKit`, `UserDirectoryProvider`, `SuggestionReviewBar` | [Discussion](/docs/discussion), [Comments](/docs/comment), [Suggestion Review Bar](/docs/components/suggestion-review-bar) |
+| Live bidirectional slide presentations and studio workbench | `DeckWorkbench`, `DeckPresenter`, `DeckDesignPlugin` (`@plate/deck`) | [Deck](/docs/deck) |
+| Live multi-agent room trace inspection | `createEditorAI` (`platejs/ai`) + `loopbackTransport` (`platejs/sync`), `AgentTraceDrawer` | [AI & Editor Agents](/docs/ai-agents), [Agent Trace Drawer](/docs/components/agent-trace-drawer) |
+| Client-side edit protection on chosen blocks | `LockPlugin`, `LockKit` | [Block Lock](/docs/lock) |
+
+## How the layers compose
+
+Every layer owns a distinct slice of state and writes canonical document changes:
+
+- **Sync sequences document and review mutations.** `platejs/sync/server` runs an authoritative room using the same plugins and named schema as clients, validates each submitted batch, and enforces per-connection `'read' | 'suggest' | 'edit'` grants. Primary blocks, named roots, authored review marks, and ink marks sync atomically in one commit.
+- **Authored changes own proposals.** `AuthoredPlugin` stores pending insertions, deletions, formatting, and structural changes inside the document with stable change IDs. `SuggestionKit` adds suggesting-mode UX and review highlights on top of the same record format.
+- **Comments stay in your database.** `CommentsPlugin` reads and writes through a `CommentStore` that you can keep on your own server, and the document holds nothing of a conversation. `remoteComments` shows a comment at once and sends it until the server has it. A comment thread can target either a text range or an authored change (`{ type: 'change', id }`).
+- **Discussion joins review UI.** Copied `DiscussionKit` (`@plate/discussion`) renders block indicators and popovers for comments and authored changes, while copied `FloatingDiscussionKit` (`@plate/floating-discussion`) renders collision-free right-margin cards that fall back to the popover on narrow screens. Both read author names and avatars from `UserDirectoryProvider`.
+- **Presence stays ephemeral.** `platejs/sync/react` tracks remote selections and peer presence (`syncSetPresence`, `useSyncPeers`, `useSyncSelection`, `PeerCaret`) without writing to document history, paired with the copied `remote-cursor-overlay` component and the [Cursor Chat preview](/blocks/cursor-chat-demo).
+- **Local persistence uses browser storage.** `browserStore` (`platejs/sync`) persists room state and offline edits in IndexedDB so reloaded tabs catch up cleanly on reconnect.
+- **Workspace queries run on a disposable SQLite cache.** `createWorkspaceQueryStore` (`platejs/labs/workspace/query`) indexes documents and typed records for FTS5 BM25 search, JSON1 generated columns, keyset pagination, and grouped record aggregations, subscribing to open document updates via `store.attach(source)`.
+- **Range and line-box anchors stay pinned across reflows.** `captureTextQuoteAnchor` and `relocateTextQuoteAnchor` (`platejs`) relocate W3C `TextQuoteSelector` anchors after edits, while `useRangeAnchorGeometry` and `useLineBoxAnchors` (`platejs/react`) measure range and line-box coordinates across scroll, zoom, and suggestion previews.
+
+## Quick composition
+
+Install `platejs` and copy the collaborative UI items you need:
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/discussion @plate/suggestion @plate/remote-cursor-overlay @plate/sync-review
+```
+
+Pass a stable authenticated `userId` and named `schema` to `useCreateEditor` whenever more than one person edits a document:
+
+```tsx title="collaborative-editor.tsx"
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+import { webSocketTransport } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { CollaborationPlugin } from '@/components/editor/remote-cursor-overlay';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SyncReview } from '@/components/editor/sync-review';
+import { UserDirectoryProvider } from '@/components/editor/user-directory';
+
+export function CollaborativeEditor({
+  fetchSyncToken,
+  room,
+  user,
+  users,
+}: {
+  fetchSyncToken: (room: string) => Promise<string>;
+  room: string;
+  user: { id: string; name: string };
+  users: Record<string, { avatarUrl?: string; id: string; name: string }>;
+}) {
+  const editor = useCreateEditor(
+    {
+      id: `doc-${room}`,
+      plugins: [
+        ...BasicBlocksKit,
+        ...SuggestionKit,
+        ...DiscussionKit,
+        CollaborationPlugin.create({
+          room,
+          transport: webSocketTransport(
+            `wss://sync.example.com/rooms/${room}`,
+            {
+              token: () => fetchSyncToken(room),
+            }
+          ),
+        }),
+      ],
+      userId: user.id,
+    },
+    [room, user.id]
+  );
+
+  const status = useSyncStatus(editor);
+  const readOnly =
+    status.connection === 'loading' ||
+    status.connection === 'stopped' ||
+    status.access === 'read';
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <SyncReview editor={editor} />
+        <EditorContainer>
+          <Editor
+            aria-busy={status.connection === 'loading'}
+            readOnly={readOnly}
+          />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
+```
+
+Wire the matching authoritative server with `createSyncServer` or `SyncRoomHost` from `platejs/sync/server`. See [Sync](/docs/sync) for the complete server setup and offline conflict handling.
+
+## Authorization and safety boundaries
+
+Do not rely on UI mode or client-side plugins for access control:
+
+- **Enforce write rights and scoped views on the sync server.** Return a `SyncGrant` with `'read'`, `'suggest'`, or `'edit'` from `authorize` in `createSyncServer`. Configure `lens(grant, { room })` with `defineLens` (including sub-block `text.mask`) to let scoped `'edit'`, `'suggest'`, and `'read'` peers co-edit one canonical room without receiving hidden blocks, hidden commits, or masked text. Use `onAdmit` for custom policy checks and `projectRead` for read-only AST transforms when `lens` returns `null`.
+- **Keep `'suggest'` grants propose-only.** A peer or agent granted `'suggest'` can propose authored changes and cannot commit direct edits.
+- **Treat block locks as editing ergonomics.** [Block Lock](/docs/lock) prevents accidental edits, drags, and AI rewrites on locked clauses in the client, but does not enforce server-side per-user authorization.
+- **Authorize comment mutations in your API.** Every create, reply, edit, reaction, and resolution reaches your store as one command. Check it on the server with `reduceComment`, which needs no editor and no document.
+
+## Verification and migration readiness
+
+`platejs/sync` uses a server-authoritative change log and an optional local causal oplog instead of third-party Yjs bindings. Deterministic fault-injection simulations, property-based invariant suites, and runtime contract tests verify reconnect recovery, offline cold merge, live schema evolution, and multi-tab failover.
+
+### Reconnect recovery and conflict handling
+
+- **In-memory vs durable outbox:** `SyncPlugin` buffers unsent edits in memory during brief disconnects and rebases them over server entries on reconnect. Pass `store: browserStore()` from `platejs/sync` to persist unsent edits across tab reloads.
+- **No silent loss on expired bases or refusals:** When server compaction or a schema upgrade advances past a client's base revision, or when the room refuses a batch, the client surfaces unconfirmed edits through `useSyncKept(editor)`.
+- **Explicit recovery actions:** Resolve kept items in `SyncReview` or dismiss them with `syncDismiss(editor, id)`. Call `syncRestart(editor)` to recover from terminal stops and reconnect from the room head.
+- **Single-writer rooms:** `createSyncServer` and `SyncRoomHost` (`platejs/sync/server`) run one authoritative writer per room over `memoryStore()` or `sqliteStore`.
+
+### Offline persistence
+
+Use `platejs/sync` (`SyncPlugin` with `browserStore` or `memoryStore`) when users edit offline across reloads or disconnects, and pair with `platejs/labs/e2ee-vault` for encrypted vault backups and device pairing.
+
+### Schema-decoupled live sync and migrations
+
+Named Plate schemas (`schema: { id, version }`, which default to `unknown: 'preserve'`) decouple live sync compatibility from UI-only and additive schema additions so older and newer clients co-edit one room safely without translation layers:
+
+- **Capability-subset wire negotiation (`server >= client`):** Under `unknown: 'preserve'`, `SYNC_PROTOCOL = 5` uses a 1-RTT exact-hash fast path when server and client contracts match and falls back to an authorized `capabilities-required` handshake when they differ. The server admits any client whose wire contract is a monotonic subset of the server's contract, covering new closed blocks, `contentMarks: false` blocks, `contentRoots`, grids, mutable/CRDT record sets, and higher lineage versions without requiring exact hash parity or version bumps.
+- **Opaque unknown rendering:** Unknown blocks and unknown inlines arriving from a newer client or server render as non-editable locked fallbacks (`contentEditable={false}`) through `EditorRoot`'s `unknownWidget` prop (for example, `renderUnknownElement` from `@/registry/components/editor/unknown-element`). Complete schemas with `unknown: 'preserve'` keep local writes closed against undeclared types and properties, unknown interiors stay read-only, and unknown elements carrying `childRoots` block local delete, undo-delete, and copy until the user refreshes.
+- **Server-first full headless base kit:** Deploy the room server with the full headless plugin kit first so the server contract stays a monotonic superset of every connected client's contract and rooms promote in place on wake without allowing rolling-deploy downgrades.
+- **Calm `'protocol'`, `'unservable'`, and clean-tab `'epoch'` recovery:** Breaking wire-contract or protocol mismatches emit `stoppedReason: 'protocol'` (refresh to update). Rooms whose stored state cannot be served fail closed with `stoppedReason: 'unservable'` (read-only and exportable, never reload-looping). Clean tabs with no unsent or kept local edits auto-recover across room epoch resets while clearing cross-epoch undo history; dirty tabs still stop with `stoppedReason: 'epoch'` to protect unsent local edits.
+- **Forward-only breaking cutovers:** For breaking schema version bumps, pass a `migrate` hook backed by `defineDocumentMigrations` and `migrateDocument` from `platejs/migrations` to rewrite persisted rooms atomically into a new CAS-fenced epoch.
+
+### Automated proof suites
+
+Run these suites on a checkout of the repository to verify each claim against current code:
+
+| Suite | Command | Verified scope |
+| --- | --- | --- |
+| Reconnect and fault simulation | `pnpm check:sync-simulation` | 500 seeds of 200 steps injecting room failures, dial failures, lost receipts, room crashes, checkpoints, and tab crash drops across 13 invariants: zero silent loss on live tabs, multi-root and record convergence, `projectRead` zero-leak parity, conditional-head CAS, and authored decision convergence. |
+| Local oplog, cold merge, and E2EE | `pnpm check:local-sync-invariants` | 5 property-based suites checking differential parity across Memory, IndexedDB, OPFS, and SQLite adapters, 6-permutation 3-peer convergence, lock-free multi-tab compaction, 3-way cold merge conflict boundaries, and WebCrypto E2EE tamper and revocation checks. |
+| Mixed-version wire compatibility | `pnpm check:sync-wire-compat-invariants` | Deterministic contract-projection gates (grid templates, scoped `setValued`, empty-text kept properties, `unique`/`split: 'drop'` lifecycles, record ACL/CRDT sets, `AuthoredPlugin` reserves and crossed decisions over opaque unknowns, v3-to-v4 wake promotion) plus 500 mixed-version fuzz seeds across older clients, newer clients, and full headless servers. |
+| Multi-tab coordination and server AI peers | `pnpm check:multi-tab-sync-invariants` | Single-writer leader fencing (`maxConcurrentWriters === 1`), single-socket room multiplexing across tabs, `SharedWorker` failover, plus Durable Objects storage and `loopbackTransport` AI peer contract specs. |
+
+### Adoption-gate checklist
+
+Before replacing an existing sync stack, run a spike against your production document schema and confirm six gates:
+
+1. **Test concurrent human and AI edits on your custom blocks.** Configure `createSyncServer` with your custom element plugins and named `schema: { id, version }` (default `unknown: 'preserve'`), connect two browser editors plus a headless `loopbackTransport` peer running `createEditorAI` from `platejs/ai`, and edit the same custom block concurrently under `'suggest'` and `'edit'` grants.
+2. **Test proposal accept, reject, and undo.** Propose text and custom-block changes from a `'suggest'` peer or AI agent, accept and reject them from a peer with `decide: true`, then undo and redo local edits and decisions to confirm remote commits stay out of local undo history and take-backs converge.
+3. **Test disconnect, reload, and expired-base recovery.** Call `syncSetOnline(editor, false)`, edit both online and offline tabs including a tab reload with durable `storage` attached, compact the server past the offline client's base revision, reconnect, and verify clean rebases alongside `SyncReview` handling for hard conflicts (`'apply'`, `'suggest'`, `'discard'`).
+4. **Test offline durable outbox across sessions.** If your product supports extended offline editing, attach `SyncPlugin` with `store: browserStore()`, edit while disconnected across reloads, reconnect, and verify unsent edits rebase cleanly or surface in `SyncReview` (`useSyncKept`).
+5. **Test one mixed-version deploy and one breaking cutover.** Add a new block plugin on the server and a newer client under `unknown: 'preserve'` while an older client stays connected, confirm the older client negotiates capability-subset admission, renders the new block through `unknownWidget`, and keeps editing sibling blocks, and exercise a `migrate` cutover for one breaking version bump.
+6. **Verify sticky room routing and WebSocket upgrade headers.** Confirm your deployment routes all connections for one room to one writer instance over Cloudflare Durable Objects or consistent-hashed pods backed by primary read-write PostgreSQL, and echoes `Sec-WebSocket-Protocol: editor-sync.v4`.
+
+## Verified behavior
+
+<SpecList spec="collaboration" />
+
+## Next steps
+
+- Set up real-time rooms, storage adapters, and offline recovery in [Sync](/docs/sync).
+- Persist offline oplogs, cold merges, and WebCrypto E2EE in [Local Sync](/docs/local-sync).
+- Coordinate linked documents, cross-document indexes, and Shape partial sync in [Workspace](/docs/workspace).
+- Configure proposing, accepting, and rejecting edits in [Suggestions](/docs/suggestion) and [Authored Changes](/docs/authored-changes).
+- Attach threaded conversations to text ranges or proposals in [Comments](/docs/comment) and [Discussion](/docs/discussion).
+- Protect template regions against accidental edits in [Block Lock](/docs/lock).
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for hibernatable Cloudflare Durable Object rooms with D1 projection, [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for cross-document synced roots, and [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for audience projection and counterparty sub-rooms, alongside the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for wire-level read redaction and hash-chained WORM audit logs, plus [`plate verify --suite sync-security`](/docs/business/verify) CI. See [Pricing](/pricing).

@@ -1,23 +1,38 @@
-import { execFileSync } from 'node:child_process';
+// Node contracts do not need the editor's DOM preload. Bun-only CLI flags keep
+// the selected suite on Bun so reporter, watch, and bail behavior stays intact.
+export const TEST_NODE_FILE_PATTERNS = [
+  'tooling/device/**/*.test.mjs',
+  'tooling/scripts/**/*.test.mjs',
+  // oxlint's RuleTester refuses to run under Bun; plate-baseline uses Node worker_threads.
+  'tooling/oxlint/plate-baseline.test.mjs',
+  'tooling/oxlint/plate-plugin.test.mjs',
+  'tooling/oxlint/rules/**/*.test.mjs',
+  'apps/browser-harness/scripts/**/*.test.mjs',
+  'benchmarks/editor/benchmarks/markdown-streaming-measurement.test.mjs',
+];
 
-import { globSync } from 'tinyglobby';
+export const TEST_ISOLATED_FILE_PATTERNS = [
+  'benchmarks/editor/benchmarks/*.test.ts',
+];
 
 export const TEST_FILE_PATTERNS = [
   'apps/**/*.spec.{ts,tsx}',
+  'apps/**/*.test.{ts,tsx,mts,mjs}',
+  'benchmarks/editor/benchmarks/*.test.ts',
+  'benchmarks/editor/benchmarks/markdown-streaming-measurement.test.mjs',
   'packages/**/*.spec.{ts,tsx}',
+  'tooling/device/**/*.test.{ts,mjs}',
+  'tooling/e2e/laws/**/*.test.ts',
   'tooling/scripts/**/*.test.mjs',
+  'tooling/oxlint/**/*.test.mjs',
 ];
 
-// Each case creates a real git worktree, so host load swings its time more
-// than the fast-suite budget allows. The file keeps its plate-2 name.
-const BLOCKING_TOOLING_TESTS = ['tooling/scripts/proof-worktree.test.mjs'];
+export const vitestSuites = {};
 
-export const TEST_SLOW_FILE_PATTERNS = [
-  'apps/**/*.slow.{ts,tsx}',
-  'packages/**/*.slow.{ts,tsx}',
-  'tooling/scripts/**/*.slow.test.mjs',
-  ...BLOCKING_TOOLING_TESTS,
-];
+export const vitestSuiteOf = (packageName, partitionName, filename) =>
+  vitestSuites[packageName]?.find((suite) =>
+    suite.includes(partitionName, filename)
+  );
 
 export const TEST_DEFERRED_FILE_PATTERNS = [
   'apps/**/__deferred__/**/*.deferred.spec.{ts,tsx}',
@@ -27,29 +42,17 @@ export const TEST_IGNORE_PATTERNS = [
   '**/coverage/**',
   '**/dist/**',
   '**/node_modules/**',
+  '**/tests/sync-m3/**',
+  '**/tests/browser/**',
+  '**/*.browser.test.*',
   '.next/**',
   '**/__deferred__/**',
 ];
 
 export const TEST_FAST_IGNORE_PATTERNS = [
   ...TEST_IGNORE_PATTERNS,
-  'tooling/scripts/**/*.slow.test.mjs',
-  ...BLOCKING_TOOLING_TESTS,
+  'packages/platejs/**',
 ];
-
-export const findGitVisibleTestFiles = (patterns, ignore) => {
-  const visibleFiles = new Set(
-    execFileSync(
-      'git',
-      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-    ).split('\0')
-  );
-
-  return globSync(patterns, { cwd: process.cwd(), ignore, onlyFiles: true })
-    .filter((file) => visibleFiles.has(file))
-    .sort();
-};
 
 const isCI = !!process.env.CI;
 
@@ -57,9 +60,15 @@ const isCI = !!process.env.CI;
 // tests is not slow and must not be split to game an aggregate file timer.
 // Individual hard limits catch genuinely blocking cases; the suite limit catches
 // distributed drift. CI runners get wider budgets for ordinary machine noise.
-// Use `pnpm test:profile` for a non-failing profile run.
 export const FAST_TEST_SLOW_CASE_THRESHOLD_MS = isCI ? 1500 : 1000;
 export const FAST_TEST_SLOW_SUITE_THRESHOLD_MS = isCI ? 30_000 : 20_000;
 
 export const FAST_TEST_WARN_CASE_THRESHOLD_MS = isCI ? 300 : 200;
 export const FAST_TEST_WARN_SUITE_THRESHOLD_MS = isCI ? 25_000 : 15_000;
+
+export const FAST_TEST_TIMEOUT_MS = 5000;
+
+// CI's dedicated runner judges each case against 5 s. On a shared local host,
+// other sessions and the check's own parallel steps stretch wall-clock time,
+// so local runs only catch a hang.
+export const TEST_TIMEOUT_MS = isCI ? FAST_TEST_TIMEOUT_MS : 30_000;

@@ -1,47 +1,53 @@
 ---
-title: 目录
+title: Table of Contents
+description: 生成链接至文档标题的实时目录。
 docs:
-  - route: components/toc-node
-    title: Toc 元素
-  - route: https://pro.platejs.org/docs/components/toc-sidebar
-    title: Toc 侧边栏
+  - route: components/toc
+    title: Toc Element
 ---
 
-<ComponentPreview name="toc-demo" />
+<ComponentPreview name="toc-demo" caption="Edit headings or click entries in the table of contents to jump smoothly to each section." />
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- 自动从文档标题生成目录
-- 平滑滚动至标题位置
-- 滚动时跟踪当前活动标题
+- 自动根据文档标题生成目录
+- 根据标题级别（1 到 6）缩进每个条目
+- 通过分页布局检查提供可选的实时与静态页码
+- 视图局部的标题节折叠，带有可点击的折叠占位符与嵌套折叠记忆
+- 通过 `EditorLens` 进行无损章节提升（Section hoisting），并带有实时祖先面包屑
+- 在目录导航、选区定位以及 `FindKit` 搜索匹配时自动展开
+- 共享的 React 大纲 Hook（`useTocHeadings`、`useTocActiveHeading`、`navigateToTocHeading`），适用于文档内块和自定义侧边栏
+- 支持使用 `Enter` 和 `Space` 进行无障碍键盘标题导航
+
+TOC 使用编辑器作用域的 `NodeKey` 值跟踪标题，而不是持久化的元素 ID。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷的目录功能添加方式是使用 `TocKit`，它已预配置了 [Plate UI](/docs/installation/plate-ui) 组件的 `TocPlugin`。
+添加目录功能最快捷的方式是使用 `TocKit`，它包含了预配置的 `TocPlugin` 以及 [Plate UI](/docs/installation/plate-ui) 组件。
 
-<ComponentSource name="toc-kit" />
+<ComponentSource name="toc" />
 
-- [`TocElement`](/docs/components/toc-node): 渲染目录元素
+- [`TocElement`](#components)：渲染目录元素。
 
-### 添加套件
+### 添加 kit [#add-kit]
 
-将套件加入插件列表：
+将该 kit 添加到你的插件列表中：
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { TocKit } from '@/components/editor/plugins/toc-kit';
+import { createEditor } from 'platejs';
+import { TocKit } from '@/components/editor/toc';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...TocKit,
   ],
 });
@@ -49,285 +55,269 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动配置
+## 手动使用方式 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
-npm install @platejs/basic-nodes @platejs/toc
+npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
-在创建编辑器时，将 `TocPlugin` 和 `HnPlugin` 加入 Plate 插件数组。
+在创建编辑器时，将 `TocPlugin` 和 `HeadingPlugin` 包含在 Plate 插件数组中。
 
 ```tsx
-import { TocPlugin } from '@platejs/toc/react';
-import { H1Plugin, H2Plugin, H3Plugin } from '@platejs/basic-nodes/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor, HeadingPlugin, TocPlugin } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
-    H1Plugin,
-    H2Plugin,
-    H3Plugin,
+    // ...otherPlugins,
+    HeadingPlugin,
     TocPlugin,
   ],
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugin]
 
 使用自定义组件和滚动选项配置 `TocPlugin`。
 
 ```tsx
-import { TocPlugin } from '@platejs/toc/react';
-import { H1Plugin, H2Plugin, H3Plugin } from '@platejs/basic-nodes/react';
-import { createPlateEditor } from 'platejs/react';
-import { TocElement } from '@/components/ui/toc-node';
-import { H1Element, H2Element, H3Element } from '@/components/ui/heading-node';
+import {
+  createEditor,
+  HeadingPlugin,
+  TocPlugin,
+} from 'platejs';
+import {
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+import { TocElement } from '@/components/editor/toc';
+import { HeadingElement } from '@/components/editor/heading';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
-    H1Plugin.withComponent(H1Element),
-    H2Plugin.withComponent(H2Element),
-    H3Plugin.withComponent(H3Element),
-    TocPlugin.configure({
-      node: { component: TocElement },
-      options: {
-        topOffset: 80,
-        isScroll: true,
-      },
+    // ...otherPlugins,
+    HeadingPlugin,
+    nodeView({
+      component: HeadingElement,
+      type: HeadingPlugin.key,
+    }),
+    TocPlugin,
+    nodeView({
+      component: (props: EditorElementProps) => (
+        <TocElement {...props} topOffset={80} isScroll />
+      ),
+      type: TocPlugin.key,
     }),
   ],
 });
 ```
 
-- `node.component`: 指定渲染目录元素的 [`TocElement`](/docs/components/toc-node)
-- `options.topOffset`: 设置滚动至标题时的顶部偏移量
-- `options.isScroll`: 启用滚动至标题的行为
+- `.configure({ component })`：指定 [`TocElement`](#components) 来渲染目录元素。
+- `TocElement.topOffset`：设置滚动到标题时的顶部偏移量。
+- `TocElement.isScroll`：启用滚动到标题的行为。
 
-### 添加工具栏按钮
+### 插入工具栏按钮 [#insert-toolbar-button]
 
-可将此项加入[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)来插入目录元素：
+你可以将此项添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)中以插入目录元素：
 
 ```tsx
-{
+import { TableOfContentsIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const tocInsertItem = {
   icon: <TableOfContentsIcon />,
-  label: '目录',
-  value: KEYS.toc,
-}
+  label: 'Table of contents',
+  value: PLUGINS.toc,
+};
 ```
 
-### 滚动容器设置
+### 滚动容器设置 [#scroll-container-setup]
 
-- 若您的滚动元素是 [EditorContainer](/docs/components/editor)，可跳过此步骤
-- 若您的滚动元素是编辑器容器，将 `useEditorContainerRef()` 作为 `ref` 属性传入。例如：
-
-```tsx
-// 在 <Plate> 组件下方
-function EditorContainer({ children }: { children: React.ReactNode }) {
-  const containerRef = useEditorContainerRef();
-
-  return <div ref={containerRef}>{children}</div>;
-}
-```
-
-- 若您的滚动元素是编辑器容器的祖先元素，将 `useEditorScrollRef()` 作为 `ref` 属性传入。例如：
+使用从 [Editor](/docs/components/editor) 复制的滚动容器作为编辑器的滚动区域。对于自定义布局，将其渲染在 `<EditorRoot>` 内部并将你的滚动样式应用到它上面。
 
 ```tsx
-// 在 <Plate> 组件下方
+import { EditorRoot, PlateView } from 'platejs/react';
+
+import { EditorContainer } from '@/components/editor/editor';
+
 function Layout() {
-  const scrollRef = useEditorScrollRef();
-
   return (
-    <main ref={scrollRef}>
-      <EditorContainer>
-        <PlateContent />
+    <EditorRoot editor={editor}>
+      <EditorContainer className="h-[600px] overflow-y-auto">
+        <PlateView />
       </EditorContainer>
-    </main>
+    </EditorRoot>
   );
 }
 ```
 
 </Steps>
 
-## Plate Plus
+## 自定义标题列表 [#custom-heading-list]
 
-<ComponentPreviewPro name="toc-pro" />
+复制的 `TocElement`、静态的 `TocElementStatic` 以及 Word 导出都会渲染 [`tocHeadings(editor)`](#tocheadings)。若要更改它们列出的标题，请在 `TocPluginOptions` 中传递 `filterHeadings`（或针对自定义标题节点传递 `readHeadingLevel`）。建议将共享选项保存在仅导入 `platejs` 的模块中，以便服务端渲染的静态 kit 也能够导入它。
 
-## 插件
+```ts title="components/editor/app-toc-plugin.ts"
+import type { TocPluginOptions } from 'platejs';
+
+export const appTocOptions: TocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
+```
+
+在客户端 `toc` 文件中的 `TocPlugin` 和 `toc-static` 中的 `TocPlugin` 里配置相同的选项：
+
+```tsx title="components/editor/toc.tsx"
+import { TocPlugin as CoreTocPlugin, type TocPluginOptions } from 'platejs';
+import { TocPlugin } from 'platejs';
+
+import { TocElement } from '@/components/editor/toc';
+import { TocElementStatic } from '@/components/editor/toc-shell';
+
+const appTocOptions: TocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
+
+export const TocKit = [
+  TocPlugin.configure({ ...appTocOptions, component: TocElement }),
+];
+
+export const BaseTocKit = [
+  CoreTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
+];
+```
+
+`tocHeadings(editor)` 会针对活动编辑器或静态渲染调用 [`readTocHeadings`](#readtocheadings)，然后在配置时运行 `filterHeadings(headings, editor)`。
+
+## 插件 [#plugins]
 
 ### `TocPlugin`
 
-目录生成插件。
+目录元素的插件。[`tocHeadings(editor)`](#tocheadings) 列出标题（[读取覆盖](#custom-heading-list)可对其进行修改），其视图局部的大纲 API 支持标题节折叠、章节提升（`TocHoistLensView`）以及在执行 `scrollEditorIntoView(editor, ...)` 时自动展开。
 
-<API name="TocPlugin">
-<APIOptions>
-  <APIItem name="isScroll" type="boolean" optional>
-    启用滚动行为
-    - **默认值:** `true`
-  </APIItem>
-  <APIItem name="topOffset" type="number" optional>
-    滚动至标题时的顶部偏移量
-    - **默认值:** `80`
-  </APIItem>
-  <APIItem name="queryHeading" type="(editor: SlateEditor) => Heading[]" optional>
-    自定义标题查询函数
-  </APIItem>
-</APIOptions>
-</API>
+**选项**
 
-## 转换器
+- `autoUnfoldOnSelection` (`boolean` *(可选)*)：
+  当选区进入隐藏块时展开外层标题节。
+  - **默认值：** `true`
+- `layoutIntrospector` (`LayoutIntrospector | null` *(可选)*)：
+  可选的分页布局检查器，为静态和 headless 读取提供默认标题页码。
+  - **默认值：** `null`
+- `renderFoldPlaceholder` (`TocFoldPlaceholderRenderer | null` *(可选)*)：
+  在折叠的标题下方渲染替代部件。由 `TocKit` 配置。
 
-### `tf.insertToc`
+### `TocElement`
+
+滚动选项归属于复制的视图组件。标题列表归属于 `TocPlugin`。
+
+**选项**
+
+- `isScroll` (`boolean` *(可选)*)：
+
+  启用滚动行为。
+  - **默认值：** `true`
+- `topOffset` (`number` *(可选)*)：
+
+  滚动到标题时的顶部偏移量。
+  - **默认值：** `80`
+
+## API 参考 [#api-reference]
+
+从 `platejs` 导入独立的 TOC 辅助函数。
+
+### `tocHeadings`
+
+按文档顺序罗列文档的标题。复制的 TOC 会渲染此列表，静态 TOC 和 Word 导出也会通过 `TocPlugin` 读取它。
+
+### `tocPageOfHeading`
+
+使用显式 `LayoutIntrospector` 或 `layoutIntrospector` store 状态解析标题 key（包括嵌套在 `details` 或 `blockquote` 等容器内部的标题）从 1 开始计数的 `PageBlockLocation`。
+
+### 大纲折叠、提升与 React Hook [#outline-folding-hoisting-and-react-hooks]
+
+`TocPlugin` 为每个挂载的视图和 root 管理视图局部的 `FoldController` 与 `HoistController` 实例，不会修改文档或静态导出内容：
+
+- `tocFold(editor, target)` / `tocUnfold(editor, target)` / `tocToggleFold(editor, target)` / `tocCollapseAll(editor, options?)` / `tocUnfoldAll(editor)`：通过 `NodeKey`、块 `id`、`Path` 或 `FoldAnchor` 折叠或展开标题节。
+- `tocIsFolded(editor, target)` / `tocFoldRegion(editor, target)` / `tocFoldSnapshot(editor)` / `tocFoldController(editor)`：检查折叠状态并从自定义 UI 进行订阅。
+- `tocHoist(editor, target)` / `tocUnhoist(editor)` / `tocZoomOut(editor)` / `tocHoistState(editor)` / `tocHoistController(editor)`：将当前视图聚焦到某一标题节，并导航实时祖先面包屑。
+- `useTocHeadings(editor?)` (`platejs/react`)：响应式订阅文档的标题（遵循 `TocPlugin` 标题覆盖，且在仅安装 `HeadingPlugin` 时回退至 `readTocHeadings`）。
+- `useTocActiveHeading(headings, options?)` (`platejs/react`)：通过 rAF 滚动监听跟踪当前可见的活动标题，返回 `{ activeKey, navigate }` 并带有点击固定功能（手动滚动或输入时清除）。
+- `navigateToTocHeading(editor, key, options?)` (`platejs/react`)：展开折叠的 Details、折叠节或节外提升状态，支持 `scrollMargin` 和减弱动画模式滚动，并通过 `NavigationFeedbackPlugin` 闪烁高亮目标。
+- `useTocHeadingPage(key, editableRef?)` (`platejs/react`)：响应式订阅标题的实时或已配置的 `PageBlockLocation`。
+- `useTocFoldSnapshot()` / `useTocHoistState()` / `TocHoistLensView` (`platejs/react`)：`TocElement`、`TocSidebar` 和 `TocKit` 所使用的 React Hook 与透镜包装器。
+
+### `readTocHeadings`
+
+插件自有的标题查找器，已导出以便读取覆盖时进行过滤。未安装标题插件时返回 `[]`，并跳过没有文本的标题。
+
+```ts
+import { readTocHeadings } from 'platejs';
+```
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor` | 标题插件用于读取各级别的编辑器实例，与 `state` 来自同一次读取。 |
+| `introspector` | `LayoutIntrospector \| null` *(可选)* | 可选的分页检查器，用于填充每个条目的 `pageNumber`。 |
+| `state` | `EditorStateView` | 要遍历的文档，即插件读取接收到的 `state`。 |
+
+### `Heading`
+
+单个目录条目。
+
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `key` | `NodeKey` | 标题在编辑器作用域内的 key。绝不会随文档一起保存。 |
+| `level` | `HeadingLevel` | 标题级别，`1` 到 `6`。 |
+| `pageNumber` | `number` *(可选)* | 存在分页布局元数据时，从 1 开始计数的显示页码。 |
+| `title` | `string` | 标题文本。 |
+
+## Transforms
+
+### `tocInsert`
 
 插入目录元素。
 
-<API name="insertToc">
-<APIOptions type="InsertNodesOptions<SlateEditor>">
-    节点插入选项
-</APIOptions>
-</API>
+```ts
+import { tocInsert } from 'platejs';
 
-## 钩子
+tocInsert(editor);
+```
 
-### `useTocElementState`
+**参数**
 
-管理 TOC 元素状态。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `props` | `Partial<ElementNode>` *(可选)* | 初始目录元素属性。 |
+| `options` | `NodeInsertNodesOptions` *(可选)* | 标准节点插入选项，例如 `at` 和 `select`。 |
 
-<API name="useTocElementState">
-<APIReturns>
-  <APIItem name="activeContentId" type="string">
-    当前文档位置对应的活动标题 ID
-  </APIItem>
-  <APIItem name="headingList" type="Heading[]">
-    文档标题数组
-  </APIItem>
-  <APIItem name="onContentScroll" type="(el: HTMLElement, id: string, behavior: ScrollBehavior) => void">
-    标题滚动处理器
-  </APIItem>
-</APIReturns>
-</API>
+## Registry UI
 
-### `useTocElement`
+复制的 [`toc`](#components) 组件负责滚动和导航反馈。将这些面向产品的交互逻辑保留在渲染器旁；包插件本身通过 `tocHeadings(editor)` 负责标题发现。
 
-处理 TOC 元素交互。
+对于组织为最多三层嵌套标签页和子标签页的多根文档（带有单标签页标题大纲、`?tab=` 深度链接、独立的 Pageless 或 Paged 布局以及作用域限制的 Markdown 或 HTML 导出），请安装复制的 `@plate/document-tabs` 注册表组件（`document-tabs-demo`）。
 
-<API name="useTocElement">
 
-<APIParameters>
-  <APIItem name="onContentScroll" type="(el: HTMLElement, id: string, behavior: ScrollBehavior) => void">
-    来自 useTocElementState 的滚动处理器
-  </APIItem>
-</APIParameters>
+## 组件 [#components]
 
-<APIReturns>
-  <APIItem name="props" type="object">
-    TOC 元素属性
-  </APIItem>
-  <APISubList>
-    <APISubListItem parent="props" name="onClick" type="(e: React.MouseEvent, item: Heading, behavior: ScrollBehavior) => void">
-      TOC 项点击处理器
-    </APISubListItem>
-  </APISubList>
-</APIReturns>
-</API>
+安装此插件复制的 UI 组件：
 
-### `useTocSideBarState`
+```bash
+npx shadcn@latest add @plate/toc
+```
 
-管理 TOC 侧边栏状态。
+<ComponentProps name="toc" />
+## Pro 与 Business [#pro-and-business]
 
-<API name="useTocSideBarState">
-<APIParameters>
-  <APIItem name="open" type="boolean" optional>
-    初始展开状态
-    - **默认值:** `true`
-  </APIItem>
-  <APIItem name="rootMargin" type="string" optional>
-    Intersection Observer 根边距
-    - **默认值:** `'0px 0px 0px 0px'`
-  </APIItem>
-  <APIItem name="topOffset" type="number" optional>
-    滚动顶部偏移量
-    - **默认值:** `0`
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem name="activeContentId" type="string">
-    当前活动区块 ID
-  </APIItem>
-  <APIItem name="headingList" type="Heading[]">
-    文档标题列表
-  </APIItem>
-  <APIItem name="mouseInToc" type="boolean">
-    鼠标悬停 TOC 状态
-  </APIItem>
-  <APIItem name="open" type="boolean">
-    侧边栏展开状态
-  </APIItem>
-  <APIItem name="setIsObserve" type="React.Dispatch<React.SetStateAction<boolean>>">
-    设置观察状态
-  </APIItem>
-  <APIItem name="setMouseInToc" type="React.Dispatch<React.SetStateAction<boolean>>">
-    设置鼠标悬停状态
-  </APIItem>
-  <APIItem name="tocRef" type="React.RefObject<HTMLElement>">
-    TOC 元素引用
-  </APIItem>
-  <APIItem name="onContentScroll" type="(options: { id: string; behavior?: ScrollBehavior; el: HTMLElement }) => void">
-    内容滚动处理器
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTocSideBar`
-
-该钩子为 TOC 侧边栏组件提供属性和处理器。
-
-<API name="useTocSideBar">
-<APIParameters>
-  <APIItem name="mouseInToc" type="boolean">
-    鼠标悬停 TOC 状态
-  </APIItem>
-  <APIItem name="open" type="boolean">
-    侧边栏展开状态
-  </APIItem>
-  <APIItem name="setIsObserve" type="React.Dispatch<React.SetStateAction<boolean>>">
-    设置观察状态
-  </APIItem>
-  <APIItem name="setMouseInToc" type="React.Dispatch<React.SetStateAction<boolean>>">
-    设置鼠标悬停状态
-  </APIItem>
-  <APIItem name="tocRef" type="React.RefObject<HTMLElement>">
-    TOC 元素引用
-  </APIItem>
-  <APIItem name="onContentScroll" type="(options: { id: string; behavior?: ScrollBehavior; el: HTMLElement }) => void">
-    内容滚动处理器
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="navProps" type="object">
-    导航元素属性
-  </APIItem>
-  <APISubList type="navProps">
-    <APISubListItem parent="navProps" name="ref" type="React.RefObject<HTMLElement>">
-      TOC 元素引用
-    </APISubListItem>
-    <APISubListItem parent="navProps" name="onMouseEnter" type="() => void">
-      鼠标进入处理器
-    </APISubListItem>
-    <APISubListItem parent="navProps" name="onMouseLeave" type="(e: React.MouseEvent<HTMLElement, MouseEvent>) => void">
-      鼠标离开处理器
-    </APISubListItem>
-  </APISubList>
-  <APISubListItem parent="navProps" name="onContentClick" type="(e: React.MouseEvent<HTMLElement, MouseEvent>, item: Heading, behavior?: ScrollBehavior) => void">
-    TOC 项点击处理器
-  </APISubListItem>
-</APIReturns>
-</API>
+安装 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，以获取自托管的 Cloudflare Worker 和 D1 工作区，提供单标签页 `.md`、`/llms.txt`、`/llms-full.txt` 以及重写的跨标签页 ZIP 打包文件。将其与 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.tabAccess`）和 `plate verify` CI 搭配使用，以实现协议级级联标签页编辑遮蔽、服务端 Agent 标签页写入作用域限制以及零预言机（zero-oracle）`/llms.txt` 标签页遮蔽；详见[定价](/pricing)。

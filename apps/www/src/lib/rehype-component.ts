@@ -1,16 +1,18 @@
-import type { UnistNode, UnistTree } from '@/types/unist';
-
 import fs from 'node:fs';
 import path from 'node:path';
+
 import { u } from 'unist-builder';
 import { visit } from 'unist-util-visit';
 
-import { registryExamples } from '../registry/registry-examples';
-import { proExamples } from '../registry/registry-pro';
+import { getAppPreviewMetadata } from '@/previews/manifest';
+import { readAppPreviewFiles } from '@/previews/source';
+import type { UnistNode, UnistTree } from '@/types/unist';
+
 import { highlightFiles } from './highlight-code';
 import {
   createFileTreeForRegistryItemFiles,
   fixImport,
+  formatRegistryTargetPath,
   getAllDependencies,
   getNodeAttributeByName,
   getRegistryDefinition,
@@ -21,13 +23,12 @@ import {
 // NOTE: shadcn fork
 export function rehypeComponent() {
   return async (tree: UnistTree) => {
-    const promises: Promise<void>[] = [];
+    const promises: Array<Promise<void>> = [];
 
     visit(tree as any, (node: UnistNode) => {
       if (
         node.name === 'ComponentSource' ||
         node.name === 'ComponentPreview' ||
-        node.name === 'ComponentPreviewPro' ||
         node.name === 'ComponentInstallation'
       ) {
         const name = getNodeAttributeByName(node, 'name')?.value as string;
@@ -36,19 +37,6 @@ export function rehypeComponent() {
           | undefined;
 
         if (name || (node.name === 'ComponentSource' && src)) {
-          if (node.name === 'ComponentPreviewPro') {
-            const registryItem = proExamples.find((item) => item.name === name);
-            if (registryItem?.description) {
-              node.attributes = [
-                ...(node.attributes || []),
-                {
-                  name: 'description',
-                  type: 'mdxJsxAttribute',
-                  value: registryItem.description,
-                },
-              ];
-            }
-          }
           if (node.name === 'ComponentInstallation') {
             promises.push(
               (async () => {
@@ -64,13 +52,28 @@ export function rehypeComponent() {
                     },
                   ];
 
-                  const item = await getRegistryItem(name, true);
+                  const item =
+                    (await getRegistryItem(name, true)) ??
+                    (await (async () => {
+                      const preview = getAppPreviewMetadata(name);
+                      if (!preview) return null;
+                      const files = await readAppPreviewFiles(name);
+                      if (!files) return null;
+                      return {
+                        description: preview.description,
+                        files,
+                        meta: { registry: false },
+                        name: preview.name,
+                        title: preview.title,
+                        type: 'registry:example' as const,
+                      };
+                    })());
 
                   if (item?.files) {
-                    const [tree, highlightedFiles] = await Promise.all([
-                      createFileTreeForRegistryItemFiles(item.files),
-                      highlightFiles(item.files as any),
-                    ]);
+                    const innerTree = createFileTreeForRegistryItemFiles(
+                      item.files
+                    );
+                    const highlightedFiles = await highlightFiles(item.files);
 
                     node.attributes.push(
                       {
@@ -86,39 +89,20 @@ export function rehypeComponent() {
                       {
                         name: '__tree__',
                         type: 'mdxJsxAttribute',
-                        value: JSON.stringify(tree),
+                        value: JSON.stringify(innerTree),
                       }
                     );
                   }
-                  if (!node.attributes?.find((item) => item.name === 'name')) {
+                  if (
+                    !node.attributes?.find(
+                      (innerItem) => innerItem.name === 'name'
+                    )
+                  ) {
                     node.attributes?.push({
                       name: 'name',
                       type: 'mdxJsxAttribute',
                       value: name,
                     });
-                  }
-
-                  const component = getRegistryDefinition(name);
-
-                  if (component?.meta?.preview) {
-                    const example = registryExamples.find(
-                      (ex) => ex.name === name
-                    );
-
-                    if (example) {
-                      node.attributes.push(
-                        {
-                          name: '__previewFiles__',
-                          type: 'mdxJsxAttribute',
-                          value: JSON.stringify(example.dependencies),
-                        },
-                        {
-                          name: '__previewDependencies__',
-                          type: 'mdxJsxAttribute',
-                          value: JSON.stringify(example.files),
-                        }
-                      );
-                    }
                   }
                 } catch (error) {
                   console.error(error);
@@ -128,7 +112,11 @@ export function rehypeComponent() {
           }
           if (node.name === 'ComponentSource') {
             try {
+              const titleAttr = getNodeAttributeByName(node, 'title')?.value as
+                | string
+                | undefined;
               let sourcePath: string | undefined = src;
+              let targetPath: string | undefined;
 
               if (!sourcePath) {
                 const component = getRegistryDefinition(name);
@@ -142,6 +130,7 @@ export function rehypeComponent() {
                   sourcePath = firstFile;
                 } else {
                   sourcePath = firstFile?.path;
+                  targetPath = firstFile?.target;
                 }
               }
 
@@ -150,9 +139,20 @@ export function rehypeComponent() {
               }
 
               const file = normalizeRegistryFilePath(sourcePath);
+              const language = path.extname(file).slice(1) || 'tsx';
+              const displayTitle = formatRegistryTargetPath(
+                titleAttr ??
+                  targetPath ??
+                  sourcePath.replace(/^src\/registry\//, '') ??
+                  path.basename(file)
+              );
 
-              let source = fs.readFileSync(file, 'utf8');
+              let source = fs.readFileSync(file, 'utf-8');
               source = fixImport(source);
+
+              const codeMeta = displayTitle
+                ? `title=${JSON.stringify(displayTitle)}`
+                : undefined;
 
               // Add code as children so that rehype can take over at build time.
               node.children?.push(
@@ -161,7 +161,7 @@ export function rehypeComponent() {
                     {
                       name: 'title',
                       type: 'mdxJsxAttribute',
-                      value: path.basename(file),
+                      value: displayTitle,
                     },
                   ],
                   children: [
@@ -172,8 +172,10 @@ export function rehypeComponent() {
                           value: source,
                         },
                       ],
+                      data: codeMeta ? { meta: codeMeta } : undefined,
                       properties: {
-                        className: ['language-tsx'],
+                        className: [`language-${language}`],
+                        ...(codeMeta ? { metastring: codeMeta } : {}),
                       },
                       tagName: 'code',
                     }),
@@ -203,13 +205,28 @@ export function rehypeComponent() {
                     },
                   ];
 
-                  const item = await getRegistryItem(name, true);
+                  const item =
+                    (await getRegistryItem(name, true)) ??
+                    (await (async () => {
+                      const preview = getAppPreviewMetadata(name);
+                      if (!preview) return null;
+                      const files = await readAppPreviewFiles(name);
+                      if (!files) return null;
+                      return {
+                        description: preview.description,
+                        files,
+                        meta: { registry: false },
+                        name: preview.name,
+                        title: preview.title,
+                        type: 'registry:example' as const,
+                      };
+                    })());
 
                   if (item?.files) {
-                    const [tree, highlightedFiles] = await Promise.all([
-                      createFileTreeForRegistryItemFiles(item.files),
-                      highlightFiles(item.files as any),
-                    ]);
+                    const innerTree2 = createFileTreeForRegistryItemFiles(
+                      item.files
+                    );
+                    const highlightedFiles = await highlightFiles(item.files);
 
                     node.attributes.push(
                       {
@@ -225,59 +242,10 @@ export function rehypeComponent() {
                       {
                         name: '__tree__',
                         type: 'mdxJsxAttribute',
-                        value: JSON.stringify(tree),
+                        value: JSON.stringify(innerTree2),
                       }
                     );
                   }
-
-                  // for (const style of styles) {
-                  //   const component = Index[style.name][name];
-
-                  //   if (!component) {
-                  //     throw new Error(
-                  //       `Component ${name} not found in ${style.name}`
-                  //     );
-                  //   }
-
-                  //   const src = component.files[0]?.path;
-
-                  //   // Read the source file.
-                  //   const filePath = src;
-                  //   let source = fs.readFileSync(filePath, 'utf8');
-
-                  //   // Replace imports.
-                  //   // For now a simple regex should do.
-                  //   source = source.replaceAll(
-                  //     `@/registry/${style.name}/`,
-                  //     '@/components/'
-                  //   );
-                  //   source = source.replaceAll('export default', 'export');
-
-                  //   // Add code as children so that rehype can take over at build time.
-                  //   node.children?.push(
-                  //     u('element', {
-                  //       children: [
-                  //         u('element', {
-                  //           children: [
-                  //             {
-                  //               type: 'text',
-                  //               value: source,
-                  //             },
-                  //           ],
-                  //           properties: {
-                  //             className: ['language-tsx'],
-                  //           },
-                  //           tagName: 'code',
-                  //         }),
-                  //       ],
-                  //       properties: {
-                  //         __src__: src,
-                  //         __style__: style.name,
-                  //       },
-                  //       tagName: 'pre',
-                  //     })
-                  //   );
-                  // }
                 } catch (error) {
                   console.error(error);
                 }
@@ -285,108 +253,6 @@ export function rehypeComponent() {
             );
           }
         }
-
-        // const source = getComponentSourceFileContent(node);
-
-        // if (source) {
-        //   const { value: src } = getNodeAttributeByName(node, 'src') || {};
-
-        //   if (node.name === 'ComponentPreview') {
-        //     // Replace the Example component with a pre element.
-        //     node.children?.push(
-        //       u('element', {
-        //         children: [
-        //           u('element', {
-        //             children: [
-        //               {
-        //                 type: 'text',
-        //                 value: source,
-        //               },
-        //             ],
-        //             properties: {
-        //               className: ['language-tsx'],
-        //             },
-        //             tagName: 'code',
-        //           }),
-        //         ],
-        //         properties: {
-        //           __src__: src,
-        //         },
-        //         tagName: 'pre',
-        //       })
-        //     );
-
-        //     const extractClassname = getNodeAttributeByName(
-        //       node,
-        //       'extractClassname'
-        //     );
-
-        //     if (
-        //       extractClassname &&
-        //       extractClassname.value !== undefined &&
-        //       extractClassname.value !== 'false'
-        //     ) {
-        //       // Extract className from string
-        //       // For now, a simple regex should do.
-        //       const values = /className="(.*)"/.exec(source);
-        //       const className = values ? values[1] : '';
-
-        //       // Add the className as a jsx prop so we can pass it to the copy button.
-        //       node.attributes?.push({
-        //         name: 'extractedClassNames',
-        //         type: 'mdxJsxAttribute',
-        //         value: className,
-        //       });
-
-        //       // Add a pre element with the className only.
-        //       node.children?.push(
-        //         u('element', {
-        //           children: [
-        //             u('element', {
-        //               children: [
-        //                 {
-        //                   type: 'text',
-        //                   value: className,
-        //                 },
-        //               ],
-        //               properties: {
-        //                 className: ['language-tsx'],
-        //               },
-        //               tagName: 'code',
-        //             }),
-        //           ],
-        //           properties: {},
-        //           tagName: 'pre',
-        //         })
-        //       );
-        //     }
-        //   }
-        //   if (node.name === 'ComponentSource') {
-        //     // Replace the Source component with a pre element.
-        //     node.children?.push(
-        //       u('element', {
-        //         children: [
-        //           u('element', {
-        //             children: [
-        //               {
-        //                 type: 'text',
-        //                 value: source,
-        //               },
-        //             ],
-        //             properties: {
-        //               className: ['language-tsx'],
-        //             },
-        //             tagName: 'code',
-        //           }),
-        //         ],
-        //         properties: {
-        //           __src__: src,
-        //         },
-        //         tagName: 'pre',
-        //       })
-        //     );
-        //   }
-        // }
       }
     });
 

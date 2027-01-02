@@ -2,35 +2,28 @@ import React, { Suspense } from 'react';
 
 import type { Metadata } from 'next';
 
+import { createDocsIndexMetadata } from '@/app/(app)/docs/[[...slug]]/doc-page';
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
+import {
+  getDocsCategoryGroupsWithDescriptions,
+  getDocsRootLinks,
+} from '@/lib/docs-page-tree';
 
-const title = 'API';
-const description = '浏览所有 Plate API。';
-
-export const metadata: Metadata = {
-  description,
-  openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
-  title,
-  twitter: {
-    card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
-};
+export const metadata: Metadata = createDocsIndexMetadata({
+  description: '浏览所有 Plate API。',
+  locale: 'cn',
+  path: '/docs/api',
+  title: 'API',
+});
 
 export default function CNApiPage() {
   return (
     <Suspense fallback={null}>
-      <NavItemsGrid category="api" showFilter={false} />
+      <NavItemsGrid
+        category="api"
+        groups={getDocsCategoryGroupsWithDescriptions('api', 'cn')}
+        roots={getDocsRootLinks('api', 'cn')}
+      />
     </Suspense>
   );
 }

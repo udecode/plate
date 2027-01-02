@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-workspace-doc-source-cutover",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-workspace-doc-source-cutover.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Run synced blocks, the branch inbox and the vault workbench on the open documents of your app",
+  "targets": [
+    {
+      "name": "synced-block",
+      "files": [
+        "apps/www/src/registry/components/editor/synced-block-plugin.ts",
+        "apps/www/src/registry/components/editor/synced-block-shell.tsx",
+        "apps/www/src/registry/components/editor/synced-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "open-documents",
+      "files": ["apps/www/src/registry/lib/open-documents.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-branch",
+      "files": ["apps/www/src/registry/lib/document-branch.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-branch-inbox",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-branch-excerpts.ts",
+        "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "supertags-demo",
+      "files": [
+        "apps/www/src/registry/examples/supertags-demo.tsx",
+        "apps/www/src/registry/examples/values/supertags-value.ts",
+        "apps/www/src/registry/examples/values/workspace-query-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-synced-block",
+      "kind": "wiring",
+      "summary": "Read the open documents of your app from a `DocCatalog`.",
+      "details": [],
+      "migrationNotes": [
+        "Pass a `DocCatalog` with `list`, `editor` and `subscribe` to `useWorkspaceSyncedTransclusion(source)`, in place of a `Workspace`. Pass the same object to `<WorkspaceProvider source={source}>`."
+      ],
+      "targets": ["synced-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-2",
+      "kind": "behavior",
+      "summary": "Add a small in-memory `DocCatalog`, and staged edits across its documents with merge and rebase.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["open-documents", "document-branch"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-branch-inbox",
+      "kind": "wiring",
+      "summary": "Review a `DocumentBranch` in place of a `WorkspaceBranch`.",
+      "details": [],
+      "migrationNotes": [
+        "Return `{ branch, documents }` from the `create` function of `useWorkspaceBranchInbox`. Make them with `createDocumentBranch` and `createOpenDocuments`."
+      ],
+      "targets": ["workspace-branch-inbox"],
+      "source": {
+        "line": 17,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-branch-inbox-fixes",
+      "kind": "fix",
+      "summary": "Fix edits and merges in documents with a locked clause, rebase onto live edits, and Enter at the end of a document, which could add the line to the next document.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-branch-inbox"],
+      "source": {
+        "line": 19,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-supertags",
+      "kind": "fix",
+      "summary": "Fix the crash on load from a blockquote with bare text.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["supertags-demo"],
+      "source": {
+        "line": 21,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-vault",
+      "kind": "behavior",
+      "summary": "Remove the \"Cloud sends\" count, which was always 0.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["vault-bridge-workbench"],
+      "source": {
+        "line": 23,
+        "row": 6,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-workspace-doc-source-cutover-deck",
+      "kind": "remove",
+      "summary": "Remove `createDeckMultiBuffer` and `createDeckSlideExcerpt`.",
+      "details": [],
+      "migrationNotes": [
+        "Use `createDeckSlideLens` to show one slide in its own editor."
+      ],
+      "targets": ["deck"],
+      "source": {
+        "line": 25,
+        "row": 7,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-workspace-doc-source-cutover",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

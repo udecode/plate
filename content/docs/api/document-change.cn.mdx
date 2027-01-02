@@ -1,0 +1,104 @@
+---
+title: "文档变更"
+description: "检查提交凭证、订阅文档编辑以及适配外部切片。"
+---
+
+每次提交 `editor.update(...)` 都会发布一个 `Receipt`，其中包含应用于主文档、次级根节点、记录和选区的规范 `Change` 条目以及 `Step` 载荷。
+
+```typescript
+import { type Editor, hasEdits, valueOf } from "platejs";
+
+export function watchDocumentEdits(
+  editor: Editor,
+  onSave: (value: ReturnType<typeof valueOf>) => void
+) {
+  return editor.subscribe((receipt) => {
+    if (!hasEdits(receipt)) return;
+    onSave(valueOf(editor));
+  });
+}
+```
+
+## Receipts 与 steps [#receipts-and-steps]
+
+`Receipt` 包含以下内容：
+
+- `changes`：在本次提交中应用的有序 `readonly Change[]`（当同步协作室检查点替换文档时为空）。
+- `tags`：通过 `UpdateMeta` 提供的语义化提交标签。
+- `hasEdits(receipt)`：当至少有一个步骤修改了文档内容、根节点或记录时返回 `true`（忽略仅选区变更和存储标记的提交）。
+
+```typescript
+import { type Editor, hasEdits, insertText } from "platejs";
+
+export function insertAndCheck(editor: Editor, text: string) {
+  const receipt = editor.update(
+    (tx) => {
+      insertText(tx, text);
+    },
+    { tags: ["user-input"] }
+  );
+
+  return {
+    changed: receipt !== null && hasEdits(receipt),
+    stepCount: receipt
+      ? receipt.changes.reduce((sum, change) => sum + change.steps.length, 0)
+      : 0,
+  };
+}
+```
+
+## 跨变更锚点 [#anchors-across-changes]
+
+使用 `doc.anchor(target)` 和 `doc.locate(anchor)` 在编辑、撤销/重做或同步提交之间固定 `Point` 或 `Span`：
+
+```typescript
+import { type Editor, type Span } from "platejs";
+
+export function trackRangeAcrossEdits(editor: Editor, range: Span) {
+  const anchor = editor.doc.anchor(range);
+  return () => editor.doc.locate(anchor);
+}
+```
+
+## 适配外部内容 [#fit-external-content]
+
+解析、粘贴和导入边界以 `Slice` 形式承载开放内容。使用 `sliceOf(children, openStart?, openEnd?)` 构建切片，并通过 `insertSlice` 或可覆盖的 `InsertSlice` 命令插入它：
+
+```typescript
+import {
+  type Editor,
+  type NodeJSON,
+  InsertSlice,
+  sliceOf,
+} from "platejs";
+
+export function insertParsedSlice(
+  editor: Editor,
+  parsedContent: readonly NodeJSON[]
+) {
+  const slice = sliceOf(parsedContent, 1, 1);
+
+  editor.update((tx) => {
+    tx.run(InsertSlice, slice);
+  });
+}
+```
+
+对于不应与周围文本块合并的闭合块，省略 `openStart` 和 `openEnd`（两者均默认为 `0`）：
+
+```typescript
+import { InsertSlice, sliceOf } from "platejs";
+
+editor.update((tx) => {
+  tx.run(
+    InsertSlice,
+    sliceOf([{ type: "paragraph", children: [{ text: "Closed content" }] }])
+  );
+});
+```
+
+使用 `encodeSlice`、`decodeSlice`、`parseSlice` 和 `copySlice` 在剪贴板或网络边界之间编解码切片。
+
+## 导出项 [#exports]
+
+<ApiReference entrypoint="platejs" symbols={['hasEdits', 'sliceOf', 'insertSlice', 'InsertSlice', 'encodeSlice', 'decodeSlice', 'parseSlice', 'copySlice']} />

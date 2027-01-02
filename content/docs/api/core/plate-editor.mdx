@@ -1,254 +1,216 @@
 ---
-title: Plate Editor
-description: API reference for the Plate editor runtime.
+title: Editor
+description: Inspect the Editor instance shape, runtime state, typed plugin access, and type helpers.
 ---
 
-`PlateEditor` is the React editor type returned by `createPlateEditor`, `usePlateEditor`, and `withPlate`. It extends the base Slate editor with plugin registries, typed `api` and `tf` surfaces, DOM state, metadata, and plugin option helpers.
+`Editor` is the editor type returned by `createEditor` and `useCreateEditor`. The
+selected import path decides whether the instance is headless or React-enabled.
+Both forms expose `editor.state`, `editor.update()` transactions, facet queries,
+and editor-local plugin stores.
 
 ## Ownership
 
-| Surface | Owner | Notes |
+| Import | Constructor | Notes |
 | --- | --- | --- |
-| `PlateEditor` | `@platejs/core/react` | React editor type with Plate plugin APIs, transforms, handlers, renders, and hooks. |
-| `SlateEditor` | `@platejs/core` | Non-React editor type used by server-side and static editor paths. |
-| Slate primitives | `@platejs/slate` | `children`, `selection`, `operations`, core `api`, and core `tf` transforms. |
-| Core plugins | `@platejs/core` | Debugging, HTML parsing, parser pipeline, length, node id, history, input rules, and base paragraph behavior. |
-| React core plugins | `@platejs/core/react` | React extension, DOM integration, event editor, navigation feedback, and React paragraph plugin. |
+| `platejs` | `createEditor(options)` | Headless Plate editor for server and non-React code. |
+| `platejs/react` | `createEditor(options)` or `useCreateEditor(options)` | React-enabled editor with components, stores, DOM integration, and hooks. |
 
-Use `PlateEditor` when a page or component runs inside React. Use `SlateEditor` when you need the headless editor from `createSlateEditor`.
+Import the matching `Editor` type from the same entrypoint as the constructor.
 
-## Editor Shape
+## Editor shape
 
-The editor is still a Slate editor. Plate adds typed plugin access, plugin metadata, DOM state, and option stores on top of that shape.
+The editor owns document reads, transactions, typed plugin access, DOM services, and lifecycle state.
 
-<API name="PlateEditor">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    Unique editor instance id. `withSlate` uses the provided `id`, an existing editor id, or `nanoid()`.
-  </APIItem>
-  <APIItem name="children" type="Value">
-    Current document value.
-  </APIItem>
-  <APIItem name="selection" type="TRange | null">
-    Current Slate selection.
-  </APIItem>
-  <APIItem name="operations" type="Operation[]">
-    Operations applied since Slate last flushed the editor.
-  </APIItem>
-  <APIItem name="api" type="EditorApi & CorePluginApi">
-    Core Slate APIs plus APIs contributed by resolved Plate plugins.
-  </APIItem>
-  <APIItem name="tf" type="EditorTransforms & CorePluginTransforms">
-    Core Slate transforms plus transforms contributed by resolved Plate plugins.
-  </APIItem>
-  <APIItem name="transforms" type="PlateEditor['tf']">
-    Alias for `tf`.
-  </APIItem>
-  <APIItem name="plugins" type="Record<string, AnyEditorPlatePlugin>">
-    Resolved plugin map keyed by plugin key.
-  </APIItem>
-  <APIItem name="dom" type="PlateEditor['dom']">
-    Runtime DOM state owned by the editor instance.
-  </APIItem>
-  <APIItem name="meta" type="PlateEditor['meta']">
-    Runtime metadata and plugin caches built during plugin resolution.
-  </APIItem>
-</APIAttributes>
-</API>
+**Attributes**
 
-## Runtime State
-
-`editor.dom` is mutable runtime state. It is updated by React integration, event handlers, focus tracking, and read-only setup.
-
-| Field | Type | Set by |
+| Name | Type | Description |
 | --- | --- | --- |
-| `composing` | `boolean` | Composition handlers. |
-| `currentKeyboardEvent` | `KeyboardEventLike \| null` | `SlateReactExtensionPlugin` while handling keyboard shortcuts. |
-| `focused` | `boolean` | DOM focus integration. |
-| `prevSelection` | `TRange \| null` | Selection tracking. |
-| `readOnly` | `boolean` | `withSlate({ readOnly })`, then React read-only state. |
+| `id` | `string` | Unique editor instance id. `createEditor` uses the provided `id` or creates one. |
+| `state` | `EditorState` | Current immutable `EditorState` holding document children, roots, selection, schema, and compiled plugins. Read values through flat query helpers (`valueOf(editor)`, `selectionOf(editor)`, `editor.subscribe(editor)`). |
+| `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and feature commands. |
+| `can` | `Editor['can']` | Dry-run a transaction callback without mutating state; returns whether a commit would succeed. |
+| `subscribe` | `Editor['subscribe']` | Subscribe to published `Commit` snapshots and receive an unsubscribe function. |
+| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createEditor(editor, { authorId })`, it reads that author. |
 
-`editor.meta` carries plugin resolution output. Most application code reads this indirectly through helpers like `getPlugin`, `getOptions`, and render utilities.
+## Runtime state
 
-| Field | Type | Notes |
-| --- | --- | --- |
-| `key` | `string` | Internal editor key. `withSlate` creates one with `nanoid()` when missing. |
-| `uid` | `string \| undefined` | Stable id used by Plate containers across RSC and client hydration. |
-| `userId` | `string \| null \| undefined` | Collaborative identity passed through editor options. |
-| `components` | `NodeComponents` | Resolved node components keyed by plugin key. |
-| `isFallback` | `boolean` | `false` for normal editors. Fallback editors are created by the controller layer. |
-| `pluginList` | `AnyEditorPlatePlugin[]` | Ordered resolved plugin list. |
-| `inputRules` | `ResolvedInputRulesMeta` | Input-rule metadata built by the input-rules plugin. |
-| `shortcuts` | `Shortcuts` | Resolved shortcut metadata. |
-| `pluginCache` | `object` | Precomputed plugin key lists for render hooks, handlers, rules, nodes, decorators, and injection. |
+React and DOM runtime state is read through Plate runtime APIs. Compiled plugin registries are private implementation data.
 
-## Plugin Access
+| State       | Read path                                                          | Set by                                                |
+| ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| focus       | `isEditorFocused(editor)`                                     | Plate React focus runtime.                            |
+| read-only   | `editor.readOnly` | `createEditor`, `<EditorRoot>`, and `<PlateView>`. |
 
-Use editor helpers when you need the resolved plugin instance, typed plugin API, typed transforms, or live plugin options.
+## Plugin access
 
-```tsx title="Plugin option access"
-import { ParagraphPlugin, useEditorPlugin } from 'platejs/react';
+Inspect installed plugins, merged options, element types, reactive stores, and
+facet outputs through standalone functions imported from `platejs`.
 
-export function ParagraphType() {
-  const { editor } = useEditorPlugin(ParagraphPlugin);
+```ts title="Plugin state and store"
+import {
+  createEditor,
+  definePlugin,
+  getPluginStore,
+  hasPlugin,
+  pluginOptions,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-  return <span>{editor.getType(ParagraphPlugin.key)}</span>;
+type PanelState = { open: boolean };
+
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  options: { placement: 'right' as 'left' | 'right' },
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): PanelState => ({ open: false }),
+      key: 'panel',
+    }),
+  ],
+});
+
+const editor = createEditor({ plugins: [PanelPlugin] });
+
+if (hasPlugin(editor, PanelPlugin)) {
+  const opts = pluginOptions(editor, PanelPlugin);
+  const store = getPluginStore(editor, PanelPlugin);
+  const open = store.get('open');
+  store.set('open', !open);
 }
 ```
 
-| Helper | Type | Use it for |
-| --- | --- | --- |
-| `getPlugin(plugin)` | `<C>(plugin: WithRequiredKey<C>) => EditorPlatePlugin<C>` | Read the resolved plugin instance after overrides and configuration. |
-| `getApi(plugin?)` | `<C>(plugin?: WithRequiredKey<C>) => editor.api & InferApi<C>` | Get a typed view of editor APIs. The runtime value is `editor.api`. |
-| `getTransforms(plugin?)` | `<C>(plugin?: WithRequiredKey<C>) => editor.tf & InferTransforms<C>` | Get a typed view of editor transforms. The runtime value is `editor.transforms`. |
-| `getType(pluginKey)` | `(pluginKey: string) => string` | Resolve the node type for a plugin key. |
-| `getInjectProps(plugin)` | `(plugin) => InjectNodeProps` | Read injected node props with default `nodeKey` and `styleKey` filled from the plugin type. |
-| `getOptionsStore(plugin)` | `(plugin) => TStateApi` | Read the plugin option store. |
-| `getOptions(plugin)` | `(plugin) => InferOptions<C>` | Read all current options for a plugin. |
-| `getOption(plugin, key, ...args)` | `(plugin, key, ...args) => value` | Read one option or selector result. Missing stored keys report through `editor.api.debug.error`. |
-| `setOption(plugin, key, value)` | `(plugin, key, value) => void` | Update one option in the plugin store. |
-| `setOptions(plugin, options)` | `(plugin, partialOrRecipe) => void` | Merge a partial object or run a mutative recipe against the plugin state. |
+| Access | Use it for |
+| --- | --- |
+| `hasPlugin(editor, Plugin)` | Check whether a plugin handle or key is installed and enabled before accessing its state or commands. |
+| `getPluginStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-editor reactive `StateStore` (`store.get(...)`, `store.set(...)`, `store.subscribe(...)`). |
+| `getPluginViewStore(editor, Plugin)` | Read, update, or subscribe to a plugin's per-view reactive `StateStore`. |
+| `pluginOptions(editor, Plugin)` | Read the merged options object compiled for an installed plugin. |
+| `pluginElementType(editor, Plugin)` | Read the schema element type registered for a plugin, falling back to `Plugin.key`. |
+| `facet(editor, FacetToken)` | Read the combined value contributed to any compiled `Facet` on the editor. |
+
+In React, pass `useEditor()` to those helpers or subscribe directly with
+`usePluginStore(Plugin, key)` / `usePluginStore(Plugin, selector)` and
+`useViewStore(Plugin, key)`.
+
+### Dynamic plugin lookup
+
+Every lookup helper accepts either a `PluginHandle` or its string `key`. When
+application data selects a capability at runtime, validate it against an
+application-owned allowlist of plugin handles, check `hasPlugin(editor, handle)`
+when absence is valid, and read `pluginElementType(editor, handle)` or
+`pluginOptions(editor, handle)` from the resolved handle.
 
 ## Initialization
 
-`withPlate` wraps `withSlate` with React defaults. It uses `createZustandStore` for plugin option stores and prepends the React core plugins before user plugins.
+`useCreateEditor` memoizes the React `createEditor` constructor. The React entrypoint
+creates each plugin's editor-local store from `initialState` and installs React
+core plugins before user plugins.
 
 ```tsx title="Create a typed editor"
-import { usePlateEditor } from 'platejs/react';
-import { BoldPlugin } from '@platejs/basic-nodes/react';
+import { useCreateEditor } from "platejs/react";
+import { BoldPlugin } from "platejs";
 
 export function useBasicEditor() {
-  return usePlateEditor({
+  return useCreateEditor({
     plugins: [BoldPlugin],
-    value: [
+    initialValue: [
       {
-        type: 'p',
-        children: [{ text: 'Bold text is ready.' }],
+        type: "paragraph",
+        children: [{ text: "Bold text is ready." }],
       },
     ],
   });
 }
 ```
 
-`withSlate` does the lower-level setup:
+The headless `createEditor` performs the shared setup:
 
-| Step | Behavior |
-| --- | --- |
-| Editor identity | Sets `editor.id`, `editor.meta.key`, `editor.meta.isFallback`, `editor.meta.userId`, and `editor.dom`. |
-| Helper methods | Installs `getApi`, `getTransforms`, `getPlugin`, `getType`, option helpers, and injection helpers. |
-| Core plugins | Resolves core plugins, replaces core plugins with custom plugins that share the same key, and resolves the root plugin. |
-| Components | Merges `components` into root-plugin component overrides. |
-| Normalization guard | Wraps `normalizeNode` so `editor.api.shouldNormalizeNode(entry)` can skip a normalization pass. |
-| Initial value | Calls `editor.tf.init({ value, selection, autoSelect, shouldNormalizeEditor, onReady })` unless `skipInitialization` is `true`. |
+| Step                | Behavior                                                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime state       | Preserves Plate `editor.id` and, once construction succeeds, fixes `editor.userId`.                                                                 |
+| Plugin compilation  | Compiles `plugins` into precedence-ordered facets and command overrides, queryable via `hasPlugin`, `pluginOptions`, `pluginElementType`, `getPluginStore`, and `facet`. |
+| Core plugins        | Resolves core plugins and replaces core plugins with custom plugins that share the same name.                                                        |
+| Normalization guard | Compiles `normalizeFacet` contributions so plugins can skip or refine normalization passes. |
+| Initial value       | Initializes the value and selection through the runtime update path; omit `initialValue` to start from the schema's default root content.             |
 
-`value` accepts a Plate value, an HTML string, or a function that returns the value. `onReady` receives `{ editor, isAsync, value }` after initialization completes.
+`initialValue` accepts a Plate value or a synchronous function that returns one.
+Load remote data before constructing the editor. Use the callback form when a
+decoder needs the compiled plugin model.
 
 ## Core APIs
 
-These APIs exist on every Plate editor because core plugins are always resolved before user plugins.
+Core plugins are resolved before user plugins. Navigation Feedback is a React
+editor default and can be disabled by passing
+`NavigationFeedbackPlugin.configure({ enabled: false })` in `plugins`. Its API
+uses the mounted editor returned by `useEditor()`.
 
-<API name="Core plugin APIs">
-<APIMethods>
-  <APIItem name="editor.api.debug.log" type="(message: string, type?: DebugErrorType, details?: any) => void">
-    Log a debug message when debug logging is enabled.
-  </APIItem>
-  <APIItem name="editor.api.debug.info" type="(message: string, type?: DebugErrorType, details?: any) => void">
-    Log an info message when the configured log level allows it.
-  </APIItem>
-  <APIItem name="editor.api.debug.warn" type="(message: string, type?: DebugErrorType, details?: any) => void">
-    Log a warning when the configured log level allows it.
-  </APIItem>
-  <APIItem name="editor.api.debug.error" type="(message: unknown, type?: DebugErrorType, details?: any) => void">
-    Throw a `PlateError` by default in development. Configure `DebugPlugin` to change logging or `throwErrors`.
-  </APIItem>
-  <APIItem name="editor.api.html.deserialize" type="(options: { element: HTMLElement | string; collapseWhiteSpace?: boolean; defaultElementPlugin?: WithRequiredKey }) => Descendant[]">
-    Deserialize an HTML element into Plate nodes. The HTML parser plugin calls this for `text/html` paste data.
-  </APIItem>
-  <APIItem name="editor.api.redecorate" type="() => void">
-    Trigger decoration refresh. The React extension warns through `editor.api.debug.warn` until an integration overrides it.
-  </APIItem>
-  <APIItem name="editor.api.navigation.activeTarget" type="() => NavigationFeedbackTarget | null">
-    Read the current navigation feedback target and clear it if the stored target no longer resolves.
-  </APIItem>
-  <APIItem name="editor.api.navigation.clear" type="() => void">
-    Clear the current navigation feedback target.
-  </APIItem>
-  <APIItem name="editor.api.navigation.isTarget" type="(path: Path) => boolean">
-    Check whether a path matches the active navigation feedback target.
-  </APIItem>
-</APIMethods>
-</API>
+**Methods**
 
-## Core Transforms
+| Name | Type | Description |
+| --- | --- | --- |
+| `parseHtml` | `(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult \| HtmlSliceParseResult` | Parse one complete semantic HTML document (or one closed insertion slice with `{ slice: true }`) with the installed target. Slices carry `roots` only for content roots a mapping decodes. |
+| `serializeHtml` | `(source: Editor \| DocumentJSON \| readonly NodeJSON[], options?: HtmlSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
+| `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
+| `navigationFeedbackClear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
-Core transforms live on `editor.tf` and `editor.transforms`. Plugin docs normally show the plugin-specific transform names, but the editor always includes these runtime transforms.
+## Core transactions
 
-<API name="Core transforms">
-<APITransforms>
-  <APIItem name="editor.tf.init" type="(options: InitOptions) => void">
-    Initialize value, selection, optional normalization, optional auto-selection, and `onReady`.
-  </APIItem>
-  <APIItem name="editor.tf.insertExitBreak" type="(options?: InsertExitBreakOptions) => boolean | undefined">
-    Insert an exit break for plugins that route to the core exit-break transform.
-  </APIItem>
-  <APIItem name="editor.tf.liftBlock" type="(options?: LiftBlockOptions) => boolean | undefined">
-    Lift the selected block through Plate's block transform wrapper.
-  </APIItem>
-  <APIItem name="editor.tf.resetBlock" type="(options?: { at?: Path }) => boolean | undefined">
-    Reset the selected block to the requested type or default block type.
-  </APIItem>
-  <APIItem name="editor.tf.setValue" type="(value?: Value | string) => void">
-    Replace editor children. Use controlled state patterns when React owns the value.
-  </APIItem>
-  <APIItem name="editor.tf.navigation.clear" type="() => void">
-    Clear navigation feedback state.
-  </APIItem>
-  <APIItem name="editor.tf.navigation.flashTarget" type="(options: NavigationFlashTargetOptions) => boolean">
-    Store a target temporarily so components can render navigation feedback.
-  </APIItem>
-  <APIItem name="editor.tf.navigation.navigate" type="(options: NavigationNavigateOptions) => boolean">
-    Navigate to a target and flash it through the navigation feedback plugin.
-  </APIItem>
-  <APIItem name="editor.tf.reset" type="(options?: ResetOptions) => void">
-    React extension wrapper. It restores focus to the editor when the editor was focused before reset.
-  </APIItem>
-</APITransforms>
-</API>
+Mutations run through `editor.update`. Core Plate commands live on the
+transaction object, and plugins contribute their keyed commands through
+the `update` field of `definePlugin`.
 
-## Plugin Pipeline Effects
+**Transforms**
 
-Some core behavior is exposed by overriding existing Slate transforms rather than by adding named methods.
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor.update((tx) => rootsReplace(tx, input), policy)` | `(tx: Transaction, input: DocumentJSON) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
+| `editor.update((tx) => insertBlocks(tx, node, options))` | `(tx: Transaction, node: NodeJSON, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment inside a Plate transaction. |
+| `editor.update((tx) => setProps(tx, props, options))` | `(tx: Transaction, props: Partial<NodeJSON>, options?: NodeSetNodesOptions) => void` | Update matching nodes inside a Plate transaction. |
+| `editor.update((tx) => marksToggle(tx, key, value))` | `(tx: Transaction, key: string, value?: unknown) => void` | Toggle an inline mark inside a Plate transaction. |
+| `editor.update((tx) => selectionSelect(tx, location))` | `(tx: Transaction, location: Location) => void` | Update the current selection inside a Plate transaction. |
 
-| Plugin | Effect |
-| --- | --- |
-| `ParserPlugin` | Overrides `insertData` and scans plugin parsers in reverse plugin order. Matching parsers transform data, deserialize a fragment, transform the fragment, and insert it. |
-| `LengthPlugin` | Wraps `apply` in `withoutNormalizing` and trims overflow when `maxLength` is configured. |
-| `SlateExtensionPlugin` | Wraps `apply` so `onNodeChange` and `onTextChange` handlers can receive previous and next node or text state. |
-| `SlateReactExtensionPlugin` | Handles line movement, tab, untab, select-all, escape, `currentKeyboardEvent`, focus-preserving reset, and `_memo` cleanup during normalization. |
-| `HtmlPlugin` | Registers the `text/html` parser path and delegates HTML elements to `editor.api.html.deserialize`. |
-| `BaseParagraphPlugin` | Registers the default paragraph element under key `p` and maps HTML `<p>` elements, excluding code-font paragraphs. |
+## Plugin pipeline effects
 
-## Type Helpers
+Some core behavior is exposed by routing browser/editor events into the Plate transaction runtime rather than by adding public editor methods.
 
-Use `TPlateEditor` when you want an editor typed to a specific value and plugin union.
+| Surface                | Effect                                                                                                                                                                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product format registry | Compiles codec rules registered with `htmlRule`, `markdownRule`, `docxRule`, and `plainTextRule` into `formatFacet`, then delegates exact `Slice` decoding and encoding to the generic clipboard runtime. |
+| Plate change events    | Emits committed node and text change contexts through Plate `on.nodeChange` and `on.textChange`.                                                                                                                       |
+| Plate React runtime    | Handles editable keyboard, composition, focus, read-only, DOM selection export, and decoration refresh behavior.                                                                                                       |
+| `HtmlPlugin`           | Registers HTML codec parsing and serialization used by `parseHtml` and `serializeHtml`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
+| `ParagraphPlugin`  | Registers the default paragraph element under name `paragraph` and maps HTML `<p>` elements, excluding code-font paragraphs.                                                                                           |
+
+## Type helpers
+
+Use `ReturnType<typeof createBasicEditor>` when another module needs the exact
+type returned by your editor factory. Its plugin APIs come from the installed
+plugin tuple, and its document type is `Value`.
 
 ```ts title="Typed editor helper"
-import type { TPlateEditor } from 'platejs/react';
-import type { Value } from 'platejs';
-import { BoldPlugin } from '@platejs/basic-nodes/react';
+import { BoldPlugin, createEditor } from "platejs";
 
-type BasicEditor = TPlateEditor<Value, typeof BoldPlugin>;
+const BasicKit = [BoldPlugin] as const;
+
+export const createBasicEditor = () => createEditor({ plugins: BasicKit });
+
+type BasicEditor = ReturnType<typeof createBasicEditor>;
 ```
 
-| Type | Purpose |
-| --- | --- |
-| `PlateEditor` | Runtime editor type with the default Plate core plugin surface. |
-| `TPlateEditor<V, P>` | Typed editor for a specific `Value` and plugin union. |
-| `KeyofPlugins<T>` | String key union for Plate core plugins plus the supplied plugin config union. |
+| Type                        | Purpose                                                         |
+| --------------------------- | --------------------------------------------------------------- |
+| `Editor`               | Broad editor type for framework boundaries.                     |
+| `ReturnType<typeof createBasicEditor>` | Exact editor type inferred from the factory's plugin tuple. |
+| `Value`                     | Document type of every Plate editor.                            |
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet']} />
 
 ## Related APIs
 
-- [Plate components](/docs/api/core/plate-components) covers `Plate`, `PlateContent`, `PlateView`, and component-layer runtime effects.
-- [PlateController](/docs/api/core/plate-controller) covers active, primary, and fallback editor lookup.
-- [Plate plugin](/docs/api/core/plate-plugin) covers plugin configuration, methods, options, handlers, and render hooks.
-- [Controlled Value](/docs/controlled) covers React-owned value patterns around `editor.tf.setValue`.
+- [Plate components](/docs/api/core/plate-components) covers `EditorRoot`, `PlateView`, `EditorPreview`, and component-layer runtime effects.
+- [EditorRoot](/docs/api/core#controller-editorroot-and-plate) covers active, primary, and fallback editor lookup.
+- [Plate plugin](/docs/api/core/plate-plugin) covers plugin definitions, methods, state, events, and render hooks.
+- [Controlled Value](/docs/controlled) covers React-owned value patterns around `editor.update`.

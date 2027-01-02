@@ -1,17 +1,20 @@
 import { NextResponse } from 'next/server';
-import { llms } from 'fumadocs-core/source';
 
-import { getPlateLLMSource } from '@/lib/llm-source';
+import { getLLMsTextResponseHeaders, getPlateLLMsIndex } from '@/lib/llm';
+import { source } from '@/lib/source';
 
-export const revalidate = false;
-export const dynamic = 'force-static';
+export function GET() {
+  const text = [
+    getPlateLLMsIndex(source, 'en').trimEnd(),
+    '',
+    '## Editor benchmarks and comparisons',
+    '',
+    '- [Editor benchmarks](/bench.md)',
+    '- [Compare editors](/compare.md)',
+    '',
+  ].join('\n');
 
-export async function GET() {
-  const source = await getPlateLLMSource();
-
-  return new NextResponse(llms(source as any).index('en'), {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-    },
+  return new NextResponse(text, {
+    headers: getLLMsTextResponseHeaders(text),
   });
 }

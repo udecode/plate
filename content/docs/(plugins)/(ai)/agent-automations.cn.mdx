@@ -1,0 +1,208 @@
+---
+title: Agent 自动化
+description: 编写 Agent 技能、定时任务以及工具调用审批流。
+docs:
+  - route: /docs/suggestion
+    title: 建议
+  - route: /docs/prompt-editor
+    title: Prompt Editor
+---
+
+<ComponentPreview
+  name="agent-skills-tasks-demo"
+  height="720px"
+  caption="Click Run Scheduled Brief. The run drafts a tracked section into the Release Brief and pauses on the Slack post until you approve it. Open Studio & Tasks to edit the skill, set connector rules, and schedule tasks."
+/>
+
+Agent 自动化包含四个部分：
+
+- `<SkillPluginStudio>` 用于编辑技能、展示其指令摘要，并将其编译为 [Prompt Editor](/docs/prompt-editor) 中的 `$` 技能。它还会为每个连接器（GitHub、Slack、基于 HTTP 的 MCP）渲染一个卡片，包含已授予的作用域、固定的主机，以及针对每个工具的 `Auto`、`Always ask` 或 `Deny` 规则。
+- `<ScheduledTasksPanel>` 列出循环执行的任务，支持从 Cron 预设或自定义的 5 字段 UTC Cron 创建新任务，在 `Manual` 和 `Auto` 之间切换任务状态，并按需手动运行任务。被暂停的工具调用会收集在其审批收件箱中。
+- `<ToolApprovalCard>` 显示单个暂停的工具调用：包括工具名称、所属连接器、风险级别、任何组织托管策略（Org Managed Policy）锁定，以及已脱敏机密信息的参数 Diff。审核人员可选择 `Approve once`、`Always ask` 或 `Deny`。
+- `<AgentAutomationsSummaryStatic>` 在服务端组件（Server Component）中渲染技能、连接器、任务以及策略锁定。
+
+这四个组件均从 `platejs/agent/runs` 导入无头治理、Cron 和摘要辅助函数。
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+首先配置好 [Editor](/docs/editor) 和 [Suggestions](/docs/suggestion)。然后添加以下组件：
+
+```bash
+npx shadcn@latest add @plate/agent-automations
+```
+
+<ComponentSource name="agent-automations" />
+
+### 连接运行生成器（Run Producer） [#connect-a-run-producer]
+
+运行生成器即你的模型调用函数。它接收固定的技能和任务，并返回要提议的代码块以及要发起的连接器工具调用。它可以是异步的。
+
+```tsx title="lib/release-brief-producer.ts"
+import type { AgentTaskRunProducer } from '@/components/editor/agent-automations';
+
+export const produceReleaseBrief: AgentTaskRunProducer = async ({
+  skill,
+  task,
+}) => {
+  const res = await fetch('/api/automations/draft', {
+    body: JSON.stringify({ skill: skill.name, task: task.id }),
+    method: 'POST',
+  });
+  return res.json();
+};
+```
+
+### 添加面板 [#add-the-panels]
+
+`useAgentAutomations` 管理单个编辑器的技能、任务、各工具规则以及审批收件箱。`run(task)` 会触发一个任务：它会重新检查技能摘要、连接器固定项、作用域和策略，将块写入为一条受跟踪的建议，并返回被暂停的工具调用。
+
+```tsx title="components/editor/release-brief-editor.tsx" showLineNumbers
+'use client';
+
+import type { AgentConnectorManifest, AgentSkillSpec, OrgAutomationManagedPolicy, ScheduledAgentTaskSpec } from 'platejs/agent/runs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import {
+  type AgentTaskRunProducer,
+  ScheduledTasksPanel,
+  SkillPluginStudio,
+  ToolApprovalCard,
+  useAgentAutomations,
+} from '@/components/editor/agent-automations';
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionReviewBar } from '@/components/editor/suggestion-review-bar';
+
+const PLUGINS = [...BasicNodesKit, ...SuggestionKit];
+
+export function ReleaseBriefEditor(props: {
+  connectors: readonly AgentConnectorManifest[];
+  orgPolicy: OrgAutomationManagedPolicy;
+  produce: AgentTaskRunProducer;
+  skills: readonly AgentSkillSpec[];
+  tasks: readonly ScheduledAgentTaskSpec[];
+}) {
+  const editor = useCreateEditor({ plugins: PLUGINS });
+  const automations = useAgentAutomations({
+    connectors: props.connectors,
+    editor,
+    orgPolicy: props.orgPolicy,
+    produce: props.produce,
+    skills: props.skills,
+    tasks: props.tasks,
+  });
+  const [skill] = automations.skills;
+  const [request] = automations.pending;
+
+  return (
+    <EditorRoot editor={editor}>
+      <SuggestionReviewBar />
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+      {request && (
+        <ToolApprovalCard onDecide={automations.decide} request={request} />
+      )}
+      {skill && (
+        <SkillPluginStudio
+          connectors={props.connectors}
+          executionMode="auto"
+          onSkillChange={automations.updateSkill}
+          onToolOverrideChange={automations.setToolOverride}
+          orgPolicy={props.orgPolicy}
+          skill={skill}
+          toolOverrides={automations.toolOverrides}
+        />
+      )}
+      <ScheduledTasksPanel
+        approvals={automations.approvals}
+        governance={automations.governance}
+        onApprovalDecide={automations.decide}
+        onRunComplete={automations.recordRun}
+        onTasksChange={automations.setTasks}
+        produce={props.produce}
+        skills={automations.skills}
+        tasks={automations.tasks}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+传入工作区的 `connectors`、`orgPolicy`、`skills` 和 `tasks` 记录（类型来自 `platejs/agent/runs`）。在 `EditorRoot` 内部渲染 `ScheduledTasksPanel`，因为“立即运行（Run now）”会直接写入当前上下文中的编辑器。
+
+### 持久化技能、任务与工具规则 [#persist-skills-tasks-and-tool-rules]
+
+将 `onSkillsChange`、`onTasksChange` 和 `onToolOverridesChange` 连同 `toolOverrides` 一起传给 `useAgentAutomations`（或传给 `@plate/workspace-ai-drawer` 中的 `<WorkspaceAiDrawer>`），即可将各个列表存储到你自己的数据库中，而非仅保留在本地组件状态中。在挂载后技能异步注水（hydrate）完成时，`SkillPluginStudio` 和 `ScheduledTasksPanel` 会自动重新同步。
+
+对于停靠式工作区聊天，`@/components/editor/workspace-ai-drawer` 还导出了 `createDefaultWorkspaceAutomations`（入门技能与策略包）和 `buildWorkspaceAiSystemInstructions`（在 `MAX_WORKSPACE_AI_SYSTEM_INSTRUCTIONS_CHARS`，默认为 `20_000` 字符限制内，合并编译后的工作区指令、活跃技能以及按优先级排序的固定/近期记忆，并进行 XML 转义）。
+
+### 在 Prompt Editor 中提供技能 [#offer-a-skill-in-prompt-editor]
+
+`compileSkillToPromptSkill` 将技能转换为 `PromptEditor` 在 `$` 下列出的 `PromptSkill` 结构：
+
+```tsx
+import { type AgentSkillSpec, compileSkillToPromptSkill } from 'platejs/agent/runs';
+
+import { PromptEditor } from '@/components/editor/prompt-editor';
+
+export function SkillPromptField({
+  skills,
+}: {
+  skills: readonly AgentSkillSpec[];
+}) {
+  return (
+    <PromptEditor
+      skills={skills.map((skill) => compileSkillToPromptSkill(skill))}
+    />
+  );
+}
+```
+
+### 服务端渲染摘要 [#server-rendered-summary]
+
+`<AgentAutomationsSummaryStatic>` 不使用任何 Hook，也不需要客户端 JavaScript：
+
+```tsx title="app/workspace/automations-summary.tsx"
+import type { AgentConnectorManifest, AgentSkillSpec, OrgAutomationManagedPolicy, ScheduledAgentTaskSpec } from 'platejs/agent/runs';
+
+import { AgentAutomationsSummaryStatic } from '@/components/editor/agent-automations-shell';
+
+export function AutomationsSummary(props: {
+  connectors: readonly AgentConnectorManifest[];
+  orgPolicy: OrgAutomationManagedPolicy;
+  skills: readonly AgentSkillSpec[];
+  tasks: readonly ScheduledAgentTaskSpec[];
+}) {
+  return (
+    <AgentAutomationsSummaryStatic
+      connectors={props.connectors}
+      orgPolicy={props.orgPolicy}
+      skills={props.skills}
+      tasks={props.tasks}
+    />
+  );
+}
+```
+
+</Steps>
+
+## 运行时约定 [#runtime-contracts]
+
+- **跟踪写入（Tracked writes）：** 一次运行会将其块作为一条由 `automation:scheduled-task` 发起的 `AuthoredPlugin` 建议写入。审核人员可在 `<SuggestionReviewBar>` 中接受或拒绝。仅当针对 `artifact.propose_diff` 存在 `Deny` 规则时才会阻止写入。
+- **技能漂移（Skill drift）：** 每个任务都会固定技能的 `instructionDigestSha256`——即对技能名称、指令、模板、允许的工具、所需连接器和覆盖项计算得出的 SHA-256 哈希值。修改其中任何一项都会改变该摘要，且在该任务被重新固定之前将拒绝运行。
+- **规则层级（Rule layers）：** `evaluateToolGovernance` 综合了组织托管策略（Org Managed Policy）、风险底线、技能的 `allowedTools`、连接器清单，以及工作区、技能和任务级别的覆盖规则。以最严格的规则为准。下层规则可以收紧规则，但绝不能放宽规则。当尝试放宽时，`nonLooseningClamped` 将为 `true`，界面会显示组织策略锁定。
+- **风险类别（Risk classes）：** 风险等级来自工具目录，而非连接器清单。基于 HTTP 的 MCP 工具和未知工具均计为 `external-send`，默认规则为 `Always ask`。
+- **参数（Arguments）：** 参数 Diff 会将类似机密的值替换为 `[REDACTED len=N sha256=...]`。当 `detectSecretsInToolArguments` 检测到模型写入参数中的机密时，卡片将拒绝批准，因为连接器应在服务端附加凭据。
+- **Cron：** 定时计划使用 5 个 UTC 字段。最小时间间隔取决于 `minCronIntervalMinutes`（默认为 5 分钟），且绝不会匹配到有效日期的定时计划（如 `0 0 31 2 *`）会被拒绝。
+- **客户端检查不等于授权（Client checks are not authorization）：** 在此直接复制使用的 UI 中，策略、ACL 和凭据检查均在浏览器中运行，且没有工具调用离开浏览器。请使用下方的 Pro 和 Business 层来按计划触发任务并在服务端强制执行这些规则。
+
+## Pro 与 Business [#pro-and-business]
+
+- **Plate Pro (`@plate-pro/agent-runtime`)：** 包含 D1 存储和 Cron 触发器的自托管 Cloudflare Worker，用于触发定时任务；外加一个带有固定主机和服务端持有凭据的 OAuth 及 MCP 连接器注册表。
+- **Plate Business (`policy.agentAutomations`)：** 无人值守的任务防火墙。被暂停的运行仅能通过签名的 `pr1.agent-automation-resume.` 人工恢复令牌恢复。每次触发都会重新检查 ACL、作用域和连接器清单，应用不可放宽的组织托管策略及技能漂移锁定，并写入 WORM（单写多读）审计记录。`plate verify --suite ai-sandbox` 可在 CI 中运行这些检查。详见 [Agent 安全](/docs/business/agent-security)、[Plate Verify CI](/docs/business/verify) 以及 [价格](/pricing)。

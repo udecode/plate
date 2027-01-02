@@ -1,0 +1,59 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/labs-workspace",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/labs-workspace.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/workspace/branch-inbox/**/*",
+    "../src/workspace/document-tabs/**/*",
+    "../src/workspace/gitsync/**/*",
+    "../src/workspace/migrator/**/*",
+    "../src/workspace/query/**/*",
+    "../src/workspace/react/**/*",
+    "../src/workspace/server/**/*",
+    "../src/workspace/supertags/**/*",
+    "../src/workspace/blobs/**/*",
+    "../src/workspace/frontmatter-fields.internal.*",
+    "../src/workspace/synced-block/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/workspace/**/*"],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./doc-source.json"
+    },
+    {
+      "path": "./edge-crypto.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./labs-lens.json"
+    },
+    {
+      "path": "./workspace-blobs.json"
+    },
+    {
+      "path": "./workspace-frontmatter-fields.json"
+    },
+    {
+      "path": "./workspace-synced-block.json"
+    }
+  ]
+}

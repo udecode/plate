@@ -1,0 +1,243 @@
+---
+title: Slate
+description: 将原生 Slate.js JSON 数组导入到 Plate 中，支持别名规范化、嵌套列表扁平化、表格解包以及自定义元素映射器。
+docs:
+  - route: /docs/migrate
+    title: 切换编辑器
+  - route: /docs/migration-v54
+    title: 升级到 v54
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+使用 `platejs/migrations` 中的 `importSlate` 将 Slate.js JSON（`editor.children`，形状为 `NodeJSON[]` 或 `{ children }`）转换为标准的 Plate 文档。
+
+升级现有的 Plate v53 应用（包括 Plate v53 评论、建议或 Excalidraw 块）？请改用 `migrateV54` 以及[升级到 v54](/docs/migration-v54)中的自动 codemod。
+
+在浏览器中使用[预选为 Slate 的文档迁移转换器](/blocks/document-migration?format=slate)体验你的 Slate JSON。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="slate" />
+
+## 快速开始 [#quick-start]
+
+```ts title="src/migrations/slate-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CalloutPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  createEditor,
+  DetailsPlugin,
+  EquationPlugin,
+  HeadingPlugin,
+  HighlightPlugin,
+  HorizontalRulePlugin,
+  InlineEquationPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  MentionPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { importSlate } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openSlateDocument(rawSlateJson: unknown) {
+  const result = importSlate(rawSlateJson);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      HighlightPlugin,
+      TablePlugin,
+      ImagePlugin,
+      VideoPlugin,
+      AudioPlugin,
+      FilePlugin,
+      MediaEmbedPlugin,
+      MentionPlugin,
+      EquationPlugin,
+      InlineEquationPlugin,
+      DetailsPlugin,
+      CalloutPlugin,
+    ],
+  });
+}
+```
+
+## 格式检测 [#format-detection]
+
+`detectDocumentFormat` 对 Slate 文档返回 `null`，因为通用的 `NodeJSON[]` 数组和 `{ children }` 对象与 Plate 文档及任意 JSON 数组共享其顶层结构。请始终显式调用 `importSlate`，或在导入界面中提示用户选择 Slate。
+
+## 元素和标记映射 [#element-and-mark-mapping]
+
+`importSlate` 将常见的 Slate.js 规范（来自官方 Slate 示例和自定义 Slate 应用）标准化为标准的 Plate 节点。
+
+### 元素 [#elements]
+
+| Slate 元素类型 / 别名 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `paragraph`, `p`（`textAlign` 或 `align`，`indent`，`listType`，`listStart`，`checked`） | `{ type: 'paragraph', id?, textAlign?, indent?, listType?, listStart?, checked? }` | `ParagraphPlugin`（`platejs`），`TextAlignPlugin`，`IndentPlugin`，`ListPlugin`（`platejs/react`） | 无效的 `listType`、`indent` 或未知键会发出 `dropped-property`。 |
+| `heading`（`level`），`h1`..`h6`，`heading-one`..`heading-six` | `{ type: 'heading', id?, level: 1..6, textAlign? }` | `HeadingPlugin`（`platejs`），`TextAlignPlugin`（`platejs/react`） | 缺少 `level` 时默认为 `1`；超出范围的层级会被限制并发出 `dropped-property`。 |
+| `blockquote`, `block-quote` | `{ type: 'blockquote', id?, children }` | `BlockquotePlugin`（`platejs`） | 内联子节点会被包裹为 `paragraph`。 |
+| `callout`（`backgroundColor`，`icon`，`variant`） | `{ type: 'callout', id?, backgroundColor?, icon?, variant?, children }` | `CalloutPlugin`（`platejs`） | 不安全的 `backgroundColor` 会发出 `dropped-property`。 |
+| `details`（`open`） + `summary`（`level`） | `{ type: 'details', id?, open?, children: [summary, ...body] }` | `DetailsPlugin`，`DetailsSummaryPlugin`（`platejs`） | 缺少开头的 `summary` 时会通过 `schema-repair` 合成一个空节点；位于 `details` 外部的孤立 `summary` 会通过 `fallback-block` 进行回退。 |
+| `codeBlock`, `code-block`, `code_block`（`language` 或 `lang`） | `{ type: 'codeBlock', id?, language?, children: [{ text }] }` | `CodeBlockPlugin`（`platejs`） | 使用 `\n` 将嵌套的 `code-line` 子节点扁平化；代码文本上的标记会发出 `dropped-mark`。 |
+| `horizontalRule`, `horizontal-rule`, `hr`, `thematic-break` | `{ type: 'horizontalRule', id?, children: [{ text: '' }] }` | `HorizontalRulePlugin`（`platejs`） | 非空 `children` 会发出 `dropped-property`。 |
+| `bulleted-list` / `ul`，`numbered-list` / `ordered-list` / `ol`（`start` 或 `listStart`），`check-list` / `task-list` / `tl` + `list-item`（`checked`） + `lic` / `p`，或独立的 `check-list-item` / `todo` | 缩进的 `paragraph`（`listType: 'bulleted' \| 'numbered' \| 'task'`，`indent`，`listStart?`，`checked?`） | `ListPlugin`，`IndentPlugin`（`platejs/react`） | 列表容器的 `id` 会发出 `dropped-property`；嵌套子列表会递增 `indent`。 |
+| `table`（`columnWidths` 或 `colSizes`），可选的 `thead`/`tbody`/`tfoot`，`tableRow`/`tr`（`height` 或 `size`），`tableCell`/`table-header`/`td`/`th`（`colSpan`/`colspan`，`rowSpan`/`rowspan`，`backgroundColor`/`background`，`header`） | `{ type: 'table', id?, columnWidths?, children: [tableRow { height? } -> tableCell { header?, colSpan?, rowSpan?, backgroundColor? }] }` | `TablePlugin`（`platejs/table`） | 解包 `thead`/`tbody`/`tfoot`（如果设置了其 `id`，则会发出 `dropped-property`）；`table-header` 和 `th` 设置 `header: true`。 |
+| `link`, `a`（`url` 或 `href`，`target`） | `{ type: 'link', id?, url, target?, children }` | `LinkPlugin`（`platejs`） | 不安全的 `url`/`href` 会发出 `unsafe-url` 并解包子节点。 |
+| `image` / `img`，`video`，`audio`，`file`，`mediaEmbed` / `media-embed`（`url` 或 `src`，`alt`，`name`，`provider`，`width`，`caption`） | 带有在 `children` 中包含说明文本的匹配媒体元素 | `ImagePlugin`，`VideoPlugin`，`AudioPlugin`，`FilePlugin`，`MediaEmbedPlugin`（`platejs/media`） | 格式化的 `caption` 数组会被扁平化为纯文本并发出 `dropped-mark`；与 `caption` 并存的非空 `children` 会发出 `dropped-property`。 |
+| `mention`（`ref`，`label`，`character`，`value`，`id`） | `{ type: 'mention', id?, ref, label? }` | `MentionPlugin`（`platejs`） | `ref` 解析为 `ref ?? character ?? value ?? id`；非空 `children` 会发出 `dropped-property`。 |
+| `equation`, `inlineEquation` / `inline-equation`（`latex`，`texExpression` 或 `tex`） | `{ type: 'equation' \| 'inlineEquation', id?, latex }` | `EquationPlugin`，`InlineEquationPlugin`（`platejs`） | 非空 `children` 会发出 `dropped-property`。 |
+
+### 文本叶子节点标记 [#text-leaf-marks]
+
+| Slate 文本叶子节点属性 | Plate 文本标记 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `bold` / `strong` / `b`，`italic` / `em` / `i`，`underline` / `u`，`strikethrough` / `strike` / `s` / `del`，`code`，`highlight` / `mark`，`kbd` | 标准布尔文本标记 | `BoldPlugin`，`ItalicPlugin`，`UnderlinePlugin`，`StrikethroughPlugin`，`CodePlugin`，`HighlightPlugin`（`platejs`）；`KbdPlugin`（`platejs/react`） | 非布尔真值会发出 `dropped-mark`。 |
+| `sub` / `subscript`，`sup` / `superscript`，`script: 'sub' \| 'sup'` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin`（`platejs/react`） | 同一叶子节点上冲突的 `sub` 和 `sup` 会发出 `dropped-mark`。 |
+| `color`，`background` / `backgroundColor`，`fontFamily`，`fontSize` | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`，`FontBackgroundColorPlugin`，`FontFamilyPlugin`，`FontSizePlugin`（`platejs/react`） | 不安全的 CSS 值会发出 `dropped-property`。 |
+
+带有文本的未知 Slate 元素会通过 `fallback-block` 回退为段落；空的未知元素则触发 `unsupported-node`。
+
+## 映射自定义 Slate 元素与叶子标记 [#map-custom-slate-elements-and-leaf-marks]
+
+不同应用的自定义 Slate schema 各有不同。对应用特定的元素使用 `customNodes`（读取每个自定义属性，并对容器元素调用 `ctx.convertChildren(node.children)`），对自定义叶子节点属性使用 `customMarks`：
+
+```ts showLineNumbers title="src/migrations/slate-custom.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importSlate,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const StatusBannerPlugin = definePlugin({
+  key: 'statusBanner',
+  build: () => [
+    nodeSchema(
+      {
+        content: 'block+',
+        defaults: { severity: 'info' },
+        properties: {
+          severity: { kind: 'string' },
+        },
+        type: 'statusBanner',
+      },
+      'statusBanner'
+    ),
+  ],
+});
+
+const mapStatusBanner: ExternalNodeMapper = (node, ctx) => {
+  const severity =
+    typeof node.severity === 'string' ? node.severity : 'info';
+  const children = Array.isArray(node.children) ? node.children : [];
+
+  return {
+    children: ctx.convertChildren(children),
+    severity,
+    type: 'statusBanner',
+  };
+};
+
+const mapSpoilerMark: ExternalMarkMapper = (mark) => {
+  if (mark.value !== true) return null;
+  return { spoiler: true };
+};
+
+export function importCustomSlate(rawSlateNodes: unknown) {
+  return importSlate(rawSlateNodes, {
+    customMarks: {
+      spoiler: mapSpoilerMark,
+    },
+    customNodes: {
+      'status-banner': mapStatusBanner,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
+
+在通过 `migrateDocument` 盖上 Plate schema 信封之前，对存储的 Slate 数据库行运行带有 `lossPolicy: 'reject'` 的 `importSlate`，以发现未映射的自定义元素或叶子标记：
+
+```ts showLineNumbers title="src/migrations/slate-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importSlate,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredSlateRow {
+  readonly id: string;
+  readonly nodes: unknown;
+}
+
+const slateMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'slate-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'slate' },
+      },
+    }),
+  },
+});
+
+export function migrateSlateRows(rows: readonly StoredSlateRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importSlate(row.nodes, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: slateMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

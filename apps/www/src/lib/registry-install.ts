@@ -1,7 +1,8 @@
 import { PLATE_REGISTRY_NAMESPACE } from '@/lib/plate-registry-config';
+import { PLATE_DEFAULT_REGISTRY_STYLE } from '@/lib/plate-registry-styles';
 
 const absoluteUrlPattern = /^https?:\/\//;
-const localRegistryUrl = 'http://localhost:3000/rd/';
+const localRegistryUrl = `http://localhost:3000/rd/${PLATE_DEFAULT_REGISTRY_STYLE}/`;
 const plateRegistrySpecifierPattern = /^@plate\/(.+)$/;
 
 function getPlateRegistryItemName(item: string) {
@@ -40,11 +41,33 @@ export function getRegistryClipboardItemSpecifier(name: string) {
     return item;
   }
 
-  return `${localRegistryUrl}${getPlateRegistryItemName(item)}`;
+  const itemName = getPlateRegistryItemName(item);
+
+  return `${localRegistryUrl}${itemName.endsWith('.json') ? itemName : `${itemName}.json`}`;
 }
 
-export function getRegistryInstallCommand(name: string) {
-  return `npx shadcn@latest add ${getRegistryItemSpecifier(name)}`;
+export function toShellPackageArguments(dependencies: readonly string[]) {
+  return dependencies
+    .map((dependency) =>
+      /^[\w@/.-]+$/.test(dependency) ? dependency : `"${dependency}"`
+    )
+    .join(' ');
+}
+
+export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn';
+
+const packageManagerRunners: Record<PackageManager, string> = {
+  bun: 'bunx --bun',
+  npm: 'npx',
+  pnpm: 'pnpm dlx',
+  yarn: 'yarn dlx',
+};
+
+export function getRegistryInstallCommand(
+  name: string,
+  packageManager: PackageManager = 'npm'
+) {
+  return `${packageManagerRunners[packageManager]} shadcn@latest add ${getRegistryItemSpecifier(name)}`;
 }
 
 export function getRegistryClipboardInstallCommand(name: string) {

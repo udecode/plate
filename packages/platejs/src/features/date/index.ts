@@ -1,0 +1,274 @@
+import {
+  definePlugin,
+  domElementSpecFacet,
+  draw,
+  type Editor,
+  type ElementNode,
+  ends,
+  htmlRule,
+  nodeSchema,
+  plainTextRule,
+  type Point,
+  point,
+  provide,
+  rangeOf,
+  renderStaticFacet,
+  replace,
+  select,
+  type Span,
+  type Transaction,
+} from '../../core';
+import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
+
+/** Target location options when inserting an inline date node. */
+export interface DateInsertOptions {
+  readonly at?: Point | Span;
+  readonly select?: boolean;
+}
+
+const CANONICAL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Inline void element node storing a canonical YYYY-MM-DD date value. */
+export interface DateElement extends ElementNode {
+  readonly type: 'date';
+  readonly value: string;
+}
+
+/** Configuration options for the inline date plugin. */
+export interface DatePluginOptions {
+  readonly component?: unknown;
+  readonly [key: string]: unknown;
+}
+
+/** Formats a Date instance into a canonical YYYY-MM-DD string. */
+export function formatDateValue(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Parses a strict YYYY-MM-DD date string at local noon or null. */
+export function parseCanonicalDateValue(value: string): Date | null {
+  const match = CANONICAL_DATE_RE.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(0);
+  parsed.setFullYear(year, month - 1, day);
+  parsed.setHours(12, 0, 0, 0);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function googleDocsDate(raw: string): string | undefined {
+  let chip: {
+    type?: string;
+    dat_df?: { dfie_ts?: { tv?: { tv_s?: number } }; dfie_dt?: string };
+  };
+  try {
+    chip = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (chip?.type !== 'date') return undefined;
+  const seconds = chip.dat_df?.dfie_ts?.tv?.tv_s;
+  if (typeof seconds === 'number') {
+    const date = new Date(seconds * 1000);
+    if (Number.isFinite(date.getTime())) return date.toISOString().slice(0, 10);
+  }
+  const label = chip.dat_df?.dfie_dt;
+  if (typeof label !== 'string') return undefined;
+  if (CANONICAL_DATE_RE.test(label)) {
+    return parseCanonicalDateValue(label) ? label : undefined;
+  }
+  const date = new Date(label);
+  return Number.isFinite(date.getTime()) ? formatDateValue(date) : undefined;
+}
+
+function insertDateInTx(
+  tx: Transaction,
+  stored: string,
+  opts?: DateInsertOptions
+): boolean {
+  const target =
+    opts?.at !== undefined
+      ? 'pos' in opts.at
+        ? { anchor: opts.at, focus: opts.at }
+        : opts.at
+      : rangeOf(tx.state.selection);
+  if (!target) return false;
+  const { from, to, root } = ends(target);
+  const dateNode: DateElement = {
+    children: [],
+    type: 'date',
+    value: stored,
+  };
+  replace(tx, from, to, root, [dateNode, { text: ' ' }]);
+  if (opts?.select !== false) {
+    select(tx, point(from + 2, root));
+  }
+  return true;
+}
+
+/** Inserts an inline date element followed by a trailing space on `target`. */
+export function dateInsert(
+  target: Editor | Transaction,
+  { value = new Date() }: Readonly<{ value?: Date | string }> = {},
+  opts?: DateInsertOptions
+): boolean {
+  const stored =
+    value instanceof Date
+      ? Number.isNaN(value.getTime())
+        ? undefined
+        : formatDateValue(value)
+      : value.trim();
+  if (!stored) return false;
+  if ('step' in target && 'start' in target) {
+    return insertDateInTx(target, stored, opts);
+  }
+  let ok = false;
+  return (
+    target.update((tx) => {
+      ok = insertDateInTx(tx, stored, opts);
+    }) !== null && ok
+  );
+}
+
+/** Headless plugin providing inline date elements and HTML codecs. */
+export const DatePlugin =
+  /*#__PURE__*/
+  definePlugin<DatePluginOptions>({
+    build: ({ options }) => [
+      nodeSchema(
+        {
+          inline: true,
+          properties: {
+            value: {
+              kind: 'string',
+              required: true,
+              validate: (v) => typeof v === 'string' && v.trim().length > 0,
+            },
+          },
+          selectable: false,
+          type: 'date',
+          void: true,
+        },
+        'date'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (el) =>
+          draw({
+            attrs: {
+              'data-editor-html-date': 'true',
+              'data-editor-html-date-value':
+                typeof el.value === 'string' ? el.value : undefined,
+              datetime:
+                typeof el.value === 'string' &&
+                parseCanonicalDateValue(el.value) !== null
+                  ? el.value
+                  : undefined,
+            },
+            children: [],
+            tag: 'time',
+          }),
+        type: 'date',
+      }),
+      htmlRule('date', {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve?: (...attrs: string[]) => void;
+        }>) => {
+          const chip = element.getAttribute('data-rich-links');
+          const val =
+            chip === null
+              ? (element.getAttribute('data-editor-html-date-value') ??
+                element.getAttribute('datetime'))
+              : googleDocsDate(chip);
+          if (typeof val !== 'string' || val.trim().length === 0) {
+            return undefined;
+          }
+          preserve?.(
+            'data-rich-links',
+            'data-editor-html-date',
+            'data-editor-html-date-value',
+            'datetime'
+          );
+          return { children: [], type: 'date', value: val };
+        },
+        encode: ({
+          content,
+          node,
+          preserve,
+        }: Readonly<{
+          content?: unknown;
+          node: DateElement;
+          preserve?: (...keys: string[]) => void;
+        }>) => {
+          if (typeof node.value !== 'string') return null;
+          preserve?.('value');
+          const isCanonical = parseCanonicalDateValue(node.value) !== null;
+          return {
+            attributes: {
+              'data-editor-html-date': 'true',
+              'data-editor-html-date-value': node.value,
+              ...(isCanonical ? { datetime: node.value } : {}),
+            },
+            children:
+              content !== undefined
+                ? [content, { text: node.value }]
+                : [{ text: node.value }],
+            tag: 'time',
+          };
+        },
+        match: [
+          { attributes: { 'data-editor-html-date': true }, tag: 'time' },
+          { attributes: { 'data-rich-links': true }, tag: 'span' },
+        ],
+        priority: 8,
+        serialize: (node: unknown) => {
+          const val =
+            typeof (node as DateElement).value === 'string'
+              ? (node as DateElement).value
+              : '';
+          const dtPart =
+            parseCanonicalDateValue(val) !== null
+              ? ` datetime="${escapeHtmlAttr(val)}"`
+              : '';
+          return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
+        },
+      }),
+      plainTextRule('date', {
+        encode: ({ node }) =>
+          typeof node.value === 'string' ? node.value : '',
+      }),
+      provide(renderStaticFacet, {
+        options,
+        render: (node) => {
+          const val =
+            typeof (node as DateElement).value === 'string'
+              ? (node as DateElement).value
+              : '';
+          const dtPart =
+            parseCanonicalDateValue(val) !== null
+              ? ` datetime="${escapeHtmlAttr(val)}"`
+              : '';
+          return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
+        },
+        type: 'date',
+      }),
+    ],
+    key: 'date',
+    options: {},
+  });

@@ -1,829 +1,462 @@
 ---
-title: Plate 核心
-description: \@platejs/core 的 API 参考文档。
+title: 核心模块 (Core)
+description: 配置 createEditor、模式迁移、内置核心插件和控制器。
 ---
 
 ## API
 
-### `createPlateEditor`
+### `BlockInsertOptions`
 
-生成一个新的 `PlateEditor` 实例，使用一组插件及其配置进行初始化。
+用于插入整块的功能命令的放置选项。声明公共命令边界时，从 `platejs` 导入该类型。它接受 `at`、`after` 和 `before` 之一，且 `replaceEmpty` 仅在与 `after` 搭配或未指定放置位置时生效。该类型不允许其他组合，传入不合法的组合将抛出错误。
 
-<API name="createPlateEditor">
-<APIOptions type="CreatePlateEditorOptions">
-  <APIItem name="id" type="any" optional>
-    编辑器的唯一标识符。
-  </APIItem>
-  <APIItem name="editor" type="E" optional>
-    未应用 `withPlate` 的初始编辑器。
-  </APIItem>
-  <APIItem name="plugins" type="P[]" optional>
-    编辑器插件数组。
-  </APIItem>
-  <APIItem name="value" type="V" optional>
-    编辑器的初始值。
-  </APIItem>
-  <APIItem name="autoSelect" type="'end' | 'start' | boolean" optional>
-    初始化后是否选中编辑器。
-    - **默认值:** `false`
-    - `true` | 'end': 选中编辑器末尾
-    - `false`: 不选中任何内容
-    - `'start'`: 选中编辑器开头
-  </APIItem>
-  <APIItem name="maxLength" type="number" optional>
-    指定编辑器中允许的最大字符数。
-  </APIItem>
-  <APIItem name="nodeId" type="object | boolean" optional>
-    自动节点 ID 生成和管理的配置。
-    <APISubList>
-      <APISubListItem parent="nodeId" name="disableInsertOverrides" type="boolean" optional>
-        插入节点时禁用使用现有 ID。
-        - 当 `false`: 如果文档中不存在则保留现有 ID
-        - 当 `true`: 总是生成新 ID
-        - **默认值:** `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filterInline" type="boolean" optional>
-        过滤内联 Element 节点不接收 ID。
-        - **默认值:** `true`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filterText" type="boolean" optional>
-        过滤 Text 节点不接收 ID。
-        - **默认值:** `true`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="idCreator" type="() => any" optional>
-        生成唯一 ID 的函数。
-        - **默认值:** `() => nanoid(10)`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="idKey" type="string" optional>
-        用于存储节点 ID 的属性键。
-        - **默认值:** `'id'`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="initialValueIds" type="false | 'always' | 'if-needed'" optional>
-        控制如何为初始值中的缺失 ID 赋值。
-        - 当 `'if-needed'`: 仅检查首尾顶层节点
-        - 当 `'always'`: 遍历整个初始值并补齐缺失 ID
-        - 当 `false`: 跳过初始值 ID 分配
-        - **默认值:** `'if-needed'`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="normalizeInitialValue" type="boolean | null" optional>
-        `initialValueIds` 的弃用别名。
-        - 当 `false`: 等同于 `'if-needed'`
-        - 当 `true`: 等同于 `'always'`
-        - 当 `null`: 等同于 `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="reuseId" type="boolean" optional>
-        在撤销/重做和复制/粘贴时重用 ID。
-        - 当 `true`: 如果文档中不存在则保留 ID
-        - 当 `false`: 总是生成新 ID (跨文档更安全)
-        - **默认值:** `false`
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="allow" type="string[]" optional>
-        应接收 ID 的节点类型。
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="exclude" type="string[]" optional>
-        不应接收 ID 的节点类型。
-      </APISubListItem>
-      <APISubListItem parent="nodeId" name="filter" type="(node: NodeEntry) => boolean" optional>
-        自定义过滤函数，确定哪些节点应接收 ID。
-        - **默认值:** `() => true`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="selection" type="TSelection" optional>
-    编辑器的初始选区。
-  </APIItem>
-  <APIItem name="shouldNormalizeEditor" type="boolean" optional>
-    当 `true` 时，将规范化传递给 `editor` 的初始 `value`。
-    - **默认值:** `false`
-  </APIItem>
-  <APIItem name="rootPlugin" type="(plugin: AnyPlatePlugin) => AnyPlatePlugin" optional>
-    配置根插件的函数。
-  </APIItem>
-  <APIItem name="api" type="object" optional>
-    编辑器的 API 方法。
-  </APIItem>
-  <APIItem name="decorate" type="function" optional>
-    编辑器的装饰函数。
-  </APIItem>
-  <APIItem name="extendEditor" type="function" optional>
-    扩展编辑器的函数。
-  </APIItem>
-  <APIItem name="handlers" type="object" optional>
-    编辑器的事件处理器。
-  </APIItem>
-  <APIItem name="inject" type="object" optional>
-    编辑器的注入配置。
-  </APIItem>
-  <APIItem name="transformInitialValue" type="function" optional>
-    在编辑器准备就绪前转换初始值的函数。
-  </APIItem>
-  <APIItem name="normalizeInitialValue" type="function" optional>
-    `transformInitialValue` 的弃用别名。旧钩子既可以原地修改
-    `value`，也可以返回下一个值。
-  </APIItem>
-  <APIItem name="options" type="object" optional>
-    编辑器的附加选项。
-  </APIItem>
-  <APIItem name="override" type="object" optional>
-    编辑器的覆盖配置。
-  </APIItem>
-  <APIItem name="priority" type="number" optional>
-    编辑器插件的优先级。
-  </APIItem>
-  <APIItem name="readOnly" type="boolean" optional>
-    编辑器的只读初始状态。对于动态值，使用 `Plate.readOnly` 属性。
-  </APIItem>
-  <APIItem name="render" type="object" optional>
-    编辑器的渲染函数。
-  </APIItem>
-  <APIItem name="shortcuts" type="object" optional>
-    编辑器的键盘快捷键。
-  </APIItem>
-  <APIItem name="transforms" type="object" optional>
-    编辑器的转换函数。
-  </APIItem>
-  <APIItem name="useHooks" type="function" optional>
-    与编辑器一起使用的钩子。
-  </APIItem>
-</APIOptions>
+- `at`: 要插入的路径，即父节点子项中的一个位置。
+- `before`: 要在其之前插入的块。
+- `after`: 要在其之后插入的块。如果不传 `at`、`after` 和 `before`，则插入到光标所在块的后面，或者隐藏后续内容的容器（例如收起的 Details 标题）的后面。
+- `replaceEmpty`: 替换块插入位置之前的可写空白源文本块。结构块、原子块以及非块级内容的空块（例如 Details 标题）保持不变。
+- `select`: 选中插入的内容。
 
-<APIReturns type="PlateEditor">
-  应用了插件和配置的编辑器实例。
-</APIReturns>
-</API>
+当块无法容纳在目标位置时（例如父节点已包含其允许的最大子项数），块插入命令将返回 `false` 且不作任何更改。当 upsert 复用了匹配的空块时返回 `true`。
 
-有关编辑器配置的更多详情，请参阅[编辑器配置](/docs/editor)指南。
+### `createEditor`
 
-### `createPlatePlugin`
+使用提供的插件和配置创建一个新的 `Editor`。要渲染已有编辑器，将其传递给 `EditorRoot`。传入此表未列出的选项将抛出异常。快捷键、处理程序、渲染和 API 方法等行为应通过 `plugins` 中的插件提供。
 
-使用给定配置创建一个新的 Plate 插件，支持扩展、嵌套插件操作和运行时配置。
+**选项** (`EditorOptions`)
 
-<API name="createPlatePlugin">
-<APIParameters>
-  <APIItem name="config" type="PlatePluginConfig | ((editor: PlateEditor) => PlatePluginConfig)">
-    插件的配置对象，或返回配置的函数。如果提供函数，将在解析插件时使用编辑器执行该函数。
+- `id` (`string` *(可选)*):
 
-    有关 `PlatePluginConfig` 类型的详情，请参阅[PlatePlugin API](/docs/api/core/plate-plugin#plugin-properties)。
-  </APIItem>
-</APIParameters>
+  编辑器的唯一标识符。如果不提供，编辑器将生成一个 ID。
+- `plugins` (`P[]` *(可选)*): 编辑器插件数组。
+- `initialValue` (`DocumentJSON | ((context: { editor: Editor }) => DocumentJSON)` *(可选)*):
 
-<APIReturns type="PlatePlugin">
-  一个新的插件实例。
-</APIReturns>
-</API>
+  同步初始文档、持久化的 `{ document, schema, selection? }` 封装体或主根数组。文档仅包含 `children`、`roots`、`meta` 和 `records`；初始光标位置通过 `initialSelection` 传递。当解码需要编译后的编辑器模型时使用回调。请在构建编辑器之前加载远程数据。
+- `initialSelection` (`Selection | 'start' | 'end' | null` *(可选)*):
 
-### `createTPlatePlugin`
+  光标的初始位置。
+  - [选区 (selection)](/docs/api/selection): 从该选区开始
+  - `'start'` 或 `'end'`: 从文档的开头或结尾开始
+  - `null`: 初始无光标，即使持久化的 `initialValue` 封装体保存了光标也是如此
+  - 省略: 从持久化的 `initialValue` 保存的光标开始，或者无光标
+- `readOnly` (`boolean` *(可选)*):
 
-`createPlatePlugin` 的显式类型版本。
+  编辑器的只读初始状态。如需动态控制，请使用 `EditorRoot.readOnly` prop。
+- `userId` (`string` *(可选)*):
 
-<API name="createTPlatePlugin">
-<APIParameters>
-  <APIItem name="config" type="TPlatePluginConfig<C> | ((editor: PlateEditor) => TPlatePluginConfig<C>)">
-    插件的配置对象，或返回配置的函数。此版本需要显式类型参数 `C` 扩展 `AnyPluginConfig`。
+  此编辑器写入和评论所代表的用户，记录为署名更改的作者，并通过 `editor.userId` 读取。如果不提供，编辑器将作为本地用户 `'local'` 进行写入。只要有多个用户编辑文档，就应传入此项。它在编辑器的生命周期内保持不变，包含 NUL 字符的 `userId` 将抛出异常。
 
-    有关 `TPlatePluginConfig` 类型的详情，请参阅[PlatePlugin API](/docs/api/core/plate-plugin#plugin-properties)。
-  </APIItem>
-</APIParameters>
+有关编辑器配置的更多详细信息，请参阅[编辑器配置](/docs/editor)指南。
 
-<APIReturns type="PlatePlugin<C>">
-  一个新的插件实例。
-</APIReturns>
-</API>
+### 模式插件 (Schema plugins) [#schema-plugins]
 
-### `toPlatePlugin`
+在 `plugins` 中通过 `defineEditorSchema` 或 `schemaContribution` 定义应用程序自有的模式规则。
 
-扩展 SlatePlugin 以创建 React PlatePlugin。
+省略 `root` 会保留 Plate 标准的“至少一个段落”语法规则。根语法参与编译后的指纹和生成的值契约。
 
-<API name="toPlatePlugin">
-<APIParameters>
-  <APIItem name="basePlugin" type="SlatePlugin">
-    要扩展的基础 SlatePlugin。
-  </APIItem>
-  <APIItem name="extendConfig" type="PlatePluginConfig | ((ctx: PlatePluginContext<C>) => PlatePluginConfig)" optional>
-    提供扩展配置的函数或对象。如果是函数，它接收插件上下文并应返回部分 PlatePlugin。如果是对象，它应是部分 PlatePlugin 配置。
-  </APIItem>
-</APIParameters>
+当 `schema` 声明了应用程序策略时，事务命令和模式验证会在提交时强制执行编译后的根、属性和覆盖规则。
 
-<APIReturns type="PlatePlugin">
-  一个新的插件实例，结合了基础 SlatePlugin 功能和扩展配置中定义的 React 特定特性。
-</APIReturns>
-</API>
+### `defineDocumentMigrations`
 
-### `toTPlatePlugin`
+为指定名称的应用程序模式定义一条目标版本的迁移链。每个数字键都是该步骤生成的模式版本。
 
-`toPlatePlugin` 的显式类型版本。
+```ts
+import { type DocumentJSON, ParagraphPlugin } from "platejs";
+import { defineDocumentMigrations } from "platejs/migrations";
 
-<API name="toTPlatePlugin">
-<APIParameters>
-  <APIItem name="basePlugin" type="SlatePlugin<TContext>">
-    要扩展的基础 SlatePlugin。
-  </APIItem>
-  <APIItem name="extendConfig" type="ExtendPluginConfig<C> | ((ctx: PlatePluginContext<TContext>) => ExtendPluginConfig<C>)" optional>
-    提供扩展配置的函数或对象。此版本需要为基本插件配置(`TContext`)和扩展配置(`C`)提供显式类型参数。
-  </APIItem>
-</APIParameters>
+const migrateDocumentV2 = ({ document }: { document: DocumentJSON }) => ({
+  document,
+});
+const migrateDocumentV3 = ({ document }: { document: DocumentJSON }) => ({
+  document,
+});
 
-<APIReturns type="PlatePlugin<C>">
-  具有精确类型控制的新插件实例。
-</APIReturns>
-</API>
-
-### `useEditorContainerRef`
-
-<API name="useEditorContainerRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-  编辑器容器的 DOM 引用。
-</APIReturns>
-</API>
-
-### `useEditorScrollRef`
-
-<API name="useEditorScrollRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-  编辑器滚动容器的 DOM 引用。
-</APIReturns>
-</API>
-
-### `useScrollRef`
-
-<API name="useScrollRef">
-<APIReturns type="React.RefObject<HTMLDivElement>">
-编辑器滚动容器引用。如果存在滚动引用则返回它，否则返回容器引用。
-</APIReturns>
-</API>
-
-### `useEditorPlugin`
-
-获取编辑器和插件上下文。
-
-<API name="useEditorPlugin">
-<APIParameters>
-  <APIItem name="p" type="WithRequiredKey<P>">
-    具有必需键的插件或插件配置。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlatePluginContext">
-  <APIItem name="editor" type="PlateEditor">
-      当前编辑器实例。
-  </APIItem>
-  <APIItem name="plugin" type="PlatePlugin">
-      插件实例。
-  </APIItem>
-  <APIItem name="getOption" type="function">
-      获取特定选项值的函数。
-  </APIItem>
-  <APIItem name="getOptions" type="function">
-      获取插件所有选项的函数。
-  </APIItem>
-  <APIItem name="setOption" type="function">
-      设置特定选项值的函数。
-  </APIItem>
-  <APIItem name="setOptions" type="function">
-      设置多个选项的函数。
-  </APIItem>
-  <APIItem name="store" type="PlateStore">
-      编辑器的 Plate 存储。
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useEditorRef`
-
-获取 Plate 编辑器引用而不重新渲染。返回的编辑器对象增强了 `store` 属性，提供对 Plate 存储的访问。
-
-<API name="useEditorRef">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    用于访问嵌套编辑器的编辑器 ID。未提供时，返回 React 树中最近的编辑器实例。仅在处理嵌套编辑器时使用此参数以定位特定范围。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlateEditor & { store: PlateStore }">
-  带有附加存储的编辑器引用。
-</APIReturns>
-</API>
-
-### `useEditorSelector`
-
-订阅编辑器的特定属性。
-
-<API name="useEditorSelector">
-<APIParameters>
-  <APIItem name="selector" type="(editor: PlateEditor<V>, prev?: T) => T">
-    选择器函数。
-  </APIItem>
-  <APIItem name="deps" type="DependencyList">
-    选择器函数的依赖项列表。
-  </APIItem>
-  <APIItem name="options" type="UseEditorSelectorOptions<T>" optional>
-    选择器函数的选项。
-  </APIItem>
-</APIParameters>
-
-<APIOptions>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。仅在嵌套编辑器时有用。默认使用最近的编辑器 id。
-  </APIItem>
-  <APIItem name="equalityFn" type="(a: T, b: T) => boolean" optional>
-    确定选择器函数结果是否已更改的相等性函数。默认为 `(a, b) => a === b`。
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="T">
-  选择器函数的返回值。
-</APIReturns>
-</API>
-
-### `useEditorState`
-
-获取带重新渲染的 Plate 编辑器引用。
-
-<API name="useEditorState">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。默认使用最近的编辑器 id。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="PlateEditor">
-  编辑器引用。
-</APIReturns>
-</API>
-
-### `useEditorComposing`
-
-获取编辑器的 `composing` 状态。
-
-<API name="useEditorComposing">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  编辑器是否正在组合。
-</APIReturns>
-</API>
-
-### `useEditorReadOnly`
-
-获取编辑器的 `readOnly` 状态。
-<API name="useEditorReadOnly">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  编辑器是否为只读。
-</APIReturns>
-</API>
-
-### `useEditorMounted`
-
-获取编辑器的 `isMounted` 状态。
-
-<API name="useEditorMounted">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="boolean">
-  编辑器是否已挂载。
-</APIReturns>
-</API>
-
-### `useEditorSelection`
-
-获取编辑器的选区。已记忆化，如果范围相同则不会重新渲染。
-
-<API name="useEditorSelection">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="TRange | null">
-编辑器中的当前选区。
-</APIReturns>
-</API>
-
-### `useEditorVersion`
-
-获取编辑器值的版本。每次编辑器更改时该版本都会递增。
-
-<API name="useEditorVersion">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="number">
-编辑器值的当前版本。
-</APIReturns>
-</API>  
-
-### `useSelectionVersion`
-
-获取编辑器选区的版本。每次选区更改(范围不同)时该版本都会递增。
-
-<API name="useSelectionVersion">
-<APIParameters>
-  <APIItem name="id" type="string" optional>
-    plate 编辑器的 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="number">
-编辑器选区的当前版本。
-</APIReturns>
-</API>
-
-### `useSelectionCollapsed`
-
-<API name="useSelectionCollapsed">
-<APIReturns type="boolean">
-当前选区是否折叠。
-</APIReturns>
-</API>
-
-### `useSelectionExpanded`
-
-<API name="useSelectionExpanded">
-<APIReturns type="boolean">
-当前选区是否展开。
-</APIReturns>
-</API>
-
-### `useSelectionWithinBlock`
-
-<API name="useSelectionWithinBlock">
-<APIReturns type="boolean">
-当前选区是否在单个块内。
-</APIReturns>
-</API>
-
-### `useSelectionAcrossBlocks`
-
-<API name="useSelectionAcrossBlocks">
-<APIReturns type="boolean">
-当前选区是否跨越多个块。
-</APIReturns>
-</API>
-
-### `useSelectionFragment`
-
-返回当前选区的片段，可选择解构结构节点。
-
-<API name="useSelectionFragment">
-<APIReturns type="TElement[]">
-  当前选区的片段。如果选区未展开或未找到片段，则返回空数组。
-</APIReturns>
-</API>
-
-### `useSelectionFragmentProp`
-
-返回从当前选区片段派生的属性值。
-    
-<API name="useSelectionFragmentProp">
-<APIOptions type="GetSelectionFragmentOptions & GetFragmentPropOptions" optional>
-<APIItem name="key" type="string" optional>
-要从每个节点提取的属性键。
-</APIItem>
-<APIItem name="defaultValue" type="string" optional>
-如果未找到有效属性则返回的默认值。
-</APIItem>
-<APIItem name="getProp" type="(node: TElement | TText) => any" optional>
-从节点提取属性值的自定义函数。
-</APIItem>
-<APIItem name="mode" type="'all' | 'block' | 'text'" optional>
-确定如何遍历片段:
-- 'all': 检查块节点和文本节点
-- 'block': 仅检查块节点
-- 'text': 仅检查文本节点
-  
-- **默认值**: `'block'`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-从片段节点派生的值，如果在指定节点中未找到一致值则为 undefined。
-</APIReturns>
-</API>
-
-### `useNodePath`
-
-返回编辑器中节点的路径。
-
-<API name="useNodePath">
-<APIParameters>
-  <APIItem name="node" type="TNode">
-    要查找路径的节点。
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  表示节点在编辑器树结构中位置的记忆化 Path 数组。
-</APIReturns>
-</API>
-
-### `usePath`
-
-获取最近元素的记忆化路径。
-
-<API name="usePath">
-<APIParameters>
-  <APIItem name="pluginKey" type="string" optional>
-    要获取路径的插件键。
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  元素的路径，如果在节点组件上下文之外使用则返回 `undefined`。
-</APIReturns>
-</API>  
-
-### `usePluginOption`
-
-用于从插件存储访问插件选项的 Hook。用于 `<Plate>` 内部。
-
-<API name="usePluginOption">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    要获取选项的插件。
-  </APIItem>
-  <APIItem name="key" type="keyof (InferOptions<C> | InferSelectors<C>) | 'state'">
-    要访问的选项或选择器的键。
-  </APIItem>
-  <APIItem name="...args" type="any[]" optional>
-    附加参数:
-    - 对于选择器: 选择器参数
-    - 最后一个参数可以是相等函数 `(a: T, b: T) => boolean`
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="T">
-  选项或选择器结果的值:
-  - 对于 'state': 返回整个状态对象
-  - 对于选择器键: 返回选择器的返回值
-  - 对于选项键: 返回选项值
-</APIReturns>
-
-```tsx
-// 访问简单选项
-const value = usePluginOption(plugin, 'value');
-// 使用参数访问选择器
-const doubleValue = usePluginOption(plugin, 'doubleValue', 2);
-// 使用相等函数访问
-const value = usePluginOption(plugin, 'value', (a, b) => a === b);
-// 访问整个状态
-const state = usePluginOption(plugin, 'state');
-```
-
-</API>
-
-### `useEditorPluginOption`
-
-用于从插件存储访问插件选项的 Hook。用于 `<Plate>` 外部。
-
-<API name="useEditorPluginOption">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    编辑器实例。
-  </APIItem>
-  <APIItem name="plugin" type="PlatePlugin">
-    要获取选项的插件。
-  </APIItem>
-  <APIItem name="key" type="keyof (InferOptions<C> | InferSelectors<C>) | 'state'">
-    要访问的选项或选择器的键。
-  </APIItem>
-  <APIItem name="...args" type="any[]" optional>
-    附加参数:
-    - 对于选择器: 选择器参数
-    - 最后一个参数可以是相等函数 `(a: T, b: T) => boolean`
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="T">
-  选项或选择器结果的值:
-  - 对于 'state': 返回整个状态对象
-  - 对于选择器键: 返回选择器的返回值
-  - 对于选项键: 返回选项值
-</APIReturns>
-
-```tsx
-// 访问简单选项
-const value = useEditorPluginOption(editor, plugin, 'value');
-// 使用参数访问选择器
-const doubleValue = useEditorPluginOption(editor, plugin, 'doubleValue', 2);
-// 使用相等函数访问
-const value = useEditorPluginOption(editor, plugin, 'value', (a, b) => a === b);
-// 访问整个状态
-const state = useEditorPluginOption(editor, plugin, 'state');
-```
-</API>
-
-### `useElement`
-
-通过插件键获取元素。
-
-<API name="useElement">
-<APIParameters>
-  <APIItem name="pluginKey" type="string" optional>
-    要获取元素的插件键。
-    - **默认值:** `'element'`
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  类型为 `T extends TElement` 的元素，如果在节点组件上下文之外使用则返回空对象。
-</APIReturns>
-</API>
-
-## 核心插件
-
-### `DebugPlugin`
-提供具有可配置日志级别和错误处理功能的调试功能。
-
-查看[调试](/docs/debugging)了解更多详情。
-
-### `SlateExtensionPlugin & SlateReactExtensionPlugin`
-扩展核心 API 并改进默认功能。
-
-`SlateExtensionPlugin` 提供 `editor.api.isElementStateEmpty(element)`。它检查元素自身的属性状态，而不是文本内容。默认只忽略 `type` 和插件通过 `node.isMetadataProp` 声明为空的属性；任何其他属性都表示该元素带有状态。`NodeIdPlugin` 使用 `node.isMetadataProp` 处理配置的 NodeId 键。
-
-```tsx
-editor.api.isElementStateEmpty({
-  children: [{ text: '' }],
-  type: 'p',
-}); // true
-
-editor.api.isElementStateEmpty({
-  children: [{ text: '' }],
-  listStyleType: 'disc',
-  type: 'p',
-}); // false
-
-const CustomMetadataPlugin = createSlatePlugin({
-  key: 'customMetadata',
-  node: {
-    isMetadataProp: ({ key }) => key === 'customId',
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin],
+  schema: { id: "app-document", version: 3 },
+  steps: {
+    2: migrateDocumentV2,
+    3: migrateDocumentV3,
   },
 });
 ```
 
-### `DOMPlugin & ReactPlugin`
-将 React 特定功能集成到编辑器中。
+该定义会将 `plugins` 和 `schema` 一次性编译为不可变的目标版本，供每个步骤使用。Plate 根据模式的 `id` 和 `version` 分发持久化封装体，拒绝缺失的中间步骤、错误的血统 ID 以及未来版本，并在指纹不同的同版本加载时按照 fail-closed 原则对照当前模式进行验证。
+
+每个步骤接收 `{ document, legacy, from, to, target }` 并返回 `{ document, legacy?, mapRanges?, mapSelection? }`。`document` 仅包含 `children`、`meta`、`roots` 和 `records`，其类型拒绝任何其他键。`legacy` 保存已存储文档的其他顶级字段，直到某个步骤将其提取；省略 `legacy` 的步骤会原样向下传递。`mapRanges` 在单次调用中映射通过 `migrateDocument` 传入的外部范围；如果省略且步骤修改了文档，范围将重置为 `null`。
+
+### `migrateDocument`
+
+将完整的文档转换为精确的当前持久化封装体。此操作不会创建或发布编辑器。
+
+```ts
+import { migrateDocument } from "platejs/migrations";
+
+export function migrateStoredDocuments(
+  persisted: unknown,
+  legacyDocument: unknown
+) {
+  const { output, applied, source } = migrateDocument(persisted, {
+    migrations: EditorMigrations,
+  });
+
+  const imported = migrateDocument(legacyDocument, {
+    migrations: EditorMigrations,
+    source: 1,
+  });
+
+  return { applied, imported, output, source };
+}
+```
+
+`output` 包含迁移后的 `DocumentJSON`，可以保存或传递给 `createEditor`。`applied` 列出了执行过的目标版本，`source` 是经过验证的源版本。传入 `anchors` (`CommentAnchors`) 或遗留的 `ranges`（按 thread id 索引，两者不可兼传）以在所有步骤和最终适配中映射保存的评论锚点；传入后，结果还将包含 `anchors`，将迁移后的目标编码为 `CommentAnchor` 记录（保留未解析的锚点，并将已移除或折叠的范围映射为 `null`）。持久化封装体始终根据其验证过的模式标识进行迁移；`source: number | 'current'` 为没有封装体的原始文档提供回退版本。执行器会拒绝不同的血统、未来的源版本、非 JSON 数据、无效的步骤结果、未被步骤提取的已存储顶级字段、有损的同版本指纹漂移以及畸形的最终输出。
+
+`platejs/migrations` 还导出了 `migrateV54`（Plate v53.3.6 到 v54 的迁移步骤，包括安装 `ListPlugin` 时的确定性 `listId` 分配）以及 `extractLegacyCommentRanges`（针对遗留 `comment_*` 标记的离线提取器）。
+
+### `definePlugin`
+
+通过单个规范对象定义一个可组合、可配置的 Plate 插件句柄。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `spec` | `PluginSpec<O>` | 插件规范 `{ key, options?, requires?, conflicts?, build }`。`build({ options })` 返回一个 `Plugin` 项数组（来自 `provide(...)` 的 facet 配置、来自 `override(...)` 的命令覆盖、模式辅助函数或嵌套插件）。返回带有 `.configure(partial)` 的冻结 `PluginNode & PluginHandle<O>`。 |
+
+### `createEditor`
+
+将 React 端的 facet 扩展（`nodeView`、`markView`、`keymap`、`provide(slotFacet, ...)`）附加到 headless `PluginHandle` 上，同时保留 `.key`、`.configure()` 和严格的选项/存储类型。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `base` | `TBase extends PluginHandle` | 要为 React 扩展的 headless 插件句柄。 |
+| `build` | `() => readonly Plugin[]` | 返回 React 端视图、快捷键映射或 facet 配置以与 `base` 组合的纯 thunk 函数。 |
+
+### `useCreateEditor`
+
+为 React 组件创建记忆化的 Plate 编辑器。
+
+**参数**
+
+- `options` (`EditorOptions` *(可选)*): 创建 Plate 编辑器的配置选项。接受与 React `createEditor` 相同的选项。
+- `deps` (`React.DependencyList` *(可选)*):
+
+  useMemo hook 的附加依赖项。
+  - **默认值:** `[]`
+
+### `getEditableElement`
+
+返回活动编辑器的挂载 DOM 根元素，挂载前为 `null`。请参阅 [React Hooks](/docs/api/react-hooks#geometry-hooks)。
+
+### `getEditableElement`
+
+返回活动编辑器的已解析滚动容器元素，不可用时为 `null`。请参阅 [React Hooks](/docs/api/react-hooks#geometry-hooks)。
+
+### `getEditableElement`
+
+`getEditableElement(editor)` 返回挂载的可编辑 `HTMLElement`（挂载前为 `null`），用于 `scrollEditorIntoView(editor)` 和视口查找。
+
+### `useEditor`
+
+`useEditor(): Editor` 返回最近的 Provider 中选定的编辑器，在没有目标时抛出异常。它在 Provider 更改目标时重新渲染，而无需订阅文档提交。在 `PlateView` 内部，它将命令绑定到该挂载的根、DOM 和权限。
+
+### `useOptionalEditor`
+
+`useOptionalEditor(): Editor | null` 在没有 Provider 或选定编辑器时返回 `null`。
+
+### `useEditorSelector`
+
+`useEditorSelector(selector, options?)` 从选定的编辑器或显式的 `options.editor` 实例派生一个值，并在结果更改时重新渲染。选择器在只读事务内接收编辑器，选项接受 `dependsOn`、`editor` 和 `equalityFn`。如果调用未传入 `equalityFn`，该 hook 将按值比较当前结果与前一个结果，因此选择器可以返回对象或列表。[选择器结果](/docs/api/react-hooks#selector-results)给出了该比较的限制条件。
+
+### `useEditorReadOnly`
+
+`useEditorReadOnly(): boolean` 读取选定视图的当前权限。捕获的视图在卸载后变为只读；空的控制器也是只读的。
+
+### `Plate`
+
+`<Plate editor={editor}>` 将后代控件绑定到现有编辑器；`editor={null}` 表示没有目标。它不会创建可编辑视图。
+
+请参阅[编辑器上下文](/docs/api/core/plate-store)和[控制器](/docs/api/core#controller-editorroot-and-plate)。
+
+### `useSelectionFragmentProp`
+
+返回从当前选区片段派生的 prop 值。
+
+**选项** (`GetSelectionFragmentOptions & GetFragmentPropOptions`)
+
+- `key` (`string` *(可选)*): 要从每个节点提取的属性键。
+- `defaultValue` (`string` *(可选)*): 如果未找到有效 prop，则返回的默认值。
+- `getProp` (`(node: ElementNode | TextNode) => any` *(可选)*): 从节点提取 prop 值的自定义函数。
+- `mode` (`'all' | 'block' | 'text'` *(可选)*):
+
+  确定如何遍历片段（`'all'` 检查块和文本节点，`'block'` 检查块节点，`'text'` 检查文本节点）。
+  - **默认值:** `'block'`
+
+### `useNodeKey`
+
+获取最近元素的实时路径，或从其派生的值，在渲染元素外部调用时会抛出异常。不带选择器时，该 hook 使用 `samePoint` 比较路径。带有选择器时，它按值比较结果，如[选择器结果](/docs/api/react-hooks#selector-results)所述。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `selector` | `(path: Path) => T` *(可选)* | 从路径派生值的函数。 |
+| `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(可选)* | `equalityFn` 替换选择器结果的默认比较逻辑。 |
+
+### `usePluginStore`
+
+在 `<EditorRoot>` 内部订阅插件状态字段、具名选择器或选择器回调。
+
+请传入插件描述符本身，而不是 `{ name }` 对象。描述符携带状态字段、选择器参数和返回类型，因此无需泛型参数。
+
+该 hook 会按值比较每次选中的结果与先前的结果，如[选择器结果](/docs/api/react-hooks#selector-results)所述。对于选择器回调，`equalityFn` 会替换该比较方式。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `plugin` | `Plugin` | 需要监听其编辑器局部 store 的插件。 |
+| `select` | `keyof StoreOf<P> \| ((state: Readonly<StoreOf<P>>) => T)` *(可选)* | 状态字段键或选择器回调。省略此项以订阅完整的 store 状态。 |
+| `equalityFn` | `(a: T, b: T) => boolean` *(可选)* | 传入选择器回调时的自定义相等性检查函数。 |
+
+```tsx
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+import { usePluginStore } from "platejs/react";
+
+type CounterState = {
+  label: string;
+  value: number;
+};
+
+const CounterPlugin = definePlugin({
+  key: "counter",
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { label: "Count", value: 0 } satisfies CounterState,
+      key: "counter",
+    }),
+  ],
+});
+
+export function CounterSummary() {
+  const value = usePluginStore(CounterPlugin, "value");
+  const state = usePluginStore(CounterPlugin, (current) => current);
+  const pair = usePluginStore(
+    CounterPlugin,
+    (current) => [current.value, current.label] as const
+  );
+
+  return (
+    <span>
+      {pair[1]}: {value} ({state.value})
+    </span>
+  );
+}
+```
+
+### `useViewStore`
+
+订阅活动编辑器（来自 `EditorRoot` 或 `Plate`）或作为第一个参数显式传入的编辑器上某个插件视图状态的字段或派生值。每个 `EditorRoot` 都是一个视图，其中的 `PlateView` 区域共享该视图的状态。另一个视图中的写入不会在此处触发选择器。如果插件未安装，Plate 会抛出异常。
+
+请传入插件描述符本身。`{ name }` 对象不携带视图状态契约。
+
+传入选择器回调时，该 hook 会按值比较每次结果与先前的结果，如[选择器结果](/docs/api/react-hooks#selector-results)所述。传入 `{ equalityFn }` 可替换该比较方式。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `plugin` | `PluginRef` | 读取其由 `initialViewState` 声明的视图状态的插件。 |
+| `select` | `keyof ViewStoreOf<P> \| ((state: Readonly<ViewStoreOf<P>>) => T)` *(可选)* | 视图状态字段键或从视图状态派生值的选择器回调。省略以读取完整视图状态。 |
+| `equalityFn` | `(a: T, b: T) => boolean` *(可选)* | 传入选择器回调时的自定义相等性检查函数。 |
+
+```tsx
+import { DetailsPlugin, getPluginViewStore } from "platejs";
+import { FormatPainterPlugin, useViewStore } from "platejs/react";
+
+export function ViewStoreExample({ detailsKey }: { detailsKey?: string }) {
+  const open = useViewStore(
+    DetailsPlugin,
+    (viewState) =>
+      detailsKey !== undefined &&
+      viewState.openKeys instanceof Set &&
+      viewState.openKeys.has(detailsKey)
+  );
+  const armed = useViewStore(FormatPainterPlugin, "armed");
+  const explicitArmed = getPluginViewStore(editor, FormatPainterPlugin).get(
+    "armed"
+  );
+
+  return (
+    <span>
+      {String(open)} / {String(armed)} / {String(explicitArmed)}
+    </span>
+  );
+}
+```
+
+### `useElement`
+
+获取当前元素，并在缺少匹配的 Provider 时抛出异常。传入插件描述符可进行配置的模式推导。仅在明确需要处理擦除后的 `ElementNode` 结构时，才在不带描述符的情况下调用。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `plugin` | `ElementDescriptor` *(可选)* | 需要推导其配置的元素 Provider 和模式类型的插件描述符。 |
+
+```tsx
+import { useElement } from "platejs/react";
+
+const element = useElement();
+```
+
+## 核心插件 [#core-plugins]
+
+必需的核心插件（`debug`、`html`、`override` 和 `inputRules`）无法禁用；如果其中任何一个设置为 `enabled: false`，`createEditor` 将抛出异常。Headless 的 `createEditor` 允许禁用 `HistoryPlugin`、`createEditor` 和 `TransferPlugin`；React 的 `createEditor` 需要 `TransferPlugin`，因此只有 `HistoryPlugin` 和 `createEditor` 是可选的。静态禁用的可选核心插件将被卸载，并从具体的 `createEditor` 类型中剔除其命名空间，遵循后胜先的原组顺序。擦除后的 `Editor` 参数、回调 `.configure()` 和 `override` 会保留完整的 `CoreEditorApi`。
+
+### `createEditor`
+
+提供具有可配置日志级别和错误处理的调试功能。
+
+有关更多详细信息，请参阅[调试](/docs/debugging)。
+
+### 元素 ID [#element-ids]
+
+每个编辑器中的每个块和行内元素都包含一个由编辑器核心管理的持久化字符串 `id`（文本节点除外）。核心通过每个编辑器随机生成的 12 位字符作用域和计数器生成格式为 `<scope>.<counter>` 的 `id`。无需额外插件，且模式不能声明名为 `id` 的元素属性。
+
+```ts
+import {
+  ParagraphPlugin,
+  byId,
+  createEditor,
+  deleteRange,
+  elementOf,
+  isElementNode,
+  removeNode,
+  span,
+  valueOf,
+} from "platejs";
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin],
+});
+
+const block = valueOf(editor).children[0];
+const entry =
+  block && isElementNode(block) && block.id ? byId(editor, block.id) : null;
+const intro = byId(editor, "intro");
+
+if (intro) {
+  const target = elementOf(editor, intro);
+  if (target) {
+    editor.update((tx) => {
+      deleteRange(tx, span(target.start, target.end, target.root));
+    });
+  }
+  editor.update((tx) => {
+    removeNode(tx, intro);
+  });
+}
+```
+
+每个编辑器都通过元素的 ID 查找并定位该元素：
+
+- `byId(editor, id)`: 拥有该 `id` 的元素，形式为 `{ key, node, path, root? }`，或 `null`。仅当元素位于具名根中时，`root` 才存在。
+- `byId(tx, id)`: 更新内部的相同查找，从其草稿中读取。一旦更新结束便会抛出异常。
+- `{ id }`: 节点目标，例如读取时的 `nodes.path({ id })` 或转换时的 `at: { id }`，用于指定拥有该 ID 的元素。文本、标记、范围和偏移量目标保持其点或范围形式。目标仅在作为一个对象（而非数组）且其唯一的自有键是字符串 `id` 时才表示 ID。
+
+命令、插件更新方法以及 `editor.update` 或可写视图的 `update` 上的每一次一次性操作都会在命令的文档中查找 ID。在另一位作者的待处理建议之上，它们会访问已移动元素的副本，而对于仅被删除的原件拥有的 ID，则不做任何更改。`to`、`after` 或 `before` 中的路径以及子级 `position` 仍然指代已存储文档中的位置。原生的 `editor.update((tx) => ...)` 在解析路径或键时会在已存储的草稿中查找 ID，因此它会访问到被删除的原件。编辑器视图从自己的文档中响应，除了在命令运行期间的读取（此时从命令的文档中响应）。绑定到某个根的视图仅在该根中读取 ID，而节点键无论元素位于哪个根中都会读取该元素。当没有元素拥有该 ID 时，写入操作不做任何更改，读取操作返回其空结果。[节点身份标识](/docs/editor#node-identity)展示了具体的各种路径。
+
+核心在所有根之间强制保证唯一性，因此任何提交或加载都不会留下具有相同 ID 的两个元素。当前文档准入机制会在创建编辑器之前使用确定性的 `fill.<n>` 值填充缺失的 ID，并拒绝空字符串或非字符串 ID。当加载时有两个元素拥有同一个 ID 时，按文档顺序排列的第一个元素保留该 ID，后面的每个元素获取一个新 ID。如果插入或更新操作试图存储一个已被占用的 ID，它将使用新 ID 落地。迁移边界拒绝包含重复 ID 的文档，因此历史迁移步骤必须转换数字 ID、遗留属性名称或重复 ID，并定义应用程序的冲突策略。读取器将每个返回元素的 `id` 类型化为 `string`，而独立输入 (`DocumentJSON`) 和元素保护 (`isElementNode`) 保持 `id` 为可选。
+
+### DOM 操作 [#dom-operations]
+
+使用来自 `platejs/dom` 的独立 DOM 辅助函数（`focusEditor`、`blurEditor`、`resolveDOMNode`、`scrollEditorIntoView`、`mountEditor`）进行 DOM 查询、聚焦和挂载。
 
 ### `HistoryPlugin`
-为编辑器启用撤销和重做功能。
 
-### `InlineVoidPlugin`
-管理编辑器中的内联和空元素。
+提供线性的本地撤销和重做历史记录，具有可配置的批处理深度和合并时间窗口。安装 `CollabHistoryPlugin`（来自 `platejs/history`）或 `SyncPlugin` 以实现协同 OT rebase 和异步效果重放。
 
-### `ParserPlugin`
-处理编辑器内容的解析。
+### `createEditor`
 
-### `LengthPlugin`
-强制执行编辑器内容的最大长度限制。
+根据每个插件的 `rules.selection.affinity`（`'default'`、`'directional'`、`'outward'` 或 `'hard'`），控制标记和行内元素边界处的光标移动、删除和标记延续。可选的核心插件；可以通过 `createEditor.configure({ enabled: false })` 禁用。
 
 ### `HtmlPlugin`
-启用 HTML 序列化和反序列化。
 
-### `AstPlugin`
-处理编辑器的抽象语法树(AST)操作。
+向编辑器套件添加 `HtmlPlugin` 以启用 HTML 序列化、反序列化和粘贴。
 
 ### `ParagraphPlugin`
+
 提供段落格式化功能。
 
-### `EventEditorPlugin`
-管理编辑器事件，如焦点和失焦。
+## 组件 [#components]
 
-## 工具函数
-
-### `isType`
-
-检查节点是否匹配提供的类型。
-
-<API name="isType">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor<V>">
-    节点所在的编辑器。
-  </APIItem>
-  <APIItem name="node" type="any">
-    要检查的节点。
-  </APIItem>
-  <APIItem name="key" type="string | string[]" optional>
-    要与节点匹配的类型或类型数组。可以是字符串或字符串数组。
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  表示节点的类型是否匹配提供的类型或类型的布尔值。
-</APIReturns>
-</API>
-
-## 组件
-
-### `<PlateElement>`
+### `<EditorElement>`
 
 用于渲染元素的通用组件。
 
-<API name="PlateElement">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    应用于组件的 CSS 类。
-  </APIItem>
-  <APIItem name="editor" type="E">
-    编辑器实例。也可使用 `useEditorRef` hook 获取。
-  </APIItem>
-  <APIItem name="element" type="TElement">
-    元素节点。也可使用 `useElement` hook 获取。
-  </APIItem>
-  <APIItem name="path" type="Path">
-    元素在编辑器树中的路径。也可使用 `usePath` hook 获取。
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    要应用到顶层元素的元素属性。
-    <APISubList>
-      <APISubListItem parent="attributes" name="data-slate-node" type="'element'">
-        始终设置为 `'element'`。
-      </APISubListItem>
-      <APISubListItem parent="attributes" name="data-slate-inline" type="boolean" optional />
-      <APISubListItem parent="attributes" name="data-slate-void" type="boolean" optional />
-      <APISubListItem parent="attributes" name="dir" type="string" optional />
-      <APISubListItem parent="attributes" name="ref" type="any">
-        元素的引用。如果使用自己的引用，请与此引用合并。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="children" type="any">
-    渲染节点子元素所必需。
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    要渲染的组件类型。
-    - **默认值:** `'div'`
-  </APIItem>
-</APIProps>
-</API>
+**Props**
 
-### `<PlateLeaf>`
+- `className` (`string` *(可选)*): 应用于组件的 CSS 类。
+- `editor` (`E`): 编辑器实例。也可通过严格的 `useEditor` hook 获取。
+- `element` (`ElementNode`): 元素节点。也可通过 `useElement` hook 获取。
+- `path` (`Path`):
 
-用于渲染叶节点的通用组件。
+  元素在编辑器树中的路径。也可通过 `useNodeKey` hook 获取。
+- `attributes` (`HTMLAttributes<HTMLElement>`): 展开到顶层元素上的元素属性。
+- `attributes.data-editor-node` (`'element'`): 始终设置为 `'element'`。
+- `attributes.data-editor-inline` (`boolean` *(可选)*)
+- `attributes.data-editor-void` (`boolean` *(可选)*)
+- `attributes.dir` (`string` *(可选)*)
+- `attributes.ref` (`any`):
 
-<API name="PlateLeaf">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    应用于组件的 CSS 类。
-  </APIItem>
-  <APIItem name="editor" type="E">
-    编辑器上下文。
-  </APIItem>
-  <APIItem name="children" type="any">
-    渲染节点子元素所必需。
-  </APIItem>
-  <APIItem name="leaf" type="TText">
-    叶节点。
-  </APIItem>
-  <APIItem name="text" type="TText">
-    文本节点。
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    要应用到顶层元素的叶节点属性。
-    <APISubList>
-      <APISubListItem parent="attributes" name="data-slate-leaf" type="true">
-        始终设置为 `true`。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    要渲染的组件类型。
-    - **默认值:** `'span'`
-  </APIItem>
-</APIProps>
-</API>
+  对元素的引用。如果使用您自己的引用，请将其与此引用合并。
+- `children` (`any`): 渲染节点子项所必需的内容。
+- `as` (`React.ElementType` *(可选)*):
 
-### `<PlateText>`
+  要渲染为的组件类型。
+  - **默认值:** `'div'`
+
+### `<EditorLeaf>`
+
+用于渲染叶子节点的通用组件。
+
+**Props**
+
+- `className` (`string` *(可选)*): 应用于组件的 CSS 类。
+- `editor` (`E`): 编辑器上下文。
+- `children` (`any`): 渲染节点子项所必需的内容。
+- `leaf` (`TextNode`): 叶子节点。
+- `text` (`TextNode`): 文本节点。
+- `attributes` (`HTMLAttributes<HTMLElement>`): 展开到顶层元素上的叶子属性。
+- `attributes.data-editor-leaf` (`true`): 始终设置为 `true`。
+- `as` (`React.ElementType` *(可选)*):
+
+  要渲染为的组件类型。
+  - **默认值:** `'span'`
+
+### `<TextNode>`
 
 用于渲染文本的通用组件。
 
-<API name="PlateText">
-<APIProps>
-  <APIItem name="className" type="string" optional>
-    应用于组件的 CSS 类。
-  </APIItem>
-  <APIItem name="text" type="TText">
-    文本节点。
-  </APIItem>
-  <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
-    要应用到顶层元素的文本属性。
-  </APIItem>
-  <APIItem name="children" type="any">
-    渲染节点子元素所必需。
-  </APIItem>
-  <APIItem name="as" type="React.ElementType" optional>
-    要渲染的组件类型。
-    - **默认值:** `'span'`
-  </APIItem>
-</APIProps>
-</API>
+**Props**
+
+- `className` (`string` *(可选)*): 应用于组件的 CSS 类。
+- `text` (`TextNode`): 文本节点。
+- `attributes` (`HTMLAttributes<HTMLElement>`): 展开到顶层元素上的文本属性。
+- `children` (`any`): 渲染节点子项所必需的内容。
+- `as` (`React.ElementType` *(可选)*):
+
+  要渲染为的组件类型。
+  - **默认值:** `'span'`
+
+## 控制器 (`EditorRoot` 和 `Plate`) [#controller-editorroot-and-plate]
+
+在 `EditorRoot` (`platejs/react`) 中包装共享的工具栏、面板和多个 `<EditorRoot>` 实例，以便 `useEditor()` 和 `useOptionalEditor()` 跟随最后聚焦或按下的视图（回退到第一个挂载的 `primary` 视图；在次要根上设置 `primary={false}`）。使用 `Plate` (`editor: Editor | null`) 将弹出层 (popover) 或传送门 (portal) 绑定到捕获的编辑器目标，而无需创建可编辑视图。有关 store 订阅，请参阅[编辑器上下文](/docs/api/core/plate-store)。
+
+## 导出项 [#exports]
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'pluginStoreFacet']} />
+
+<ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'Plate', 'useCreateEditor']} />

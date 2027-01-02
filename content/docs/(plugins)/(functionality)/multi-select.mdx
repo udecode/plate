@@ -1,253 +1,94 @@
 ---
 title: Multi Select
+description: Build a single-line chip multi-select input with search, undo, and drag.
 docs:
-  - route: /docs/components/tag-node
   - route: /docs/components/select-editor
 ---
 
-<ComponentPreview name="select-editor-demo" />
+<ComponentPreview name="select-editor-demo" caption="Type to filter labels, press Enter to insert inline chips, drag chips to reorder them, or press Backspace to remove one." />
 
-<PackageInfo>
+`SelectEditor` is a one-line editor whose value is a list of chips. Each picked label is an inline chip, so the caret moves between chips, Backspace or each chip's remove button deletes one, `Cmd/Ctrl+Z` undoes chip changes, and chips copy, paste, and drag like text. The menu filters `items` by the typed search.
 
-## Features
-
-Unlike traditional input-based multi-selects, this component is built on top of Plate editor, providing:
-
-- Full history support (undo/redo)
-- Native cursor navigation between and within tags
-- Select one to many tags
-- Copy/paste tags
-- Drag and drop to reorder tags
-- Read-only mode
-- Duplicate tags prevention
-- Create new tags with case insensitive matching
-- Search text cleanup and whitespace trimming
-- Fuzzy search powered by [cmdk](https://github.com/pacocoursey/cmdk)
-
-</PackageInfo>
-
-## Manual Usage
-
-<Steps>
-
-### Installation
-
-```bash
-npm install @platejs/tag
-```
-
-### Add Plugins
-
-```tsx
-import { MultiSelectPlugin } from '@platejs/tag/react';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    MultiSelectPlugin, // Multi-select editor with tag functionality
-  ],
-});
-```
-
-### Configure Plugins
-
-```tsx
-import { MultiSelectPlugin } from '@platejs/tag/react';
-import { createPlateEditor } from 'platejs/react';
-import { TagElement } from '@/components/ui/tag-node';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    MultiSelectPlugin.withComponent(TagElement),
-  ],
-});
-```
-
-- `MultiSelectPlugin`: Extends TagPlugin and constrains the editor to only contain tag elements
-- `withComponent`: Assigns [`TagElement`](/docs/components/tag-node) to render tag components
-
-### Add SelectEditor
+## Installation
 
 <ComponentInstallation name="select-editor" inline />
 
-### Basic Example
+Installing the item adds `select-editor.tsx`, which exports `SelectEditor`, `SelectTagPlugin`, `TagPlugin`, `TagElement`, and `SelectItem`, and `select-tags.ts`, which holds the chip plugins and commands.
 
-```tsx
-import { MultiSelectPlugin } from '@platejs/tag/react';
-import { TagElement } from '@/components/ui/tag-node';
-import {
-  SelectEditor,
-  SelectEditorContent,
-  SelectEditorInput,
-  SelectEditorCombobox,
-  type SelectItem,
-} from '@/components/ui/select-editor';
+## Usage
 
-// Define your items
+```tsx showLineNumbers
+import * as React from 'react';
+
+import { type SelectItem, SelectEditor } from '@/components/editor/select-editor';
+
 const ITEMS: SelectItem[] = [
   { value: 'React' },
   { value: 'TypeScript' },
   { value: 'JavaScript' },
 ];
 
-export default function MySelectEditor() {
+export function LabelsField() {
   const [value, setValue] = React.useState<SelectItem[]>([ITEMS[0]]);
 
   return (
     <SelectEditor
+      aria-label="Labels"
+      items={ITEMS}
+      placeholder="Select labels..."
       value={value}
       onValueChange={setValue}
-      items={ITEMS}
-    >
-      <SelectEditorContent>
-        <SelectEditorInput placeholder="Select items..." />
-        <SelectEditorCombobox />
-      </SelectEditorContent>
-    </SelectEditor>
+    />
   );
 }
 ```
 
-### Form Example
+`onValueChange` must update `value` synchronously. The field reconciles `value` back whenever it differs from the chips, so a value set later (such as inside a transition) first reverts the change. Pass `defaultValue` instead of `value` for an uncontrolled field.
+
+## Examples
+
+### Form
+
+The field forwards a form library's `ref`, `onBlur`, and ARIA props to the editable.
 
 <ComponentSource name="select-editor-demo" />
 
-</Steps>
+## Behavior
 
-## Plugins
+- Type to search. `ArrowUp` and `ArrowDown` move the active option, and `Enter` picks it at the caret while keeping the caret right after the inserted chip. Leading search whitespace is stripped automatically.
+- Pass `creatable` to offer a create option when a search of two or more characters matches no existing label. Without `creatable`, searches with no match show `No results found.` while native chip copy, paste, and drag stay active.
+- The menu renders up to `limit` catalog options (`100` by default; `Infinity` disables the cap, and finite values clamp to at least `1`). When matches stay within `limit`, options keep catalog order. When matches exceed `limit`, options rank by match score, label length, and match start index before slicing, the create option stays outside the cap, and a footer shows `Showing X of Y matches. Type to filter.`.
+- `Escape` and `mod+Enter` close the menu, clear the search, and blur the field. Clicking outside closes the menu and clears the search.
+- Labels that differ only in case count as one. The first chip wins, so a form value that repeats a label renders it once.
+- Undo and redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`) apply to chip additions, removals, and reorders while skipping search-only text edits.
+- Click a chip's remove button to delete that chip without blurring the field or clearing an active search.
+- Copying chips as plain text joins adjacent labels with `, `. Dragging a chip before or after another chip moves it there.
+- `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url` (passing `LinkPlugin`'s `allowedSchemes` when installed, or default schemes otherwise).
 
-### TagPlugin
+To customize these rules, edit `SelectTagPlugin` in the copied `select-tags.ts`, which also exports the chip commands `getSelectTagItems`, `clearSelectTagSearch`, `moveSelectTag`, `pickSelectTag`, `removeSelectTag`, and `replaceSelectTagItems`. To change keys, edit the field's key handler in `select-editor.tsx`.
 
-Inline void element plugin for individual tag functionality.
+## API Reference
 
-### MultiSelectPlugin
+### SelectEditor
 
-Extension of `TagPlugin` that constrains the editor to only contain tag elements, enabling multi-select behavior with automatic text cleanup and duplicate prevention.
+Takes the editable's props, such as `placeholder`, `readOnly`, `onBlur`, and `aria-*`, except `variant` (fixed to `"select"`) and the combobox ARIA attributes that the field manages itself. Pass either `value` or `defaultValue`, not both.
 
-## API
+**Props**
 
-### tf.insert.tag
+| Name | Type | Description |
+| --- | --- | --- |
+| `items` | `readonly SelectItem[]` *(optional)* | Labels offered in the menu. |
+| `value` | `readonly SelectItem[]` *(optional)* | Chips of a controlled field (mutually exclusive with `defaultValue`). |
+| `defaultValue` | `readonly SelectItem[]` *(optional)* | Starting chips of an uncontrolled field (mutually exclusive with `value`). |
+| `creatable` | `boolean` *(optional)* | Allow creating new labels from typed search in the menu. Defaults to `false`. |
+| `limit` | `number` *(optional)* | Maximum catalog options rendered in the menu (`Infinity` for uncapped, finite values clamp to `>= 1`). Defaults to `100`. |
+| `onValueChange` | `(items: SelectItem[]) => void` *(optional)* | Called with the chips after each change made in the field. |
 
-Inserts new multi-select element at current selection.
+### SelectItem
 
-<API name="tf.insert.tag">
-<APIParameters>
-  <APIItem name="props" type="TTagProps">
-    Properties for multi-select element.
-  </APIItem>
-</APIParameters>
+**Attributes**
 
-<APIOptions type="TTagProps">
-  <APIItem name="value" type="string">
-    Unique value of multi-select element.
-  </APIItem>
-</APIOptions>
-</API>
-
-### getSelectedItems
-
-Gets all tag items in the editor.
-
-<API name="getSelectedItems">
-<APIReturns type="TTagProps[]">
-  Array of tag items in editor.
-</APIReturns>
-</API>
-
-### isEqualTags
-
-Utility function to compare two sets of tags for equality, ignoring order.
-
-<API name="isEqualTags">
-<APIParameters>
-  <APIItem name="newTags" type="TTagProps[]" optional>
-    New tags to compare against current editor tags.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="boolean">
-  Whether both sets contain same values.
-</APIReturns>
-</API>
-
-## Hooks
-
-### useSelectedItems
-
-Hook to get the currently selected tag items in the editor.
-
-<API name="useSelectedItems">
-<APIReturns type="TTagProps[]">
-  Array of selected tag items with values and properties.
-</APIReturns>
-</API>
-
-### useSelectableItems
-
-Hook to get the available items that can be selected, filtered by search and excluding already selected items.
-
-<API name="useSelectableItems">
-<APIOptions type="options">
-  <APIItem name="allowNew" type="boolean" optional>
-    Whether to allow creating new items.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="filter" type="(value: string, search: string) => boolean" optional>
-    Custom filter function for items.
-  </APIItem>
-  <APIItem name="items" type="T[]" optional>
-    Array of available items.
-  </APIItem>
-  <APIItem name="newItemFilter" type="(search: string) => boolean" optional>
-    Filter function for new items.
-  </APIItem>
-  <APIItem name="newItemPosition" type="'end' | 'start'" optional>
-    Position of new items in list.
-    - **Default:** `'end'`
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="T[]">
-  Filtered array of selectable items.
-</APIReturns>
-</API>
-
-### useSelectEditorCombobox
-
-Hook to handle combobox behavior in the editor, including text cleanup and item selection.
-
-<API name="useSelectEditorCombobox">
-<APIOptions type="options">
-  <APIItem name="open" type="boolean">
-    Whether combobox is open.
-  </APIItem>
-  <APIItem name="selectFirstItem" type="() => void">
-    Function to select first combobox item.
-  </APIItem>
-  <APIItem name="onValueChange" type="(items: TTagProps[]) => void" optional>
-    Callback when selected items change.
-  </APIItem>
-</APIOptions>
-</API>
-
-## Types
-
-### TTagElement
-
-```ts
-type TTagElement = TElement & {
-  value: string;
-  [key: string]: unknown;
-};
-```
-
-### TTagProps
-
-```ts
-type TTagProps = {
-  value: string;
-  [key: string]: unknown;
-};
-```
+| Name | Type | Description |
+| --- | --- | --- |
+| `value` | `string` | Chip label. |
+| `url` | `string` *(optional)* | Link a read-only chip renders when [`getLinkHref`](/docs/link#getlinkhref) accepts it. Stored values must pass [`linkUrlValidation`](/docs/link#linkurlvalidation). |

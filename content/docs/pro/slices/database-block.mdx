@@ -1,0 +1,36 @@
+---
+title: Database Block
+description: Self-host structured database views, exact-decimal formulas, AI Autofill, linked views, CSV/XLSX table I/O, row automations, and supertag .base JSON1 queries on Cloudflare D1.
+---
+
+<ProSliceInfo name="database-block" />
+
+## What it includes
+
+- **Records & multi-view engine:** Twelve database views (table, board, timeline, calendar, gallery, and chart views) backed by an exact-decimal formula engine, auto-ID sequences, sandboxed SVG endpoints, and D1 or in-memory handlers.
+- **Portals, automations, table I/O & AI Autofill:** Role-scoped database portals, event-driven row automations with signed webhook hooks, CSV/XLSX/Airtable import and export handlers, and reactive AI Autofill with multi-source linked views.
+- **Workspace supertags & `.base` queries:** Atomic single-row D1 storage for typed workspace records (`tags_json`), SQLite/D1 JSON1 filtering with keyset cursor pagination, bounded `/=` inline formulas, and `/button` actions ready for Business guards.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/database-block
+npx @platejs/cli sync @plate-pro/database-block
+```
+
+Deploy on Cloudflare Workers with `deploy-database-block-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/database/README.md` with the installed file map, exported D1 schema constant names, Worker route prefixes, dependencies, and the `deploy-database-block-worker.mjs --check` command.
+
+## Pairing Business pack
+
+- [`@plate-business/records-security`](/docs/business/records-security): `records`, `relations`, `portals`, `row-automations`, `tableio`, `enrichment`, and `workspace-schemas`.
+
+## Related
+
+- [Table](/docs/table)
+- [Workspace](/docs/workspace)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

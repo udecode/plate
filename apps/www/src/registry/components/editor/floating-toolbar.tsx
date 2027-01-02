@@ -1,0 +1,1183 @@
+'use client';
+
+import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
+import { cn } from 'cn';
+import { isCollapsed, rangeOf, selectionOf } from 'platejs';
+import {
+  focusEditor,
+  getEditableElement,
+  scrollEditorIntoView,
+} from 'platejs/dom';
+import {
+  type RangeGeometry,
+  useEditor,
+  useEditorFocused,
+  useEditorReadOnly,
+  useEditorSelector,
+  useSelectionGeometry,
+} from 'platejs/react';
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+
+import { Toolbar } from '@/registry/components/editor/toolbar';
+import {
+  KeyboardToolbarContext,
+  KeyboardToolbarMenuSideContext,
+  readSelectionEndRect,
+  resolveOverlayPortalContainer,
+  softKeyboardUp,
+  useCoarsePointer,
+  useFloatingToolbarYielded,
+  useFocusWithin,
+  useIsKeyboardToolbar,
+  useToolbarKeyboardShortcut,
+  watchViewport,
+} from '@/registry/components/editor/toolbar-overlay';
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+import { hasTableCellSelection } from '@/registry/lib/editor-facets';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    [refA, refB, refC]
+  );
+}
+
+export { hasTableCellSelection };
+
+const FLOATING_TOOLBAR_MIDDLEWARE = [
+  offset(8),
+  flip({
+    fallbackPlacements: ['bottom'],
+    padding: 8,
+  }),
+];
+
+export { useIsKeyboardToolbar };
+
+export function FloatingToolbar({
+  children,
+  showInReadOnly = false,
+}: {
+  children: React.ReactNode;
+  showInReadOnly?: boolean;
+}) {
+  const editor = useEditor();
+  const [editableElement, setEditableElement] =
+    React.useState<HTMLElement | null>(null);
+  const selectionState = useEditorSelector(
+    (current) => {
+      const sel = selectionOf(current);
+      const hasNodes = sel?.kind === 'node' && sel.keys.length > 0;
+
+      return {
+        hasBlockNodeSelection: hasNodes && !hasTableCellSelection(current),
+        hasNodeSelection: hasNodes,
+      };
+    },
+    {
+      dependsOn: 'selection',
+      equalityFn: (a, b) =>
+        a.hasBlockNodeSelection === b.hasBlockNodeSelection &&
+        a.hasNodeSelection === b.hasNodeSelection,
+    }
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    const current = getEditableElement(editor);
+
+    if (current !== editableElement) setEditableElement(current);
+  });
+
+  const touch = useCoarsePointer(editableElement?.ownerDocument);
+
+  if (selectionState.hasNodeSelection && !touch) return null;
+
+  return touch ? (
+    <KeyboardToolbar
+      editableElement={editableElement}
+      hasNodeSelection={selectionState.hasBlockNodeSelection}
+      showInReadOnly={showInReadOnly}
+    >
+      {children}
+    </KeyboardToolbar>
+  ) : (
+    <TextFloatingToolbar
+      editableElement={editableElement}
+      showInReadOnly={showInReadOnly}
+    >
+      {children}
+    </TextFloatingToolbar>
+  );
+}
+
+function subscribeViewport(view: Window | null, onChange: () => void) {
+  if (!view) return () => {};
+
+  const viewport = view.visualViewport;
+
+  view.addEventListener('resize', onChange);
+  view.addEventListener('scroll', onChange, { passive: true });
+  viewport?.addEventListener('resize', onChange);
+  viewport?.addEventListener('scroll', onChange);
+
+  return () => {
+    view.removeEventListener('resize', onChange);
+    view.removeEventListener('scroll', onChange);
+    viewport?.removeEventListener('resize', onChange);
+    viewport?.removeEventListener('scroll', onChange);
+  };
+}
+
+function findVerticalScrollContainer(
+  el: HTMLElement | null,
+  { requireOverflow = false }: { requireOverflow?: boolean } = {}
+): HTMLElement | null {
+  const view = el?.ownerDocument.defaultView;
+
+  if (!el || !view) return null;
+
+  let node = el.parentElement;
+
+  while (
+    node &&
+    node !== el.ownerDocument.documentElement &&
+    node !== el.ownerDocument.body
+  ) {
+    const { overflowY } = view.getComputedStyle(node);
+
+    if (
+      (overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay') &&
+      (!requireOverflow || node.scrollHeight > node.clientHeight + 1)
+    ) {
+      return node;
+    }
+
+    node = node.parentElement;
+  }
+
+  return null;
+}
+
+const KEYBOARD_TOOLBAR_INSET_X = 8;
+const KEYBOARD_TOOLBAR_FLOAT_GAP = 8;
+const KEYBOARD_TOOLBAR_NODE_FLOAT_GAP = 56;
+const KEYBOARD_TOOLBAR_CARET_REVEAL_GAP = 24;
+const KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH = 200;
+const KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT = 320;
+const KEYBOARD_TOOLBAR_MIN_UPWARD_MENU_SPACE = 120;
+
+type KeyboardToolbarBounds = {
+  insetLeft: number;
+  insetRight: number;
+  keyboardOpen: boolean;
+  maxWidth: number;
+  menuMaxHeight: number;
+  menuSide: 'bottom' | 'top';
+  shortViewport: boolean;
+  top: number;
+};
+
+function findKeyboardToolbarCanvas(el: HTMLElement | null): HTMLElement | null {
+  if (!el) return null;
+
+  return el.closest<HTMLElement>('[data-slot="editor-container"]') ?? el;
+}
+
+function readViewportBottom(view: Window | null) {
+  if (!view) return 0;
+
+  const viewport = view.visualViewport;
+
+  return viewport
+    ? Math.max(0, viewport.offsetTop) + viewport.height
+    : view.innerHeight;
+}
+
+function readKeyboardToolbarBounds(
+  view: Window | null,
+  canvas: HTMLElement | null,
+  bar: HTMLElement | null,
+  hasNodeSelection = false
+): KeyboardToolbarBounds {
+  if (!view) {
+    return {
+      insetLeft: KEYBOARD_TOOLBAR_INSET_X,
+      insetRight: KEYBOARD_TOOLBAR_INSET_X,
+      keyboardOpen: false,
+      maxWidth: 0,
+      menuMaxHeight: 240,
+      menuSide: 'top',
+      shortViewport: false,
+      top: 0,
+    };
+  }
+
+  const viewport = view.visualViewport;
+  const viewportLeft = viewport ? viewport.offsetLeft : 0;
+  const viewportWidth = viewport ? viewport.width : view.innerWidth;
+  const viewportRight = viewportLeft + viewportWidth;
+  const viewportTop = viewport ? Math.max(0, viewport.offsetTop) : 0;
+  const viewportHeight = viewport ? viewport.height : view.innerHeight;
+  const viewportBottom = readViewportBottom(view);
+  const shortViewport =
+    viewportHeight > 0 &&
+    viewportHeight < KEYBOARD_TOOLBAR_SHORT_VIEWPORT_HEIGHT;
+  const layoutWidth =
+    view.document.documentElement?.clientWidth || view.innerWidth;
+  let boundLeft = viewportLeft;
+  let boundRight = viewportRight;
+
+  if (canvas) {
+    const rect = canvas.getBoundingClientRect();
+
+    if (rect.width > 0) {
+      const left = Math.max(viewportLeft, rect.left);
+      const right = Math.min(viewportRight, rect.right);
+
+      if (right - left >= KEYBOARD_TOOLBAR_MIN_BOUND_WIDTH) {
+        boundLeft = left;
+        boundRight = right;
+      }
+    }
+  }
+
+  const insetLeft = Math.max(
+    KEYBOARD_TOOLBAR_INSET_X,
+    Math.round(boundLeft + KEYBOARD_TOOLBAR_INSET_X)
+  );
+  const insetRight = Math.max(
+    KEYBOARD_TOOLBAR_INSET_X,
+    Math.round(layoutWidth - (boundRight - KEYBOARD_TOOLBAR_INSET_X))
+  );
+  const measuredBarHeight = bar?.getBoundingClientRect().height ?? 0;
+  const barHeight =
+    measuredBarHeight > 0 ? measuredBarHeight : shortViewport ? 42 : 46;
+  const keyboardOpen = softKeyboardUp(view.document);
+  const bottomGap =
+    !keyboardOpen && hasNodeSelection
+      ? KEYBOARD_TOOLBAR_NODE_FLOAT_GAP
+      : KEYBOARD_TOOLBAR_FLOAT_GAP;
+  const top = Math.max(0, Math.round(viewportBottom - bottomGap));
+  const spaceAbove = Math.max(0, top - barHeight - viewportTop);
+  const spaceBelow = Math.max(0, viewportBottom - top);
+  const menuSide: 'bottom' | 'top' =
+    spaceAbove < KEYBOARD_TOOLBAR_MIN_UPWARD_MENU_SPACE &&
+    spaceBelow > spaceAbove
+      ? 'bottom'
+      : 'top';
+  const availableMenuSpace = menuSide === 'bottom' ? spaceBelow : spaceAbove;
+  const menuMaxHeight = Math.max(120, Math.floor(availableMenuSpace - 16));
+
+  return {
+    insetLeft,
+    insetRight,
+    keyboardOpen,
+    maxWidth: Math.max(
+      0,
+      Math.round(boundRight - boundLeft - KEYBOARD_TOOLBAR_INSET_X * 2)
+    ),
+    menuMaxHeight,
+    menuSide,
+    shortViewport,
+    top,
+  };
+}
+
+function sameKeyboardToolbarBounds(
+  a: KeyboardToolbarBounds,
+  b: KeyboardToolbarBounds
+) {
+  return (
+    a.insetLeft === b.insetLeft &&
+    a.insetRight === b.insetRight &&
+    a.keyboardOpen === b.keyboardOpen &&
+    a.maxWidth === b.maxWidth &&
+    a.menuMaxHeight === b.menuMaxHeight &&
+    a.menuSide === b.menuSide &&
+    a.shortViewport === b.shortViewport &&
+    a.top === b.top
+  );
+}
+
+// Dock KeyboardToolbar as a centered floating pill above visualViewport bottom so it never fights the OS text-selection menu or shifts during document scrolling.
+function KeyboardToolbar({
+  children,
+  editableElement,
+  hasNodeSelection,
+  showInReadOnly,
+}: {
+  children: React.ReactNode;
+  editableElement: HTMLElement | null;
+  hasNodeSelection: boolean;
+  showInReadOnly: boolean;
+}) {
+  const editor = useEditor();
+  const editorFocused = useEditorFocused();
+  const readOnly = useEditorReadOnly();
+  const { yielded } = useFloatingToolbarYielded('keyboard');
+  const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const barRef = React.useRef<HTMLDivElement>(null);
+  const ownerDoc =
+    editableElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+  const ownerView = ownerDoc?.defaultView ?? null;
+  const barFocused = useFocusWithin(barRef, { doc: ownerDoc });
+  const trackDomSelection = !readOnly || showInReadOnly;
+  const hasDomSelection = React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!trackDomSelection || !ownerDoc) return () => {};
+
+        ownerDoc.addEventListener('selectionchange', onChange);
+
+        return () => {
+          ownerDoc.removeEventListener('selectionchange', onChange);
+        };
+      },
+      [ownerDoc, trackDomSelection]
+    ),
+    () => {
+      if (!trackDomSelection || !editableElement || !ownerDoc) {
+        return false;
+      }
+
+      const root = editableElement.getRootNode() as Document | ShadowRoot;
+      const selection =
+        'getSelection' in root ? root.getSelection() : ownerDoc.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+
+      return Boolean(
+        range &&
+        !range.collapsed &&
+        selection?.toString() &&
+        editableElement.contains(range.startContainer) &&
+        editableElement.contains(range.endContainer)
+      );
+    },
+    () => false
+  );
+
+  const open =
+    !yielded &&
+    (!readOnly || showInReadOnly) &&
+    (editorFocused ||
+      barFocused ||
+      ownedOverlayOpen ||
+      (!readOnly && hasNodeSelection) ||
+      hasDomSelection);
+  const canvas = findKeyboardToolbarCanvas(editableElement);
+  const [bounds, setBounds] = React.useState<KeyboardToolbarBounds>(() =>
+    readKeyboardToolbarBounds(ownerView, canvas, null, hasNodeSelection)
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !ownerView || !ownerDoc) {
+      return undefined;
+    }
+
+    const unwatchViewport = watchViewport(ownerDoc);
+    let settleFrame = 0;
+    const settleTimers = new Set<ReturnType<typeof globalThis.setTimeout>>();
+
+    const clearSettle = () => {
+      ownerView.cancelAnimationFrame(settleFrame);
+      settleFrame = 0;
+      for (const timer of settleTimers) globalThis.clearTimeout(timer);
+      settleTimers.clear();
+    };
+
+    const syncBounds = () => {
+      const next = readKeyboardToolbarBounds(
+        ownerView,
+        canvas,
+        barRef.current,
+        hasNodeSelection
+      );
+
+      setBounds((prev) =>
+        sameKeyboardToolbarBounds(prev, next) ? prev : next
+      );
+    };
+
+    const scheduleSettle = () => {
+      clearSettle();
+      settleFrame = ownerView.requestAnimationFrame(() => {
+        settleFrame = 0;
+        syncBounds();
+      });
+      for (const delay of [150, 350, 600]) {
+        const timer = globalThis.setTimeout(() => {
+          settleTimers.delete(timer);
+          syncBounds();
+        }, delay);
+        settleTimers.add(timer);
+      }
+    };
+
+    const onViewportChange = () => {
+      syncBounds();
+      scheduleSettle();
+    };
+
+    syncBounds();
+    scheduleSettle();
+
+    const unsubscribeViewport = subscribeViewport(ownerView, onViewportChange);
+    ownerDoc.addEventListener('focusin', scheduleSettle, true);
+    ownerDoc.addEventListener('focusout', scheduleSettle, true);
+    const ResizeObserverCtor = ownerView.ResizeObserver ?? ResizeObserver;
+    const observer = ResizeObserverCtor
+      ? new ResizeObserverCtor(syncBounds)
+      : null;
+
+    if (observer) {
+      if (canvas) observer.observe(canvas);
+      if (barRef.current) observer.observe(barRef.current);
+    }
+
+    return () => {
+      clearSettle();
+      unsubscribeViewport();
+      ownerDoc.removeEventListener('focusin', scheduleSettle, true);
+      ownerDoc.removeEventListener('focusout', scheduleSettle, true);
+      observer?.disconnect();
+      unwatchViewport?.();
+    };
+  }, [canvas, hasNodeSelection, open, ownerDoc, ownerView]);
+
+  React.useEffect(() => {
+    const bar = barRef.current;
+
+    if (!open || !bar) return undefined;
+
+    const doc = bar.ownerDocument;
+    const view = doc.defaultView;
+    const { style } = doc.documentElement;
+    const scrollContainer = findVerticalScrollContainer(
+      editableElement ?? getEditableElement(editor)
+    );
+    const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
+    const previousRoot = style.scrollPaddingBottom;
+    const previousContainer = scrollContainer?.style.scrollPaddingBottom ?? '';
+    const previousBarHeight = style.getPropertyValue(
+      '--keyboard-toolbar-height'
+    );
+    const previousMenuMax = style.getPropertyValue(
+      '--keyboard-toolbar-menu-max-height'
+    );
+    const reserve = () => {
+      const barHeight = bar.getBoundingClientRect().height;
+      const reservedHeight = Math.ceil(barHeight + KEYBOARD_TOOLBAR_FLOAT_GAP);
+      const heightPx = `${reservedHeight}px`;
+
+      style.scrollPaddingBottom = heightPx;
+      style.setProperty('--keyboard-toolbar-height', heightPx);
+      if (scrollContainer) {
+        const overhang = Math.max(
+          0,
+          scrollContainer.getBoundingClientRect().bottom -
+            readViewportBottom(view)
+        );
+
+        scrollContainer.style.scrollPaddingBottom = `${Math.ceil(overhang + reservedHeight)}px`;
+      }
+
+      style.setProperty(
+        '--keyboard-toolbar-menu-max-height',
+        `${bounds.menuMaxHeight}px`
+      );
+    };
+    const observer = new ResizeObserverCtor(reserve);
+    const unsubscribeViewport = subscribeViewport(view, reserve);
+
+    reserve();
+    observer.observe(bar);
+
+    return () => {
+      observer.disconnect();
+      unsubscribeViewport();
+      style.scrollPaddingBottom = previousRoot;
+      if (scrollContainer) {
+        scrollContainer.style.scrollPaddingBottom = previousContainer;
+      }
+      if (previousBarHeight) {
+        style.setProperty('--keyboard-toolbar-height', previousBarHeight);
+      } else {
+        style.removeProperty('--keyboard-toolbar-height');
+      }
+      if (previousMenuMax) {
+        style.setProperty(
+          '--keyboard-toolbar-menu-max-height',
+          previousMenuMax
+        );
+      } else {
+        style.removeProperty('--keyboard-toolbar-menu-max-height');
+      }
+    };
+  }, [bounds.menuMaxHeight, editableElement, editor, open]);
+
+  React.useEffect(() => {
+    const bar = barRef.current;
+    const doc = bar?.ownerDocument;
+    const view = doc?.defaultView;
+    const viewport = view?.visualViewport;
+
+    if (!open || !bar || !doc || !view || !viewport) return undefined;
+
+    let revealTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    let lastHeight = viewport.height;
+    let shrinkSettlingUntil = 0;
+    let shrinkHeight = viewport.height;
+    const reveal = () => {
+      const range = rangeOf(selectionOf(editor));
+      const focus = range?.focus;
+      const barRect = bar.getBoundingClientRect();
+      const targetEditable = editableElement ?? getEditableElement(editor);
+      const selection = doc.getSelection();
+      const domRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const anchorGap = KEYBOARD_TOOLBAR_CARET_REVEAL_GAP;
+
+      if (focus) {
+        void scrollEditorIntoView(editor, focus);
+      }
+
+      const caretRect = readSelectionEndRect(domRange, targetEditable);
+      const clientToFixedOffset = Math.max(
+        0,
+        viewport.offsetTop - Math.max(0, viewport.pageTop - view.scrollY)
+      );
+      const visibleBottom =
+        viewport.offsetTop + viewport.height - clientToFixedOffset;
+      const barHeight = barRect.height || 46;
+      const maxCaretBottom =
+        visibleBottom - KEYBOARD_TOOLBAR_FLOAT_GAP - barHeight - anchorGap;
+
+      if (
+        caretRect &&
+        (caretRect.height > 0 || caretRect.width > 0) &&
+        maxCaretBottom > 0 &&
+        caretRect.bottom > maxCaretBottom
+      ) {
+        const delta = Math.ceil(caretRect.bottom - maxCaretBottom);
+        const scrollContainer = findVerticalScrollContainer(targetEditable, {
+          requireOverflow: true,
+        });
+
+        if (scrollContainer) {
+          scrollContainer.scrollBy(0, delta);
+          const nextCaretRect = readSelectionEndRect(domRange, targetEditable);
+
+          if (
+            nextCaretRect &&
+            (nextCaretRect.height > 0 || nextCaretRect.width > 0) &&
+            nextCaretRect.bottom > maxCaretBottom
+          ) {
+            view.scrollBy(0, Math.ceil(nextCaretRect.bottom - maxCaretBottom));
+          }
+        } else {
+          view.scrollBy(0, delta);
+        }
+      }
+    };
+    const scheduleReveal = (delay: number) => {
+      globalThis.clearTimeout(revealTimer);
+      revealTimer = globalThis.setTimeout(() => {
+        revealTimer = undefined;
+        reveal();
+      }, delay);
+    };
+    // Chrome reports client rects against the layout viewport and Safari against the visual one; clamping pageTop - scrollY to [0, offsetTop] matches the visible top in both.
+    const isCaretWithinPreviousViewportHeight = (height: number) => {
+      const targetEditable = editableElement ?? getEditableElement(editor);
+      const selection = doc.getSelection();
+
+      if (
+        !selection?.focusNode ||
+        !targetEditable?.contains(selection.focusNode)
+      ) {
+        return false;
+      }
+
+      const { focusNode, focusOffset } = selection;
+      const caret = doc.createRange();
+
+      caret.setStart(focusNode, focusOffset);
+
+      const rangeRect = caret.getClientRects()[0];
+      const rect =
+        rangeRect &&
+        (rangeRect.height > 0 ||
+          rangeRect.width > 0 ||
+          rangeRect.top !== 0 ||
+          rangeRect.bottom !== 0)
+          ? rangeRect
+          : (focusNode.nodeType === 1
+              ? (focusNode as Element)
+              : focusNode.parentElement
+            )?.getBoundingClientRect();
+
+      if (!rect) return false;
+
+      const visibleTop = Math.min(
+        Math.max(0, viewport.pageTop - view.scrollY),
+        Math.max(0, viewport.offsetTop)
+      );
+
+      return rect.bottom > visibleTop && rect.top < visibleTop + height;
+    };
+    // Both Chrome and Safari animate their own keyboard-open scroll after visualViewport shrinks; waiting until viewport scroll and resize settle avoids double-scrolling on iOS and prevents Chrome's pan animation from overwriting the reveal.
+    const onViewportScroll = () => {
+      if (
+        revealTimer !== undefined ||
+        (Date.now() < shrinkSettlingUntil &&
+          isCaretWithinPreviousViewportHeight(shrinkHeight))
+      ) {
+        scheduleReveal(200);
+      }
+    };
+    const onResize = () => {
+      const previousHeight = lastHeight;
+
+      lastHeight = viewport.height;
+      if (
+        viewport.height < previousHeight &&
+        isCaretWithinPreviousViewportHeight(previousHeight)
+      ) {
+        shrinkHeight = previousHeight;
+        shrinkSettlingUntil = Date.now() + 1200;
+        scheduleReveal(500);
+      } else if (viewport.height > previousHeight) {
+        shrinkSettlingUntil = 0;
+        if (revealTimer !== undefined) {
+          scheduleReveal(200);
+        }
+      } else if (revealTimer !== undefined) {
+        scheduleReveal(200);
+      }
+    };
+    const onSelectionChange = () => {
+      const targetEditable = editableElement ?? getEditableElement(editor);
+      const selection = doc.getSelection();
+
+      if (
+        !selection?.focusNode ||
+        !targetEditable?.contains(selection.focusNode)
+      ) {
+        return;
+      }
+
+      scheduleReveal(Date.now() < shrinkSettlingUntil ? 200 : 0);
+    };
+
+    if (viewport.height < view.innerHeight - 100) {
+      shrinkHeight = view.innerHeight;
+      shrinkSettlingUntil = Date.now() + 1200;
+      scheduleReveal(500);
+    } else {
+      reveal();
+    }
+    doc.addEventListener('selectionchange', onSelectionChange);
+    viewport.addEventListener('scroll', onViewportScroll);
+    viewport.addEventListener('resize', onResize);
+
+    return () => {
+      globalThis.clearTimeout(revealTimer);
+      doc.removeEventListener('selectionchange', onSelectionChange);
+      viewport.removeEventListener('scroll', onViewportScroll);
+      viewport.removeEventListener('resize', onResize);
+    };
+  }, [editableElement, editor, open]);
+
+  const portalRoot =
+    resolveOverlayPortalContainer(editableElement) ?? ownerDoc?.body ?? null;
+
+  if (!open || !portalRoot) return null;
+
+  const toolbarStyle = {
+    '--keyboard-toolbar-left': `${bounds.insetLeft}px`,
+    '--keyboard-toolbar-right': `${bounds.insetRight}px`,
+    maxWidth: bounds.maxWidth > 0 ? bounds.maxWidth : undefined,
+    top: bounds.top,
+  } as React.CSSProperties;
+
+  return createPortal(
+    <KeyboardToolbarContext.Provider value>
+      <KeyboardToolbarMenuSideContext.Provider value={bounds.menuSide}>
+        <Toolbar
+          ref={barRef}
+          aria-label="Formatting toolbar"
+          data-editor-keep-selection-visible=""
+          data-slot="keyboard-toolbar"
+          onOverlayOpenChange={setOwnedOverlayOpen}
+          style={toolbarStyle}
+          className={cn(
+            'fixed right-[max(var(--keyboard-toolbar-right,0.5rem),env(safe-area-inset-right))] left-[max(var(--keyboard-toolbar-left,0.5rem),env(safe-area-inset-left))] z-50 mx-auto no-scrollbar w-fit touch-pan-x overflow-x-auto overscroll-none rounded-full border border-border/80 bg-popover/90 px-2 whitespace-nowrap shadow-lg backdrop-blur-md [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
+            bounds.keyboardOpen
+              ? '-translate-y-full'
+              : '-translate-y-[calc(100%+env(safe-area-inset-bottom))]',
+            bounds.shortViewport ? 'min-h-10 py-0.5' : 'min-h-11 py-1'
+          )}
+        >
+          {children}
+        </Toolbar>
+      </KeyboardToolbarMenuSideContext.Provider>
+    </KeyboardToolbarContext.Provider>,
+    portalRoot
+  );
+}
+
+function sameRange(a: Range | null, b: Range | null): boolean {
+  return (
+    a !== null &&
+    b !== null &&
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset
+  );
+}
+
+function TextFloatingToolbar({
+  children,
+  editableElement,
+  showInReadOnly,
+}: {
+  children: React.ReactNode;
+  editableElement: HTMLElement | null;
+  showInReadOnly: boolean;
+}) {
+  const editor = useEditor();
+  const editorFocused = useEditorFocused();
+  const readOnly = useEditorReadOnly();
+  const yieldState = useFloatingToolbarYielded('desktop');
+  const [selectionRange, setSelectionRange] = React.useState<Range | null>(
+    null
+  );
+  const latestSelectionRef = React.useRef<Range | null>(null);
+  const lastNonNullSelectionRef = React.useRef<Range | null>(null);
+  const [dismissed, setDismissed] = React.useState(false);
+  const dismissedRangeRef = React.useRef<Range | null>(null);
+  const suppressDismissResetRef = React.useRef(false);
+  const suppressTimerRef = React.useRef<
+    ReturnType<typeof globalThis.setTimeout> | undefined
+  >(undefined);
+  const lastDismissSeqRef = React.useRef(yieldState.dismissSeq);
+  const [mouseDownOpen, setMouseDownOpen] = React.useState<boolean | null>(
+    null
+  );
+  const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
+  const barRef = React.useRef<HTMLDivElement>(null);
+  const ownerDoc =
+    editableElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+  const barFocused = useFocusWithin(barRef, { doc: ownerDoc });
+
+  useIsomorphicLayoutEffect(() => {
+    if (yieldState.dismissSeq !== lastDismissSeqRef.current) {
+      lastDismissSeqRef.current = yieldState.dismissSeq;
+      const rangeToDismiss =
+        latestSelectionRef.current ?? lastNonNullSelectionRef.current;
+
+      if (rangeToDismiss) {
+        dismissedRangeRef.current = rangeToDismiss.cloneRange();
+        setDismissed(true);
+      }
+    }
+  }, [yieldState.dismissSeq]);
+
+  React.useEffect(
+    () => () => {
+      globalThis.clearTimeout(suppressTimerRef.current);
+    },
+    []
+  );
+
+  // WebKit clears the DOM selection when an owned overlay takes focus, so the overlay or focused bar holds the toolbar.
+  const open =
+    !yieldState.yielded &&
+    (!readOnly || showInReadOnly) &&
+    mouseDownOpen !== false &&
+    (ownedOverlayOpen ||
+      (barFocused && !dismissed) ||
+      (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
+  const openStateRef = React.useRef(open);
+  const holdSelectionRef = React.useRef(
+    barFocused || ownedOverlayOpen || yieldState.dismissActive
+  );
+
+  React.useEffect(() => {
+    openStateRef.current = open;
+  }, [open]);
+
+  useIsomorphicLayoutEffect(() => {
+    holdSelectionRef.current =
+      barFocused || ownedOverlayOpen || yieldState.dismissActive;
+  }, [barFocused, ownedOverlayOpen, yieldState.dismissActive]);
+
+  React.useEffect(() => {
+    const editable = editableElement ?? getEditableElement(editor);
+    const doc = editable?.ownerDocument;
+    const view = doc?.defaultView;
+
+    if (!editable || !doc) return undefined;
+
+    const NodeCtor = view?.Node ?? Node;
+    const ElementCtor = view?.Element ?? Element;
+    let releaseFrame = 0;
+
+    const cancelPendingRelease = () => {
+      if (releaseFrame) {
+        view?.cancelAnimationFrame(releaseFrame);
+        releaseFrame = 0;
+      }
+    };
+
+    const readSelection = () => {
+      const root = editable.getRootNode() as Document | ShadowRoot;
+      const selection =
+        'getSelection' in root ? root.getSelection() : doc.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const next =
+        range &&
+        !range.collapsed &&
+        selection?.toString() &&
+        editable.contains(range.startContainer) &&
+        editable.contains(range.endContainer)
+          ? range
+          : null;
+      const same =
+        latestSelectionRef.current === null
+          ? next === null
+          : sameRange(latestSelectionRef.current, next);
+
+      if (!same) {
+        const cloned = next ? next.cloneRange() : null;
+
+        latestSelectionRef.current = cloned;
+        if (cloned) {
+          lastNonNullSelectionRef.current = cloned;
+        } else if (
+          !holdSelectionRef.current &&
+          !suppressDismissResetRef.current
+        ) {
+          lastNonNullSelectionRef.current = null;
+        }
+        setSelectionRange(cloned);
+
+        if (suppressDismissResetRef.current) {
+          if (cloned) {
+            dismissedRangeRef.current = cloned;
+          }
+        } else if (!cloned || !sameRange(dismissedRangeRef.current, cloned)) {
+          dismissedRangeRef.current = null;
+          setDismissed(false);
+        }
+      }
+    };
+
+    const isInsideEditor = (target: EventTarget | null) => {
+      if (!(target instanceof NodeCtor)) return false;
+      if (editable.contains(target)) return true;
+
+      const container = editable.closest('[data-slot="editor-container"]');
+
+      return !!container?.contains(target);
+    };
+
+    const isInsideToolbar = (target: EventTarget | null) =>
+      target instanceof NodeCtor && !!barRef.current?.contains(target);
+
+    const isIgnoredExternal = (target: EventTarget | null) =>
+      target instanceof ElementCtor &&
+      !isInsideEditor(target) &&
+      !!target.closest('[class~="ignore-click-outside/toolbar"]');
+
+    const finishPointerPress = () => {
+      cancelPendingRelease();
+      readSelection();
+      setMouseDownOpen(null);
+    };
+
+    const onPointerDown = (event: MouseEvent | PointerEvent) => {
+      if (event.button !== 0 || event.ctrlKey) return;
+
+      cancelPendingRelease();
+
+      if (isInsideToolbar(event.target) || isIgnoredExternal(event.target)) {
+        setMouseDownOpen(openStateRef.current);
+
+        return;
+      }
+
+      setMouseDownOpen(
+        isInsideEditor(event.target) ? false : openStateRef.current
+      );
+
+      if (!latestSelectionRef.current && !suppressDismissResetRef.current) {
+        dismissedRangeRef.current = null;
+        setDismissed(false);
+      }
+    };
+
+    const onPointerUp = () => {
+      // Clicking inside an existing selection collapses it in the browser's
+      // default mouseup action after listeners run, so defer revealing until
+      // the next animation frame when a selection was active at release.
+      if (latestSelectionRef.current && view?.requestAnimationFrame) {
+        cancelPendingRelease();
+        releaseFrame = view.requestAnimationFrame(() => {
+          releaseFrame = 0;
+          readSelection();
+          setMouseDownOpen(null);
+        });
+
+        return;
+      }
+
+      finishPointerPress();
+    };
+
+    // Outside-click popover closes return focus to the editor when the clicked
+    // target is non-focusable; suppress the restored expanded selection so the
+    // floating toolbar doesn't pop open over the document until the next change.
+    const onEditableFocusIn = () => {
+      if (
+        !doc.documentElement?.hasAttribute('data-editor-outside-focus-restore')
+      ) {
+        return;
+      }
+
+      dismissedRangeRef.current =
+        latestSelectionRef.current?.cloneRange() ??
+        lastNonNullSelectionRef.current?.cloneRange() ??
+        null;
+      setDismissed(true);
+      suppressDismissResetRef.current = true;
+      globalThis.clearTimeout(suppressTimerRef.current);
+      suppressTimerRef.current = globalThis.setTimeout(() => {
+        readSelection();
+        suppressDismissResetRef.current = false;
+        suppressTimerRef.current = undefined;
+        if (!latestSelectionRef.current) {
+          dismissedRangeRef.current = null;
+          setDismissed(false);
+        }
+      }, 0);
+    };
+
+    editable.addEventListener('focusin', onEditableFocusIn, true);
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('mousedown', onPointerDown);
+    doc.addEventListener('pointerup', onPointerUp);
+    doc.addEventListener('mouseup', onPointerUp);
+    doc.addEventListener('pointercancel', finishPointerPress);
+    doc.addEventListener('selectionchange', readSelection);
+    view?.addEventListener('blur', finishPointerPress);
+    readSelection();
+
+    return () => {
+      cancelPendingRelease();
+      editable.removeEventListener('focusin', onEditableFocusIn, true);
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('mousedown', onPointerDown);
+      doc.removeEventListener('pointerup', onPointerUp);
+      doc.removeEventListener('mouseup', onPointerUp);
+      doc.removeEventListener('pointercancel', finishPointerPress);
+      doc.removeEventListener('selectionchange', readSelection);
+      view?.removeEventListener('blur', finishPointerPress);
+    };
+  }, [editableElement, editor]);
+
+  if (!open) return null;
+
+  return (
+    <PositionedFloatingToolbar
+      barFocused={barFocused}
+      barRef={barRef}
+      editableElement={editableElement}
+      ownedOverlayOpen={ownedOverlayOpen}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          const el = barRef.current;
+          const doc = el?.ownerDocument;
+          const NodeCtor = doc?.defaultView?.Node ?? Node;
+          const returningFocus =
+            !!el &&
+            !!doc &&
+            doc.activeElement instanceof NodeCtor &&
+            el.contains(doc.activeElement);
+
+          dismissedRangeRef.current =
+            latestSelectionRef.current?.cloneRange() ??
+            selectionRange?.cloneRange() ??
+            lastNonNullSelectionRef.current?.cloneRange() ??
+            null;
+          setDismissed(true);
+
+          if (returningFocus) {
+            // Focus restoration re-exports the editor selection synchronously or on the next selectionchange tick.
+            suppressDismissResetRef.current = true;
+            globalThis.clearTimeout(suppressTimerRef.current);
+            focusEditor(editor);
+            suppressTimerRef.current = globalThis.setTimeout(() => {
+              suppressDismissResetRef.current = false;
+              suppressTimerRef.current = undefined;
+            }, 0);
+          }
+
+          return;
+        }
+
+        suppressDismissResetRef.current = false;
+        dismissedRangeRef.current = null;
+        setDismissed(false);
+      }}
+      onOverlayOpenChange={setOwnedOverlayOpen}
+    >
+      {children}
+    </PositionedFloatingToolbar>
+  );
+}
+
+function PositionedFloatingToolbar({
+  barFocused,
+  barRef,
+  children,
+  editableElement,
+  onOpenChange,
+  onOverlayOpenChange,
+  ownedOverlayOpen,
+}: {
+  barFocused: boolean;
+  barRef: React.RefObject<HTMLDivElement | null>;
+  children: React.ReactNode;
+  editableElement: HTMLElement | null;
+  onOpenChange: (open: boolean) => void;
+  onOverlayOpenChange: (open: boolean) => void;
+  ownedOverlayOpen: boolean;
+}) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const modelCollapsed = useEditorSelector(
+    (current) => {
+      const r = rangeOf(selectionOf(current));
+      return !r || isCollapsed(r);
+    },
+    { dependsOn: 'selection' }
+  );
+  const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
+  const editableRef = React.useMemo(
+    () => ({ current: editableElement ?? getEditableElement(editor) }),
+    [editableElement, editor]
+  );
+  const geometry = useSelectionGeometry({ editableRef });
+  const collapsed = !readOnly && modelCollapsed;
+  const expandedGeometry =
+    !collapsed && geometry && geometry.rects.length > 0 ? geometry : null;
+  const lastGeometryRef = React.useRef<RangeGeometry | null>(null);
+  const [heldGeometry, setHeldGeometry] = React.useState<RangeGeometry | null>(
+    null
+  );
+  const holdPosition = ownedOverlayOpen || barFocused;
+
+  useIsomorphicLayoutEffect(() => {
+    if (expandedGeometry) {
+      lastGeometryRef.current = expandedGeometry;
+    }
+    if (holdPosition) {
+      const next = expandedGeometry ?? lastGeometryRef.current;
+
+      setHeldGeometry((prev) => (prev === next ? prev : next));
+    } else {
+      setHeldGeometry((prev) => (prev === null ? prev : null));
+    }
+  }, [expandedGeometry, holdPosition]);
+
+  const activeGeometry =
+    expandedGeometry ?? (holdPosition ? heldGeometry : null);
+  const floating = useFloatingRect(activeGeometry, {
+    anchor: editableElement,
+    boundary: 'canvas',
+    hideWhenClipped: !holdPosition,
+    middleware: FLOATING_TOOLBAR_MIDDLEWARE,
+    onOpenChange,
+    open: true,
+    placement: 'top',
+    shiftCrossAxis: true,
+    strategy: 'fixed',
+  });
+  const dismiss = useDismiss(floating.context, {
+    escapeKey: !ownedOverlayOpen,
+    outsidePress: (event) => {
+      const ElementCtor =
+        floating.elements.floating?.ownerDocument.defaultView?.Element;
+      const { target } = event;
+      return (
+        !ElementCtor ||
+        !(target instanceof ElementCtor) ||
+        !target.closest('[class~="ignore-click-outside/toolbar"]')
+      );
+    },
+  });
+  const { getFloatingProps } = useInteractions([dismiss]);
+  const ref = useComposedRef(floating.refs.setFloating, setFloatingEl, barRef);
+
+  useToolbarKeyboardShortcut(floatingEl, 'floating', {
+    onEscape: () => onOpenChange(false),
+    overlayOpen: ownedOverlayOpen,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const el = floatingEl;
+
+    if (!el) return undefined;
+
+    return () => {
+      const doc = el.ownerDocument;
+      const NodeCtor = doc.defaultView?.Node ?? Node;
+
+      if (
+        doc.activeElement instanceof NodeCtor &&
+        el.contains(doc.activeElement)
+      ) {
+        focusEditor(editor);
+      }
+    };
+  }, [editor, floatingEl]);
+
+  if (!floating.portalRoot || (collapsed && !holdPosition)) return null;
+
+  // A scrolling editor container clips absolute descendants, so the bar renders in the resolved portal root.
+  return createPortal(
+    <Toolbar
+      {...getFloatingProps()}
+      ref={ref}
+      aria-label="Formatting toolbar"
+      data-editor-keep-selection-visible=""
+      data-floating-toolbar=""
+      data-slot="floating-toolbar"
+      onOverlayOpenChange={onOverlayOpenChange}
+      style={floating.style}
+      className="fixed z-50 no-scrollbar flex w-fit max-w-[calc(100vw-1rem)] animate-none [scrollbar-width:none] items-center overflow-x-auto rounded-lg border border-border bg-popover p-1 whitespace-nowrap opacity-100 shadow-md transition-none print:hidden [&::-webkit-scrollbar]:hidden"
+    >
+      {children}
+    </Toolbar>,
+    floating.portalRoot
+  );
+}

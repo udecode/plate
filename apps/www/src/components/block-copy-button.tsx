@@ -1,9 +1,8 @@
 'use client';
 
+import { CheckIcon, ClipboardIcon } from '@radix-ui/react-icons';
 import type { ComponentProps } from 'react';
 import * as React from 'react';
-
-import { CheckIcon, ClipboardIcon } from '@radix-ui/react-icons';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -29,13 +28,15 @@ export function BlockCopyButton({
   const [hasCopied, setHasCopied] = React.useState(false);
 
   React.useEffect(() => {
-    if (!hasCopied) return;
+    if (!hasCopied) return undefined;
 
     const timeout = setTimeout(() => {
       setHasCopied(false);
     }, 2000);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+    };
   }, [hasCopied]);
 
   return (

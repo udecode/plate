@@ -5,12 +5,25 @@ description: Install, customize, and sync copied Plate UI components.
 
 Plate UI is the copied component layer for Plate. Use the shadcn CLI for the
 fastest setup, or install components manually when you need more control.
+Upgrading from Plate v53? See [Upgrade to v54](/docs/migration-v54).
 
-## CLI Installation (Recommended)
+## CLI installation (recommended)
 
 This is the fastest way to integrate Plate UI's core dependencies and base styles.
 
 <Steps>
+
+### Configure the `@plate` registry
+
+Add `@plate` with `{style}` to your `components.json` so shadcn resolves your UI base (`ui-sdk`, `base`, or `radix`) and icon library:
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
 
 ### Install Plate UI
 
@@ -22,16 +35,80 @@ This is the fastest way to integrate Plate UI's core dependencies and base style
 npx shadcn@latest add @plate/plate-ui
 ```
 
-### Basic Usage 
+The command also adds the [editor color](#editor-color) to your global stylesheet.
 
-With Plate UI's core installed, proceed to the guide specific to your framework:
+### Basic usage
 
-*   **[Next.js Guide](./next)** - For server-side rendered applications (Next, Remix, etc.)
-*   **[React Guide](./react)** - For single-page applications (Vite, React Router, etc.)
+With Plate UI's core installed, follow [Installation](/docs/installation) to wire `useCreateEditor`, `<EditorRoot>`, and `<Editor>` in Next.js, Vite, TanStack Start, or React Router.
 
 </Steps>
 
-## Manual Installation
+## Styles and icons
+
+Plate UI items match the style and icon library in your `components.json`, as shadcn's own components do.
+
+Base and style matching needs a Plate registry URL that holds `{style}`, because the CLI puts your style only into such a URL. Set it in `components.json`:
+
+```json title="components.json"
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+- A `ui-sdk-*` style, such as `ui-sdk-nova` (default), installs UI SDK files, a `base-*` style, such as `base-nova`, installs Base UI files, and a `radix-*` style, such as `radix-luma`, installs Radix files. Each file uses your style's classes.
+- A `ui-sdk-*`, `base-*`, or `radix-*` style that Plate does not serve yet installs the Nova files of its base.
+- In a `ui-sdk-*`, `base-*`, or `radix-*` style, icons come from your icon library: Lucide, Tabler, Hugeicons, Phosphor, or Remix Icon.
+- The older styles `new-york`, `new-york-v4`, and `default` install the Radix Nova files with Lucide icons.
+- Plate UI needs Tailwind v4. Installing `@plate/plate-ui` also adds `@layer ui-sdk;` to your global stylesheet so Tailwind utilities win over `@ui-sdk/core` styles across all three bases. In a Tailwind v3 app, such as one on shadcn's `default` style, the copied files and the editor color do not work.
+- Toolbar buttons use your project's own `toggle` and `tooltip` components.
+
+Plate serves no files for shadcn's React Aria base, so an item fails to install in an `aria-*` style.
+
+## Editor color
+
+Plate UI paints the editor's text selection, caret, block selection and drop line with the Tailwind color `editor-primary`. Installing `@plate/plate-ui` adds it to your global stylesheet:
+
+```css title="app/globals.css"
+@theme inline {
+  --color-editor-primary: var(--editor-primary, var(--primary));
+}
+```
+
+The color needs Tailwind v4. It follows shadcn's `--primary`, so a shadcn theme recolors the editor too.
+
+To give the editor a color of its own, add `--editor-primary` to your stylesheet. The install does not add it. A value in `:root` also applies in dark mode unless `.dark` sets its own:
+
+```css title="app/globals.css"
+:root {
+  --editor-primary: oklch(0.623 0.214 259.815);
+}
+
+.dark {
+  --editor-primary: oklch(0.707 0.165 254.624);
+}
+```
+
+An app without shadcn's theme has no `--primary`, so it must set `--editor-primary`.
+
+### Suggestion and diff colors
+
+Components that need review colors install their own color items into your global stylesheet:
+
+- `@plate/suggestion` installs `@plate/suggestion-colors`, which declares `--editor-suggestion-1` through `--editor-suggestion-7` in `:root` and `.dark` and registers each slot in `@theme inline`.
+- `@plate/diff` installs `@plate/diff-colors`, which declares `--editor-insert` in `:root` and `.dark` and registers `editor-insert` and `editor-delete` in `@theme inline`:
+
+```css title="app/globals.css"
+@theme inline {
+  --color-editor-insert: var(--editor-insert);
+  --color-editor-delete: var(--editor-delete, var(--destructive));
+}
+```
+
+`editor-delete` follows shadcn's `--destructive`. To customize delete colors apart from `--destructive`, set `--editor-delete` in `:root` and `.dark`. If your theme uses a low-luminance dark `--destructive`, set `--editor-delete` in `.dark` so diff titles stay readable. Re-adding `@plate/suggestion`, `@plate/suggestion-colors`, `@plate/diff`, or `@plate/diff-colors` alone keeps your edited values.
+
+## Manual installation
 
 If you prefer a step-by-step approach or are not using the shadcn CLI, follow these steps:
 
@@ -44,142 +121,128 @@ npm install platejs
 ```
 
 <Callout type="note" title="Plugin Dependencies">
-  When manually installing Plate, you'll need to add the specific packages for each plugin you want to use. For example, if you want to use the `AIMenu` component, you would need `@platejs/ai` and its dependencies. Check each component's documentation for its required packages, or use the CLI to automatically install the required packages.
+  Plate features live at `platejs/*` import subpaths. Install the optional peer
+  libraries required by the features you use. For example, AI needs
+  `@ai-sdk/react`, `ai`, and the Markdown peer libraries. Each feature page
+  lists its peers; the CLI installs them with copied components.
 </Callout>
 
-### Configure CSS Variables
+### Add the editor color
 
-Add the following CSS variables to your global stylesheet:
+Add the editor color to your global stylesheet:
 
 ```css title="app/globals.css"
-:root {
-  /* Base brand color for Plate UI components */
-  --brand: oklch(0.623 0.214 259.815);
-}
-
-.dark {
-  --brand: oklch(0.707 0.165 254.624);
+@theme inline {
+  --color-editor-primary: var(--editor-primary, var(--primary));
 }
 ```
 
-### Add Components
+Without shadcn's theme, also set `--editor-primary`, as [Editor color](#editor-color) shows.
 
-With Plate UI's core installed, you can now add individual Plate UI components to build your editor interface. For example, to add the `FixedToolbar` and a `MarkToolbarButton`:
+### Add components
+
+With Plate UI's core installed, you can now add individual Plate UI components to build your editor interface. For example, to add `Editor`, `FixedToolbar`, and `MarkToolbarButton`:
 
 ```bash
-npx shadcn@latest add @plate/fixed-toolbar @plate/mark-toolbar-button
+npx shadcn@latest add @plate/editor @plate/fixed-toolbar @plate/mark-toolbar-button
 ```
 
 Import and use them in your editor:
 
 ```tsx showLineNumbers title="components/editor.tsx"
-import { Plate } from "platejs/react";
-import { FixedToolbar } from "@/components/ui/fixed-toolbar";
-import { MarkToolbarButton } from "@/components/ui/mark-toolbar-button";
+import { BoldPlugin } from "platejs";
+import { EditorRoot } from "platejs/react";
+import { Editor, EditorContainer, EditorFrame } from "@/components/editor/editor";
+import { FixedToolbar } from "@/components/editor/fixed-toolbar";
+import { MarkToolbarButton } from "@/components/editor/mark-toolbar-button";
 // ... other imports
 
 export function MyEditor() {
   // ... editor setup
   return (
-    <Plate editor={editor}>
-      <FixedToolbar>
-        <MarkToolbarButton nodeType="bold" tooltip="Bold">B</MarkToolbarButton>
-        {/* ... other toolbar buttons ... */}
-      </FixedToolbar>
-      {/* ... Editor component ... */}
-    </Plate>
+    <EditorRoot editor={editor}>
+      <EditorFrame className="h-[650px]">
+        <FixedToolbar>
+          <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">B</MarkToolbarButton>
+          {/* ... other toolbar buttons ... */}
+        </FixedToolbar>
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
   );
 }
 ```
 
-Explore the available [UI Components](/docs/components) and [Plugin Components](/docs/plugin-components) to customize your editor nodes (like paragraphs, headings, etc.) and build a feature-rich editing experience.
+Explore the available [UI Components](/docs/plugins#ui-primitives) and [Plugin Components](/docs/plugin-components) to customize your editor nodes (like paragraphs, headings, etc.) and build a feature-rich editing experience.
 
-### Basic Usage 
+### Basic usage
 
-With Plate UI's core installed, proceed to the guide specific to your framework:
-
-*   **[Next.js Guide](./next)** - For server-side rendered applications (Next, Remix, etc.)
-*   **[React Guide](./react)** - For single-page applications (Vite, React Router, etc.)
+With Plate UI's core installed, follow [Installation](/docs/installation) to wire `useCreateEditor`, `<EditorRoot>`, and `<Editor>` in Next.js, Vite, TanStack Start, or React Router.
 
 </Steps>
 
 ## Sync copied files
 
-Plate UI components live in your app after installation. Use this workflow when
-an agent needs to merge upstream registry file changes into local copies while
-keeping app-specific edits.
-
-For release review, use [Releases](/docs/releases). For scoped sync data, use
-the raw registry JSON.
-
-<Steps>
-
-### Install the skill
+Plate UI components live in your app after installation. Run `plate sync` to
+merge upstream registry updates into local copies while preserving your edits:
 
 ```bash
-npx skills add sync-plate-ui
+npx @platejs/cli sync @plate/<name>
 ```
 
-### Pick the JSON source
+`plate sync` resolves path aliases from `components.json` and `tsconfig.json`,
+records transformed output hashes in `.plate-ui-sync/last-sync.json`,
+auto-updates untouched files, auto-merges non-overlapping edits when a recorded
+base exists, and writes upstream unified diffs under `.plate-ui-sync/review/`
+whenever edits overlap or a file has no baseline yet. After merging a review
+diff, run `npx @platejs/cli sync --accept` to advance the baseline, or run
+`npx @platejs/cli sync --check` in CI to detect drift.
 
-Use the index for ordered update events. Use the component map when you need the
-events for one copied registry item.
+Upgrading from Plate v53 to v54? Follow [Upgrade to v54](/docs/migration-v54).
 
-- [Index JSON](/registry/changelog/index.json)
-- [Components JSON](/registry/changelog/components.json)
+For release review, see [Releases](/docs/releases). Coding agents can also read
+the raw registry changelog feeds directly:
 
-### Prompt your agent
+- [Index JSON](/registry/changelog/index.json) for ordered Plate UI update events.
+- [Components JSON](/registry/changelog/components.json) to find events by registry item.
 
-```text
-Use sync-plate-ui to sync code-block-node from:
-https://platejs.org/registry/changelog/index.json
-```
-
-</Steps>
-
-### Agent contract
-
-- Use `/registry/changelog/index.json` for ordered Plate UI update events.
-- Use `/registry/changelog/components.json` to find events by registry item.
-- Open event JSON for the PR, release dependency, target files, and migration
-  notes.
-- Merge upstream file changes into the app copy; keep intentional local changes.
-
-## Component Types
+## Component types
 
 When installing Plate UI components, you'll encounter different types of components with consistent naming patterns. Here's what they mean:
 
-### Feature Kits
+### Feature kits
 
-Feature kits are the easiest way to add complete functionality to your editor. They bundle all necessary plugin configurations, UI components (including node renderers and toolbar items), and their underlying npm dependencies for a specific feature.
+Feature kits bundle a plugin's React configuration, copied UI components (node renderers and toolbar items), input rules, shortcuts, and npm dependencies into one array you spread into `useCreateEditor({ plugins })`. Install any kit with `npx shadcn@latest add @plate/<name>` (for example `basic-blocks`, `basic-marks`, `table`, `code-block`, `list`, `media`, `ai`, `dnd`, or `editor-basic`) and edit the copied file under `components/editor/` directly. Static server companions (`*-static`, such as `basic-blocks-static`) wire base plugins without `platejs/react` imports.
 
 ```bash
 # Install the complete AI feature suite, including configuration and UI
-npx shadcn@latest add @plate/ai-kit
+npx shadcn@latest add @plate/ai
 
 # Install drag and drop functionality with all its parts
-npx shadcn@latest add @plate/dnd-kit
+npx shadcn@latest add @plate/dnd
 ```
 
 <Callout type="note">
-  When in doubt about what individual components you need, start with a feature kit. It's designed to provide a working feature out-of-the-box. You can always customize or remove parts later.
+  When in doubt about what individual components you need, start with a feature kit. It's designed to provide a working feature by default. You can always customize or remove parts later.
 </Callout>
 
 ### Components
 
-#### Node Components
+#### Node components
 
 These components are responsible for rendering specific types of content (elements or leaves) in your editor. If you need to create your own or customize existing ones, see the [Plugin Components guide](/docs/plugin-components).
 
 ```bash
 # Install the component for rendering blockquotes
-npx shadcn@latest add @plate/blockquote-node
+npx shadcn@latest add @plate/blockquote
 
 # Install the component for rendering code text
-npx shadcn@latest add @plate/code-node
+npx shadcn@latest add @plate/code
 ```
 
-#### Toolbar Components
+#### Toolbar components
 
 Toolbar components add interactive controls like buttons and dropdowns to your editor's toolbar.
 
@@ -194,7 +257,7 @@ npx shadcn@latest add @plate/ai-toolbar-button
 npx shadcn@latest add @plate/font-color-toolbar-button
 ```
 
-#### Other Components
+#### Other components
 
 Finally, Plate UI includes more advanced editor components as overlays, menus, block wrappers, etc.
 
@@ -202,15 +265,15 @@ Finally, Plate UI includes more advanced editor components as overlays, menus, b
 # Install a menu for AI features
 npx shadcn@latest add @plate/ai-menu
 
-# Install a draggable component for reordering blocks
-npx shadcn@latest add @plate/block-draggable
+# Install a floating toolbar for text selections
+npx shadcn@latest add @plate/floating-toolbar
 ```
 
 These components are typically included as part of their respective Feature Kits but can be installed individually for custom setups.
 
-### Editor Templates
+### Editor templates
 
-These are pre-configured editor setups, often tailored for specific use cases or as a comprehensive starting point. You can explore all available [Editor Templates](/editors).
+These are pre-configured editor setups, configured for common editor setups as a ready starting point. You can explore and customize available [Editor Presets](/create).
 
 ```bash
 # Install an AI-enabled editor template
@@ -220,7 +283,7 @@ npx shadcn@latest add @plate/editor-ai
 npx shadcn@latest add @plate/editor-basic
 ```
 
-### API Routes
+### API routes
 
 These items provide server-side components or API route handlers necessary for certain features.
 
@@ -228,20 +291,22 @@ These items provide server-side components or API route handlers necessary for c
 # Install AI-related API routes
 npx shadcn@latest add @plate/ai-api
 
-# Install file upload API routes (e.g., for UploadThing)
-npx shadcn@latest add @plate/media-uploadthing-api
+# Install a complete persistent upload provider
+npx shadcn@latest add @plate/upload-r2
+npx shadcn@latest add @plate/upload-s3
 ```
+
+Choose one persistent provider. Each item installs `@plate/upload` and the
+shared gateway policy. Use `@plate/upload-browser` for browser-local demos,
+or install `@plate/files-api` directly when building a custom provider recipe.
+Persistent routes need storage credentials and an application access policy.
+See [Upload Files](/docs/upload) before accepting upload requests.
 
 ### Documentation
 
-Documentation files for various Plate features, guides, and API references can also be added to your local project. This is especially useful for keeping version-specific documentation alongside your code and for providing context to AI tools through MCP. Learn more about [setting up local documentation](/docs/installation/docs).
+Each `platejs` release ships docs that match its version. See
+[Agents](/docs/agents) to point your coding agent at them.
 
-```bash
-# Add AI documentation
-npx shadcn@latest add @plate/ai-docs
+## Pro and Business
 
-# Add Plate Plugin documentation
-npx shadcn@latest add @plate/plugin-docs
-```
-
-These items consists of Markdown files, which can be integrated into your own documentation system or made available for local search and AI consumption.
+Plate Pro delivers copy-owned `@plate-pro/*` shadcn slices, the `Plate Space`, `Paper`, and `Plate Agent` flagship templates, `@plate-pro/playwright-suite` ([Playwright Suite](/docs/pro/slices/playwright-suite)), and the `plate-upgrade` skill for repeatable upgrades across customized Plate UI files with zero private `.npmrc` packages. Plate Business adds `plate verify` ([Plate Verify](/docs/business/verify)) for `editor`, `browser-editor`, and `browser-ime` CI checks. See [Pricing](/pricing).

@@ -1,5 +1,6 @@
 ---
 title: Footnote
+description: Insert inline footnote references linked to numbered document notes.
 docs:
   - route: /docs/markdown
     title: Markdown
@@ -7,42 +8,51 @@ docs:
     title: Navigation Feedback
 ---
 
-<ComponentPreview name="footnote-demo" />
+<ComponentPreview name="footnote-demo" caption="Click a footnote marker or insert a new footnote to jump between inline references and numbered notes." />
 
-Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitions) into dedicated Plate nodes you can insert, repair, and jump between. The reference is an inline void `<sup>`; the definition is a block at the end of the document. Paired with `MarkdownPlugin` and `remark-gfm`, references and definitions round-trip as real footnote markdown instead of fallback text.
+Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitions) into dedicated Plate nodes you can insert, repair, and jump between. The reference is an inline void `<sup>`; the definition is a block at the end of the document. With GFM turned on in `MarkdownPlugin`, references and definitions round-trip as real footnote markdown instead of fallback text.
 
 <PackageInfo>
 
 ## Features
 
 - GFM-compatible footnote references and definitions as dedicated Plate nodes.
-- One-transform insertion with automatic numeric identifier allocation.
-- `[^` inline combobox for insertion from the default UI kit.
+- Derived sequential display numbering (`literal`, `document`, or per-page `page`) with typographic formats (`decimal`, `lower-roman`, `upper-roman`, `lower-alpha`, `upper-alpha`, `symbol`) that keeps stored `ref` keys stable for CRDT sync and GFM Markdown, plus an explicit `tx.footnote.renumber()` command.
+- One-transform insertion (`Mod+Alt+F` or `tx.footnote.insert`) with automatic numeric ref allocation; press `Escape` inside a definition to jump back to its reference.
+- Typing `[^` opens an inline picker for existing footnotes or creating numeric and named (`[A-Za-z0-9_-]+`) refs.
+- Click, tap, Enter, or hover opens a preview card with Jump, inline `Edit`, and Create actions; `Mod+click` jumps directly.
+- Editable page-bottom footnote bands in Paged mode (`PagedFootnotesBand` / `createPageFootnotesLens`) and click-to-edit Tufte margin sidenotes (`TufteSidenoteLayout`).
 - Recreate a missing definition from an unresolved reference without duplicating.
-- Keep the first duplicate definition canonical; renumber later duplicates on demand.
+- Keep the first duplicate definition canonical; flag later duplicates with a `Duplicate` badge and on-demand renumbering.
 - Navigation helpers that jump between reference and definition with a landed-target flash.
+- HTML export and static pages link each reference to its note, and footnotes copied from GitHub paste as footnotes.
+- Pasted notes land at the end of the document, wherever the caret is, and colliding pasted reference-and-definition pairs remap to a free ref.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add footnote-aware markdown is with the `MarkdownKit`, which includes `MarkdownPlugin`, the footnote plugins wired for the default markdown profile, and works with [Plate UI](/docs/installation/plate-ui).
+Use `FootnoteKit` for the reference and definition components and the `[^` picker. Add `MarkdownKit` for Markdown parsing and serialization.
 
-<ComponentSource name="markdown-kit" />
+<ComponentSource name="footnote" />
 
-### Add Kit
+<ComponentSource name="markdown" />
+
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownKit } from '@/components/editor/plugins/markdown-kit';
+import { createEditor } from 'platejs';
+import { FootnoteKit } from '@/components/editor/footnote';
+import { MarkdownKit } from '@/components/editor/markdown';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
+    ...FootnoteKit,
     ...MarkdownKit,
   ],
 });
@@ -50,51 +60,62 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/footnote @platejs/markdown remark-gfm
+npm install platejs entities
 ```
 
-### Add Plugins
+### Add plugins
 
-Three plugins ship together: the inline reference, the block definition, and the combobox input. Pair them with `MarkdownPlugin` and `remark-gfm` so `[^1]` round-trips correctly.
+Add the inline reference and block definition. Turn on GFM in `MarkdownPlugin` so `[^1]` round-trips as a footnote.
 
 ```tsx
 import {
+  createEditor,
   FootnoteDefinitionPlugin,
-  FootnoteReferencePlugin,
-} from '@platejs/footnote/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import { createPlateEditor } from 'platejs/react';
-import remarkGfm from 'remark-gfm';
+  FootnotePlugin,
+} from 'platejs';
+import { MarkdownPlugin } from 'platejs/markdown';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    FootnoteReferencePlugin,
+    FootnotePlugin,
     FootnoteDefinitionPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkGfm],
-      },
-    }),
+    MarkdownPlugin.configure({ syntax: { gfm: true } }),
   ],
 });
 ```
 
-`FootnoteReferencePlugin` pulls in `FootnoteInputPlugin` automatically — that's the inline void rendered while the reader is typing inside the `[^` combobox.
-
-### Insert a Footnote
-
-Call `tf.insert.footnote` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so the reader can start writing:
+Mount `FootnoteCombobox` in the plugin's `afterEditable` slot to open the picker when the reader types `[^`:
 
 ```tsx
-editor.tf.insert.footnote();
+import { createEditor, FootnotePlugin } from 'platejs';
+import { slotView } from 'platejs/react';
+
+import { FootnoteCombobox } from '@/components/editor/footnote';
+
+createEditor({
+  plugins: [
+    FootnotePlugin,
+    slotView('afterEditable', FootnoteCombobox),
+  ],
+});
+```
+
+### Insert a footnote
+
+Press `Mod+Alt+F` (`Cmd+Option+F` on macOS, `Ctrl+Alt+F` on Windows/Linux) or call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so you can start writing. Press `Escape` inside any definition (in Pageless or Paged mode) to jump back to its inline reference:
+
+```tsx
+import { footnoteInsert } from 'platejs';
+
+editor.update((tx) => footnoteInsert(tx));
 ```
 
 When the selection is expanded, the expanded fragment seeds the definition body so you can select text and "footnote-ify" it in one shot.
@@ -102,394 +123,555 @@ When the selection is expanded, the expanded fragment seeds the definition body 
 Pass `focusDefinition: false` when the reference should stay inline (for example, inside a larger template):
 
 ```tsx
-editor.tf.insert.footnote({ focusDefinition: false });
+import { footnoteInsert } from 'platejs';
+
+editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
 ```
 
-Pass `identifier` to reuse an existing identifier; the transform skips creating a duplicate definition when one already exists.
+Pass `ref` to reuse an existing ref; the transform skips creating a duplicate definition when one already exists.
 
-### Repair an Unresolved Reference
+### Configure numbering and format
 
-When a reference points at an identifier with no definition (e.g. pasted from elsewhere), use `tf.footnote.createDefinition` to create just the definition — without inserting another reference:
+Stored `ref` strings stay immutable on every edit so collaborative sync peers and named GFM references (`[^note]`) never collide. `FootnotePlugin` defaults to `numbering: 'literal'` (showing stored `ref` directly), while `FootnoteKit` and `BaseFootnoteKit` default to `numbering: 'document'` (deriving reading-order labels `1, 2, 3` even when you insert a footnote ahead of `[1]`).
+
+Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` (`'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`) through `initialState`, or update them at runtime via `store.set(...)`:
 
 ```tsx
-editor.tf.footnote.createDefinition({ identifier: '3' });
+import { getPluginStore } from 'platejs';
+import { FootnotePlugin } from 'platejs';
+
+FootnotePlugin.configure({
+  initialState: {
+    numbering: 'page',
+    numberingFormat: 'symbol',
+  },
+});
+
+// Switch format at runtime without mutating document nodes:
+getPluginStore(editor, FootnotePlugin).set({ numberingFormat: 'lower-roman' });
+```
+
+In `'page'` mode with `PaginationPlugin` active, each paginated page restarts numbering at `1` (or `*`), footnotes continuing from the previous page keep their origin ordinal, and Pageless or static views fall back to `'document'` numbering. Raw Markdown surfaces that want literal `[^note]` labels override `FootnotePlugin.configure({ initialState: { numbering: 'literal' } })`.
+
+When you want to rewrite stored `ref` IDs to sequential `'1'`, `'2'`, `'3'` in a single-author session, call `tx.footnote.renumber()`. It refuses by default when `SyncPlugin` is installed (pass `{ allowSynced: true }` to override) or in suggestion (`propose`) views, pins locked or tracked-deletion ref groups so links never split, and keeps `reorderDefinitions` opt-in (`{ reorderDefinitions: true }`):
+
+```tsx
+import { footnoteRenumber } from 'platejs';
+
+editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
+```
+
+### Repair an unresolved reference
+
+When a reference points at a ref with no definition (e.g. pasted from elsewhere), use `tx.footnote.createDefinition` to create just the definition, without inserting another reference:
+
+```tsx
+import { footnoteCreateDefinition } from 'platejs';
+
+editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
 ```
 
 Pass `focus: false` when you want to leave the caret where it was:
 
 ```tsx
-editor.tf.footnote.createDefinition({ focus: false, identifier: '3' });
+import { footnoteCreateDefinition } from 'platejs';
+
+editor.update((tx) =>
+  footnoteCreateDefinition(tx, { focus: false, ref: '3' })
+);
 ```
 
-### Navigate Between Reference and Definition
+### Navigate between reference and definition
 
-`tf.footnote.focusDefinition` and `tf.footnote.focusReference` jump the selection, scroll the target into view, and flash it through [Navigation Feedback](/docs/navigation-feedback). No extra wiring needed:
-
-```tsx
-editor.tf.footnote.focusDefinition({ identifier: '3' });
-editor.tf.footnote.focusReference({ identifier: '3' });
-```
-
-When a single definition is pointed at by multiple references, pass `index` to pick which one to land on:
-
-```tsx
-editor.tf.footnote.focusReference({ identifier: '3', index: 1 });
-```
-
-Both transforms return `false` when the identifier doesn't resolve, so you can branch on stale links without throwing.
-
-### Handle Duplicate Definitions
-
-Two definitions with the same identifier is a resolvable edit state, not an error. The **first** definition in document order stays canonical; later ones are flagged as duplicates. Renumber a later duplicate with:
-
-```tsx
-const nextIdentifier = editor.tf.footnote.normalizeDuplicateDefinition({
-  path: duplicatePath,
-});
-```
-
-The transform returns the newly assigned identifier string on success, or `false` when the path isn't a duplicate definition or the requested identifier is already taken. Pass `identifier` to target a specific free identifier instead of the next available one.
-
-### Customize Rendering
-
-Swap in your own React components with `withComponent`:
+`footnoteFocusDefinition(editor, ref)` and `footnoteFocusReference(editor, ref)` from `platejs/react`
+scroll the target into view and flash it through
+[Navigation Feedback](/docs/navigation-feedback). In an editable view they also
+move the selection to the target and focus the view. In a read-only view the
+selection and focus stay where they are. Call them from the mounted editor
+returned by `useEditor()`:
 
 ```tsx
 import {
-  FootnoteDefinitionPlugin,
-  FootnoteReferencePlugin,
-} from '@platejs/footnote/react';
-import { createPlateEditor } from 'platejs/react';
+  footnoteFocusDefinition,
+  footnoteFocusReference,
+} from 'platejs/react';
 
-const editor = createPlateEditor({
+footnoteFocusDefinition(editor, { ref: '3' });
+footnoteFocusReference(editor, { ref: '3' });
+```
+
+When several references share a definition, pass `index` to choose a reference
+in document order:
+
+```tsx
+import { footnoteFocusReference } from 'platejs/react';
+
+footnoteFocusReference(editor, { ref: '3', index: 1 });
+```
+
+Both commands return `true` after navigating, and `false` for an unresolved
+target or an unmounted editor. For selection-only changes inside a transaction,
+use `tx.footnote.selectDefinition` or `tx.footnote.selectReference`; each
+returns `true` after moving the selection or `false` when unresolved.
+
+With `NavigationFeedbackPlugin.configure({ enabled: false })` in `plugins`,
+footnote navigation still scrolls to the target, and selects and focuses it in
+an editable view, without a highlight.
+
+In an editable view, hovering, clicking, tapping, or pressing Enter on a
+`FootnoteKit` reference opens a preview card showing the note's text with
+"Go to footnote", inline "Edit" (using `createPageFootnotesLens` to edit rich
+text in place without scrolling to the bottom of the document), or "Create
+definition" actions (disabled when locked). `Mod+click` jumps straight to the
+definition, creating it when missing and unlocked. Unresolved references show a
+dashed amber badge, uncited definitions show a plain label instead of a back
+link, and later duplicate definitions show a `Duplicate` badge alongside a
+"Renumber" button.
+
+In a read-only view, the `FootnoteKit` components jump on a plain click or
+Enter. A reference jumps to its note. A note's back link jumps to its reference,
+or opens a picker of its citations when several references share the note; the
+arrow keys move through the picker and Enter jumps. After a jump, focus moves to
+the target's own jump control, so Enter jumps back. Duplicate definitions still
+show the `Duplicate` badge in read-only views without the renumber button.
+
+### Handle duplicate definitions
+
+When definitions share a ref, the first definition in document order stays canonical; later ones are flagged as duplicates. Renumber a later duplicate with:
+
+```tsx
+import { footnoteNormalizeDuplicateDefinition, type NodeKey } from 'platejs';
+
+export function normalizeDuplicateFootnote(duplicateKey: NodeKey) {
+  editor.update((tx) =>
+    footnoteNormalizeDuplicateDefinition(tx, {
+      key: duplicateKey,
+    })
+  );
+}
+```
+
+The transform returns the newly assigned ref string on success, or `false` when the path isn't a duplicate definition or the requested ref is already taken. Pass `ref` to target a specific free ref instead of the next available one.
+
+### Paste notes
+
+A pasted definition lands at the end of the document, after every block already
+there and before the empty paragraph `TrailingBlockPlugin` keeps. Its references
+and the rest of the paste land at the caret, in a table cell, a quote or a list
+item as in a paragraph, and the caret ends after the pasted text. When a paste
+carries both a reference and its definition and that ref already exists in the
+document, both remap to the next free numeric ref across paragraphs, table
+cells, multi-cell selections, and pasted tables. A definition pasted on its own
+keeps its ref so you can resolve or renumber duplicates explicitly. One undo
+removes the whole paste. A definition saved inside another block stays there.
+
+Words copied from inside a note paste as words, without the note. A copy that
+covers a whole note keeps it, and a dragged note lands where it is dropped.
+
+### Round-trip Markdown
+
+With `syntax: { gfm: true }`, references serialize as `[^1]` and definitions as
+`[^1]: text`. Refs that Markdown would read as one label, such as `A` and `a`,
+are written as distinct labels. A reference whose definition is missing from the
+output reads back as text and reports a `markdown-unsupported-node` warning.
+
+### Export and paste HTML
+
+`serializeHtml` writes each reference as a link to its note, and each note with
+a back link to its first reference:
+
+```html
+<sup><a data-editor-html-footnote-ref="1" href="#fn-1" id="fnref-1">1</a></sup>
+<div data-editor-html-footnote-definition="1" id="fn-1">
+  <p>Source text</p>
+  <a data-editor-html-footnote-chrome="" href="#fnref-1">↩</a>
+</div>
+```
+
+The first main-root reference to a ref gets the id `fnref-<ref>`, and the nth
+gets `fnref-<ref>:<n>`. The main-root note gets `fn-<ref>`, and a later
+duplicate gets `fn-<ref>:<n>` with no back link. Inside a named content root,
+each id scopes by root as `fnref@<root>@<ref>` and `fn@<root>@<ref>` (with
+`:<n>` for duplicates), percent-encoding both root and ref. In both main and
+named roots, a reference without a definition and a definition without a
+reference omit `href` while keeping `data-editor-html-footnote-ref` so HTML decode
+round-trips. Pasting the HTML back gives the same references and definitions
+without the back link. Custom static definition renderers that include a
+rendered label alongside the note body should mark the label with
+`data-editor-html-footnote-chrome="label"` and wrap the note body in
+`data-editor-footnote-body` so partial copies of body text paste as plain
+paragraphs instead of empty definitions.
+
+Footnotes copied from a page GitHub rendered, such as a README or a comment,
+paste as references and root definitions with the numbers GitHub shows. A
+citation pasted without its note becomes an unresolved reference.
+
+### Static, Word, and plain-text output
+
+The `BaseFootnoteKit` static components draw each reference as a link to its
+note and give each canonical note a back link to its first reference, with the
+ids `footnoteAnchor` returns. Unresolved references and unreferenced
+definitions omit `target` and `href` in both main and named roots. `EditorStatic`
+tracks each footnote's anchor key so unchanged footnote blocks reuse across
+rerenders; if a custom static footnote component reads beyond `read.anchor`
+(such as definition text or citation counts), configure it with
+`render: { readsDocument: true }`. Word export writes native `w:footnoteReference`
+runs and a `word/footnotes.xml` part, and Word import decodes `word/footnotes.xml`
+back into `footnoteReference` and `footnoteDefinition` nodes. Plain-text
+serialization writes `[<ref>]` for references and `[<ref>]: <text>` for
+definitions.
+
+### Paged page-bottom footnotes and inline lenses
+
+When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. While the caret is in a band, the selection and every edit stay in that footnote, so blocks that the band does not show are never changed. The caret moves with a footnote that goes to another page, and `Escape` returns to its reference.
+
+Use `createPageFootnotesLens` from `platejs` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
+
+### Customize rendering
+
+Swap in your own React components with `component`:
+
+```tsx
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+
+function MyFootnoteReference(props: EditorElementProps) {
+  return <EditorElement as="sup" {...props} />;
+}
+
+function MyFootnoteDefinition(props: EditorElementProps) {
+  return <EditorElement as="div" {...props} />;
+}
+
+const editor = createEditor({
   plugins: [
-    FootnoteReferencePlugin.withComponent(MyFootnoteReference),
-    FootnoteDefinitionPlugin.withComponent(MyFootnoteDefinition),
+    FootnotePlugin,
+    nodeView({
+      component: MyFootnoteReference,
+      type: FootnotePlugin.key,
+    }),
+    FootnoteDefinitionPlugin,
+    nodeView({
+      component: MyFootnoteDefinition,
+      type: FootnoteDefinitionPlugin.key,
+    }),
   ],
 });
 ```
 
-The package owns node semantics, identifier allocation, and navigation helpers. App-level surfaces — hover previews, the `[^` combobox, slash-command entries, toolbar buttons — are built on top of the transforms and API methods below.
+The package owns node semantics, ref allocation, and navigation helpers. App-level UI such as hover previews, the `[^` combobox, slash-command entries, and toolbar buttons builds on top of the updates and API methods below.
 
 </Steps>
 
 ## Plugins
 
-### `FootnoteReferencePlugin`
+### `FootnotePlugin`
 
-Inline void node rendered as `<sup>`. Owns the `[^` combobox trigger, identifier registry, navigation transforms, and query API. Automatically includes `FootnoteInputPlugin`.
+Inline void node rendered as `<sup>`. Owns the ref registry, navigation transforms, and query API. The `[^` trigger policy (`trigger="[^"`, `triggerPreviousCharPattern={null}`) lives on `FootnoteCombobox` through [Combobox](/docs/combobox).
 
-<API name="FootnoteReferencePlugin">
-<APIOptions>
-  <APIItem name="trigger" type="RegExp | string[] | string" optional>
-    Character that opens the footnote combobox.
-    - **Default:** `'^'`
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>
-    Only trigger when the previous character matches. The default requires `[` so bare `^` in prose doesn't open the combobox.
-    - **Default:** `/^\[$/`
-  </APIItem>
-  <APIItem name="createComboboxInput" type="(trigger: string) => TElement" optional>
-    Factory for the node inserted when the combobox opens. Defaults to a `footnoteInput` element.
-  </APIItem>
-  <APIItem name="triggerQuery" type="(editor: SlateEditor) => boolean" optional>
-    Extra predicate gating the combobox. Return `false` to suppress triggering at the current selection.
-  </APIItem>
-</APIOptions>
-</API>
+
 
 ### `FootnoteDefinitionPlugin`
 
-Block node for footnote definitions. Lives at the bottom of the document and carries the identifier + body content.
+Block node for footnote definitions. Lives at the bottom of the document and carries the ref + body content.
 
-<API name="FootnoteDefinitionPlugin" />
 
-### `FootnoteInputPlugin`
 
-Inline void used as the live combobox input while the reader is typing `[^…`. Pulled in automatically by `FootnoteReferencePlugin`; add it directly only if you render the combobox yourself.
+## Reads
 
-<API name="FootnoteInputPlugin" />
+Import standalone footnote read helpers from `platejs`. Each helper accepts an `Editor` or `Transaction` as its first argument and evaluates the active snapshot directly.
 
-## API
+### `footnoteDefinition`
 
-All API methods hang off `editor.api.footnote`. Reads go through a lazy per-editor registry that rebuilds only when a footnote operation invalidates it, so hover previews and navigation stay cheap even when a single definition has many references.
+Get the first definition entry in document order for a ref.
 
-### `api.footnote.definition`
+**Parameters**
 
-Get the canonical (first-in-document-order) definition entry for an identifier.
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
+| `ref` | `string` | Footnote ref. |
 
-<API name="definition">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<TElement> | undefined">
-    Canonical definition entry, or `undefined` when nothing matches.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
 
-### `api.footnote.definitions`
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `Block<ElementNode> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
 
-Get every definition entry that shares an identifier, in document order. When duplicates exist, the first entry is canonical; later entries are duplicates.
+### `footnoteDefinitions`
 
-<API name="definitions">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<TElement>[]">
-    Definition entries in document order.
-  </APIItem>
-</APIReturns>
-</API>
+Get definition entries in document order. Pass `ref` to filter to one ref; omit `ref` (or the options object) to return every definition in the active root. When duplicates share a ref, the first entry is canonical and later entries are duplicates.
 
-### `api.footnote.definitionText`
+**Parameters**
 
-Get the plain-text content of the canonical definition. Ideal for hover previews — reads straight from live definition nodes, no copied state.
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
+| `ref` | `string` *(optional)* | Footnote ref to filter by. Omit to return all definitions. |
 
-<API name="definitionText">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="string | undefined">
-    Definition text, or `undefined` when no definition exists.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
 
-### `api.footnote.references`
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `Block<ElementNode>[]` | Definition entries in document order. |
 
-Get every reference entry that points at an identifier, in document order.
+### `footnoteReferences`
 
-<API name="references">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<TElement>[]">
-    Reference entries in document order.
-  </APIItem>
-</APIReturns>
-</API>
+Get every reference entry that points at a ref, in document order.
 
-### `api.footnote.identifiers`
+**Parameters**
 
-List every identifier that has at least one definition, in document order.
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
+| `ref` | `string` | Footnote ref. |
 
-<API name="identifiers">
-<APIReturns>
-  <APIItem name="return" type="string[]">
-    Defined identifiers.
-  </APIItem>
-</APIReturns>
-</API>
+**Returns**
 
-### `api.footnote.nextId`
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `Block<ElementNode>[]` | Reference entries in document order. |
 
-Compute the next free numeric identifier. Used by `tf.insert.footnote` when the caller doesn't supply one.
+### `footnoteRefs`
 
-<API name="nextId">
-<APIReturns>
-  <APIItem name="return" type="string">
-    Next free identifier (e.g. `'1'`, `'2'`).
-  </APIItem>
-</APIReturns>
-</API>
+List every ref that has at least one definition, in document order.
 
-### `api.footnote.isResolved`
+**Returns**
 
-Check whether an identifier has at least one definition.
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `string[]` | Defined refs. |
 
-<API name="isResolved">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when at least one definition exists for the identifier.
-  </APIItem>
-</APIReturns>
-</API>
+### `footnoteNextRef`
 
-### `api.footnote.duplicateDefinitions`
+Compute the next free numeric ref. Used by `footnoteInsert` when the caller doesn't supply one.
 
-Get every non-canonical definition entry for an identifier — that is, every definition after the first in document order.
+**Returns**
 
-<API name="duplicateDefinitions">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="NodeEntry<TElement>[]">
-    Definition entries past the canonical one.
-  </APIItem>
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `string` | Next free ref (e.g. `'1'`, `'2'`). |
 
-### `api.footnote.duplicateIdentifiers`
+### `footnoteAnchor`
 
-List every identifier that has more than one definition.
+Get the fragment id of the footnote reference or definition at a path, and the
+id it links to. Static components and the HTML encoders use the same ids.
 
-<API name="duplicateIdentifiers">
-<APIReturns>
-  <APIItem name="return" type="string[]">
-    Identifiers with duplicate definitions.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
 
-### `api.footnote.hasDuplicateDefinitions`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
+| `path` | `number[]` | Path of a footnote reference or definition. |
 
-Check whether an identifier has more than one definition.
+**Returns**
 
-<API name="hasDuplicateDefinitions">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when two or more definitions share the identifier.
-  </APIItem>
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `{ id: string; target?: string } \| undefined` | `{ id, target? }`, or `undefined` when no footnote is at `path`. A reference targets its canonical definition and a canonical definition targets its first reference. Unresolved references, uncited definitions, and later duplicate definitions omit `target` in both main and named roots. Inside a named root, ids scope as `fn@<root>@<ref>` and `fnref@<root>@<ref>`. |
 
-### `api.footnote.isDuplicateDefinition`
+### `footnoteIsDuplicateDefinition`
 
 Check whether a given definition path is a later duplicate (not the canonical one).
 
-<API name="isDuplicateDefinition">
-<APIParameters>
-  <APIItem name="path" type="number[]">
-    Path of the definition to check.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `true` when the node at `path` is a footnote definition past the canonical one.
-  </APIItem>
-</APIReturns>
-</API>
+**Parameters**
 
-## Transforms
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Reader` | Target editor, read state, or transaction. |
+| `path` | `number[]` | Path of the definition to check. |
 
-### `tf.insert.footnote`
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when the node at `path` is a footnote definition past the canonical one. |
+
+## Updates
+
+Import standalone footnote update helpers from `platejs`.
+
+### `footnoteInsert`
 
 Insert a footnote reference at the current selection, create a matching definition if one doesn't already exist, and focus the definition body.
 
 When the selection is expanded, the expanded fragment seeds the new definition body so you can convert selected prose into a footnote in one call.
 
-<API name="insert.footnote">
-<APIParameters>
-  <APIItem name="identifier" type="string" optional>
-    Reuse an existing identifier. Defaults to `api.footnote.nextId()`.
-  </APIItem>
-  <APIItem name="focusDefinition" type="boolean" optional>
-    Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="...options" type="InsertNodesOptions" optional>
-    Standard insert-nodes options (`at`, `select`, etc.) forwarded to the reference insert.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `tf.footnote.createDefinition`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `input` | `object` *(optional)* | Footnote insertion options. |
+| `input.ref` | `string` *(optional)* | Reuse an existing ref. Defaults to `footnoteNextRef(editor)`. |
+| `input.focusDefinition` | `boolean` *(optional)* | Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference. |
+| `options` | `{ at?: Point \| Span; select?: boolean }` *(optional)* | Standard reference insertion options such as `at` and `select`. |
 
-Create the missing definition for an existing identifier without inserting another reference. Returns the path of the definition — the newly created one, or the existing one when the identifier already resolves.
+### `footnoteCreateDefinition`
 
-<API name="footnote.createDefinition">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Identifier to create a definition for.
-  </APIItem>
-  <APIItem name="focus" type="boolean" optional>
-    Focus the definition body after creation.
-    - **Default:** `true`
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="number[]">
-    Path of the resolved definition.
-  </APIItem>
-</APIReturns>
-</API>
+Create the missing definition for an existing ref without inserting another reference. Returns the path of the definition: the newly created one, or the existing one when the ref already resolves.
 
-### `tf.footnote.focusDefinition`
+**Parameters**
 
-Jump the selection into the canonical definition body, scroll it into view, and flash it through Navigation Feedback.
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
+- `ref` (`string`): Ref to create a definition for.
+- `focus` (`boolean` *(optional)*):
 
-<API name="footnote.focusDefinition">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `false` when no definition resolves, `true` otherwise.
-  </APIItem>
-</APIReturns>
-</API>
+  Focus the definition body after creation.
+  - **Default:** `true`
+- `fragment` (`readonly NodeJSON[]` *(optional)*): Initial block or inline nodes used to seed the new definition body.
 
-### `tf.footnote.focusReference`
+**Returns**
 
-Jump the selection to the matching reference, scroll it into view, and flash it through Navigation Feedback.
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `number[]` | Path of the resolved definition. |
 
-<API name="footnote.focusReference">
-<APIParameters>
-  <APIItem name="identifier" type="string">
-    Footnote identifier.
-  </APIItem>
-  <APIItem name="index" type="number" optional>
-    Pick a specific reference when the definition is pointed at by several. Indexed by document order.
-    - **Default:** `0`
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="boolean">
-    `false` when the reference doesn't resolve, `true` otherwise.
-  </APIItem>
-</APIReturns>
-</API>
+### `footnoteNormalizeDuplicateDefinition`
 
-### `tf.footnote.normalizeDuplicateDefinition`
+Renumber a later duplicate definition so the canonical definition stays intact. Pass the path of the duplicate; optionally pass a specific `ref` to target, otherwise the update picks `footnoteNextRef(editor)`.
 
-Renumber a later duplicate definition so the canonical definition stays intact. Pass the path of the duplicate; optionally pass a specific `identifier` to target, otherwise the transform picks `api.footnote.nextId()`.
+**Parameters**
 
-<API name="footnote.normalizeDuplicateDefinition">
-<APIParameters>
-  <APIItem name="path" type="number[]">
-    Path of the duplicate definition to renumber.
-  </APIItem>
-  <APIItem name="identifier" type="string" optional>
-    Target identifier. Must be free. Defaults to `api.footnote.nextId()`.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="return" type="false | string">
-    The assigned identifier on success, or `false` when the path isn't a duplicate definition or the target identifier is already taken.
-  </APIItem>
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `path` | `number[]` | Path of the duplicate definition to renumber. |
+| `ref` | `string` *(optional)* | Target ref. Must be free. Defaults to `footnoteNextRef(editor)`. |
 
-## Related Docs
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `false \| string` | The assigned ref on success, or `false` when the path isn't a duplicate definition or the target ref is already taken. |
+
+### `footnoteRenumber`
+
+Rewrite stored footnote `ref` strings to canonical sequential integers (`'1'`, `'2'`, `'3'`, ...) in first-reference reading order in one undo step. Refuses (`false`) when `SyncPlugin` is installed (unless `allowSynced: true`) or in `propose` suggestion views, and pins any ref group containing locked or tracked-deletion nodes.
+
+**Parameters**
+
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
+- `allowSynced` (`boolean` *(optional)*): Allow rewriting stored refs when `SyncPlugin` is installed. Default: `false`.
+- `preserveNamed` (`boolean` *(optional)*): Keep non-numeric stored refs (such as `note`) untouched and renumber numeric refs only. Default: `false`.
+- `reorderDefinitions` (`boolean` *(optional)*): Permute unlocked root-level footnote definitions into reading order when canonical-safe (preserving nested duplicates and non-footnote blocks). Default: `false`.
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when any ref or definition order changed, or `false` when already canonical or refused. |
+
+### `footnoteSelectDefinition`
+
+Move the selection to the start of the canonical definition for a ref without changing document content.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when selection moved into the definition, or `false` when the definition is missing. |
+
+### `footnoteSelectReference`
+
+Move the selection beside a matching reference without changing document content.
+
+**Parameters**
+
+- `editor` (`Editor | EditorTransaction`): Target editor or transaction.
+- `ref` (`string`): Footnote ref.
+- `index` (`number` *(optional)*):
+
+  Pick a specific reference in document order when several share the ref.
+  - **Default:** `0`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `true` when selection moved beside the reference, or `false` when the reference is missing. |
+
+## API Reference
+
+Import React focus helpers from `platejs/react`.
+
+### `footnoteFocusDefinition`
+
+Scroll the canonical definition into view and flash it through Navigation Feedback. In an editable view, also move the selection into the definition body and focus the view.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | Mounted React editor view. |
+| `ref` | `string` | Footnote ref. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `false` when the definition is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view. |
+
+### `footnoteFocusReference`
+
+Scroll the matching reference into view and flash it through Navigation Feedback. In an editable view, also move the selection beside the reference and focus the view.
+
+**Parameters**
+
+- `editor` (`Editor`): Mounted React editor view.
+- `ref` (`string`): Footnote ref.
+- `index` (`number` *(optional)*):
+
+  Pick a specific reference when the definition is pointed at by several. Indexed by document order.
+  - **Default:** `0`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | `false` when the reference is missing or the calling view is unmounted; `true` after navigation, in an editable or a read-only view. |
+
+## Exports
+
+<ApiReference entrypoint="platejs" runtimeOnly />
+
+<ApiReference entrypoint="platejs/react" runtimeOnly />
+
+## Verified behavior
+
+<SpecList spec="footnote" />
+
+## Related docs
 
 - [Markdown](/docs/markdown)
 - [Navigation Feedback](/docs/navigation-feedback)
 - [Editor Methods](/docs/editor-methods)
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/footnote
+```
+
+<ComponentProps name="footnote" />
+## Pro and Business
+
+For multi-target Typst, CSP-locked Tufte HTML, and Word OOXML `SEQ`/`REF` citation compilation with BibTeX and CSL styles, Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) alongside [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) (cross-document backlinks and drift checks) and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) (Typst and CSS `@page` PDF publishing). For self-hosted dataroom ethical-wall isolation, corpus-grounded citation admission (`verifyCitations`), WORM citation audit chains, and `plate verify` hallucination probes, Plate Business ships [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`plate verify`](/docs/business/verify) CI. See [Pricing](/pricing).

@@ -1,0 +1,129 @@
+.callout ~ div td:first-child a {
+  text-decoration-color: var(--border);
+}
+
+.callout ~ div td:first-child a:hover {
+  text-decoration-color: currentColor;
+}
+
+.callout ~ div td:nth-child(3) {
+  color: var(--muted-foreground);
+}
+
+.callout ~ div td:nth-child(3) a {
+  color: var(--foreground);
+  text-decoration-line: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+}
+
+.callout ~ div td:nth-child(3) a:hover {
+  text-decoration-color: currentColor;
+}
+
+@media (width >= 40rem) {
+  .callout ~ div > div:has(table) {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+
+  .callout ~ div table {
+    table-layout: fixed;
+  }
+
+  .callout ~ div thead tr {
+    background-color: var(--surface);
+  }
+
+  .callout ~ div th {
+    height: calc(var(--spacing) * 10);
+    font-size: var(--text-xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--muted-foreground);
+  }
+
+  .callout ~ div :is(th, td) {
+    padding-inline: calc(var(--spacing) * 4);
+  }
+
+  .callout ~ div tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .callout ~ div th:first-child {
+    width: 15rem;
+  }
+
+  .callout ~ div th:nth-child(3) {
+    width: 8rem;
+  }
+
+  .callout ~ div :is(th, td):nth-child(3) {
+    text-align: right;
+  }
+}
+
+@media (width < 40rem) {
+  .callout ~ h3 {
+    margin-top: 2.25rem;
+  }
+
+  .callout ~ :is(h2, h3) + div:has(table) {
+    margin-top: 0.75rem;
+  }
+
+  .callout ~ div table {
+    min-width: 0;
+  }
+
+  .callout ~ div thead {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .callout ~ div tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 1rem;
+    align-items: baseline;
+    padding-block: 0.75rem;
+  }
+
+  .callout ~ div td {
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+  }
+
+  .callout ~ div td:first-child,
+  .callout ~ div td:first-child a {
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .callout ~ div td:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    color: var(--muted-foreground);
+  }
+
+  .callout ~ div td:nth-child(2) :is(a, code) {
+    color: var(--foreground);
+  }
+
+  .callout ~ div td:nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
+    text-align: right;
+  }
+
+  /* Widens the tap area without making linked rows taller than plain ones. */
+  .callout ~ div td:nth-child(3) a::after {
+    position: absolute;
+    inset: -0.625rem 0 -0.625rem -0.625rem;
+    content: '';
+  }
+}

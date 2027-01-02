@@ -1,15 +1,12 @@
 ---
 title: Slash Command
+description: Insert blocks and run editor actions from an inline slash menu.
 docs:
-  - route: https://pro.platejs.org/docs/examples/slash-command
-    title: Plus
   - route: /docs/combobox
     title: Combobox
-  - route: /docs/components/slash-node
-    title: Slash Nodes
 ---
 
-<ComponentPreview name="slash-command-demo" />
+<ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
 
 <PackageInfo>
 
@@ -22,25 +19,25 @@ docs:
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add slash command functionality is with the `SlashKit`, which includes pre-configured `SlashPlugin` and `SlashInputPlugin` along with their [Plate UI](/docs/installation/plate-ui) components.
+The fastest way to add slash command functionality is with the `SlashKit`, which includes a pre-configured `SlashPlugin` with its [Plate UI](/docs/installation/plate-ui) popup.
 
-<ComponentSource name="slash-kit" />
+<ComponentSource name="slash" />
 
-- [`SlashInputElement`](/docs/components/slash-node): Renders the slash command combobox with predefined options
+- [`SlashCombobox`](#components): Renders the slash command popup with predefined options
 
-### Add Kit
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { SlashKit } from '@/components/editor/plugins/slash-kit';
+import { createEditor } from 'platejs';
+import { SlashKit } from '@/components/editor/slash';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...SlashKit,
@@ -50,119 +47,180 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/slash-command
+npm install platejs
+npx shadcn@latest add @plate/slash
 ```
 
-### Add Plugins
+### Add plugins
+
+The copied `slash` file defines `SlashPlugin`, which mounts `SlashCombobox` in its `afterEditable` slot and holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger on `InlineCombobox`:
 
 ```tsx
-import { SlashPlugin, SlashInputPlugin } from '@platejs/slash-command/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+import { SlashPlugin } from '@/components/editor/slash';
+
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     SlashPlugin,
-    SlashInputPlugin,
   ],
 });
 ```
 
-### Configure Plugins
+A `/` opens the menu at the start of a line or after a space, and `inputRuleVeto` keeps a `/` typed in a code block or inline code as plain text. Edit `SlashCombobox` in the copied file to change the trigger policy.
+
+</Steps>
+
+## Add app items
+
+<ComponentPreview name="slash-command-items-demo" caption="Type / to test custom grouped slash commands and custom insert handlers." />
+
+Pass your own items through `initialState.items` instead of editing the copied file. Each item names a `group`. It joins the built-in group with that name, such as `Basic blocks`, starts a new group at the top of the menu, or replaces a built-in item that shares its `label`.
 
 ```tsx
-import { SlashPlugin, SlashInputPlugin } from '@platejs/slash-command/react';
-import { createPlateEditor } from 'platejs/react';
-import { SlashInputElement } from '@/components/ui/slash-node';
-import { KEYS } from 'platejs';
+import { PenLineIcon } from 'lucide-react';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+import { SlashPlugin } from '@/components/editor/slash';
+import { type Editor, type Transaction, insertText } from 'platejs';
+
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     SlashPlugin.configure({
-      options: {
-        trigger: '/',
-        triggerPreviousCharPattern: /^\s?$/,
-        triggerQuery: (editor) =>
-          !editor.api.some({
-            match: { type: editor.getType(KEYS.codeBlock) },
-          }),
+      initialState: {
+        items: [
+          {
+            group: 'Basic blocks',
+            icon: () => <PenLineIcon />,
+            keywords: ['sign'],
+            label: 'Signature',
+            onSelect: (_editor: Editor, tx: Transaction) => {
+              insertText(tx, 'Signed by the review team.');
+            },
+          },
+        ],
       },
     }),
-    SlashInputPlugin.withComponent(SlashInputElement),
   ],
 });
 ```
 
-- `options.trigger`: Character that triggers the slash command combobox (default: `/`)
-- `options.triggerPreviousCharPattern`: RegExp pattern for character before trigger
-- `options.triggerQuery`: Function to determine when slash commands should be enabled
-- `withComponent`: Assigns the UI component for the slash command interface
+An item takes `label`, `icon`, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, and `onSelect` or `onClick`. Its `icon` is a function that returns the icon, such as `() => <PenLineIcon />`, because plugin state holds data and functions rather than React elements. `onSelect` runs inside the menu's transaction and replaces the typed `/` and query; return `false` to keep them.
 
-</Steps>
+## Parameterized commands and `CommandBar`
+
+Add `arguments` (`text` or `select`) and `onRun(editor, tx, args)` to any `SlashItem` to collect typed arguments in a caret-anchored popover before running the command in a single undoable transaction. Pair `SlashPlugin` with `CommandBarPlugin` (`npx shadcn@latest add @plate/command-bar`) to expose the same catalog via `Cmd+Shift+K` (`LinkPlugin` keeps `Cmd+K`).
+
+```tsx
+import { BookOpenCheck } from 'lucide-react';
+import { createEditor } from 'platejs';
+
+import { CommandBarPlugin } from '@/components/editor/command-bar';
+import { SlashPlugin } from '@/components/editor/slash';
+import { type Editor, type Transaction, insertText } from 'platejs';
+
+const editor = createEditor({
+  plugins: [
+    SlashPlugin.configure({
+      initialState: {
+        items: [
+          {
+            arguments: [
+              {
+                defaultValue: 'fr',
+                label: 'Language',
+                name: 'language',
+                options: [
+                  { label: 'French', value: 'fr' },
+                  { label: 'Spanish', value: 'es' },
+                ],
+                required: true,
+                type: 'select',
+              },
+            ],
+            group: 'Commands',
+            icon: () => <BookOpenCheck className="size-4" />,
+            label: 'Translate',
+            onRun: (
+              _editor: Editor,
+              tx: Transaction,
+              args: Record<string, string>
+            ) => {
+              insertText(tx, `[Translate -> ${args.language}] `);
+            },
+          },
+        ],
+      },
+    }),
+    CommandBarPlugin,
+  ],
+});
+```
+
+<ComponentPreview name="context-chips-demo" caption="Type /review or /summarize in the composer to open the parameterized argument popover, attach @ context chips, or press Cmd+K to open the command bar." />
+
+## Image insertion fallback
+
+When `UploadPlugin` is installed with a non-null `upload` handler and accepts `'image'`, selecting `/image` inserts an upload slot. When `UploadPlugin` is absent or its `upload` handler is `null`, selecting `/image` opens a built-in dialog owned by `SlashPlugin` instead of hiding the item or inserting a broken upload slot.
+
+- **URL input:** accepts `https:`, `http:`, canonical `blob:<64-hex>`, and raster `data:image/*` URLs, respecting `ImagePlugin` `transformUrl` and `isUrl` when configured. Relative paths, `javascript:`, SVG `data:` URLs, and ephemeral browser `blob:` URLs are rejected unless a custom `isUrl` allows them.
+- **Local image files:** reads PNG, JPEG, GIF, WebP, AVIF, and BMP files up to 4 MB and encodes them as reload-safe `data:image/*;base64,...` URLs. Oversized files and SVG files are rejected with a toast error.
+- **Single-step undo and coexistence:** canceling or pressing `Escape` leaves `/image` in the paragraph. Submitting deletes `/image` and inserts the image block in one `history: 'new-batch'` transaction. When `CommandBarPlugin` runs without `SlashPlugin`, `/image` falls back to `MediaUrlPlugin` if installed.
 
 ## Usage
 
 How to use slash commands:
 
-1. Type `/` anywhere in your document to open the slash menu
-2. Start typing to filter options or use arrow keys to navigate
-3. Press Enter or click to select an option
-4. Press Escape to close the menu without selecting
+1. Type `/` at the start of a line or after a space to open the slash menu
+2. Keep typing to narrow the options, best match first, or use the arrow keys to navigate
+3. Press Enter, press Tab or click to run an option; it replaces the typed `/` and query
+4. Press Escape to close the menu and keep the typed text
 
 Available options include:
-- Text blocks (paragraphs, headings)
-- Lists (bulleted, numbered, to-do)
-- Advanced blocks (tables, code blocks, callouts)
-- Inline elements (dates, equations)
+- Suggested items (`AI`, `Table`, `Callout`)
+- Text blocks (paragraphs, headings 1 to 6, toggle headings 1 to 4, code blocks, blockquotes, dividers, callouts)
+- Lists (bulleted, numbered, to-do, details)
+- Media (images, video, audio, files, embeds, web bookmarks)
+- Advanced blocks (table of contents, breadcrumb, 2/3 columns, inline tabs, AI block, equations, boards)
+- Inline elements (dates, footnotes, inline equations)
+- Form and signing fields (signature, initials, text, number, date, checkbox, choice, multiple choice)
+- Block conversions (`Turn into` text, headings, toggle headings, lists, details, code blocks, blockquotes, callouts, or columns in place)
+- Block actions (`Duplicate` or `Delete` the current block)
+- Block colors (text and background color presets plus `Default text` and `Default background`)
 
 <Callout type="info">
-  Use keywords to quickly find options. For example, type '/ul' for Bulleted List or '/h1' for Heading 1.
+  Use keywords to quickly find options. For example, type `/ul` for Bulleted list, `/h1` for Heading 1, `/hr` for Divider, `/toggle` for Details, `/math` for Equation, `/turn h2` or `/turnh2` to convert the current block to Heading 2, `/red` or `/red bg` to recolor a block, `/dup` to duplicate, or `/del` to delete.
 </Callout>
 
-## Plate Plus
+## API Reference
 
-<ComponentPreviewPro name="slash-command-pro" />
+| API | Source | Use |
+|-----|--------|-----|
+| `SlashPlugin` | `slash` registry | Edit-only plugin that mounts `SlashCombobox` in `afterEditable`, holds app `items` in state, and exposes view-local `imageFallback` state with `api.openImageFallback`, `api.closeImageFallback`, and `api.submitImageFallback`. |
+| `SlashItem` | `slash` registry | One app item: `label`, `icon` function, `group`, optional `isAvailable`, `keywords`, `description`, `shortcut`, `arguments`, `canRun`, `onRun`, and `onSelect` or `onClick`. |
+| `CommandBarPlugin` | `command-bar` registry | Edit-only plugin exposing `SlashPlugin` items and custom actions in a `Cmd+Shift+K` dialog with inline typed argument forms. |
+| `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
+| `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |
 
-## Plugins
 
-### SlashPlugin
+## Components
 
-Plugin for slash command functionality. Extends [TriggerComboboxPluginOptions](/docs/combobox#triggercomboboxpluginoptions).
+Install the copied UI components for this plugin:
 
-<API name="SlashPlugin">
-<APIOptions>
-  <APIItem name="trigger" type="string" optional>
-    Character that triggers slash command combobox.
-    - **Default:** `'/'`
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>
-    RegExp to match character before trigger.
-    - **Default:** `/^\s?$/`
-  </APIItem>
-  <APIItem name="createComboboxInput" type="() => TComboboxInputElement" optional>
-    Function to create combobox input element.
-    - **Default:** 
-    ```tsx
-    () => ({
-      children: [{ text: '' }],
-      type: KEYS.slashInput,
-    });
-    ```
-  </APIItem>
-  <APIItem name="triggerQuery" type="(editor: PlateEditor) => boolean" optional>
-    Function to determine when slash commands should be enabled. Useful for disabling in certain contexts like code blocks.
-  </APIItem>
-</APIOptions>
-</API>
+```bash
+npx shadcn@latest add @plate/slash
+```
 
-### SlashInputPlugin
+<ComponentProps name="slash" />
+## Pro and Business
 
-Handles the input behavior for slash command insertion.
+Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for validated parameterized command orchestration, [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated slash-command browser proofs, and the `Plate Space`, `Paper`, and `Plate Agent` flagship templates. Plate Business adds [`@plate-business/agent-security`](/docs/business/agent-security) (composed onto [`@plate-business/security-kernel`](/docs/business/security-kernel)) for server-side command allowlists and [`plate verify`](/docs/business/verify) CI checks (`plate verify --suite ai-sandbox`). See [Pricing](/pricing).

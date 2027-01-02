@@ -1,41 +1,45 @@
-import { notFound } from 'next/navigation';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import {
+  createMarkdownNotFoundResponse,
+  getAbsoluteUrl,
+  getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
+  getRegistryDocLLMPageMarkdown,
+  safeGetPlateLLMPage,
   stripMarkdownSuffixFromSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
-
-export const revalidate = false;
-export const dynamic = 'force-static';
-export const dynamicParams = true;
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ slug?: string[] }> }
 ) {
+  const source = getPlateLLMSource();
   const { slug } = await params;
-  const source = await getPlateLLMSource();
-  const page = source.getPage(stripMarkdownSuffixFromSlug(slug), 'en');
+  const pageSlug = stripMarkdownSuffixFromSlug(slug);
+  const page = safeGetPlateLLMPage(source, pageSlug, 'en');
+  const fallbackDocUrl = pageSlug?.length
+    ? getAbsoluteUrl(`/docs/${pageSlug.join('/')}`)
+    : getAbsoluteUrl('/docs');
+  const docUrl = page ? getAbsoluteUrl(page.url) : fallbackDocUrl;
 
-  if (!page) {
-    notFound();
+  const content = page
+    ? await getPlateLLMPageMarkdownFromPage({
+        docUrl,
+        page,
+      })
+    : getRegistryDocLLMPageMarkdown({ docUrl, locale: 'en', slug: pageSlug });
+
+  if (!content) {
+    return createMarkdownNotFoundResponse({ docUrl, locale: 'en' });
   }
 
-  const content = await getPlateLLMPageMarkdownFromPage({
-    docUrl: `https://platejs.org${page.url}`,
-    page,
-  });
-
   return new NextResponse(content, {
-    headers: {
-      'Content-Type': 'text/markdown; charset=utf-8',
-      Vary: 'Accept',
-    },
+    headers: getMarkdownResponseHeaders(content, docUrl, { varyAccept: true }),
   });
 }
 
 export function generateStaticParams() {
-  return [];
+  return [{ slug: [] }];
 }

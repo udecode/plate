@@ -2,15 +2,13 @@
 title: Text Align
 description: Align block content.
 docs:
-  - route: /docs/examples/align
-    title: Align Demo
   - route: /docs/components/align-toolbar-button
     title: Align Toolbar Button
 ---
 
-`TextAlignPlugin` stores block alignment in an `align` property and renders it as CSS `text-align`. Setting the default `start` value removes the property from matching blocks.
+`TextAlignPlugin` stores block alignment in a `textAlign` property and renders it as CSS `text-align`. A block without one follows its container's alignment, and `clear` removes the property.
 
-<ComponentPreview name="align-demo" />
+<ComponentPreview name="align-demo" caption="Place the caret in a block and pick an alignment from the toolbar to update its text alignment." />
 
 <PackageInfo>
 
@@ -19,38 +17,44 @@ docs:
 - Block-level text alignment.
 - `start`, `left`, `center`, `right`, `end`, and `justify` values.
 - HTML `text-align` style deserialization.
-- Default-value cleanup.
 - Configurable target block types.
-- Registry dropdown toolbar for common alignments.
+- Standalone `textAlignSet` and `textAlignClear` helpers.
+- Registry dropdown toolbar and block menu submenu with a Default clear item and RTL-aware direction icons.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
-### Add the Kit
+### Add the kit
 
-Use `AlignKit` for the Plate UI setup. It targets headings, paragraphs, images, and media embeds.
+Use `AlignKit` for live and static Plate UI setups. The server-safe kit targets headings, paragraphs, images, media embeds, audio, uploads, and video.
 
-<ComponentSource name="align-kit" />
+<ComponentSource name="align" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from "platejs";
 
-import { AlignKit } from '@/components/editor/plugins/align-kit';
+import { AlignKit } from "@/components/editor/align";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [...AlignKit],
 });
 ```
 
-### Add the Toolbar Control
+### Add the toolbar control
 
-`AlignToolbarButton` shows left, center, right, and justify controls.
+Install `AlignToolbarButton` separately when the editor needs alignment controls.
+
+```bash
+npx shadcn@latest add @plate/align-toolbar-button
+```
+
+The dropdown shows Default (clears `textAlign`), Left, Center, Right, and Justify. Blocks with no `textAlign` check Default, selections with mixed values check nothing, and right-to-left blocks display the right-aligned icon when unset.
 
 ```tsx
-import { AlignToolbarButton } from '@/components/ui/align-toolbar-button';
+import { AlignToolbarButton } from "@/components/editor/align-toolbar-button";
 
 export function AlignControls() {
   return <AlignToolbarButton />;
@@ -59,96 +63,85 @@ export function AlignControls() {
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
-### Install Package
+### Install package
 
 ```bash
-npm install @platejs/basic-styles
+npm install platejs
 ```
 
-### Add the Plugin
+### Add the plugin
 
 Configure the blocks that can store alignment.
 
 ```tsx
-import { TextAlignPlugin } from '@platejs/basic-styles/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+import { TextAlignPlugin, PLUGINS } from "platejs";
+import { createEditor } from "platejs";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [
     TextAlignPlugin.configure({
-      inject: {
-        nodeProps: {
-          defaultNodeValue: 'start',
-          nodeKey: 'align',
-          styleKey: 'textAlign',
-          validNodeValues: [
-            'start',
-            'left',
-            'center',
-            'right',
-            'end',
-            'justify',
-          ],
-        },
-        targetPlugins: [...KEYS.heading, KEYS.p],
-      },
+      targetPlugins: [
+        PLUGINS.heading,
+        PLUGINS.paragraph,
+      ],
     }),
   ],
 });
 ```
 
-### Set Alignment
+### Set alignment
 
-Use the bound transform or the headless utility.
+Use the bound update methods. `set` saves every value it receives, `start` included, and `clear` removes the property.
 
 ```tsx
-import { setAlign } from '@platejs/basic-styles';
+import { span, textAlignClear, textAlignSet } from "platejs";
 
-editor.tf.textAlign.setNodes('center');
-
-setAlign(editor, 'start', { at: [] });
+textAlignSet(editor, "center");
+textAlignClear(editor, { at: span(0, editor.doc.size()) });
 ```
 
 </Steps>
 
 ## Ownership
 
-| Surface | Owner | What It Does |
-|---------|-------|--------------|
-| `BaseTextAlignPlugin` | `@platejs/basic-styles` | Headless plugin that stores alignment, injects block props, and parses HTML text-align styles. |
-| `TextAlignPlugin` | `@platejs/basic-styles/react` | React wrapper around `BaseTextAlignPlugin`. |
-| `setAlign` | `@platejs/basic-styles` | Sets or clears alignment on matching blocks. |
-| `tf.textAlign.setNodes` | `@platejs/basic-styles` | Bound transform exposed by the plugin. |
-| `BaseAlignKit` | Registry kit | Static/headless setup for headings, paragraphs, images, and media embeds. |
-| `AlignKit` | Registry kit | React setup plus toolbar dependency. |
-| `AlignToolbarButton` | Registry UI | Dropdown that writes alignment through `textAlign.setNodes`. |
+| Surface                         | Owner           | What It Does                                                                                   |
+| ------------------------------- | --------------- | ---------------------------------------------------------------------------------------------- |
+| `TextAlignPlugin`           | `platejs`       | Headless plugin that stores alignment, injects block props, and parses HTML text-align styles. |
+| `TextAlignPlugin`               | `platejs/react` | React wrapper around `TextAlignPlugin`.                                                    |
+| `textAlignSet` | `platejs` | Standalone helper that saves an alignment on `editor` or `tx`. |
+| `textAlignClear` | `platejs` | Standalone helper that removes an alignment on `editor` or `tx`. |
+| `AlignKit` | Registry kit | Server-safe setup shared by live and static kits. |
+| `AlignToolbarButton` | Registry UI | Dropdown that writes alignment through `textAlignSet`, clears through `textAlignClear`, and adapts its unset icon to block direction. |
 
 The package owns alignment storage and parsing. The registry owns the dropdown UI.
 
 ## Behavior
 
-| Behavior | Source |
-|----------|--------|
-| Plugin key | `KEYS.textAlign` |
-| Stored property | `align` |
-| Rendered CSS style | `textAlign` |
-| Default target plugins | `[KEYS.p]` |
-| Registry target plugins | `[...KEYS.heading, KEYS.p, KEYS.img, KEYS.mediaEmbed]` |
-| Default value | `start` |
-| Valid values | `start`, `left`, `center`, `right`, `end`, `justify` |
-| HTML parser | Reads `element.style.textAlign`. |
-| Setting a custom value | Sets `{ align: value }` on matching blocks. |
-| Setting `start` | Unsets the stored alignment property. |
-| Non-target blocks | Are ignored by `setAlign`. |
+| Behavior                | Source                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| Plugin name             | `PLUGINS.textAlign`                                                                      |
+| Stored property         | `textAlign`                                                                              |
+| Rendered CSS style      | `textAlign`                                                                              |
+| Default target plugins  | `[ParagraphPlugin]`                                                                  |
+| Registry target plugins | Headings, paragraphs, images, media embeds, audio, uploads, and video                    |
+| Valid values            | `start`, `left`, `center`, `right`, `end`, `justify`                                     |
+| HTML parser             | Reads `element.style.textAlign`.                                                         |
+| Setting a value         | Sets `{ textAlign: value }` on matching blocks.                                          |
+| Setting `start`         | Stores `start`, which aligns to the start edge even inside an aligned container.         |
+| Clearing                | Unsets `textAlign` on matching blocks.                                                   |
+| Clear formatting        | [Clear formatting](/docs/clear-formatting) unsets `textAlign` on blocks the selection fully covers. |
+| Registry media items    | Align `start` and `justify` to the inline-start edge, `end` to the inline-end edge, `left` and `right` to their physical edges, and `center` or no alignment in the center. |
+| Non-target blocks       | Are ignored by `textAlignSet` and `textAlignClear`.                                      |
 
 ## HTML
 
-The plugin injects an HTML deserializer into each target plugin. Pasted HTML with a `text-align` style becomes an `align` prop on matching blocks.
+`targetPlugins` is the schema placement truth. The plugin derives
+its render and HTML-parser injection targets from the same list. Pasted HTML
+with a `text-align` style becomes a `textAlign` property on matching blocks.
 
 ```html
 <p style="text-align: center">Centered text</p>
@@ -157,19 +150,15 @@ The plugin injects an HTML deserializer into each target plugin. Pasted HTML wit
 ## API Reference
 
 | API | Package | Use |
-|-----|---------|-----|
-| `TextAlignPlugin` | `@platejs/basic-styles/react` | React alignment plugin. |
-| `BaseTextAlignPlugin` | `@platejs/basic-styles` | Headless alignment plugin. |
-| `editor.tf.textAlign.setNodes(value, options?)` | `@platejs/basic-styles` | Sets or clears alignment on matching blocks. |
-| `setAlign(editor, value, options?)` | `@platejs/basic-styles` | Headless transform behind the bound API. |
+| --- | --- | --- |
+| `TextAlignPlugin` | `platejs/react` | React alignment plugin. |
+| `TextAlignPlugin` | `platejs` | Headless alignment plugin. |
+| `textAlignSet(editor, value, options?)` | `platejs` | Sets alignment on matching blocks (accepts `editor` or `tx`). |
+| `textAlignClear(editor, options?)` | `platejs` | Removes alignment from matching blocks (accepts `editor` or `tx`). |
 
 ## Options
 
 | Option | Surface | Use |
-|--------|---------|-----|
-| `inject.targetPlugins` | `TextAlignPlugin` | Block types that can keep `align`. |
-| `inject.nodeProps.nodeKey` | `TextAlignPlugin` | Stored block property; registry kits use `align`. |
-| `inject.nodeProps.defaultNodeValue` | `TextAlignPlugin` | Value that clears the stored property when selected. |
-| `inject.nodeProps.styleKey` | `TextAlignPlugin` | CSS property used for rendering. |
-| `inject.nodeProps.validNodeValues` | Registry toolbar | Values exposed to alignment UI. |
-| `SetNodesOptions` | `setAlign` | Slate node update options passed to `setNodes` or `unsetNodes`. |
+| --- | --- | --- |
+| `targetPlugins` | `TextAlignPlugin` | Element plugin descriptors or dynamic names whose schema can keep `textAlign`; injection is derived from this list. |
+| `options` | `textAlignSet`, `textAlignClear` | Plate node update options for the target range and matcher. |

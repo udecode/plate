@@ -1,3 +1,9 @@
+import { resolveSiteUrl } from '@/config/site';
+
 export function absoluteUrl(path: string) {
-  return `${process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000'}${path}`;
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/u, '') ||
+    resolveSiteUrl();
+
+  return `${base}${path}`;
 }

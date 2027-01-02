@@ -1,9 +1,11 @@
 ---
 title: Plate
-description: API reference for the platejs package.
+description: Choose platejs package subpaths, base/React/static runtimes, and top-level exports.
 ---
 
-`platejs` is the umbrella package for Plate's base, React, and static APIs. It re-exports the core runtime, Slate runtime, utilities, React helpers, and static renderer through three public subpaths.
+`platejs` is the Plate distribution. Its root owns the headless Plate runtime
+and the document model. React, static rendering, and
+low-level runtime adapters use explicit subpaths.
 
 ## Installation
 
@@ -11,84 +13,103 @@ description: API reference for the platejs package.
 npm install platejs
 ```
 
-`platejs` has React peer dependencies because the package also owns `platejs/react`.
+Install an optional peer only for the import path that names it below. Only
+the React and static paths need React.
 
-## Import Paths
+## Import paths
 
-| Import | Re-exports | Use |
+| Import | Use | Optional peer |
 | --- | --- | --- |
-| `platejs` | `@platejs/core`, `@platejs/slate`, `@platejs/utils`, `@udecode/utils` | Headless editor creation, Slate APIs, core types, and shared utilities. |
-| `platejs/react` | `@platejs/core/react`, `@platejs/utils/react`, `@udecode/react-hotkeys`, `@udecode/react-utils` | React editors, components, hooks, stores, plugins, and React utility hooks. |
-| `platejs/static` | `@platejs/core/static` | Static editor creation, static rendering, HTML serialization, and static node renderers. |
+| `platejs` | Headless editor creation, Plate plugins, editor APIs, core types, and utilities. | None |
+| `platejs/react` | React editor creation, components, hooks, stores, and React plugins. | `react`, `react-dom` |
+| `platejs/static` | `EditorStatic`, `renderStaticHtml`, and static node renderers. | `react`, `react-dom` |
+| `platejs/dom`, `platejs/history` | DOM and clipboard integration and history persistence. | None |
+| `@platejs/cli/compiler`, `platejs/migrations`, `platejs/test` | Schema compiler, storage-boundary document migrations, and headless test/hyperscript/arbitrary/inspector utilities. | None |
+| `platejs/ai`, `platejs/ai/react` | Document-agent tools (`createEditorAI`), visibility lenses, WebMCP, AI blocks, live blocks, and React AI hooks (`useInlineAI`, `useEditorAI`, `useAICaret`, `useWebMCP`). | `react`, `react-dom` for `/react` |
+| `platejs/authored`, `platejs/authored/react` | Authored change projections, proposals, and `useAuthoredChanges` / `useActiveAuthored`. | `react`, `react-dom` for `/react` |
+| `platejs/sync`, `platejs/sync/server`, `platejs/sync/react`, `platejs/labs/e2ee-vault` | Real-time sync client and local persistence stores, authoritative room server, Durable Objects / PostgreSQL storage adapters, React sync hooks, and WebCrypto E2EE vault helpers. | `react`, `react-dom` for `/react` |
+| `platejs/comments`, `platejs/comments/react`, `platejs/lock`, `platejs/lock/react` | Anchored comment threads and client-side block locks. | `react`, `react-dom` for `/react` |
+| `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/docx/paste` | Markdown, HTML (browser & Node.js/Edge), and Word DOCX serialization and import codecs. | Optional `parse5` for strict Node.js HTML5 recovery diagnostics |
+| `platejs/pagination`, `platejs/pagination/react` | Page settings codec, `PaginationPlugin`, `PaginationContent`, and page layout hooks. | `react`, `react-dom` for `/react` |
+| `platejs/page-chrome` | Watermarks, line numbers, captions, cross-references, section breaks, and page print compilers. | None |
+| `platejs/diff` | Document diff and three-way merge helpers. | None |
+| `platejs/<feature>`, `platejs/<feature>/react` | Per-feature plugin subpaths (`board`, `callout`, `code-block/codemirror`, `column`, `combobox/react`, `date`, `details`, `field`, `find`, `footnote`, `format-painter/react`, `ink`, `lint`, `math`, `media`, `mention`, `reference`, `resizable/react`, `tabbable/react`, `table`, `toc`, `upload`). | Feature-specific (`perfect-freehand` for `/board` and `/ink`, `katex` for `/math`, `@codemirror/*` for `/code-block/codemirror`, `tabbable` for `/tabbable/react`, plus `react` / `react-dom` for `/react`) |
 
-Use the umbrella imports in application code. Package code can import direct package surfaces such as `@platejs/core/react` when it needs a tighter dependency boundary.
+Inspect `node_modules/platejs/package.json` (`exports`) for the full list of subpaths in your installed version.
 
-## Base Runtime
+## Base runtime
 
 Use `platejs` for non-React editor work and shared types.
 
 ```ts title="lib/create-headless-editor.ts"
-import { createSlateEditor } from 'platejs';
+import { createEditor } from 'platejs';
 
-export const editor = createSlateEditor({
-  value: [
+export const editor = createEditor({
+  initialValue: [
     {
-      type: 'p',
+      type: 'paragraph',
       children: [{ text: 'Headless editor.' }],
     },
   ],
 });
 ```
 
-## React Runtime
+## React runtime
 
 Use `platejs/react` for app editors.
 
 ```tsx title="components/basic-editor.tsx"
-import { Plate, PlateContent, usePlateEditor } from 'platejs/react';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 
 export function BasicEditor() {
-  const editor = usePlateEditor({
-    value: [
+  const editor = useCreateEditor({
+    initialValue: [
       {
-        type: 'p',
+        type: 'paragraph',
         children: [{ text: 'React editor.' }],
       },
     ],
   });
 
   return (
-    <Plate editor={editor}>
-      <PlateContent />
-    </Plate>
+    <EditorRoot editor={editor}>
+      <PlateView />
+    </EditorRoot>
   );
 }
 ```
 
-## Static Runtime
+## Static runtime
 
-Use `platejs/static` for rendering or serialization paths that do not mount an editable React editor.
+To render or serialize without mounting an editable React editor, create the editor with `createEditor` and render it with `EditorStatic` or `renderStaticHtml` from `platejs/static`.
 
-```tsx title="lib/create-static-editor.ts"
-import { createStaticEditor } from 'platejs/static';
+```tsx title="lib/editor.ts"
+import { createEditor } from 'platejs';
 
-export const staticEditor = createStaticEditor({
-  value: [
+export const editor = createEditor({
+  initialValue: [
     {
-      type: 'p',
-      children: [{ text: 'Static editor.' }],
+      type: 'paragraph',
+      children: [{ text: 'Hello from Plate.' }],
     },
   ],
 });
 ```
 
-## API Pages
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'PLUGINS', 'elementOf', 'textOf', 'isElementNode', 'isTextNode', 'samePoint', 'ends']} />
+
+<ApiReference entrypoint="platejs/static" runtimeOnly />
+
+## API pages
 
 | Page | Covers |
 | --- | --- |
-| [Plate Core](/docs/api/core) | Editor creation, React runtime, plugins, stores, and render primitives. |
-| [Slate](/docs/api/slate) | Slate-compatible editor API, transforms, nodes, locations, operations, and refs. |
-| [Plate Utils](/docs/api/utils) | Shared non-React utilities. |
-| [React Utils](/docs/api/react-utils) | React utility hooks and helpers re-exported through `platejs/react`. |
-| [Plate Components](/docs/api/core/plate-components) | `Plate`, `PlateContent`, `PlateView`, and component primitives. |
-| [Plate Editor](/docs/api/core/plate-editor) | Runtime editor type, core APIs, transforms, DOM state, and metadata. |
+| [Core](/docs/api/core) | Editor creation, React runtime, plugins, stores, and render primitives. |
+| [DOM](/docs/api/dom) | Framework-free `mountEditor`, mounted views, selection, focus, drag, and clipboard APIs. |
+| [Compiler](/docs/api/compiler) | Schema compilation, serialized schema contract reading and diffing, and document IR summaries. |
+| [Utilities](/docs/api/utils) | Plate-owned identities and utility plugins. |
+| [React Hooks](/docs/api/react-hooks) | React hooks for editor state, selection, geometry, and element context. |
+| [Components](/docs/api/core/plate-components) | `EditorRoot`, `PlateView`, `EditorPreview`, and component primitives. |
+| [Editor](/docs/api/core/plate-editor) | Runtime editor type, core APIs, transforms, DOM state, and metadata. |

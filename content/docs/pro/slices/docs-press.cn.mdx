@@ -1,0 +1,40 @@
+---
+title: Docs Press
+description: 将工作区发布为 /llms.txt、Markdown、打印级 HTML、Typst 和 PDF，支持 BibTeX/CSL 引用、组织级构建块与风格迁移，以及 EmailPress Web 与邮件双重输出。
+---
+
+<ProSliceInfo name="docs-press" />
+
+## 包含内容 [#what-it-includes]
+
+- **文档发布器与 PDF 排版：** 发布带有 `Accept` 内容协商的 `/llms.txt` 和 Markdown、CSS `@page` 打印样式、包含图表说明/交叉引用和行号的多章节 Page Chrome 路由，以及通过 Cloudflare Browser Rendering、自托管 Gotenberg v9 Docker 或 Typst WASM/CLI 进行 PDF 导出。
+- **多目标引用：** BibTeX 和 CSL-JSON 解析器、交叉引用索引器，以及面向 Typst、CSP 锁定的 Tufte HTML 和 Word OOXML `SEQ`/`REF` 字段的编译器。
+- **组织级构建块与风格迁移：** 基于 D1 的组织级构建块（Building Blocks），支持双人审批、共享下拉状态预设、纯结构 `StyleBlueprint` 提取，以及使用您自己的 AI 密钥进行防泄漏扫描的格式和写作风格迁移。
+- **Web 与邮件通讯双重发布器：** 在编译 Web HTML 的同时，生成适配 Outlook、Gmail 和深色模式的邮件 HTML，配备 Resend Batch/Broadcast 适配器、订阅者门控及 RFC 8058 退订处理机制。
+
+## 安装与部署 [#install-and-deploy]
+
+```bash
+npx shadcn@latest add @plate-pro/docs-press
+npx @platejs/cli sync @plate-pro/docs-press
+```
+
+使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-docs-press-worker.mjs` 部署在 Cloudflare Workers 上。
+
+## 包含私有参考指南 [#private-reference-included]
+
+安装或同步时会复制一份 `@lib/press/README.md`，其中包含已安装文件的映射表、Worker 路由前缀（Docs Press 与 Page Chrome、Citations、Format Blocks 以及 EmailPress）、依赖项以及 `deploy-docs-press-worker.mjs --check` 命令。
+
+## 搭配 Business 套件 [#pairing-business-packs]
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：传输与导出脱敏、SSRF 加固的外呼检查以及仅追加的审计链。
+- [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)：具有签名认证且零网络连接的脱敏 PDF/A-2b 导出。
+
+## 相关内容 [#related]
+
+- [静态渲染](/docs/static)
+- [格式化块](/docs/format-blocks)
+- [脚注](/docs/footnote)
+- [导入与导出](/docs/serializing)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

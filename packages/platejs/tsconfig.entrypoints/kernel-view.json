@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/kernel-view",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/kernel-view.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/kernel/view/types.*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/kernel/view/**/*"],
+  "references": [
+    {
+      "path": "./kernel-engine-view.json"
+    },
+    {
+      "path": "./kernel-view-types.json"
+    }
+  ]
+}

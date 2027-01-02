@@ -1,26 +1,32 @@
 ---
 title: Table of Contents
+description: Generate a live table of contents linked to document headings.
 docs:
-  - route: https://pro.platejs.org/docs/examples/toc
-    title: Plus
-  - route: components/toc-node
+  - route: components/toc
     title: Toc Element
 ---
 
-<ComponentPreview name="toc-demo" />
+<ComponentPreview name="toc-demo" caption="Edit headings or click entries in the table of contents to jump smoothly to each section." />
 
 <PackageInfo>
 
 ## Features
 
 - Automatically generates a table of contents from document headings
-- Smooth scrolling to headings
-- Active section tracking for the current heading while you scroll
+- Indents each entry by its heading level, 1 to 6
+- Optional live and static page numbers via pagination layout introspection
+- View-local heading-section folding with clickable fold placeholders and nested fold memory
+- Non-destructive section hoisting through `EditorLens` with live ancestor breadcrumbs
+- Automatic unfold on TOC navigation, selection, and `FindKit` search matches
+- Shared React outline hooks (`useTocHeadings`, `useTocActiveHeading`, `navigateToTocHeading`) for in-document blocks and custom sidebars
 - Keyboard-accessible heading navigation with `Enter` and `Space`
+
+TOC tracks headings with editor-scoped `NodeKey` values rather than persisted
+element IDs.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
@@ -28,19 +34,19 @@ docs:
 
 The fastest way to add table of contents functionality is with the `TocKit`, which includes pre-configured `TocPlugin` with the [Plate UI](/docs/installation/plate-ui) component.
 
-<ComponentSource name="toc-kit" />
+<ComponentSource name="toc" />
 
-- [`TocElement`](/docs/components/toc-node): Renders table of contents elements.
+- [`TocElement`](#components): Renders table of contents elements.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { TocKit } from '@/components/editor/plugins/toc-kit';
+import { createEditor } from 'platejs';
+import { TocKit } from '@/components/editor/toc';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...TocKit,
@@ -50,285 +56,296 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/basic-nodes @platejs/toc
+npm install platejs
 ```
 
-### Add Plugins
+### Add plugins
 
-Include `TocPlugin` and `HnPlugin` in your Plate plugins array when creating the editor.
+Include `TocPlugin` and `HeadingPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { TocPlugin } from '@platejs/toc/react';
-import { H1Plugin, H2Plugin, H3Plugin } from '@platejs/basic-nodes/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor, HeadingPlugin, TocPlugin } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    H1Plugin,
-    H2Plugin,
-    H3Plugin,
+    HeadingPlugin,
     TocPlugin,
   ],
 });
 ```
 
-### Configure Plugin
+### Configure plugin
 
 Configure the `TocPlugin` with custom component and scroll options.
 
 ```tsx
-import { TocPlugin } from '@platejs/toc/react';
-import { H1Plugin, H2Plugin, H3Plugin } from '@platejs/basic-nodes/react';
-import { createPlateEditor } from 'platejs/react';
-import { TocElement } from '@/components/ui/toc-node';
-import { H1Element, H2Element, H3Element } from '@/components/ui/heading-node';
+import {
+  createEditor,
+  HeadingPlugin,
+  TocPlugin,
+} from 'platejs';
+import {
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+import { TocElement } from '@/components/editor/toc';
+import { HeadingElement } from '@/components/editor/heading';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    H1Plugin.withComponent(H1Element),
-    H2Plugin.withComponent(H2Element),
-    H3Plugin.withComponent(H3Element),
-    TocPlugin.configure({
-      node: { component: TocElement },
-      options: {
-        topOffset: 80,
-        isScroll: true,
-      },
+    HeadingPlugin,
+    nodeView({
+      component: HeadingElement,
+      type: HeadingPlugin.key,
+    }),
+    TocPlugin,
+    nodeView({
+      component: (props: EditorElementProps) => (
+        <TocElement {...props} topOffset={80} isScroll />
+      ),
+      type: TocPlugin.key,
     }),
   ],
 });
 ```
 
-- `node.component`: Assigns [`TocElement`](/docs/components/toc-node) to render table of contents elements.
-- `options.topOffset`: Sets the top offset when scrolling to headings.
-- `options.isScroll`: Enables scrolling behavior to headings.
+- `.configure({ component })`: Assigns [`TocElement`](#components) to render table of contents elements.
+- `TocElement.topOffset`: Sets the top offset when scrolling to headings.
+- `TocElement.isScroll`: Enables scrolling behavior to headings.
 
-### Insert Toolbar Button
+### Insert toolbar button
 
 You can add this item to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert table of contents elements:
 
 ```tsx
-{
+import { TableOfContentsIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const tocInsertItem = {
   icon: <TableOfContentsIcon />,
   label: 'Table of contents',
-  value: KEYS.toc,
-}
+  value: PLUGINS.toc,
+};
 ```
 
-### Scroll Container Setup
+### Scroll container setup
 
-- If your scrolling element is [EditorContainer](/docs/components/editor), you can skip this step.
-- If your scrolling element is the editor container, pass `useEditorContainerRef()` as the `ref` prop. For example:
-
-```tsx
-// Below <Plate> component
-function EditorContainer({ children }: { children: React.ReactNode }) {
-  const containerRef = useEditorContainerRef();
-
-  return <div ref={containerRef}>{children}</div>;
-}
-```
-
-- If your scrolling element is an ancestor of the editor container, pass `useEditorScrollRef()` as the `ref` prop. For example:
+Use the copied scroll container from [Editor](/docs/components/editor) for the
+editor's scrolling region. For a custom layout, render it inside `<EditorRoot>`
+and apply your scrolling styles to it.
 
 ```tsx
-// Below <Plate> component
+import { EditorRoot, PlateView } from 'platejs/react';
+
+import { EditorContainer } from '@/components/editor/editor';
+
 function Layout() {
-  const scrollRef = useEditorScrollRef();
-
   return (
-    <main ref={scrollRef}>
-      <EditorContainer>
-        <PlateContent />
+    <EditorRoot editor={editor}>
+      <EditorContainer className="h-[600px] overflow-y-auto">
+        <PlateView />
       </EditorContainer>
-    </main>
+    </EditorRoot>
   );
 }
 ```
 
 </Steps>
 
-## Plate Plus
+## Custom heading list
 
-<ComponentPreviewPro name="toc-pro" />
+The copied `TocElement`, the static `TocElementStatic` and Word export all
+render [`tocHeadings(editor)`](#tocheadings). To
+change which headings they list, pass `filterHeadings` in `TocPluginOptions`
+(or `readHeadingLevel` for custom heading nodes). Keep shared options in a
+module that imports only `platejs`, so the server-rendered static kit can
+import it too.
+
+```ts title="components/editor/app-toc-plugin.ts"
+import type { TocPluginOptions } from 'platejs';
+
+export const appTocOptions: TocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
+```
+
+Configure `TocPlugin` in the client `toc` file and `TocPlugin` in `toc-static` with the same options:
+
+```tsx title="components/editor/toc.tsx"
+import { TocPlugin as CoreTocPlugin, type TocPluginOptions } from 'platejs';
+import { TocPlugin } from 'platejs';
+
+import { TocElement } from '@/components/editor/toc';
+import { TocElementStatic } from '@/components/editor/toc-shell';
+
+const appTocOptions: TocPluginOptions = {
+  filterHeadings: (headings) =>
+    headings.filter((heading) => heading.level <= 3),
+};
+
+export const TocKit = [
+  TocPlugin.configure({ ...appTocOptions, component: TocElement }),
+];
+
+export const BaseTocKit = [
+  CoreTocPlugin.configure({ ...appTocOptions, component: TocElementStatic }),
+];
+```
+
+`tocHeadings(editor)` calls [`readTocHeadings`](#readtocheadings) against the
+active editor or static render, then runs `filterHeadings(headings, editor)`
+when configured.
 
 ## Plugins
 
 ### `TocPlugin`
 
-Plugin for generating table of contents.
+Plugin for the table of contents element. [`tocHeadings(editor)`](#tocheadings)
+lists the headings (a [read override](#custom-heading-list) changes them), and
+its view-local outline API backs heading-section folding, section hoisting
+(`TocHoistLensView`), and automatic unfold on `scrollEditorIntoView(editor, ...)`.
 
-<API name="TocPlugin">
-<APIOptions>
-  <APIItem name="isScroll" type="boolean" optional>
-    Enable scrolling behavior.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="topOffset" type="number" optional>
-    Top offset when scrolling to heading.
-    - **Default:** `80`
-  </APIItem>
-  <APIItem name="queryHeading" type="(editor: SlateEditor) => Heading[]" optional>
-    Custom function to query headings.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+- `autoUnfoldOnSelection` (`boolean` *(optional)*):
+  Unfold enclosing heading sections when selection enters a hidden block.
+  - **Default:** `true`
+- `layoutIntrospector` (`LayoutIntrospector | null` *(optional)*):
+  Optional pagination layout introspector supplying default heading page numbers for static and headless reads.
+  - **Default:** `null`
+- `renderFoldPlaceholder` (`TocFoldPlaceholderRenderer | null` *(optional)*):
+  Render a replacement widget below a collapsed heading. Configured by `TocKit`.
+
+### `TocElement`
+
+Scroll options belong to the copied view. The heading list belongs to `TocPlugin`.
+
+**Options**
+
+- `isScroll` (`boolean` *(optional)*):
+
+  Enable scrolling behavior.
+  - **Default:** `true`
+- `topOffset` (`number` *(optional)*):
+
+  Top offset when scrolling to heading.
+  - **Default:** `80`
+
+## API Reference
+
+Import standalone TOC helpers from `platejs`.
+
+### `tocHeadings`
+
+Lists the document's headings in document order. The copied TOC renders this
+list, and the static TOC and Word export read it through `TocPlugin`.
+
+### `tocPageOfHeading`
+
+Resolves the 1-based `PageBlockLocation` for a heading key (including headings nested inside containers such as `details` or `blockquote`) using an explicit `LayoutIntrospector` or `layoutIntrospector` store state.
+
+### Outline folding, hoisting, and React hooks
+
+`TocPlugin` manages view-local `FoldController` and
+`HoistController` instances per mounted view and root without mutating the
+document or static exports:
+
+- `tocFold(editor, target)` / `tocUnfold(editor, target)` / `tocToggleFold(editor, target)` / `tocCollapseAll(editor, options?)` / `tocUnfoldAll(editor)`: Collapse or expand heading sections by `NodeKey`, block `id`, `Path`, or `FoldAnchor`.
+- `tocIsFolded(editor, target)` / `tocFoldRegion(editor, target)` / `tocFoldSnapshot(editor)` / `tocFoldController(editor)`: Inspect collapsed state and subscribe from custom UI.
+- `tocHoist(editor, target)` / `tocUnhoist(editor)` / `tocZoomOut(editor)` / `tocHoistState(editor)` / `tocHoistController(editor)`: Zoom the current view into a heading section and navigate live ancestor breadcrumbs.
+- `useTocHeadings(editor?)` (`platejs/react`): Subscribe reactively to the document's headings (respecting `TocPlugin` heading overrides and falling back to `readTocHeadings` when only `HeadingPlugin` is installed).
+- `useTocActiveHeading(headings, options?)` (`platejs/react`): Track the active visible heading via rAF scroll-spy, returning `{ activeKey, navigate }` with click-pinning that clears on manual scroll or input.
+- `navigateToTocHeading(editor, key, options?)` (`platejs/react`): Reveal collapsed Details, folded sections, or out-of-section hoists, scroll with `scrollMargin` and reduced-motion support, and flash the target via `NavigationFeedbackPlugin`.
+- `useTocHeadingPage(key, editableRef?)` (`platejs/react`): Subscribe reactively to a heading's live or configured `PageBlockLocation`.
+- `useTocFoldSnapshot()` / `useTocHoistState()` / `TocHoistLensView` (`platejs/react`): React hooks and lens wrapper used by `TocElement`, `TocSidebar`, and `TocKit`.
+
+### `readTocHeadings`
+
+The plugin's own heading finder, exported so a read override can filter it. It
+returns `[]` when no heading plugin is installed and skips headings with no
+text.
+
+```ts
+import { readTocHeadings } from 'platejs';
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor` | The editor whose heading plugin reads each level, from the same read as `state`. |
+| `introspector` | `LayoutIntrospector \| null` *(optional)* | Optional pagination introspector used to populate each entry's `pageNumber`. |
+| `state` | `EditorStateView` | The document to walk, which is the `state` a plugin read receives. |
+
+### `Heading`
+
+One table of contents entry.
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `key` | `NodeKey` | The heading's editor-scoped key. It is never saved with the document. |
+| `level` | `HeadingLevel` | The heading level, `1` to `6`. |
+| `pageNumber` | `number` *(optional)* | 1-based display page number when pagination layout metadata is present. |
+| `title` | `string` | The heading's text. |
 
 ## Transforms
 
-### `tf.insertToc`
+### `tocInsert`
 
 Insert table of contents element.
 
-<API name="insertToc">
-<APIOptions type="InsertNodesOptions<SlateEditor>">
-    Node insertion options.
-</APIOptions>
-</API>
+```ts
+import { tocInsert } from 'platejs';
 
-## Hooks
+tocInsert(editor);
+```
 
-### `useTocElementState`
+**Parameters**
 
-Manage TOC element state.
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `props` | `Partial<ElementNode>` *(optional)* | Initial table-of-contents element properties. |
+| `options` | `NodeInsertNodesOptions` *(optional)* | Standard node insertion options such as `at` and `select`. |
 
-<API name="useTocElementState">
-<APIReturns>
-  <APIItem name="activeContentId" type="string">
-    Active heading ID for the current document position.
-  </APIItem>
-  <APIItem name="headingList" type="Heading[]">
-    Document headings array.
-  </APIItem>
-  <APIItem name="onContentScroll" type="(el: HTMLElement, id: string, behavior: ScrollBehavior) => void">
-    Heading scroll handler.
-  </APIItem>
-</APIReturns>
-</API>
+## Registry UI
 
-### `useTocElement`
+The copied [`toc`](#components) component owns scrolling and
+navigation feedback. Keep those product-facing interaction choices beside the
+renderer; the package plugin owns heading discovery through `tocHeadings(editor)`.
 
-Handle TOC element interactions.
+For multi-root documents organized into up to three levels of nested tabs and
+subtabs with per-tab heading outlines, `?tab=` deep links, independent Pageless
+or Paged layouts, and scoped Markdown or HTML exports, install the copied
+`@plate/document-tabs` registry component (`document-tabs-demo`).
 
-<API name="useTocElement">
 
-<APIParameters>
-  <APIItem name="onContentScroll" type="(el: HTMLElement, id: string, behavior: ScrollBehavior) => void">
-    Scroll handler from useTocElementState.
-  </APIItem>
-</APIParameters>
+## Components
 
-<APIReturns>
-  <APIItem name="props" type="object">
-    Props for TOC element.
-  </APIItem>
-  <APISubList>
-    <APISubListItem parent="props" name="onClick" type="(e: React.MouseEvent, item: Heading, behavior: ScrollBehavior) => void">
-      TOC item click handler.
-    </APISubListItem>
-  </APISubList>
-</APIReturns>
-</API>
+Install the copied UI components for this plugin:
 
-### `useTocSideBarState`
+```bash
+npx shadcn@latest add @plate/toc
+```
 
-Manage TOC sidebar state.
+<ComponentProps name="toc" />
+## Pro and Business
 
-<API name="useTocSideBarState">
-<APIParameters>
-  <APIItem name="open" type="boolean" optional>
-    Initial open state.
-    - **Default:** `true`
-  </APIItem>
-  <APIItem name="rootMargin" type="string" optional>
-    Intersection Observer root margin.
-    - **Default:** `'0px 0px 0px 0px'`
-  </APIItem>
-  <APIItem name="topOffset" type="number" optional>
-    Scroll top offset.
-    - **Default:** `0`
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem name="activeContentId" type="string">
-    Active section ID.
-  </APIItem>
-  <APIItem name="headingList" type="Heading[]">
-    Document headings.
-  </APIItem>
-  <APIItem name="mouseInToc" type="boolean">
-    Mouse over TOC state.
-  </APIItem>
-  <APIItem name="open" type="boolean">
-    Sidebar open state.
-  </APIItem>
-  <APIItem name="setIsObserve" type="React.Dispatch<React.SetStateAction<boolean>>">
-    Set observation state.
-  </APIItem>
-  <APIItem name="setMouseInToc" type="React.Dispatch<React.SetStateAction<boolean>>">
-    Set mouse over state.
-  </APIItem>
-  <APIItem name="tocRef" type="React.RefObject<HTMLElement>">
-    TOC element ref.
-  </APIItem>
-  <APIItem name="onContentScroll" type="(options: { id: string; behavior?: ScrollBehavior; el: HTMLElement }) => void">
-    Content scroll handler.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTocSideBar`
-
-This hook provides props and handlers for the TOC sidebar component.
-
-<API name="useTocSideBar">
-<APIParameters>
-  <APIItem name="mouseInToc" type="boolean">
-    Mouse over TOC state.
-  </APIItem>
-  <APIItem name="open" type="boolean">
-    Sidebar open state.
-  </APIItem>
-  <APIItem name="setIsObserve" type="React.Dispatch<React.SetStateAction<boolean>>">
-    Set observation state.
-  </APIItem>
-  <APIItem name="setMouseInToc" type="React.Dispatch<React.SetStateAction<boolean>>">
-    Set mouse over state.
-  </APIItem>
-  <APIItem name="tocRef" type="React.RefObject<HTMLElement>">
-    TOC element ref.
-  </APIItem>
-  <APIItem name="onContentScroll" type="(options: { id: string; behavior?: ScrollBehavior; el: HTMLElement }) => void">
-    Content scroll handler.
-  </APIItem>
-</APIParameters>
-<APIReturns>
-  <APIItem name="navProps" type="object">
-    Navigation element props.
-  </APIItem>
-  <APISubList type="navProps">
-    <APISubListItem parent="navProps" name="ref" type="React.RefObject<HTMLElement>">
-      TOC element ref.
-    </APISubListItem>
-    <APISubListItem parent="navProps" name="onMouseEnter" type="() => void">
-      Mouse enter handler.
-    </APISubListItem>
-    <APISubListItem parent="navProps" name="onMouseLeave" type="(e: React.MouseEvent<HTMLElement, MouseEvent>) => void">
-      Mouse leave handler.
-    </APISubListItem>
-  </APISubList>
-  <APISubListItem parent="navProps" name="onContentClick" type="(e: React.MouseEvent<HTMLElement, MouseEvent>, item: Heading, behavior?: ScrollBehavior) => void">
-    TOC item click handler.
-  </APISubListItem>
-</APIReturns>
-</API>
+Install [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for a self-hosted Cloudflare Worker and D1
+workspace serving per-tab `.md`, `/llms.txt`, `/llms-full.txt`, and rewritten
+cross-tab ZIP bundles. Pair it with [`@plate-business/security-kernel`](/docs/business/security-kernel)
+(`policy.tabAccess`) and `plate verify` CI for wire-level cascading tab
+redaction, server-side agent tab-write scoping, and zero-oracle `/llms.txt`
+tab redaction; see [Pricing](/pricing).

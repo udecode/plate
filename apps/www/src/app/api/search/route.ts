@@ -1,187 +1,169 @@
-import { structure } from 'fumadocs-core/mdx-plugins';
-import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
-import { createFromSource } from 'fumadocs-core/search/server';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import { source } from '@/lib/source';
-import { hrefWithLocale } from '@/lib/withLocale';
+import {
+  type AdvancedIndex,
+  createSearchAPI,
+  type SearchAPI,
+} from 'fumadocs-core/search/server';
 
-type SearchPage = ReturnType<typeof source.getPages>[number];
-type SearchPageFrontmatter = {
-  description?: string;
-  title?: string;
-};
+import {
+  DOCS_SEARCH_API_ANCHORS_FILE,
+  DOCS_SEARCH_INDEX_FILES,
+  type DocsSearchApiAnchorsArtifact,
+  type DocsSearchLocale,
+  isDocsSearchLocale,
+} from '@/lib/docs-search';
+
 type SearchResult = {
   section?: 'docsApi';
   url?: string;
-};
+} & Record<string, unknown>;
 
-const MARKDOWN_CODE_TICK_REGEX = /`/g;
-const MARKDOWN_HEADING_REGEX = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
-const MARKDOWN_LINE_BREAK_REGEX = /\r?\n/;
-const API_DOCS_PATH_REGEX = /^\/(?:cn\/)?docs\/api(?:\/|$)/;
-const API_SECTION_TITLE_REGEX =
-  /^api(?:\b|[\s:/-]|接口|参考|方法|组件|路由|和|与)/i;
-const API_SECTION_TITLES = new Set([
-  'hooks',
-  'options',
-  'selectors',
-  'transforms',
-  'types',
-  'utilities',
-]);
+const MAX_SEARCH_QUERY_LENGTH = 128;
+const MAX_SEARCH_RESULTS = 60;
+const MAX_SEARCH_TAGS = 10;
+const SEARCH_CACHE_CONTROL =
+  'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400';
 
-const getSearchMarkdown = async (page: SearchPage) => {
-  const raw = await page.data.getText('raw');
+const searchGeneratedDirCandidates = [
+  path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'src/generated'
+  ),
+  path.join(
+    /* turbopackIgnore: true */
+    process.cwd(),
+    'apps/www/src/generated'
+  ),
+];
 
-  return frontmatter(raw).content;
-};
-
-const getSearchFrontmatter = async (page: SearchPage) => {
-  const raw = await page.data.getText('raw');
-  const { data } = frontmatter(raw);
-
-  return data as SearchPageFrontmatter;
-};
-
-const buildSearchIndex = async (page: SearchPage) => {
-  const [frontmatterData, markdown] = await Promise.all([
-    getSearchFrontmatter(page),
-    getSearchMarkdown(page),
-  ]);
-
-  return {
-    description: page.data.description ?? frontmatterData.description,
-    id: page.url,
-    structuredData: structure(markdown),
-    title:
-      page.data.title ?? frontmatterData.title ?? page.slugs.at(-1) ?? page.url,
-    url: page.url,
-  };
-};
-
-const getPageKey = (page: SearchPage) => page.slugs.join('/');
-
-const getPlainHeadingText = (value: string) =>
-  value.replace(MARKDOWN_CODE_TICK_REGEX, '').trim();
-
-const getMarkdownHeadings = (markdown: string) => {
-  const headings: { depth: number; text: string }[] = [];
-
-  for (const line of markdown.split(MARKDOWN_LINE_BREAK_REGEX)) {
-    const match = MARKDOWN_HEADING_REGEX.exec(line);
-
-    if (match) {
-      headings.push({
-        depth: match[1].length,
-        text: match[2],
-      });
+function resolveGeneratedArtifactPath(fileName: string) {
+  for (const directory of searchGeneratedDirCandidates) {
+    const candidate = path.join(directory, fileName);
+    if (fs.existsSync(candidate)) {
+      return candidate;
     }
   }
 
-  return headings;
-};
-
-const isDocsApiSectionHeading = (heading: string) => {
-  const title = getPlainHeadingText(heading);
-
-  return (
-    API_SECTION_TITLE_REGEX.test(title) ||
-    API_SECTION_TITLES.has(title.toLowerCase())
+  throw new Error(
+    `Missing prebuilt docs search artifact "${fileName}". Run "pnpm --filter www build:search-index".`
   );
-};
+}
 
-const searchSource = {
-  ...source,
-  getPages: ((language?: string) => {
-    if (language) {
-      return source.getPages(language);
-    }
+function readGeneratedJson<T>(fileName: string): T {
+  const filePath = resolveGeneratedArtifactPath(fileName);
 
-    const pages = source.getPages();
-    const cnPageKeys = new Set(source.getPages('cn').map(getPageKey));
-    const cnFallbackPages = source
-      .getPages('en')
-      .filter((page) => !cnPageKeys.has(getPageKey(page)))
-      .map((page) => ({
-        ...page,
-        locale: 'cn' as const,
-        url: hrefWithLocale(page.url, 'cn'),
-      }));
+  return JSON.parse(
+    fs.readFileSync(
+      /* turbopackIgnore: true */
+      filePath,
+      'utf-8'
+    )
+  ) as T;
+}
 
-    return [...pages, ...cnFallbackPages];
-  }) as typeof source.getPages,
-};
+const searchApiByLocale: Partial<Record<DocsSearchLocale, SearchAPI>> = {};
 
-let docsApiAnchorUrlsPromise: Promise<Set<string>> | undefined;
+function getLocaleSearchApi(locale: DocsSearchLocale): SearchAPI {
+  const cached = searchApiByLocale[locale];
+  if (cached) {
+    return cached;
+  }
 
-const getDocsApiAnchorUrls = () => {
-  docsApiAnchorUrlsPromise ??= collectDocsApiAnchorUrls();
-
-  return docsApiAnchorUrlsPromise;
-};
-
-const collectDocsApiAnchorUrls = async () => {
-  const urls = new Set<string>();
-
-  await Promise.all(
-    searchSource.getPages().map(async (page) => {
-      if (API_DOCS_PATH_REGEX.test(page.url)) {
-        return;
-      }
-
-      const markdown = await getSearchMarkdown(page);
-      const structuredData = structure(markdown);
-      const markdownHeadings = getMarkdownHeadings(markdown);
-      let apiSectionDepth: number | undefined;
-
-      structuredData.headings.forEach((heading, index) => {
-        const markdownHeading = markdownHeadings[index];
-        const depth = markdownHeading?.depth ?? 2;
-
-        if (apiSectionDepth !== undefined && depth <= apiSectionDepth) {
-          apiSectionDepth = undefined;
-        }
-
-        if (isDocsApiSectionHeading(markdownHeading?.text ?? heading.content)) {
-          apiSectionDepth = depth;
-        }
-
-        if (apiSectionDepth !== undefined) {
-          urls.add(`${page.url}#${heading.id}`);
-        }
-      });
-    })
+  const indexes = readGeneratedJson<AdvancedIndex[]>(
+    DOCS_SEARCH_INDEX_FILES[locale]
   );
-
-  return urls;
-};
-
-const { GET: baseGET } = createFromSource(searchSource as typeof source, {
-  buildIndex: buildSearchIndex,
-  localeMap: {
-    cn: 'english',
-    en: 'english',
-  },
-  search: {
-    groupBy: {
-      maxResult: 4,
-      properties: ['page_id'],
+  const api = createSearchAPI('advanced', {
+    indexes,
+    language: 'english',
+    search: {
+      groupBy: {
+        maxResult: 4,
+        properties: ['page_id'],
+      },
+      limit: MAX_SEARCH_RESULTS,
     },
-    limit: 20,
-  },
-});
+  });
+
+  searchApiByLocale[locale] = api;
+
+  return api;
+}
+
+let docsApiAnchorUrls: Set<string> | undefined;
+
+function getDocsApiAnchorUrls(): Set<string> {
+  if (!docsApiAnchorUrls) {
+    const artifact = readGeneratedJson<DocsSearchApiAnchorsArtifact>(
+      DOCS_SEARCH_API_ANCHORS_FILE
+    );
+    docsApiAnchorUrls = new Set(artifact.urls);
+  }
+
+  return docsApiAnchorUrls;
+}
+
+const isSearchResult = (value: unknown): value is SearchResult =>
+  typeof value === 'object' &&
+  value !== null &&
+  (!('url' in value) || typeof value.url === 'string');
 
 export async function GET(request: Request) {
-  const response = await baseGET(request);
-  const results = (await response.json()) as unknown;
+  const url = new URL(request.url);
+  const query = url.searchParams.get('query');
 
-  if (!Array.isArray(results)) {
-    return Response.json(results, { status: response.status });
+  if (!query) {
+    return Response.json([], {
+      headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+    });
   }
 
-  const docsApiAnchorUrls = await getDocsApiAnchorUrls();
-  const taggedResults = results.map((item: SearchResult) => {
-    if (item.url && docsApiAnchorUrls.has(item.url)) {
+  const rawLocale = url.searchParams.get('locale') || 'en';
+  if (!isDocsSearchLocale(rawLocale)) {
+    return Response.json([], {
+      headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+    });
+  }
+
+  const trimmedQuery = query.slice(0, MAX_SEARCH_QUERY_LENGTH);
+  const rawLimit = url.searchParams.get('limit');
+  const parsedLimit = rawLimit === null ? MAX_SEARCH_RESULTS : Number(rawLimit);
+  const limit =
+    Number.isInteger(parsedLimit) && parsedLimit >= 1
+      ? Math.min(parsedLimit, MAX_SEARCH_RESULTS)
+      : MAX_SEARCH_RESULTS;
+  const rawTag = url.searchParams.get('tag');
+  const tag = rawTag
+    ? rawTag
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, MAX_SEARCH_TAGS)
+    : undefined;
+
+  const rawResults = await getLocaleSearchApi(rawLocale).search(trimmedQuery, {
+    limit,
+    ...(tag && tag.length > 0 ? { tag } : {}),
+  });
+  const results = Array.isArray(rawResults)
+    ? rawResults.slice(0, limit)
+    : rawResults;
+
+  if (!Array.isArray(results)) {
+    return Response.json(results, {
+      headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+    });
+  }
+
+  const anchorUrls = getDocsApiAnchorUrls();
+  const taggedResults = (results as unknown[]).map((item) => {
+    if (!isSearchResult(item)) {
+      return item;
+    }
+
+    if (item.url && anchorUrls.has(item.url)) {
       return {
         ...item,
         section: 'docsApi' as const,
@@ -191,5 +173,7 @@ export async function GET(request: Request) {
     return item;
   });
 
-  return Response.json(taggedResults, { status: response.status });
+  return Response.json(taggedResults, {
+    headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
+  });
 }

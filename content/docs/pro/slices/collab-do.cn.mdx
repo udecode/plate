@@ -1,0 +1,42 @@
+---
+title: Cloudflare DO 协同
+description: 运行可休眠的 Cloudflare Durable Object 协作房间、零知识端到端加密（E2EE）盲中继、工作区 Shape 同步、Ink 手写 AI 审查循环以及实时房间中的评论。
+---
+
+<ProSliceInfo name="collab-do" />
+
+基于 MIT 开源的 [`platejs/sync`](/docs/sync) 客户端与服务端构建。
+
+## 包含内容 [#what-it-includes]
+
+- **Durable Object 文档房间：** 基于 Cloudflare Durable Objects 构建的可休眠实时房间，具有 SQLite 存储、持久化在线状态租约（presence leases）、防抖 D1 快照投影，以及带有可选撤销检查的签名短期房间令牌。
+- **房间内 MCP 服务器：** 房间内的流式 HTTP MCP 端点，允许 propose-only AI 智能体通过 Bearer 身份验证接入，支持针对各个参与者的可见性过滤以及工具许可名单。
+- **零知识 E2EE 盲中继：** 基于 `BlindRelayRoomHost`（`platejs/sync/server`）的仅追加加密信封存储，具备因果 BeeKEM `KeyEpochRecord` 链验证、游标分页、流式字节上限控制，以及在不持有解密密钥的情况下实现可休眠的 WebSocket 扇出。
+- **工作区 Shape 部分同步：** 租户范围的多文档部分同步，支持故障闭合（fail-closed）的 `canReadDocument` 过滤、签名游标以及原子 SQLite 批量提交。
+- **Ink 手写审查循环：** 端到端手写笔批注与服务端视觉 LLM 审查，将手写标记转换为带修订追踪的修改建议。
+- **实时房间中的评论：** 来自你自己服务器的评论会实时同步显示给房间中的每个人，且只有拥有读取权限的用户才会接收。离线状态下编写的评论会在重新连接后发送。可与 MIT 右侧边距布局（`@plate/floating-discussion`）搭配使用。
+
+## 安装与部署 [#install-and-deploy]
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+npx @platejs/cli sync @plate-pro/collab-do
+```
+
+使用来自 `plate-deploy-cloudflare` Pro skill 的 `deploy-collab-do-worker.mjs` 在 Cloudflare Workers 上进行部署。
+
+## 包含私有参考文档 [#private-reference-included]
+
+安装或同步后将复制 `@lib/sync/README.md`，其中包含已安装的文件映射、Durable Object 和 Worker 路由前缀、依赖项以及 `deploy-collab-do-worker.mjs --check` 命令。
+
+## 搭配使用的 Business 扩展包 [#pairing-business-pack]
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel)（核心）：传输层与作用域透镜脱敏、评论治理，以及 E2EE 密钥纪元与不透明性约束。
+
+## 相关内容 [#related]
+
+- [Sync](/docs/sync)
+- [Discussion](/docs/discussion)
+- [Ink](/docs/ink)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

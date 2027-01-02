@@ -5,29 +5,26 @@ import { basicBlocksValue } from './basic-blocks-value';
 import { basicMarksValue } from './basic-marks-value';
 import { basicNodesValue } from './basic-nodes-value';
 import { blockMenuValue } from './block-menu-value';
-import { blockSelectionValue } from './block-selection-value';
+import { clearFormattingValue } from './clear-formatting-value';
+import { formatPainterValue } from './format-painter-value';
+import { nodeSelectionValue } from './node-selection-value';
 import { columnValue } from './column-value';
 import { copilotValue } from './copilot-value';
-import { cursorOverlayValue } from './cursor-overlay-value';
 import { dateValue } from './date-value';
-import { deserializeCsvValue } from './deserialize-csv-value';
 import { deserializeDocxValue } from './deserialize-docx-value';
 import { deserializeHtmlValue } from './deserialize-html-value';
 import { deserializeMdValue } from './deserialize-md-value';
-import { discussionValue } from './discussion-value';
 import { dndValue } from './dnd-value';
 import { editableVoidsValue } from './editable-voids-value';
 import { emojiValue } from './emoji-value';
-import { excalidrawValue } from './excalidraw-value';
 import { exitBreakValue } from './exit-break-value';
-import { findReplaceValue } from './find-replace-value';
+import { findValue } from './find-value';
 import { floatingToolbarValue } from './floating-toolbar-value';
 import { fontValue } from './font-value';
 import { iframeValue } from './iframe-value';
 import { indentValue } from './indent-value';
 import { lineHeightValue } from './line-height-value';
 import { linkValue } from './link-value';
-import { listValue as listClassicValue } from './list-classic-value';
 import { listValue } from './list-value';
 import { mediaValue } from './media-value';
 import { mentionValue } from './mention-value';
@@ -35,9 +32,9 @@ import { placeholderValue } from './placeholder-value';
 import { previewMdValue } from './preview-md-value';
 import { slashCommandValue } from './slash-command-value';
 import { tabbableValue } from './tabbable-value';
-import { tableValue } from './table-value';
+import { tableMergeValue, tableValue } from './table-value';
 import { tocValue } from './toc-value';
-import { toggleValue } from './toggle-value';
+import { detailsValue } from './details-value';
 
 const values = {
   ai: aiValue,
@@ -46,32 +43,29 @@ const values = {
   'basic-marks': basicMarksValue,
   'basic-nodes': basicNodesValue,
   'block-menu': blockMenuValue,
-  'block-selection': blockSelectionValue,
+  'node-selection': nodeSelectionValue,
   // callout: calloutValue,
   column: columnValue,
   copilot: copilotValue,
-  csv: deserializeCsvValue,
-  'cursor-overlay': cursorOverlayValue,
   date: dateValue,
-  discussion: discussionValue,
   dnd: dndValue,
   docx: deserializeDocxValue,
   'editable-voids': editableVoidsValue,
   emoji: emojiValue,
   // equation: equationValue,
-  excalidraw: excalidrawValue,
   'exit-break': exitBreakValue,
-  'find-replace': findReplaceValue,
+  find: findValue,
   'floating-toolbar': floatingToolbarValue,
   font: fontValue,
   html: deserializeHtmlValue,
   // 'huge-document': hugeDocumentValue,
   iframe: iframeValue,
   indent: indentValue,
+  'clear-formatting': clearFormattingValue,
+  'format-painter': formatPainterValue,
   'line-height': lineHeightValue,
   link: linkValue,
   list: listValue,
-  'list-classic': listClassicValue,
   markdown: deserializeMdValue,
   media: mediaValue,
   // 'media-toolbar': mediaToolbarValue,
@@ -82,18 +76,11 @@ const values = {
   'slash-command': slashCommandValue,
   tabbable: tabbableValue,
   table: tableValue,
+  'table-merge': tableMergeValue,
   'text-align': alignValue,
   toc: tocValue,
-  toggle: toggleValue,
+  details: detailsValue,
   // upload: uploadValue,
 };
 
-export const DEMO_VALUES = Object.entries(values).reduce(
-  (acc, [key, value]) => {
-    const demoKey = key.replace('Value', '');
-    acc[demoKey] = value;
-
-    return acc;
-  },
-  {} as Record<string, any>
-);
+export const DEMO_VALUES = values;

@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
 import { useTheme } from 'next-themes';
+import React from 'react';
 import { type SyntaxHighlighterProps, Prism } from 'react-syntax-highlighter';
 import {
   coldarkDark,
@@ -12,8 +12,6 @@ import { useMounted } from '@/registry/hooks/use-mounted';
 
 const SyntaxHighlighter =
   Prism as unknown as typeof React.Component<SyntaxHighlighterProps>;
-
-type ThemedSyntaxHighlighterProps = Omit<SyntaxHighlighterProps, 'style'>;
 
 const preSelector = 'pre[class*="language-"]';
 const codeSelector = 'code[class*="language-"]';
@@ -38,23 +36,19 @@ function normalizeTheme(theme: Record<string, React.CSSProperties>) {
   };
 }
 
-const lightTheme = normalizeTheme(
-  ghcolors as Record<string, React.CSSProperties>
-);
-const darkTheme = normalizeTheme(
-  coldarkDark as Record<string, React.CSSProperties>
-);
+const lightTheme = normalizeTheme(ghcolors);
+const darkTheme = normalizeTheme(coldarkDark);
 
 export function ThemedSyntaxHighlighter({
   children,
   ...props
-}: ThemedSyntaxHighlighterProps) {
+}: Omit<SyntaxHighlighterProps, 'style'>) {
   const mounted = useMounted();
   const { resolvedTheme } = useTheme();
   const theme = mounted && resolvedTheme === 'dark' ? darkTheme : lightTheme;
 
   return (
-    <SyntaxHighlighter {...props} style={theme as any}>
+    <SyntaxHighlighter {...props} style={theme}>
       {children}
     </SyntaxHighlighter>
   );

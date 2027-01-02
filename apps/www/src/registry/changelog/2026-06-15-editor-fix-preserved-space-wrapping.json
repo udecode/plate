@@ -25,14 +25,14 @@
   "targets": [
     {
       "name": "editor",
-      "files": ["apps/www/src/registry/ui/editor.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },
     {
       "name": "editor-static",
-      "files": ["apps/www/src/registry/ui/editor-static.tsx"],
-      "definitionFiles": [],
+      "files": ["apps/www/src/registry/components/editor/editor-shell.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     }
   ],
@@ -45,7 +45,7 @@
       "migrationNotes": [],
       "targets": ["editor", "editor-static"],
       "source": {
-        "line": 13,
+        "line": 28,
         "row": 1,
         "legacyRelease": {
           "date": "2026-06-15",

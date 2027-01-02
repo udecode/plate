@@ -1,9 +1,5 @@
 'use client';
 
-import * as React from 'react';
-
-import type { FileTree } from '@/lib/rehype-utils';
-
 import {
   Check,
   ChevronRight,
@@ -12,6 +8,7 @@ import {
   Folder,
   Package,
 } from 'lucide-react';
+import * as React from 'react';
 
 import { CopyNpmCommandButton } from '@/components/copy-button';
 import { getIconForLanguageExtension } from '@/components/icons';
@@ -34,20 +31,36 @@ import {
 } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { toShellPackageArguments } from '@/lib/registry-install';
+import type { FileTree } from '@/lib/rehype-utils';
 import { cn } from '@/lib/utils';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
-import { useBlockViewer } from './block-viewer';
+import { useBlockViewer } from './block-viewer-context';
 
-export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
+export function BlockViewerCode({
+  inline,
+  size,
+}: {
+  inline?: boolean;
+  size?: 'default' | 'sm';
+}) {
   const { activeFile, dependencies, highlightedFiles, isLoading } =
     useBlockViewer();
-  const deps = dependencies.join(' ');
+  const deps = toShellPackageArguments(dependencies);
 
-  const file = highlightedFiles?.find((file) => file.target === activeFile);
+  const file = highlightedFiles?.find(
+    (innerFile) => innerFile.target === activeFile
+  );
+
+  const containerClassName = cn(
+    'flex flex-col overflow-hidden bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden sm:flex-row md:h-(--height)',
+    !inline && 'mr-[14px] rounded-xl border'
+  );
 
   if (!file?.content && isLoading) {
     return (
-      <div className="mr-[14px] flex overflow-hidden rounded-xl border bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden md:h-(--height)">
+      <div className={containerClassName}>
         <BlockViewerFileTree size={size} />
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center">
           <Spinner />
@@ -62,10 +75,13 @@ export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
   const language = file.path.split('.').pop() ?? 'tsx';
 
   return (
-    <div className="mr-[14px] flex overflow-hidden rounded-xl border bg-code text-code-foreground group-data-[view=preview]/block-view-wrapper:hidden md:h-(--height)">
+    <div className={containerClassName}>
       <BlockViewerFileTree size={size} />
       <figure
-        className="mx-0! mt-0 flex min-w-0 flex-1 flex-col rounded-xl border-none"
+        className={cn(
+          'mx-0! mt-0 flex min-w-0 flex-1 flex-col border-none',
+          !inline && 'rounded-xl'
+        )}
         data-rehype-pretty-code-figure=""
       >
         <figcaption
@@ -73,8 +89,10 @@ export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
           data-language={language}
         >
           {getIconForLanguageExtension(language)}
-          {file.target}
-          <div className="ml-auto flex items-center gap-2">
+          <MiddleTruncate className="flex-1">
+            {file.target ?? ''}
+          </MiddleTruncate>
+          <div className="flex items-center gap-2">
             {dependencies.length > 0 && (
               <CopyNpmCommandButton
                 className="size-7 rounded-lg bg-transparent p-0 text-code-foreground shadow-none hover:bg-muted-foreground/15 hover:text-code-foreground focus:bg-muted-foreground/15 focus:text-code-foreground focus-visible:bg-muted-foreground/15 focus-visible:text-code-foreground active:bg-muted-foreground/15 active:text-code-foreground [&>svg]:size-3"
@@ -91,11 +109,21 @@ export function BlockViewerCode({ size }: { size?: 'default' | 'sm' }) {
             <BlockCopyCodeButton />
           </div>
         </figcaption>
-        <div
-          key={file?.path}
-          className="no-scrollbar overflow-y-auto"
-          dangerouslySetInnerHTML={{ __html: file?.highlightedContent ?? '' }}
-        />
+        {file.highlightedContent ? (
+          <div
+            key={file.path}
+            className="no-scrollbar overflow-y-auto"
+            // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] The registry highlighter owns and escapes this generated HTML before it reaches the viewer.
+            dangerouslySetInnerHTML={{ __html: file.highlightedContent }}
+          />
+        ) : (
+          <pre
+            key={file.path}
+            className="no-scrollbar overflow-auto p-4 font-mono text-xs leading-relaxed"
+          >
+            <code>{file.content ?? ''}</code>
+          </pre>
+        )}
       </figure>
     </div>
   );
@@ -109,10 +137,10 @@ function BlockViewerFileTree({ size }: { size?: 'default' | 'sm' }) {
   }
 
   return (
-    <div className={cn('w-72 shrink-0', size === 'sm' && 'w-60')}>
-      <SidebarProvider className="flex min-h-full! flex-col border-r">
+    <div className={cn('shrink-0 sm:w-72', size === 'sm' && 'sm:w-64')}>
+      <SidebarProvider className="flex min-h-full! flex-col border-b sm:border-r sm:border-b-0">
         <Sidebar
-          className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden"
+          className="min-h-0 w-full flex-1 overflow-x-hidden overflow-y-auto"
           collapsible="none"
         >
           <SidebarGroupLabel className="h-12 rounded-none border-b px-4 text-sm">
@@ -120,9 +148,9 @@ function BlockViewerFileTree({ size }: { size?: 'default' | 'sm' }) {
           </SidebarGroupLabel>
           <SidebarGroup className="p-0">
             <SidebarGroupContent>
-              <SidebarMenu className="translate-x-0 gap-1.5">
-                {tree.map((file, index) => (
-                  <Tree key={index} index={1} item={file} />
+              <SidebarMenu className="translate-x-0 gap-1">
+                {tree.map((file) => (
+                  <Tree key={file.name} index={1} item={file} />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>
@@ -141,20 +169,19 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
       <SidebarMenuItem>
         <SidebarMenuButton
           className={cn(
-            'whitespace-nowrap rounded-none pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15'
+            'gap-1.5 whitespace-nowrap rounded-none pr-2 pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15'
           )}
           style={
             {
-              '--index': `${index * (index === 2 ? 1.2 : 1.3)}rem`,
+              '--index': `${1 + (index - 1) * 0.75}rem`,
             } as React.CSSProperties
           }
           onClick={() => item.path && setActiveFile(item.path)}
           data-index={index}
           isActive={item.path === activeFile}
         >
-          <ChevronRight className="invisible shrink-0" />
-          <File className="size-4 shrink-0" />
-          <span className="truncate">{item.name}</span>
+          <File className="size-4 shrink-0 text-muted-foreground" />
+          <MiddleTruncate>{item.name}</MiddleTruncate>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -169,17 +196,17 @@ function Tree({ index, item }: { index: number; item: FileTree }) {
         <CollapsibleTrigger asChild>
           <SidebarMenuButton
             className={cn(
-              'whitespace-nowrap rounded-none pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15 data-[state=open]:hover:bg-muted-foreground/15'
+              'gap-1.5 whitespace-nowrap rounded-none pr-2 pl-(--index) hover:bg-muted-foreground/15 focus:bg-muted-foreground/15 focus-visible:bg-muted-foreground/15 active:bg-muted-foreground/15 data-[active=true]:bg-muted-foreground/15 data-[state=open]:hover:bg-muted-foreground/15'
             )}
             style={
               {
-                '--index': `${index * (index === 1 ? 1 : 1.2)}rem`,
+                '--index': `${0.5 + (index - 1) * 0.75}rem`,
               } as React.CSSProperties
             }
           >
-            <ChevronRight className="size-4 shrink-0 transition-transform" />
-            <Folder className="size-4 shrink-0" />
-            <span className="truncate">{item.name}</span>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform" />
+            <Folder className="size-4 shrink-0 text-muted-foreground" />
+            <MiddleTruncate>{item.name}</MiddleTruncate>
           </SidebarMenuButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -198,7 +225,9 @@ function BlockCopyCodeButton() {
   const { activeFile, highlightedFiles } = useBlockViewer();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
-  const file = highlightedFiles?.find((file) => file.target === activeFile);
+  const file = highlightedFiles?.find(
+    (innerFile2) => innerFile2.target === activeFile
+  );
 
   const content = file?.content;
 

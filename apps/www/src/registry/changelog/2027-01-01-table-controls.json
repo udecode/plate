@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-table-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-table-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Resize, reorder and insert table rows and columns with one set of controls",
+  "targets": [
+    {
+      "name": "table",
+      "files": [
+        "apps/www/src/registry/components/editor/table-menus.tsx",
+        "apps/www/src/registry/components/editor/table-spec.ts",
+        "apps/www/src/registry/components/editor/table.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/table-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dropdown-menu",
+      "files": [
+        "apps/www/src/registry/bases/base/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/radix/dropdown-menu.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-table-controls-table",
+      "kind": "behavior",
+      "summary": "Drag rows and columns in a table with merged cells, and add them only where no merged cell is in the way.",
+      "details": [],
+      "migrationNotes": [
+        "Reinstall `@plate/table` and `@plate/table-toolbar-button` together. The menus and the floating toolbar moved to `table-menus.tsx`, and both toolbars share their menu items."
+      ],
+      "targets": ["table", "table-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-table-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-table-controls-header",
+      "kind": "fix",
+      "summary": "Fix \"Repeat header on pages\" in an open document.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-table-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-table-controls-access",
+      "kind": "fix",
+      "summary": "Fix the row and column controls for screen readers, which could not reach them.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 18,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-table-controls",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-table-controls-dialog",
+      "kind": "fix",
+      "summary": "Fix Radix and Base UI menus in a modal dialog, which opened behind it.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-dropdown-menu"],
+      "source": {
+        "line": 20,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-table-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

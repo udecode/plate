@@ -1,9 +1,8 @@
 'use client';
 
-import * as React from 'react';
-
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import * as React from 'react';
 
 import { Icons } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -17,6 +16,12 @@ type MainNavConfigItem = {
   labelCn?: string;
 };
 
+const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
+
+function isUnder(pathname: string, prefix: string) {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
 export function MainNav({
   className,
   items,
@@ -24,13 +29,21 @@ export function MainNav({
 }: React.ComponentProps<'nav'> & {
   items: MainNavConfigItem[];
 }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '';
   const locale = useLocale();
+  const normalizedPathname =
+    pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
+  const isCreateRoute = isUnder(normalizedPathname, '/create');
 
   return (
     <nav className={cn('items-center gap-0', className)} {...props}>
       {items.map((item) => {
         const href = getLocalizedPath(locale, item.href);
+        const isActive =
+          item.href === '/docs'
+            ? isUnder(normalizedPathname, '/docs')
+            : normalizedPathname === item.href ||
+              (item.href !== '/' && isUnder(normalizedPathname, item.href));
 
         return (
           <Button
@@ -42,13 +55,14 @@ export function MainNav({
           >
             <Link
               className={cn(
-                'relative items-center',
-                (pathname === href ||
-                  (href !== '/' && pathname?.startsWith(href))) &&
-                  'text-primary'
+                'relative items-center transition-colors',
+                isActive
+                  ? 'font-medium text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
-              data-active={pathname === href}
+              data-active={isActive}
               href={href}
+              prefetch={isCreateRoute ? false : undefined}
               rel={item.external ? 'noreferrer' : undefined}
               target={item.external ? '_blank' : undefined}
             >

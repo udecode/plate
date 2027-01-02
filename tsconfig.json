@@ -1,17 +1,156 @@
 {
   "compilerOptions": {
     "paths": {
-      "platejs": ["./packages/plate/src/index.tsx"],
-      "platejs/*": ["./packages/plate/src/*"],
-      "@platejs/*": [
-        "./packages/*/src/index.ts",
-        "./packages/*/src/index.tsx",
-        "./packages/*/src"
+      "@platejs/cli/compiler": ["./packages/cli/src/compiler/index.ts"],
+      "#plate-device": ["./tooling/device/index.ts"],
+      "#platejs-test-internal": ["./packages/platejs/test/testing/index.ts"],
+      "platejs": ["./packages/platejs/src/subpaths/root/index.ts"],
+      "platejs/agent/artifacts": [
+        "./packages/platejs/src/agent/artifacts/index.ts"
       ],
-      "@udecode/*": [
-        "./packages/udecode/*/src/index.ts",
-        "./packages/udecode/*/src/index.tsx",
-        "./packages/udecode/*/src"
+      "platejs/agent/canvas": ["./packages/platejs/src/agent/canvas/index.ts"],
+      "platejs/agent/memory": ["./packages/platejs/src/agent/memory/index.ts"],
+      "platejs/agent/policy": ["./packages/platejs/src/agent/policy/index.ts"],
+      "platejs/agent/prompt": ["./packages/platejs/src/agent/prompt/index.ts"],
+      "platejs/agent/react": ["./packages/platejs/src/agent/react/index.ts"],
+      "platejs/agent/research": [
+        "./packages/platejs/src/agent/research/index.ts"
+      ],
+      "platejs/agent/runs": ["./packages/platejs/src/agent/runs/index.ts"],
+      "platejs/agent/starter": [
+        "./packages/platejs/src/agent/starter/index.ts"
+      ],
+      "platejs/ai": ["./packages/platejs/src/ai/index.ts"],
+      "platejs/ai/react": ["./packages/platejs/src/ai/react/index.ts"],
+      "platejs/authored": ["./packages/platejs/src/authored/index.ts"],
+      "platejs/authored/react": [
+        "./packages/platejs/src/authored/react/index.ts"
+      ],
+      "platejs/board": ["./packages/platejs/src/board/index.ts"],
+      "platejs/board/export": ["./packages/platejs/src/board/export/index.ts"],
+      "platejs/board/react": ["./packages/platejs/src/board/react/index.ts"],
+      "platejs/code-block/codemirror": [
+        "./packages/platejs/src/features/code-block/react/codemirror/index.ts"
+      ],
+      "platejs/comments": ["./packages/platejs/src/features/comments/index.ts"],
+      "platejs/comments/react": [
+        "./packages/platejs/src/features/comments/react/index.ts"
+      ],
+      "platejs/core": ["./packages/platejs/src/core/index.ts"],
+      "platejs/database": ["./packages/platejs/src/database/index.ts"],
+      "platejs/database/react": [
+        "./packages/platejs/src/database/react/index.ts"
+      ],
+      "platejs/database/records": [
+        "./packages/platejs/src/database/records/index.ts"
+      ],
+      "platejs/diff": ["./packages/platejs/src/diff/index.ts"],
+      "platejs/dnd": ["./packages/platejs/src/features/dnd/index.ts"],
+      "platejs/dnd/react": [
+        "./packages/platejs/src/features/dnd/react/index.ts"
+      ],
+      "platejs/docx": ["./packages/platejs/src/docx/index.ts"],
+      "platejs/docx/paste": ["./packages/platejs/src/docx/paste/index.ts"],
+      "platejs/dom": ["./packages/platejs/src/dom/index.ts"],
+      "platejs/field": ["./packages/platejs/src/features/field/index.ts"],
+      "platejs/field/react": [
+        "./packages/platejs/src/features/field/react/index.ts"
+      ],
+      "platejs/history": ["./packages/platejs/src/history/index.ts"],
+      "platejs/html": ["./packages/platejs/src/html/index.ts"],
+      "platejs/ink": ["./packages/platejs/src/ink/index.ts"],
+      "platejs/ink/ai": ["./packages/platejs/src/ink/ai/index.ts"],
+      "platejs/ink/export": ["./packages/platejs/src/ink/export/index.ts"],
+      "platejs/ink/react": ["./packages/platejs/src/ink/react/index.ts"],
+      "platejs/labs/approvals": ["./packages/platejs/src/approvals/index.ts"],
+      "platejs/labs/calc": ["./packages/platejs/src/calc/index.ts"],
+      "platejs/labs/citations": ["./packages/platejs/src/citations/index.ts"],
+      "platejs/labs/database/automations": [
+        "./packages/platejs/src/database/automations/index.ts"
+      ],
+      "platejs/labs/deck": ["./packages/platejs/src/deck/index.ts"],
+      "platejs/labs/doc-audio": ["./packages/platejs/src/doc-audio/index.ts"],
+      "platejs/labs/doc-share": ["./packages/platejs/src/doc-share/index.ts"],
+      "platejs/labs/e2ee-vault": ["./packages/platejs/src/e2ee-vault/index.ts"],
+      "platejs/labs/emailpress": ["./packages/platejs/src/emailpress/index.ts"],
+      "platejs/labs/explainer": ["./packages/platejs/src/explainer/index.ts"],
+      "platejs/labs/format-blocks": [
+        "./packages/platejs/src/format-blocks/index.ts"
+      ],
+      "platejs/labs/guardrails": ["./packages/platejs/src/guardrails/index.ts"],
+      "platejs/labs/lens": ["./packages/platejs/src/lens/index.ts"],
+      "platejs/labs/lint": ["./packages/platejs/src/features/lint/index.ts"],
+      "platejs/labs/mcp-apps": ["./packages/platejs/src/mcp-apps/index.ts"],
+      "platejs/labs/meeting-docs": [
+        "./packages/platejs/src/meeting-docs/index.ts"
+      ],
+      "platejs/labs/playbook": ["./packages/platejs/src/playbook/index.ts"],
+      "platejs/labs/prompt-editor": [
+        "./packages/platejs/src/features/prompt-editor/index.ts"
+      ],
+      "platejs/labs/reference": [
+        "./packages/platejs/src/features/reference/index.ts"
+      ],
+      "platejs/labs/smart-chip": ["./packages/platejs/src/smart-chip/index.ts"],
+      "platejs/labs/template": ["./packages/platejs/src/template/index.ts"],
+      "platejs/labs/workspace": ["./packages/platejs/src/workspace/index.ts"],
+      "platejs/labs/workspace/branch-inbox": [
+        "./packages/platejs/src/workspace/branch-inbox/index.ts"
+      ],
+      "platejs/labs/workspace/document-tabs": [
+        "./packages/platejs/src/workspace/document-tabs/index.ts"
+      ],
+      "platejs/labs/workspace/gitsync": [
+        "./packages/platejs/src/workspace/gitsync/index.ts"
+      ],
+      "platejs/labs/workspace/migrator": [
+        "./packages/platejs/src/workspace/migrator/index.ts"
+      ],
+      "platejs/labs/workspace/query": [
+        "./packages/platejs/src/workspace/query/index.ts"
+      ],
+      "platejs/labs/workspace/react": [
+        "./packages/platejs/src/workspace/react/index.ts"
+      ],
+      "platejs/labs/workspace/server": [
+        "./packages/platejs/src/workspace/server/index.ts"
+      ],
+      "platejs/labs/workspace/supertags": [
+        "./packages/platejs/src/workspace/supertags/index.ts"
+      ],
+      "platejs/lock": ["./packages/platejs/src/features/lock/index.ts"],
+      "platejs/lock/react": [
+        "./packages/platejs/src/features/lock/react/index.ts"
+      ],
+      "platejs/markdown": ["./packages/platejs/src/markdown/index.ts"],
+      "platejs/markdown/react": [
+        "./packages/platejs/src/markdown/react/index.ts"
+      ],
+      "platejs/media": ["./packages/platejs/src/features/media/index.ts"],
+      "platejs/migrations": ["./packages/platejs/src/migrations/index.ts"],
+      "platejs/page-chrome": ["./packages/platejs/src/page-chrome/index.ts"],
+      "platejs/pagination": ["./packages/platejs/src/pagination/index.ts"],
+      "platejs/pagination/react": [
+        "./packages/platejs/src/pagination/react/index.ts"
+      ],
+      "platejs/react": ["./packages/platejs/src/react/index.ts"],
+      "platejs/react/external-text": [
+        "./packages/platejs/src/features/code-block/react/codemirror/external-text-stage.ts"
+      ],
+      "platejs/serialize": ["./packages/platejs/src/serialize/index.ts"],
+      "platejs/static": ["./packages/platejs/src/static/index.ts"],
+      "platejs/sync": ["./packages/platejs/src/sync/index.ts"],
+      "platejs/sync/e2ee": ["./packages/platejs/src/sync/e2ee/index.ts"],
+      "platejs/sync/react": ["./packages/platejs/src/sync/react/index.ts"],
+      "platejs/sync/server": ["./packages/platejs/src/sync/server/index.ts"],
+      "platejs/table": ["./packages/platejs/src/features/table/index.ts"],
+      "platejs/table/react": [
+        "./packages/platejs/src/features/table/react/index.ts"
+      ],
+      "platejs/test": ["./packages/platejs/src/test/index.ts"],
+      "platejs/upload": ["./packages/platejs/src/features/upload/index.ts"],
+      "platejs/virtualized": [
+        "./packages/platejs/src/react/virtualized/index.ts"
       ]
     },
     "rootDir": ".",
@@ -38,6 +177,22 @@
     "target": "ESNext",
     "types": ["node", "@testing-library/jest-dom", "bun-types", "jest"]
   },
-  "include": ["**/*", "tooling/config/global.d.ts"],
-  "exclude": ["node_modules", "**/node_modules", "dist", "**/dist"]
+  "include": ["**/*", "./tooling/config/global.d.ts"],
+  "exclude": [
+    "private-apps",
+    "docs",
+    "skills",
+    "node_modules",
+    "**/node_modules",
+    "dist",
+    "**/dist",
+    "**/.next*",
+    "**/.tmp",
+    "**/__registry__",
+    "**/tmp-cli-*",
+    "benchmarks/slate-v2/donor",
+    "./packages/**/src/**/*.spec.*",
+    "./packages/**/src/**/*.test.*",
+    "./packages/**/src/**/*-contract.*"
+  ]
 }

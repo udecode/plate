@@ -2,35 +2,24 @@ import React, { Suspense } from 'react';
 
 import type { Metadata } from 'next';
 
+import { createDocsIndexMetadata } from '@/app/(app)/docs/[[...slug]]/doc-page';
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
+import { getDocsCategoryGroupsWithDescriptions } from '@/lib/docs-page-tree';
 
-const title = '插件';
-const description = '浏览所有 Plate 插件。';
-
-export const metadata: Metadata = {
-  description,
-  openGraph: {
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
-  title,
-  twitter: {
-    card: 'summary_large_image',
-    images: [
-      {
-        url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`,
-      },
-    ],
-  },
-};
+export const metadata: Metadata = createDocsIndexMetadata({
+  description: '浏览所有 Plate 插件。',
+  locale: 'cn',
+  path: '/docs/plugins',
+  title: '插件',
+});
 
 export default function CNPluginsPage() {
   return (
     <Suspense fallback={null}>
-      <NavItemsGrid category="plugin" />
+      <NavItemsGrid
+        category="plugin"
+        groups={getDocsCategoryGroupsWithDescriptions('plugin', 'cn')}
+      />
     </Suspense>
   );
 }

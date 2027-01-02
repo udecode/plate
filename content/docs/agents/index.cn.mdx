@@ -1,0 +1,88 @@
+---
+title: Agent
+description: 使用与版本匹配的包文档、Skills 以及 shadcn MCP 借助编码 Agent 构建编辑器，或将运行时 AI Agent 连接到您的编辑器。
+---
+
+Plate 支持两种 Agent 工作流：根据已安装包版本构建并维护编辑器的编码 Agent，以及在运行中的编辑器内读取内容并起草编辑建议的运行时 AI Agent。
+
+## 使用编码 Agent 构建 [#build-with-a-coding-agent]
+
+复制适合您技术栈的设置提示词。它将安装 Plate、在 `node_modules` 中写入指向版本匹配文档的 `AGENTS.md` 指针、添加 `plate` skill 并验证构建：
+
+<QuickstartPrompt />
+
+随后进行一次可以在浏览器中立即测试的简要检查：
+
+```text
+Add an /editor page with headings, bold and italic shortcuts, and a / slash menu using the installed Plate setup. Run the project typecheck and build, then verify in the browser that typing "# Title", toggling bold with Cmd/Ctrl+B, and opening "/" all work.
+```
+
+### 将 `AGENTS.md` 指向已安装的文档 [#point-agentsmd-at-installed-docs]
+
+每个 `platejs` 发行版都在 `node_modules/platejs/dist/docs/` 中打包了其 Markdown 文档。将以下配置块添加到您应用的 `AGENTS.md` 或编码工具读取的规则文件中：
+
+```md prompt
+This app uses Plate (`platejs`), whose API differs from older versions you
+may remember. Before you write editor code, read
+`node_modules/platejs/dist/docs/llms.txt` and the pages it lists. They match
+the installed version.
+```
+
+`llms.txt` 标明了已安装的 `platejs` 版本，并列出了每个打包的页面及其描述。当 `llms.txt` 列出该页面时，页面内的 `/docs/<path>` 链接将解析为 `node_modules/platejs/dist/docs/` 中的 `<path>.md`。在 Monorepo 中，请将该配置块指向您的应用解析 `platejs` 所在的 `node_modules` 文件夹。
+
+### 安装 `plate` skill [#install-the-plate-skill]
+
+`plate` skill 让编码 Agent 掌握跨越项目设置、自定义插件、复制 UI 同步、AI 工具、浏览器测试和错误报告的 Plate 工作流。可从 GitHub、通过 well-known 站点发现安装，或从 `node_modules/platejs/dist/skills/plate/` 同步：
+
+```bash
+npx skills add udecode/plate --skill plate
+```
+
+有关 well-known 站点安装和包含的参考指南，请参阅 [Skills](/docs/agents/skills)。
+
+### Registry MCP 与 Markdown 端点 [#registry-mcp-and-markdown-endpoints]
+
+选择能够满足您任务的最小范围，而不是将整个文档站点加载到上下文中：
+
+| Surface | 适用场景 |
+| --- | --- |
+| `node_modules/platejs/dist/docs/llms.txt` | 已安装仓库中的默认选择。版本匹配的本地索引和 Markdown 页面。 |
+| `/llms.txt` | 远程单次总览：核心循环、分卷集合、`.md` URL 以及所有 `@plate/<name>` 安装命令。 |
+| `/llms-agents.txt`, `/llms-pro.txt` | 针对性的分卷集合，可通过单次获取读取编码 Agent 设置或 Pro & Business 文档。 |
+| `/docs/<path>.md` (或 `Accept: text/markdown`) | 针对任何指南、插件、组件或示例的单页 Markdown。 |
+| `/pricing.md` | 机器可读的免费版（MIT）、Pro、Business 和 Enterprise 定价、交付物以及自研 vs 采购决策标准。 |
+| `/bench.md`, `/compare.md` | 机器可读的编辑器延迟/内存基准测试及同类对比（或向 `/bench` 或 `/compare` 发送 `Accept: text/markdown` 请求）。 |
+| `/registry/changelog/index.json` & `components.json` | 机器可读的 Plate UI 更新历史，用于安全合并上游复制的 UI 变更。 |
+
+使用 [MCP Server](/docs/agents/mcp)，通过 shadcn MCP 服务器让编码工具能够直接访问 `@plate`、`@plate-pro` 和 `@plate-business` registry 项、套件和示例。
+
+## Pro 与 Business [#pro-and-business]
+
+所有核心包和公开的 `plate` skill 均保持 MIT 协议。[Plate Pro](/docs/pro) 增加了 20 个 `@plate-pro/*` 模块以及 4 个部署和升级 skill（`plate-deploy-cloudflare`、`plate-deploy-expo`、`plate-deploy-vercel`、`plate-upgrade`），而 [Plate Business](/docs/business) 增加了 `@plate-business/{security-kernel,agent-security,records-security,compliance-pdf}`、`plate-security-hardening` 和 `plate verify` CI。可通过 `npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY`（或 `/skills/business`）同步付费 skill，并在 [Pricing](/pricing)（`/pricing.md`）上对比各版本方案。
+
+## 将运行时 Agent 连接到编辑器 [#connect-a-runtime-agent-to-your-editor]
+
+Plate 在 `platejs/ai` 中提供了无头（headless）编辑器工具、流式草稿会话、服务端同步 Agent 以及 WebMCP 注册，使 Agent 可以在您的应用内部检查文档并提出可供审查的编辑建议。
+
+<Cards>
+  <Card
+    href="/docs/ai"
+    title="AI & WebMCP 工具"
+    description="公开编辑器工具、流式传输可审查的草稿编辑、注册 WebMCP 工具以及运行服务端同步 Agent。"
+  />
+  <Card
+    href="/docs/copilot"
+    title="Copilot"
+    description="用户键入时触发的行内幽灵文本（ghost-text）补全。"
+  />
+  <Card
+    href="/docs/prompt-editor"
+    title="Prompt Editor"
+    description="适用于 AI 对话界面的紧凑型富文本输入框，支持 @ 提及和芯片标签（chips）。"
+  />
+  <Card
+    href="/docs/agents/mcp"
+    title="MCP Server"
+    description="将 Cursor、Claude Code、VS Code 或 Codex 连接到 @plate shadcn registry。"
+  />
+</Cards>

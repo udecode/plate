@@ -1,18 +1,20 @@
 name: Bug report
 description: Report defects, including regressions, crashes, and behavior bugs.
-title: "[Bug]: "
-labels:
-  - bug
+type: Bug
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for filing this report. Keep every answer concise, reproducible, and grounded in observed evidence.
+        Thanks for filing this report. Your reproduction is how this bug gets fixed (you can also pair it with a Draft PR into `next` as intake for the team's private test harness).
+
+        Keep every answer concise, reproducible, and grounded in observed evidence.
         Do not speculate or infer beyond the evidence. If a narrative section cannot be answered from the available evidence, respond with exactly `NOT_ENOUGH_INFO`.
 
-        If the same issue reproduces in plain Slate without Plate-specific code, open it in Slate instead: https://github.com/ianstormtaylor/slate/issues
+        If the same issue reproduces in upstream Slate 0.x without Plate code, include that upstream link as comparison evidence.
 
-        This form is tuned for maintainer Codex intake through `task`. Public repros, affected packages, browser surface, and concrete acceptance criteria save a debugging round-trip.
+        Please only report one issue per submission. Break multiple issues into separate reports.
+
+        This form is tuned for local maintainer agent intake. Public repros, affected packages, browser surface, and concrete acceptance criteria save a debugging round-trip. Do not assume a hosted bot or private context can fill gaps after filing.
   - type: dropdown
     id: bug_type
     attributes:
@@ -29,11 +31,22 @@ body:
     attributes:
       label: Browser surface
       description: >
-        Choose `Yes` only if this bug lives on a real browser/UI/editor flow that should be
-        verified in a browser during maintainer `task` execution.
+        Choose `Yes` only if this bug lives on a real browser/UI/editor flow that should be verified in a browser during maintainer execution.
       options:
-        - "No"
-        - "Yes"
+        - 'No'
+        - 'Yes'
+    validations:
+      required: true
+  - type: dropdown
+    id: owner_surface
+    attributes:
+      label: Owner surface
+      description: Choose the layer that best matches the bug.
+      options:
+        - Plate core engine
+        - Plate plugins or React components
+        - Docs, examples, templates, or registry
+        - Unsure
     validations:
       required: true
   - type: textarea
@@ -49,7 +62,7 @@ body:
     attributes:
       label: Public reproduction URL
       description: Link a minimal GitHub repo, StackBlitz, CodeSandbox, or demo page. If none exists, use `NOT_ENOUGH_INFO`.
-      placeholder: https://codesandbox.io/p/github/udecode/plate-template/main
+      placeholder: https://github.com/your-org/minimal-plate-repro (or platejs.org/create)
   - type: textarea
     id: repro
     attributes:
@@ -90,14 +103,36 @@ body:
     validations:
       required: true
   - type: textarea
+    id: regression_range
+    attributes:
+      label: Regression range
+      description: If this worked before, include last-known-good and first-known-bad versions, commits, package versions, or dates. If unknown, respond with exactly `NOT_ENOUGH_INFO`.
+      placeholder: |
+        last-known-good:
+        first-known-bad:
+        evidence:
+      render: yaml
+    validations:
+      required: true
+  - type: dropdown
+    id: reproducibility
+    attributes:
+      label: Reproducibility
+      description: How often did the exact repro happen?
+      options:
+        - Always
+        - Intermittent
+        - Once
+        - NOT_ENOUGH_INFO
+    validations:
+      required: true
+  - type: textarea
     id: versions
     attributes:
-      label: Plate / Slate / React versions
+      label: Plate / React versions
       description: Exact versions tested. Use `NOT_ENOUGH_INFO` for unknown values.
       placeholder: |
-        plate:
-        slate:
-        slate-react:
+        platejs:
         react:
       render: yaml
     validations:
@@ -121,7 +156,7 @@ body:
     attributes:
       label: Framework / app setup
       description: Effective framework or app environment under test.
-      placeholder: Next.js 15 / Vite / plain React / plate-template
+      placeholder: Next.js 16 / Vite / TanStack Start / plain React
     validations:
       required: true
   - type: input
@@ -129,7 +164,7 @@ body:
     attributes:
       label: Affected packages or entry points
       description: List the packages, plugins, examples, or routes involved.
-      placeholder: "@platejs/table, @platejs/selection, apps/www example"
+      placeholder: 'platejs table APIs, platejs/react selection UI, apps/www example'
     validations:
       required: true
   - type: textarea
@@ -148,8 +183,18 @@ body:
     id: logs
     attributes:
       label: Logs, screenshots, and evidence
-      description: Include the redacted logs, screenshots, recordings, docs, or version comparisons that support the grounded answers above.
+      description: Include the redacted logs, screenshots, recordings, before/after evidence, docs, or version comparisons that support the grounded answers above.
       render: shell
+  - type: textarea
+    id: codex_ready_context
+    attributes:
+      label: Maintainer Codex context
+      description: Add anything a local maintainer Codex run needs to take over without private context. If nothing else is needed, write `N/A`.
+      placeholder: |
+        route:
+        local command:
+        fixture/data:
+        known blocker:
   - type: textarea
     id: impact
     attributes:

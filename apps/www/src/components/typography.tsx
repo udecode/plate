@@ -1,67 +1,76 @@
 import * as React from 'react';
 
-import type { Event } from '@/lib/events';
-import type { NpmCommands } from '@/types/unist';
-
-import { CodeBlockCommand } from '@/components/code-block-command';
-import { getNpmCommands } from '@/lib/npm-command';
 import { cn } from '@/lib/utils';
 
-import { CopyButton } from './copy-button';
+export { Pre } from './typography-code';
+export { Table, TD, TH, TR } from './typography-table';
 
 export const H1 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h1
     className={cn(
-      'group mt-2 scroll-m-20 font-bold font-heading text-4xl',
+      'group mt-2 scroll-m-20 font-bold font-heading text-4xl text-balance',
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h1>
 );
 
 export const H2 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h2
     className={cn(
-      'group mt-12 scroll-m-20 border-b pb-2 font-heading font-semibold text-2xl tracking-tight first:mt-0',
+      'group mt-12 flex scroll-m-20 items-center font-heading font-semibold text-xl tracking-tight text-balance after:ml-3 after:h-px after:flex-1 after:bg-border/70 first:mt-0 sm:text-2xl',
       className
     )}
     {...props}
-  />
+  >
+    <span className="min-w-0">{children}</span>
+  </h2>
 );
 
 export const H3 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h3
     className={cn(
-      'group mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight',
+      'group mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight text-balance',
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h3>
 );
 
 export const H4 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h4
     className={cn(
-      'group mt-8 scroll-m-20 font-heading font-semibold text-lg tracking-tight',
+      'group mt-8 scroll-m-20 font-heading font-semibold text-lg tracking-tight text-balance',
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h4>
 );
 
 export const H5 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
@@ -71,10 +80,13 @@ export const H5 = ({
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h5>
 );
 
 export const H6 = ({
+  children,
   className,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
@@ -84,7 +96,9 @@ export const H6 = ({
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h6>
 );
 
 export const P = ({
@@ -92,7 +106,10 @@ export const P = ({
   ...props
 }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p
-    className={cn('not-first:mt-6 leading-7 [&_code]:text-sm', className)}
+    className={cn(
+      'max-w-[75ch] not-first:mt-6 leading-7 text-pretty [overflow-wrap:anywhere] [&_code]:text-sm',
+      className
+    )}
     {...props}
   />
 );
@@ -103,7 +120,7 @@ export const UL = ({
 }: React.HTMLAttributes<HTMLUListElement>) => (
   <ul
     className={cn(
-      'group not-prose !ml-6 first:!mt-0 my-4 list-disc group-data-list:my-2',
+      'group not-prose !ml-6 first:!mt-0 my-4 max-w-[75ch] list-disc group-data-list:my-2',
       className
     )}
     data-list
@@ -117,7 +134,7 @@ export const OL = ({
 }: React.HTMLAttributes<HTMLOListElement>) => (
   <ol
     className={cn(
-      'group first:!mt-0 my-4 ml-6 list-decimal group-data-list:my-2',
+      'group first:!mt-0 my-4 ml-6 max-w-[75ch] list-decimal group-data-list:my-2',
       className
     )}
     data-list
@@ -129,7 +146,13 @@ export const LI = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
-  <li className={cn('mt-2 mb-0 *:[ul]:my-0', className)} {...props} />
+  <li
+    className={cn(
+      'mt-2 mb-0 leading-7 text-pretty [overflow-wrap:anywhere] *:[ul]:my-0',
+      className
+    )}
+    {...props}
+  />
 );
 
 export const Blockquote = ({
@@ -137,7 +160,10 @@ export const Blockquote = ({
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
   <blockquote
-    className={cn('mt-6 border-l-2 pl-6 italic', className)}
+    className={cn(
+      'mt-6 max-w-[75ch] border-l-2 pl-6 text-pretty italic',
+      className
+    )}
     {...props}
   />
 );
@@ -147,6 +173,7 @@ export const Image = ({
   className,
   ...props
 }: React.ImgHTMLAttributes<HTMLImageElement>) => (
+  // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] MDX supplies arbitrary native image attributes and runtime sources that this generic renderer must forward unchanged.
   <img className={cn('rounded-md', className)} alt={alt} {...props} />
 );
 
@@ -154,164 +181,21 @@ export const HR = ({ ...props }: React.HTMLAttributes<HTMLHRElement>) => (
   <hr className="my-4 md:my-8" {...props} />
 );
 
-export const Table = ({
+export const Step = ({
+  children,
   className,
   ...props
-}: React.HTMLAttributes<HTMLTableElement>) => (
-  <div className="my-6 w-full overflow-y-auto">
-    <table
-      className={cn(
-        'relative w-full overflow-hidden border-none text-sm',
-        className
-      )}
-      {...props}
-    />
-  </div>
-);
-
-export const TR = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLTableRowElement>) => (
-  <tr
-    className={cn(
-      'border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted',
-      className
-    )}
-    {...props}
-  />
-);
-
-export const TH = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLTableCellElement>) => (
-  <th
-    className={cn(
-      'px-4 py-2 text-left font-bold [&[align=center]]:text-center [&[align=right]]:text-right',
-      className
-    )}
-    {...props}
-  />
-);
-
-export const TD = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLTableCellElement>) => (
-  <td
-    className={cn(
-      'px-4 py-2 text-left [&[align=center]]:text-center [&[align=right]]:text-right',
-      className
-    )}
-    {...props}
-  />
-);
-
-export const Pre = ({
-  __bunCommand__,
-  __event__,
-  __npmCommand__,
-  __pnpmCommand__,
-  __rawString__,
-  __showLineNumbers__,
-  __src__,
-  __withMeta__,
-  __yarnCommand__,
-  className,
-  ...props
-}: {
-  __event__?: Event['name'];
-  __rawString__?: string;
-  __showLineNumbers__?: boolean;
-  __src__?: string;
-  __withMeta__?: boolean;
-} & NpmCommands &
-  React.HTMLAttributes<HTMLPreElement>) => {
-  const rawCommands = getNpmCommands(__rawString__);
-  const npmCommands = {
-    __bunCommand__: __bunCommand__ ?? rawCommands?.__bunCommand__,
-    __npmCommand__: __npmCommand__ ?? rawCommands?.__npmCommand__,
-    __pnpmCommand__: __pnpmCommand__ ?? rawCommands?.__pnpmCommand__,
-    __yarnCommand__: __yarnCommand__ ?? rawCommands?.__yarnCommand__,
-  };
-  const isNpmCommand =
-    npmCommands.__npmCommand__ &&
-    npmCommands.__pnpmCommand__ &&
-    npmCommands.__yarnCommand__ &&
-    npmCommands.__bunCommand__;
-
-  if (isNpmCommand) {
-    const dataProps = props as React.HTMLAttributes<HTMLPreElement> & {
-      'data-language'?: string;
-      'data-theme'?: string;
-    };
-
-    return (
-      <CodeBlockCommand
-        className={className}
-        data-language={dataProps['data-language']}
-        data-theme={dataProps['data-theme']}
-        __bunCommand__={npmCommands.__bunCommand__}
-        __npmCommand__={npmCommands.__npmCommand__}
-        __pnpmCommand__={npmCommands.__pnpmCommand__}
-        __yarnCommand__={npmCommands.__yarnCommand__}
-      />
-    );
-  }
-
-  const showLineNumbers =
-    __showLineNumbers__ ?? Boolean(__rawString__?.includes('\n'));
-  const children = showLineNumbers
-    ? React.Children.map(props.children, (child) => {
-        if (!React.isValidElement(child) || child.type !== 'code') {
-          return child;
-        }
-
-        return React.cloneElement(
-          child as React.ReactElement<React.HTMLAttributes<HTMLElement>>,
-          { 'data-line-numbers': '' } as React.HTMLAttributes<HTMLElement> &
-            Record<'data-line-numbers', string>
-        );
-      })
-    : props.children;
-
-  return (
-    <pre
-      className={cn(
-        'max-h-[650px] overflow-x-auto bg-code py-4 text-code-foreground *:[code]:bg-inherit',
-        __withMeta__ ? 'mb-0 rounded-none' : 'relative mt-6 mb-4 rounded-lg',
-        className
-      )}
-      {...props}
-    >
-      {children}
-
-      {__rawString__ && (
-        <CopyButton
-          data-slot="copy-button"
-          variant="ghost"
-          className={cn(
-            'absolute top-3 right-2 size-7 bg-code text-code-foreground opacity-70 hover:bg-muted-foreground/15 hover:text-code-foreground hover:opacity-100 focus-visible:opacity-100'
-          )}
-          value={__rawString__}
-          event={__event__}
-          src={__src__}
-        />
-      )}
-    </pre>
-  );
-};
-
-export const Step = ({ className, ...props }: React.ComponentProps<'h3'>) => (
+}: React.ComponentProps<'h3'>) => (
   <h3
     className={cn(
-      'mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight',
-      'before:-indent-px mt-8 mb-4 font-semibold text-base [counter-increment:step] before:absolute before:mt-[-4px] before:ml-[-50px] before:inline-flex before:h-9 before:w-9 before:items-center before:justify-center before:rounded-full before:border-4 before:border-background before:bg-muted before:text-center before:font-medium before:font-mono before:text-base first-child:mt-0 before:[content:counter(step)]',
+      'mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight text-balance',
+      'before:-indent-px mt-8 mb-4 font-semibold text-base [counter-increment:step] before:absolute before:mt-[-4px] before:ml-[-50px] before:inline-flex before:h-9 before:w-9 before:items-center before:justify-center before:rounded-full before:border-4 before:border-background before:bg-muted before:text-center before:font-medium before:font-mono before:text-base before:tabular-nums first-child:mt-0 before:[content:counter(step)]',
       className
     )}
     {...props}
-  />
+  >
+    {children}
+  </h3>
 );
 
 export const Steps = ({ ...props }) => (
@@ -339,6 +223,7 @@ export const Steps = ({ ...props }) => (
       '*:[h3,h4]:before:font-mono',
       '*:[h3,h4]:before:text-base',
       '*:[h3,h4]:before:font-medium',
+      '*:[h3,h4]:before:tabular-nums',
       '*:[h3,h4]:before:mt-[-4px]',
       '*:[h3,h4]:before:ml-[-50px]',
       '*:[h3,h4]:before:[content:counter(step)]'

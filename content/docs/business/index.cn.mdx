@@ -1,0 +1,68 @@
+---
+title: Plate Business
+description: 为 Plate Pro 添加 4 个自托管安全包，并使用 plate verify CLI 在 CI 中运行多达 37 项可用安全检查。
+---
+
+<TierCallout tier="business" />
+
+- **包含 [Plate Pro](/docs/pro) 的所有功能。** 模板提供基线安全保障。Business 则为您的自有应用增加 4 个独立安全包。
+- **在 CI 中运行 `plate verify`。** 无需将文档发送到 Plate 即可运行多达 37 项可用安全检查。
+- **平滑升级。** 请使用 `plate-upgrade` 技能并关注[发布说明](/docs/releases)。
+
+## 安全包 [#security-packs]
+
+| 安全包 | 功能说明 |
+| --- | --- |
+| [Security Kernel](/docs/business/security-kernel) | 强制执行共享权限，在传输层脱敏内容，并保留一次写入（WORM）审计日志。 |
+| [Agent Security](/docs/business/agent-security) | 限制 Agent 可以读取、修改和发送给工具的内容。 |
+| [Compliance PDF](/docs/business/compliance-pdf) | 从签名 PDF 导出中移除敏感文本、图像区域和元数据。 |
+| [Records Security](/docs/business/records-security) | 限制对行、字段、portal 和关联记录的访问。 |
+
+请先从 Security Kernel 开始。其他三个包均仅依赖于它。该命令会将所有 4 个安全包安装到 `src/server/plate-security/`：
+
+```bash
+npx @platejs/cli sync \
+  @plate-business/security-kernel \
+  @plate-business/agent-security \
+  @plate-business/records-security \
+  @plate-business/compliance-pdf
+```
+
+[安装](/docs/pro/installation)涵盖了 API 密钥、registry 以及 `plate-security-hardening` skill。
+
+## 验证器检查的内容 [#what-the-verifier-checks]
+
+[在 GitHub 上查看失败的 PR 和 SARIF 告警](https://github.com/udecode/plate-verify-demo/pull/1)
+
+| 边界 | 检查内容 |
+| --- | --- |
+| 数据访问 | 隐藏块、评论、行和字段在网络传输中保持私密。 |
+| AI 和嵌入式应用 | Agent 和 MCP 小组件保持在仅提议（propose-only）和 CSP 权限范围内。 |
+| 审批与审计 | 审核操作固定到精确修订版本，审计记录具备防篡改能力。 |
+| 导入与导出 | 不受信任的文件保持隔离。合规 PDF 省略脱敏字节，并拒绝哪怕 1 字节的篡改。 |
+
+每次运行都会报告已执行和跳过的检查。请参阅[完整的 37 项检查覆盖率表](/docs/business/verify#complete-37-check-coverage-table)。
+
+## 在 CI 中运行 [#run-it-in-ci]
+
+```bash
+env \
+  PLATE_VERIFY_KEY=$PLATE_API_KEY \
+  npx @platejs/cli verify \
+  --suite auto
+```
+
+若要发布 PR 摘要并上传 SARIF 结果，请复制[完整的 GitHub Actions 工作流](/docs/business/verify#quickstart)。
+
+## 安全与采购 [#security-and-procurement]
+
+| 需求 | 获取方式/渠道 |
+| --- | --- |
+| 发票或采购订单 (PO) | [申请预付年度发票](/pricing?from=docs&tier=business#business-invoice)。付款到账后即开通访问权限。 |
+| 安全审查 | [安全与采购说明书](/security)。自托管安全包绝不回传数据，且 `plate verify` 可使用缓存许可证离线运行长达 72 小时。 |
+| 条款 | [条款](/terms)、[许可证](/docs/license)和[隐私政策](/privacy)，包含 14 天文档化支持技术栈保证以及 30 天书面通知整改期。 |
+| Net-30 账期、MSA 或 OEM | [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev)。通过邮件获取报价，可选择预约 15 分钟的尽职调查电话会议。 |
+
+这些工具旨在支持您的内部安全控制和测试。它们不构成法律建议、HIPAA BAA 或合规认证。
+
+在[定价页面](/pricing?from=docs&tier=business)对比方案，或在[账户中心](/account)管理密钥与开发者。

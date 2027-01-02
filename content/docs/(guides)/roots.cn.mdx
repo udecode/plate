@@ -1,0 +1,337 @@
+---
+title: "多根节点 (Roots)"
+description: "使用额外的根节点处理页眉、页脚、同步块、说明文字以及其他可编辑区域。"
+---
+
+Plate 将主文档存储为普通的块数组。额外的根节点（Roots）允许单个编辑器直接拥有页眉、页脚、同步块、说明文字、侧边栏面板及其他可编辑区域，而无需创建单独的编辑器实例。当内容需要共享编辑器状态、历史记录、协同编辑、Schema 和命令时，请使用 roots。
+
+## 数据结构 (Value shape) [#value-shape]
+
+最短的编辑器值仍然是一个块数组。Plate 将其视为主文档。
+
+```tsx
+import { createEditor } from 'platejs';
+
+const editor = createEditor({
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Body' }] }],
+});
+```
+
+当编辑器拥有额外的根节点时，传入 `initialValue.children` 以及 `initialValue.roots`。
+
+```tsx
+import { createEditor } from 'platejs';
+
+const editor = createEditor({
+  initialValue: {
+    children: [{ type: 'paragraph', children: [{ text: 'Body' }] }],
+    roots: {
+      header: [{ type: 'paragraph', children: [{ text: 'Draft' }] }],
+      footer: [{ type: 'paragraph', children: [{ text: 'Internal' }] }],
+    },
+  },
+});
+```
+
+每个 root 都是一个普通的 Plate 块数组。未指定 root 的 transform、point 和 selection 均针对当前编辑器或视图 root 进行解析。绑定到特定 root 的视图会将未指定 root 的位置解析至其自身的 root。
+
+活动节点（live node）或节点键可以从任何编辑器或视图访问其所在的 root。插件命令也以相同的方式遵循其目标。传入来自页眉的节点时，命令将编辑页眉。在未提供目标的情况下调用时，它会编辑承载光标的 root。在插件命令外部通过编辑器的裸路径（bare path）写入代码时，操作将作用于主文档，因此请在该处传入节点或使用 `useEditor(root)`。
+
+请通过完整的 [Document Meta](/docs/document-meta) 值来持久化 roots，而不是仅保存一个挂载的 root。当应用程序发布完整的外部快照时，请仅使用 `tx.value.replace({ children, roots, meta, selection })`。它会原子性地应用合并后的文档、移除省略的 roots、重置省略的持久化 meta，并在省略 `selection` 时清除选择区。无效的合并载荷将返回 `false` 且不发布任何内容。仅在对指定的命名 root 进行有针对性的更改时使用 `tx.roots.*`。
+
+## 读取与写入 roots [#reading-and-writing-roots]
+
+使用 `valueOf(editor)` 读取主文档。通过键名读取额外的 root。
+
+```tsx
+import { valueOf } from 'platejs';
+
+const doc = valueOf(editor);
+const header = doc.roots?.header;
+```
+
+在 `editor.update` 内创建、派生（fork）、替换或删除额外的 roots。
+
+```tsx
+import { rootsCreate } from 'platejs';
+
+editor.update((tx) => {
+  rootsCreate(tx, 'aside:1', [
+    { type: 'paragraph', children: [{ text: 'Aside' }] },
+  ]);
+});
+```
+
+请使用普通的节点和文本 transform 来更改主文档，而非使用 `tx.roots`。
+
+## 渲染 roots [#rendering-roots]
+
+当一个 React 树需要渲染具名 root 时，向 `PlateView` 传入 `root`。
+
+```tsx
+import { EditorRoot, PlateView } from 'platejs/react';
+
+<EditorRoot editor={editor}>
+  <PlateView aria-label="Header" root="header" />
+  <PlateView aria-label="Body" />
+  <PlateView aria-label="Footer" root="footer" />
+</EditorRoot>
+```
+
+在需要参与该 root 的鼠标选择与焦点恢复的不可编辑包装层上使用 `useRootChrome(root)`。
+
+```tsx
+import { PlateView, useRootChrome } from 'platejs/react';
+
+export function HeaderRootSection() {
+  const chrome = useRootChrome('header');
+
+  return (
+    <section {...chrome.props}>
+      <PlateView root="header" />
+    </section>
+  );
+}
+```
+
+将 `useEditor()` 与 `useEditorSelector(selector, options?)` 配合使用，适用于仅读取某个 root 状态而无需订阅编辑器所有变更的 UI。当 `PlateView` 显示该 root 时，其 DOM 辅助函数（`focusEditor`、`resolveDOMNode` 等）与其命令都在该 root 的同一个视图中运行。
+
+## 内容根节点 (Content roots) [#content-roots]
+
+内容根节点将一个可单独寻址的可编辑 root 附加到另一个 root 中的元素上。`element.childRoots[slot]` 存储该 root 键，脱离的内容保存在 `valueOf(editor).roots?.[rootKey]` 中。普通的结构性内容仍保留在元素的 `children` 中。
+
+```tsx
+import { definePlugin, schemaContribution } from 'platejs';
+
+const SyncedBlockPlugin = definePlugin({
+  key: 'syncedBlock',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+        },
+        roots: {
+          body: 'paragraph+',
+        },
+      },
+      'syncedBlock'
+    ),
+  ],
+});
+```
+
+在编辑器的 `plugins` 数组中安装 `SyncedBlockPlugin`。
+
+通过在宿主元素上存储 root 键，并在同一事务中创建具名 root，来创建一个持久化的内容根节点。
+
+```tsx
+import { blockOf, insertBlocks, rootsCreate } from 'platejs';
+
+const bodyRoot = `synced-block:${crypto.randomUUID()}:body`;
+
+editor.update((tx) => {
+  rootsCreate(tx, bodyRoot, [
+    { type: 'paragraph', children: [{ text: 'Synced body' }] },
+  ]);
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [
+      {
+        type: 'syncedBlock',
+        childRoots: { body: bodyRoot },
+        children: [{ text: '' }],
+      },
+    ],
+    block.key
+  );
+});
+```
+
+在单个事务中，先创建宿主元素或先创建 root 都是有效的。
+
+每个 `contentRoots` 条目都声明了一个插槽（slot）、子 root 语法（grammar）和所有权（ownership）。仅提供其语法的条目（例如 `body: schema.content.type('paragraph')`）声明了一个独占的 root。`childRoots[slot]` 是持久化的所有权链接，在保存/加载和协作中保持不变。
+
+当多个宿主有意投影同一个 root 时（例如同步块），使用 `ownership: "shared"`。共享别名保持附加到同一个 root，宿主的副本会保留该 root 的键，如[复制、粘贴和拖拽](#copy-paste-and-drag)中所述。即使移除最后一个宿主，root 仍会保留。带有 `unknown: "reject"` 的 schema 不能持有没有任何元素拥有的 root，因此在这种情况下，root 会随着其最后一个宿主一同被移除。对于完全属于单个元素的分离挂载文档（例如元素拥有的批注界面），使用 `ownership: "exclusive"`。Schema 会拒绝独占 root 的第二个宿主。移动宿主会保留其 root 键。移除、重定向目标或更改独占宿主的类型，仅在该 root 变为孤立状态时才会将其移除，因此在任何 schema 中，独占 root 都会随其最后一个宿主一同被移除。在[撰写模式 (authored)](/docs/authored-changes#configure-a-view) `propose` 视图中，删除宿主会保留其 root，直到有人接受该删除。
+
+要将一个共享副本分离为其自己的独立 root，请使用 `rootsCreate` 创建新 root，并在同一事务中将宿主元素的 `childRoots[slot]` 指向 `nextRoot`：
+
+```tsx
+import { type Editor, type NodeKey, rootsCreate, setProps, valueOf } from 'platejs';
+
+export function forkSyncedBlock(
+  editor: Editor,
+  ownerKey: NodeKey,
+  sourceRoot: string,
+  nextRoot: string
+) {
+  const children = valueOf(editor).roots?.[sourceRoot] ?? [
+    { type: 'paragraph', children: [{ text: '' }] },
+  ];
+  editor.update((tx) => {
+    rootsCreate(tx, nextRoot, children);
+    setProps(tx, ownerKey, { childRoots: { body: nextRoot } });
+  });
+}
+```
+
+### 复制、粘贴和拖拽 [#copy-paste-and-drag]
+
+复制和粘贴、`tx.blocks.duplicate` 以及拖拽会携带被复制宿主所声明的每个内容根节点，且该 root 的所有权决定了它最终归属的键。
+
+独占 root 的宿主副本会获得该 root 的独有副本，所用键为之前副本未占用的格式：`<root>:copy:<n>`。
+
+共享 root 的宿主副本会保留该 root 的键，因此这两个块将显示并编辑相同的内容。当文档包含该 root 且声明该键的每个块具有相同的声明方式时，副本将指向该 root 并保留文档的内容，而非复制的内容。当文档缺少该 root 时，副本将使用复制的内容在相同的键下创建它。当文档包含该 root 但没有任何块声明它时（例如剪切后），如果其内容符合复制宿主的语法，副本将指向该 root。因此，无论是在单次更新还是分两次更新中，剪切后粘贴都会保留该键。
+
+共享键必须在副本可能到达的所有文档中保持唯一。粘贴到一个包含相同键的不相关 root 的文档中，会将粘贴的块链接到该 root。请使用随机 ID（如 `crypto.randomUUID()`）构建键，切勿使用在每个文档中重新开始计数的计数器。
+
+在以下情况下，共享 root 仍会获得自己的副本（与独占 root 一致）：
+
+- 编辑器绑定到共享同步房间。
+- 粘贴操作填充或替换表格单元格，或粘贴复制的表格。
+- 粘贴落入该 root 自身的内容内部（直接落入，或通过该共享 root 所包含的另一个 root 间接落入）。
+- 声明该键的块与副本的声明方式不同。
+- 文档包含该键但没有块声明它，且 schema 在该键下声明了 root，或者该 root 的内容不符合复制宿主的语法。在 `propose` 视图中，该检查包括视图隐藏的块。
+- [`propose` 视图](/docs/authored-changes#configure-a-view)在未显示该键的情况下保留了它（例如在该视图中剪切之后）。
+
+在单次落地的复制操作中，同一个共享 root 的多个宿主将共享同一个新 root。
+
+拖拽到另一个文档等同于复制。当目标在该键下的 root 包含其他内容时，拖拽将保留目标的内容，并以 `lossy`（有损）报告结束。仅当每个 root 包含相同的块，且被拖拽的宿主以与目标宿主相同的方式共享其 root 时，内容才算匹配。此时拖拽将指向该 root 且不产生报告。
+
+`Slice` 会跨越剪贴板和插入边界（包括折叠目标）携带可传递的分离 root 载荷。剪切操作会在单次事务中删除宿主和 root 之前捕获该载荷。撤销和重做会同时恢复宿主、root 内容以及带 root 限定的选择区。对粘贴执行一次撤销操作会移除粘贴的宿主；如果粘贴时创建了该 root，也会一并移除。
+
+### 集合根节点 (Set roots) [#set-roots]
+
+当独占内容根节点的每个顶层块都是独立项时（例如[画板 (board)](/docs/board) 的图形），在其上声明 `structure: { kind: 'set' }`。此时该 root 的每个顶层块都是集合的一个成员。
+
+```tsx
+import { definePlugin, schemaContribution } from 'platejs';
+
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'paragraph+',
+        },
+      },
+      'note'
+    ),
+  ],
+});
+
+const CanvasPlugin = definePlugin({
+  key: 'canvas',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          shapes: 'note*',
+        },
+      },
+      'canvas'
+    ),
+  ],
+});
+```
+
+除非满足以下条件，否则 schema 将拒绝 set root：其所有权为 `'exclusive'`、其宿主为 void 元素，且该 root 允许的每个块类型均为对象或 void 元素。所有读取器随后都会将这些成员视为独立项：
+
+- 文本选择保留在单个成员内部。跨成员的选择写入（例如全选）会停留在单个成员内，且不会引发错误。
+- 跨成员选区删除文本或片段会被拒绝且不做任何更改。对某个成员的所有文本进行删除会保留清空后的该成员。
+- 对比（comparison）将变更的成员报告为单处修改。成员保持其存储顺序。
+
+使用 `platejs/react` 中的 `NestedContentRootSlot` 从插件组件中渲染子 root。
+
+```tsx
+import {
+  EditorElement,
+  type EditorElementProps,
+  NestedContentRootSlot,
+} from 'platejs/react';
+
+const SyncedBlock = (props: EditorElementProps) => {
+  const bodyRoot = props.element.childRoots?.body;
+
+  return (
+    <EditorElement as="section" {...props}>
+      <header>Synced block</header>
+      {bodyRoot && (
+        <NestedContentRootSlot
+          placeholder="Empty synced block"
+          rootKey={bodyRoot}
+          slotName="body"
+        />
+      )}
+    </EditorElement>
+  );
+};
+```
+
+当该视图在同一个 `<PlateView>` 内显示另一个 root 时，在可编辑区域按下撤销和重做按键会将焦点移动到执行该操作步骤的视图。在同步块的两个副本中的第二个副本中键入，点击页面并按 Mod+Z。焦点将移动到第二个副本，光标返回到键入之前的位置。当执行该步骤的视图已不存在、被隐藏或只读时、当该视图位于 `<PlateView>` 外部时，或当该步骤的选择区从一个视图跨越到另一个视图时，焦点将停留在按下按键的位置。对于其插件历史记录副作用在重放后才生效的步骤（例如创建评论线索），焦点也会保持在原地。来自 `useEditorHistory` 的历史控件、连接到历史的外部控件以及浏览器句柄的 `undo()` 绝不会将焦点移动到执行该步骤的视图。
+
+其块被作为整体对象选中的 root（例如画板的图形），可以在可编辑宿主外部保留一个专用的可聚焦元素（`tabIndex={-1}` 且 `contentEditable={false}`）。在多次渲染中保持该元素挂载，以防止焦点回退到页面。由于编辑器不会从不可编辑包装器中读取按键，因此请通过 `useEditorHistory` 直接在该元素上处理撤销和重做等快捷键。
+
+```tsx
+import { useRef } from 'react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  NestedContentRootSlot,
+  useEditorHistory,
+} from 'platejs/react';
+
+const Board = (props: EditorElementProps) => {
+  const focusTarget = useRef<HTMLDivElement>(null);
+  const history = useEditorHistory();
+  const shapesRoot = props.element.childRoots?.shapes;
+
+  return (
+    <EditorElement {...props}>
+      <div
+        ref={focusTarget}
+        tabIndex={-1}
+        contentEditable={false}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+            event.preventDefault();
+            if (event.shiftKey) history.redo();
+            else history.undo();
+          }
+        }}
+      />
+      {shapesRoot && (
+        <NestedContentRootSlot rootKey={shapesRoot} slotName="shapes" />
+      )}
+      {props.children}
+    </EditorElement>
+  );
+};
+```
+
+将内容根节点用于同步块、可编辑卡片以及元素拥有的可编辑区域。当内容位于同一个 root 中但有意不进行挂载时（例如折叠的手风琴内容体或非活动标签页面板），请使用 [DOM 覆盖边界 (DOM coverage boundaries)](/docs/dom-coverage)。
+
+## 同步块与实时组件 (Synced blocks and live components) [#synced-blocks-and-live-components]
+
+安装复制的 `@plate/synced-block` 注册项，在共享的 `synced:<id>` 内容根节点之上跨文档嵌入实时双向同步的传送门（portals）、投票表格和状态跟踪器：
+
+```bash
+npx shadcn@latest add @plate/synced-block
+```
+
+该套件将共享富文本和结构化组件状态（`voting_table` 和 `status_tracker`）存储在共享的 `synced:<id>` root 中，而不是存储在每个宿主 portal 元素上，因此编辑、投票和状态更新无需嵌套编辑器即可在每个挂载的 portal 间实时同步。使用 `attachSyncedBlockPortal` 在绑定的同步房间中附加共享 portal，使用 `unsyncSyncedBlockPortal` 将本地 portal 解包为普通块，使用 `validateSyncedGraph` 拒绝循环或过深的嵌入。
+
+<ComponentPreview
+  name="synced-block-demo"
+  caption="Cast the deciding vote, type in the launch gate, or change a milestone status in either document. The same block updates in the other document."
+/>
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)（包含 `plate-deploy-cloudflare` 部署自动化），用于跨文档 `synced:` root 复制、Cloudflare Durable Object 扇出、D1 规范 CAS 存储和重新连接对齐，并提供 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) 用于具名标签受众投影及交易对手子房间。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 [`plate verify`](/docs/business/verify) CI，用于服务器强制执行的多 root 写入 ACL（`canWriteRoot`）、零存在预言机（zero-existence-oracle）组件投影、DAG 环路/深度防护、带签名的 `psv1.` 投票/法定人数收据以及 WORM 审计链。详情请参阅[定价](/pricing)。

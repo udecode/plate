@@ -1,1674 +1,638 @@
 'use client';
 
-/* eslint-disable react-hooks/refs -- Fake stream abort control is imperative transport state. */
-
-import * as React from 'react';
-
-import { type UseChatHelpers, useChat as useBaseChat } from '@ai-sdk/react';
-import { faker } from '@faker-js/faker';
+import { useChat } from '@ai-sdk/react';
 import {
-  AIChatPlugin,
-  aiCommentToRange,
-  applyTableCellSuggestion,
-} from '@platejs/ai/react';
-import { getCommentKey, getTransientCommentKey } from '@platejs/comment';
-import { deserializeMd } from '@platejs/markdown';
-import { BlockSelectionPlugin } from '@platejs/selection/react';
-import { type UIMessage, DefaultChatTransport } from 'ai';
-import { type TNode, KEYS, nanoid, NodeApi, TextApi } from 'platejs';
-import { type PlateEditor, useEditorRef, usePluginOption } from 'platejs/react';
+  type ChatTransport,
+  DefaultChatTransport,
+  type UIMessage,
+  type UIMessageChunk,
+} from 'ai';
+import {
+  blockOf,
+  byId,
+  elementOf,
+  hasPlugin,
+  isCollapsed,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  rangeOf,
+  selectionOf,
+  type Span,
+  span,
+  textOf,
+} from 'platejs';
+import {
+  AIPlugin,
+  type InlineAICommentPayload,
+  type InlineAIStreamSink,
+  useInlineAI,
+} from 'platejs/ai/react';
+import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments/react';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
+import { type Editor, useEditor } from 'platejs/react';
+import * as React from 'react';
+import { toast } from 'sonner';
 
-import { aiChatPlugin } from '@/registry/components/editor/plugins/ai-kit';
+import {
+  getAIState,
+  getInlineAIUIState,
+  resetInlineAIUIState,
+  setInlineAIDraftMeta,
+  setInlineAIError,
+} from '@/registry/components/editor/ai-kit-core';
+import { readAISelectionExcerpt } from '@/registry/components/editor/ai-lens';
+import {
+  getAIConfig,
+  resolveAiGatewayModelId,
+} from '@/registry/components/editor/ai-models';
+import { createCommentValue } from '@/registry/components/editor/comment';
+import { aiUser } from '@/registry/components/editor/user-directory';
 
-import { discussionPlugin } from './plugins/discussion-kit';
-import { withAIBatch } from '@platejs/ai';
+import {
+  type InlineAIAsk,
+  type InlineAIChat,
+  InlineAIChatContext,
+  type InlineAIIntent,
+} from './ai-toolbar-button';
 
-export type ToolName = 'comment' | 'edit' | 'generate';
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
-export type TComment = {
-  comment: {
-    blockId: string;
-    comment: string;
-    content: string;
-  } | null;
-  status: 'finished' | 'streaming';
+export {
+  type InlineAIAsk,
+  type InlineAIChat,
+  InlineAIChatContext,
+  type InlineAIIntent,
 };
 
-export type TTableCellUpdate = {
-  cellUpdate: {
-    content: string;
-    id: string;
-  } | null;
-  status: 'finished' | 'streaming';
-};
+export { aiUser };
 
-export type MessageDataPart = {
-  toolName: ToolName;
-  comment?: TComment;
-  table?: TTableCellUpdate;
-};
+type TableChunk =
+  | { markdown: string; ref: string; status: 'streaming' }
+  | { status: 'finished' };
 
-export type Chat = UseChatHelpers<ChatMessage>;
+type CommentChunk =
+  | {
+      blockRef: string;
+      comment: string;
+      content: string;
+      model?: string;
+      status: 'streaming';
+    }
+  | { status: 'finished' };
 
-export type ChatMessage = UIMessage<{}, MessageDataPart>;
+/** The message shape inline Ask AI streams; custom transports speak it too. */
+export type InlineAIMessage = UIMessage<
+  unknown,
+  { 'ai-intent': InlineAIIntent; comment: CommentChunk; table: TableChunk }
+>;
 
-function createChatTransport({
-  api,
-  abortControllerRef,
-  editor,
+/**
+ * Replaces the HTTP transport inline Ask AI uses, for example with a scripted
+ * demo stream or an in-process model.
+ */
+export type InlineAITransportConfig = Readonly<{
+  /** Marks the menu as a demo preview. */
+  demoMode?: boolean;
+  transport: ChatTransport<InlineAIMessage>;
+}>;
+
+export const InlineAITransportContext =
+  React.createContext<InlineAITransportConfig | null>(null);
+
+/** Routes inline Ask AI of every editor root below it through `transport`. */
+export function InlineAITransportProvider({
+  children,
+  demoMode = false,
+  transport,
 }: {
-  api: string;
-  abortControllerRef: React.RefObject<AbortController | null>;
-  editor: PlateEditor;
+  children: React.ReactNode;
+  demoMode?: boolean;
+  transport: ChatTransport<InlineAIMessage> | null;
 }) {
-  return new DefaultChatTransport({
-    api,
-    // Mock the API response. Remove it when you implement the route /api/ai/command
-    fetch: (async (input, init) => {
-      const bodyOptions = editor.getOptions(aiChatPlugin).chatOptions?.body;
-
-      const initBody = JSON.parse(init?.body as string);
-
-      const body = {
-        ...initBody,
-        ...bodyOptions,
-      };
-
-      const res = await fetch(input, {
-        ...init,
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        let sample: 'comment' | 'markdown' | 'mdx' | 'table' | null = null;
-
-        try {
-          const body = JSON.parse(init?.body as string);
-          const content = body.messages
-            .at(-1)
-            .parts.find((p: any) => p.type === 'text')?.text;
-
-          if (content.includes('Generate a markdown sample')) {
-            sample = 'markdown';
-          } else if (content.includes('Generate a mdx sample')) {
-            sample = 'mdx';
-          } else if (content.includes('comment')) {
-            sample = 'comment';
-          }
-
-          // Detect table editing by checking if multiple table cells are selected
-          // Single cell selection should use normal edit flow, only multi-cell uses table tool
-          if (!sample) {
-            // First check: selectedCells from TablePlugin (cell selection mode)
-            const selectedCells =
-              editor.getOption({ key: KEYS.table }, 'selectedCells') || [];
-
-            if (selectedCells.length > 1) {
-              sample = 'table';
-            }
-            // Second check: selection range spans multiple cells
-            else if (body.ctx?.children && body.ctx?.selection) {
-              const { selection, children } = body.ctx;
-              const anchorPath = selection.anchor?.path;
-              const focusPath = selection.focus?.path;
-
-              if (anchorPath && anchorPath.length >= 3) {
-                const rootIndex = anchorPath[0];
-                const rootNode = children[rootIndex];
-
-                if (rootNode?.type === 'table') {
-                  // Cell path is at index 2 (table -> row -> cell)
-                  const anchorCellPath = anchorPath.slice(0, 3).join(',');
-                  const focusCellPath = focusPath?.slice(0, 3).join(',');
-
-                  // Only use table mock if anchor and focus are in different cells
-                  if (focusCellPath && anchorCellPath !== focusCellPath) {
-                    sample = 'table';
-                  }
-                }
-              }
-            }
-          }
-        } catch {
-          sample = null;
-        }
-
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-
-        await new Promise((resolve) => setTimeout(resolve, 400));
-
-        const stream = fakeStreamText({
-          editor,
-          sample,
-          signal: abortController.signal,
-        });
-
-        const response = new Response(stream, {
-          headers: {
-            Connection: 'keep-alive',
-            'Content-Type': 'text/plain',
-          },
-        });
-
-        return response;
-      }
-
-      return res;
-    }) as typeof fetch,
-  });
+  return React.createElement(
+    InlineAITransportContext,
+    { value: transport ? { demoMode, transport } : null },
+    children
+  );
 }
 
-export const useChat = () => {
-  const editor = useEditorRef();
-  const options = usePluginOption(aiChatPlugin, 'chatOptions');
+const canCommentOnEditor = (editor: Editor) =>
+  hasPlugin(editor, CommentsPlugin);
 
-  // remove when you implement the route /api/ai/command
-  const abortControllerRef = React.useRef<AbortController | null>(null);
-  const _abortFakeStream = React.useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-  }, []);
+const readSelectionExcerptMarkdown = (editor: Editor) =>
+  readAISelectionExcerpt(editor).markdown;
 
-  const transport = React.useMemo(
-    () =>
-      createChatTransport({
-        api: options.api || '/api/ai/command',
-        abortControllerRef,
-        editor,
-      }),
-    [editor, options.api]
-  );
+const FRONT_MATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---$/;
+const INLINE_HTML_TAG_RE =
+  /<\/?(?:kbd|mark|span|sub|suggestion|sup|u)\b[^>]*>/gi;
 
-  const baseChat = useBaseChat<ChatMessage>({
-    id: 'editor',
-    transport,
-    onData(data) {
-      if (data.type === 'data-toolName') {
-        editor.setOption(AIChatPlugin, 'toolName', data.data as ToolName);
-      }
+const flattenNodeLines = (nodes: readonly NodeJSON[]): string =>
+  nodes
+    .map((node) =>
+      isElementNode(node)
+        ? flattenNodeLines(node.children)
+        : isTextNode(node)
+          ? node.text
+          : ''
+    )
+    .join(nodes.some(isTextNode) ? '' : '\n');
 
-      if (data.type === 'data-table' && data.data) {
-        const tableData = data.data as TTableCellUpdate;
+const normalizeQuoteCandidates = (
+  editor: Editor,
+  rawContent: string
+): readonly string[] => {
+  const trimmed = rawContent.trim();
 
-        if (tableData.status === 'finished') {
-          const chatSelection = editor.getOption(AIChatPlugin, 'chatSelection');
+  if (!trimmed) return [];
 
-          if (!chatSelection) return;
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    const clean = value.trim();
 
-          editor.tf.setSelection(chatSelection);
-
-          return;
-        }
-
-        const cellUpdate = tableData.cellUpdate!;
-
-        withAIBatch(editor, () => {
-          applyTableCellSuggestion(editor, cellUpdate);
-        });
-      }
-
-      if (data.type === 'data-comment' && data.data) {
-        const commentData = data.data as TComment;
-
-        if (commentData.status === 'finished') {
-          editor.getApi(BlockSelectionPlugin).blockSelection.deselect();
-
-          return;
-        }
-
-        const aiComment = commentData.comment!;
-        const range = aiCommentToRange(editor, aiComment);
-
-        if (!range) return console.warn('No range found for AI comment');
-
-        const discussions =
-          editor.getOption(discussionPlugin, 'discussions') || [];
-
-        // Generate a new discussion ID
-        const discussionId = nanoid();
-
-        // Create a new comment
-        const newComment = {
-          id: nanoid(),
-          contentRich: [{ children: [{ text: aiComment.comment }], type: 'p' }],
-          createdAt: new Date(),
-          discussionId,
-          isEdited: false,
-          userId: editor.getOption(discussionPlugin, 'currentUserId'),
-        };
-
-        // Create a new discussion
-        const newDiscussion = {
-          id: discussionId,
-          comments: [newComment],
-          createdAt: new Date(),
-          documentContent: deserializeMd(editor, aiComment.content)
-            .map((node: TNode) => NodeApi.string(node))
-            .join('\n'),
-          isResolved: false,
-          userId: editor.getOption(discussionPlugin, 'currentUserId'),
-        };
-
-        // Update discussions
-        const updatedDiscussions = [...discussions, newDiscussion];
-        editor.setOption(discussionPlugin, 'discussions', updatedDiscussions);
-
-        // Apply comment marks to the editor
-        editor.tf.withMerging(() => {
-          editor.tf.setNodes(
-            {
-              [getCommentKey(newDiscussion.id)]: true,
-              [getTransientCommentKey()]: true,
-              [KEYS.comment]: true,
-            },
-            {
-              at: range,
-              match: TextApi.isText,
-              split: true,
-            }
-          );
-        });
-      }
-    },
-
-    ...options,
-  });
-
-  const chat = {
-    ...baseChat,
-    _abortFakeStream,
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
   };
 
-  React.useEffect(() => {
-    editor.setOption(AIChatPlugin, 'chat', chat as any);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.status, chat.messages, chat.error, _abortFakeStream]);
+  const frontMatter = FRONT_MATTER_RE.exec(trimmed);
+  const unwrapped = frontMatter ? frontMatter[1].trim() : trimmed;
+  const tagStripped = unwrapped.replaceAll(INLINE_HTML_TAG_RE, '');
 
-  return chat;
+  if (hasPlugin(editor, MarkdownPlugin)) {
+    for (const source of [tagStripped, unwrapped]) {
+      const parsed = parseMarkdown(source, editor, {
+        lossPolicy: 'allow',
+        mode: 'slice',
+      });
+
+      if (parsed.ok && parsed.slice.content.length > 0) {
+        push(flattenNodeLines(parsed.slice.content));
+      }
+    }
+  }
+
+  push(tagStripped);
+  push(unwrapped);
+  push(trimmed);
+
+  return candidates;
 };
 
-// Used for testing. Remove it after implementing useChat api.
-const fakeStreamText = ({
-  chunkCount = 10,
-  editor,
-  sample = null,
-  signal,
-}: {
-  editor: PlateEditor;
-  chunkCount?: number;
-  sample?: 'comment' | 'markdown' | 'mdx' | 'table' | null;
-  signal?: AbortSignal;
-}) => {
-  const encoder = new TextEncoder();
+type IndexedTextSegment = Readonly<{
+  charEnd: number;
+  charStart: number;
+  posStart: number;
+}>;
 
-  return new ReadableStream({
-    async start(controller) {
-      const blocks = (() => {
-        if (sample === 'markdown') {
-          return markdownChunks;
+const buildRootTextIndex = (
+  editor: Editor,
+  root: string | undefined,
+  startPos: number
+): Readonly<{
+  segments: readonly IndexedTextSegment[];
+  text: string;
+}> => {
+  const size = editor.doc.size(root);
+  const segments: IndexedTextSegment[] = [];
+  const parts: string[] = [];
+  let charCursor = 0;
+  let lastBlockKey: NodeKey | null = null;
+
+  for (const [key, at, node] of editor.doc.nodes(span(startPos, size, root))) {
+    if (!isTextNode(node) || node.text.length === 0) continue;
+
+    const ownerBlock = blockOf(editor, key);
+    const blockKey = ownerBlock?.key ?? null;
+
+    if (lastBlockKey !== null && blockKey !== lastBlockKey) {
+      parts.push('\n');
+      charCursor += 1;
+    }
+    lastBlockKey = blockKey;
+
+    const charStart = charCursor;
+    const charEnd = charStart + node.text.length;
+
+    segments.push({ charEnd, charStart, posStart: at.pos });
+    parts.push(node.text);
+    charCursor = charEnd;
+  }
+
+  return { segments, text: parts.join('') };
+};
+
+const normalizeWithIndexMap = (
+  text: string
+): Readonly<{ map: readonly number[]; normalized: string }> => {
+  const chars: string[] = [];
+  const map: number[] = [];
+  let inSpace = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (/\s/.test(ch)) {
+      if (chars.length > 0 && !inSpace) {
+        chars.push(' ');
+        map.push(i);
+        inSpace = true;
+      }
+      continue;
+    }
+
+    inSpace = false;
+    chars.push(ch);
+    map.push(i);
+  }
+
+  while (chars.length > 0 && chars.at(-1) === ' ') {
+    chars.pop();
+    map.pop();
+  }
+
+  return { map, normalized: chars.join('') };
+};
+
+const matchInIndex = (
+  index: Readonly<{ segments: readonly IndexedTextSegment[]; text: string }>,
+  candidates: readonly string[],
+  root: string | undefined
+): Span | null => {
+  let normalizedHaystack: Readonly<{
+    map: readonly number[];
+    normalized: string;
+  }> | null = null;
+
+  for (const needle of candidates) {
+    let startIdx = index.text.indexOf(needle);
+    let endIdx = startIdx === -1 ? -1 : startIdx + needle.length;
+
+    if (startIdx === -1) {
+      const normalizedNeedle = normalizeWithIndexMap(needle).normalized;
+
+      if (normalizedNeedle.length > 0) {
+        normalizedHaystack ??= normalizeWithIndexMap(index.text);
+        const normIdx = normalizedHaystack.normalized.indexOf(normalizedNeedle);
+
+        if (normIdx !== -1) {
+          const origStart = normalizedHaystack.map[normIdx];
+          const origEnd =
+            normalizedHaystack.map[normIdx + normalizedNeedle.length - 1];
+
+          if (origStart !== undefined && origEnd !== undefined) {
+            startIdx = origStart;
+            endIdx = origEnd + 1;
+          }
         }
+      }
+    }
 
-        if (sample === 'mdx') {
-          return mdxChunks;
-        }
+    if (startIdx === -1 || endIdx <= startIdx) continue;
 
-        if (sample === 'comment') {
-          const commentChunks = createCommentChunks(editor);
-          return commentChunks;
-        }
+    let anchorPos: number | null = null;
+    let focusPos: number | null = null;
 
-        if (sample === 'table') {
-          const tableChunks = createTableCellChunks(editor);
-          return tableChunks;
-        }
+    for (const seg of index.segments) {
+      if (
+        anchorPos === null &&
+        startIdx >= seg.charStart &&
+        startIdx < seg.charEnd
+      ) {
+        anchorPos = seg.posStart + (startIdx - seg.charStart);
+      }
+      if (endIdx > seg.charStart && endIdx <= seg.charEnd) {
+        focusPos = seg.posStart + (endIdx - seg.charStart);
+        break;
+      }
+    }
 
-        return [
-          Array.from({ length: chunkCount }, () => ({
-            delay: faker.number.int({ max: 100, min: 30 }),
-            texts: `${faker.lorem.words({ max: 3, min: 1 })} `,
-          })),
+    if (anchorPos !== null && focusPos !== null) {
+      return {
+        anchor: point(anchorPos, root),
+        focus: point(focusPos, root),
+      };
+    }
+  }
 
-          Array.from({ length: chunkCount + 2 }, () => ({
-            delay: faker.number.int({ max: 100, min: 30 }),
-            texts: `${faker.lorem.words({ max: 3, min: 1 })} `,
-          })),
+  return null;
+};
 
-          Array.from({ length: chunkCount + 4 }, () => ({
-            delay: faker.number.int({ max: 100, min: 30 }),
-            texts: `${faker.lorem.words({ max: 3, min: 1 })} `,
-          })),
-        ];
-      })();
-      if (signal?.aborted) {
-        controller.error(new Error('Aborted before start'));
+/**
+ * Resolves a model-returned `{ blockRef, content }` quote to an exact document
+ * range, handling Markdown syntax, inline elements, multi-block quotes, and
+ * front-matter delimiters.
+ */
+export const findInlineAICommentRange = (
+  editor: Editor,
+  item: Readonly<{ blockRef?: string; content: string }>
+): Span | null => {
+  const candidates = normalizeQuoteCandidates(editor, item.content);
+
+  if (candidates.length === 0) return null;
+
+  const refKey = item.blockRef
+    ? (byId(editor, item.blockRef) ?? (item.blockRef as NodeKey))
+    : null;
+  const refBlock = refKey ? elementOf(editor, refKey) : null;
+
+  if (refBlock) {
+    const fromBlock = matchInIndex(
+      buildRootTextIndex(editor, refBlock.root, refBlock.start),
+      candidates,
+      refBlock.root
+    );
+
+    if (fromBlock) return fromBlock;
+  }
+
+  const root = refBlock?.root;
+
+  return matchInIndex(buildRootTextIndex(editor, root, 0), candidates, root);
+};
+
+const readSourceTextForDiff = (editor: Editor): string => {
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+
+  if (range && !isCollapsed(range)) {
+    return textOf(editor, range);
+  }
+  if (selection?.kind === 'node' && selection.keys.length > 0) {
+    return selection.keys
+      .map((key) => textOf(editor, key))
+      .filter((text) => text.length > 0)
+      .join('\n');
+  }
+
+  return '';
+};
+
+const publishInlineAIComment = (
+  item: InlineAICommentPayload,
+  { editor, signal }: Readonly<{ editor: Editor; signal: AbortSignal }>
+) => {
+  const range = findInlineAICommentRange(editor, {
+    blockRef: item.blockRef,
+    content: item.content,
+  });
+
+  if (!range) {
+    console.warn('No range found for AI comment');
+
+    return;
+  }
+
+  void (async () => {
+    try {
+      const result = await commentsCreateThread(editor, {
+        body: createCommentValue(item.comment),
+        data: {
+          ...(item.model ? { model: item.model } : {}),
+          requestedBy: editor.userId,
+        },
+        excerpt: textOf(editor, range),
+        signal,
+        target: { range, type: 'range' },
+        userId: aiUser.id,
+      });
+
+      if (result.status === 'aborted') return;
+      if (result.status !== 'applied') {
+        toast.error(
+          'Could not save AI comment. Try generating comments again.'
+        );
+
         return;
       }
+      if (!signal.aborted) {
+        commentsSetActive(editor, [result.value]);
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn('Could not publish AI comment', error);
+        toast.error(
+          'Could not save AI comment. Try generating comments again.'
+        );
+      }
+    }
+  })();
+};
 
-      const abortHandler = () => {
-        controller.error(new Error('Stream aborted'));
+const createObservedInlineTransport = (
+  getCustomTransport: () => InlineAITransportConfig | null,
+  getSink: () => InlineAIStreamSink | null,
+  recordMessageRun: (messageId: string, runId: number) => void,
+  recordEndedRun: (runId: number) => void
+): ChatTransport<InlineAIMessage> => {
+  const http = new DefaultChatTransport<InlineAIMessage>({
+    body: () => {
+      const { apiKey, model } = getAIConfig();
+
+      return {
+        apiKey: apiKey || undefined,
+        model: resolveAiGatewayModelId(model),
+      };
+    },
+    prepareSendMessagesRequest: ({
+      body,
+      id,
+      messageId,
+      messages,
+      trigger,
+    }) => ({
+      api: getAIConfig().api,
+      body: { ...body, id, messageId, messages, trigger },
+    }),
+  });
+
+  const current = () => getCustomTransport()?.transport ?? http;
+
+  return {
+    reconnectToStream: (options) => current().reconnectToStream(options),
+    sendMessages: async (options) => {
+      const runId = getSink()?.getActiveRunId() ?? null;
+      let stream: ReadableStream<UIMessageChunk>;
+      try {
+        stream = await current().sendMessages(options);
+      } catch (error) {
+        if (runId !== null) recordEndedRun(runId);
+        throw error;
+      }
+
+      let ended = false;
+      const markEnded = () => {
+        if (ended || runId === null) return;
+        ended = true;
+        recordEndedRun(runId);
       };
 
-      signal?.addEventListener('abort', abortHandler);
-
-      // Generate a unique message ID
-      const messageId = `msg_${faker.string.alphanumeric(40)}`;
-
-      // Handle comment and table data differently (they use data events, not text streams)
-      if (sample === 'comment' || sample === 'table') {
-        controller.enqueue(encoder.encode('data: {"type":"start"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(encoder.encode('data: {"type":"start-step"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        // For comments and tables, send data events directly
-        for (const block of blocks) {
-          for (const chunk of block) {
-            await new Promise((resolve) => setTimeout(resolve, chunk.delay));
-
-            if (signal?.aborted) {
-              signal?.removeEventListener('abort', abortHandler);
-              return;
-            }
-
-            // Send the data event directly (already formatted as JSON)
-            controller.enqueue(encoder.encode(`data: ${chunk.texts}\n\n`));
-          }
-        }
-
-        // Send the final DONE event
-        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      if (options.abortSignal?.aborted) {
+        markEnded();
       } else {
-        // Send initial stream events for text content
-        controller.enqueue(encoder.encode('data: {"type":"start"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(encoder.encode('data: {"type":"start-step"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(
-          encoder.encode(
-            `data: {"type":"text-start","id":"${messageId}","providerMetadata":{"openai":{"itemId":"${messageId}"}}}\n\n`
-          )
-        );
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        for (let i = 0; i < blocks.length; i++) {
-          const block = blocks[i];
-
-          // Stream the block content
-          for (const chunk of block) {
-            await new Promise((resolve) => setTimeout(resolve, chunk.delay));
-
-            if (signal?.aborted) {
-              signal?.removeEventListener('abort', abortHandler);
-              return;
-            }
-
-            // Properly escape the text for JSON
-            const escapedText = chunk.texts
-              .replace(/\\/g, '\\\\') // Escape backslashes first
-              .replace(/"/g, String.raw`\"`) // Escape quotes
-              .replace(/\n/g, String.raw`\n`) // Escape newlines
-              .replace(/\r/g, String.raw`\r`) // Escape carriage returns
-              .replace(/\t/g, String.raw`\t`); // Escape tabs
-
-            controller.enqueue(
-              encoder.encode(
-                `data: {"type":"text-delta","id":"${messageId}","delta":"${escapedText}"}\n\n`
-              )
-            );
-          }
-
-          // Add double newline after each block except the last one
-          if (i < blocks.length - 1) {
-            controller.enqueue(
-              encoder.encode(
-                `data: {"type":"text-delta","id":"${messageId}","delta":"\\n\\n"}\n\n`
-              )
-            );
-          }
-        }
-
-        // Send end events
-        controller.enqueue(
-          encoder.encode(`data: {"type":"text-end","id":"${messageId}"}\n\n`)
-        );
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(encoder.encode('data: {"type":"finish-step"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(encoder.encode('data: {"type":"finish"}\n\n'));
-        await new Promise((resolve) => setTimeout(resolve, 10));
-
-        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        options.abortSignal?.addEventListener('abort', markEnded, {
+          once: true,
+        });
       }
 
-      signal?.removeEventListener('abort', abortHandler);
-      controller.close();
+      return stream.pipeThrough(
+        new TransformStream<UIMessageChunk, UIMessageChunk>({
+          flush: markEnded,
+          transform: (chunk, controller) => {
+            controller.enqueue(chunk);
+
+            if (chunk.type === 'start' && chunk.messageId && runId !== null) {
+              recordMessageRun(chunk.messageId, runId);
+            } else if (chunk.type === 'text-delta' && runId !== null) {
+              getSink()?.onTextDelta(chunk.delta, runId);
+            }
+          },
+        })
+      );
+    },
+  };
+};
+
+const createInlineTransportBridge = () => {
+  let customTransport: InlineAITransportConfig | null = null;
+  let sink: InlineAIStreamSink | null = null;
+  const endedRunIds: number[] = [];
+  const messageRunIds = new Map<string, number>();
+
+  return {
+    consumeFinishedRunId: (messageId?: string): number | undefined => {
+      if (messageId) {
+        const mapped = messageRunIds.get(messageId);
+        if (mapped !== undefined) {
+          messageRunIds.delete(messageId);
+          const idx = endedRunIds.indexOf(mapped);
+          if (idx !== -1) endedRunIds.splice(idx, 1);
+          return mapped;
+        }
+      }
+      return endedRunIds.length > 0 ? endedRunIds.shift() : undefined;
+    },
+    getSink: () => sink,
+    setCustomTransport: (next: InlineAITransportConfig | null) => {
+      customTransport = next;
+    },
+    setSink: (next: InlineAIStreamSink | null) => {
+      sink = next;
+    },
+    transport: createObservedInlineTransport(
+      () => customTransport,
+      () => sink,
+      (messageId, runId) => {
+        messageRunIds.set(messageId, runId);
+      },
+      (runId) => {
+        endedRunIds.push(runId);
+      }
+    ),
+  };
+};
+
+/**
+ * AI SDK v7 adapter for inline Ask AI: connects `useChat` and
+ * `InlineAITransportProvider` to `useInlineAI` from `platejs/ai/react`.
+ */
+export function useInlineAIChat(): InlineAIChat {
+  const editor = useEditor();
+  const customTransport = React.use(InlineAITransportContext);
+  const [bridge] = React.useState(createInlineTransportBridge);
+
+  useIsomorphicLayoutEffect(() => {
+    bridge.setCustomTransport(customTransport);
+  }, [bridge, customTransport]);
+
+  const chat = useChat<InlineAIMessage>({
+    transport: bridge.transport,
+    onData: (part) => {
+      if (part.type === 'data-table' && part.data.status === 'streaming') {
+        bridge.getSink()?.onTableCell(part.data);
+      } else if (
+        part.type === 'data-comment' &&
+        part.data.status === 'streaming'
+      ) {
+        bridge.getSink()?.onComment(part.data);
+      }
+    },
+    onError: (caught) => {
+      bridge.getSink()?.onError(caught);
+    },
+    onFinish: (info) => {
+      const runId = bridge.consumeFinishedRunId(info.message?.id);
+      bridge.getSink()?.onFinish(info, runId);
     },
   });
-};
 
-const delay = faker.number.int({ max: 20, min: 5 });
+  const chatRef = React.useRef(chat);
 
-const markdownChunks = [
-  [
-    { delay, texts: 'Make text ' },
-    { delay, texts: '**bold**' },
-    { delay, texts: ', ' },
-    { delay, texts: '*italic*' },
-    { delay, texts: ', ' },
-    { delay, texts: '__underlined__' },
-    { delay, texts: ', or apply a ' },
-    {
-      delay,
-      texts: '***combination***',
-    },
-    { delay, texts: ' ' },
-    { delay, texts: 'of ' },
-    { delay, texts: 'these ' },
-    { delay, texts: 'styles ' },
-    { delay, texts: 'for ' },
-    { delay, texts: 'a ' },
-    { delay, texts: 'visually ' },
-    { delay, texts: 'striking ' },
-    { delay, texts: 'effect.' },
-    { delay, texts: '\n\n' },
-    { delay, texts: 'Add ' },
-    {
-      delay,
-      texts: '~~strikethrough~~',
-    },
-    { delay, texts: ' ' },
-    { delay, texts: 'to ' },
-    { delay, texts: 'indicate ' },
-    { delay, texts: 'deleted ' },
-    { delay, texts: 'or ' },
-    { delay, texts: 'outdated ' },
-    { delay, texts: 'content.' },
-    { delay, texts: '\n\n' },
-    { delay, texts: 'Write ' },
-    { delay, texts: 'code ' },
-    { delay, texts: 'snippets ' },
-    { delay, texts: 'with ' },
-    { delay, texts: 'inline ' },
-    { delay, texts: '`code`' },
-    { delay, texts: ' formatting ' },
-    { delay, texts: 'for ' },
-    { delay, texts: 'easy ' },
-    { delay: faker.number.int({ max: 100, min: 30 }), texts: 'readability.' },
-    { delay, texts: '\n\n' },
-    { delay, texts: 'Add ' },
-    {
-      delay,
-      texts: '[links](https://example.com)',
-    },
-    { delay: faker.number.int({ max: 100, min: 30 }), texts: ' to ' },
-    { delay: faker.number.int({ max: 100, min: 30 }), texts: 'external ' },
-    { delay, texts: 'resources ' },
-    { delay, texts: 'or ' },
-    {
-      delay,
-      texts: 'references.\n\n',
-    },
+  useIsomorphicLayoutEffect(() => {
+    chatRef.current = chat;
+  });
 
-    { delay, texts: 'Use ' },
-    { delay, texts: 'inline ' },
-    { delay, texts: 'math ' },
-    { delay, texts: 'equations ' },
-    { delay, texts: 'like ' },
-    { delay, texts: '$E = mc^2$ ' },
-    { delay, texts: 'for ' },
-    { delay, texts: 'scientific ' },
-    { delay, texts: 'notation.' },
-    { delay, texts: '\n\n' },
+  const controller = useInlineAI({
+    canComment: canCommentOnEditor,
+    demoMode: customTransport?.demoMode ?? false,
+    onComment: publishInlineAIComment,
+    onReset: () => {
+      chatRef.current.setMessages([]);
+      resetInlineAIUIState(editor);
+    },
+    readSelectionExcerpt: readSelectionExcerptMarkdown,
+    send: ({ ctx, text }) => {
+      chatRef.current.clearError();
+      chatRef.current.setMessages([]);
+      void chatRef.current.sendMessage(
+        { text },
+        { body: { ctx, mode: 'inline' } }
+      );
+    },
+    status: chat.status,
+    stopTransport: () => chatRef.current.stop(),
+  });
 
-    { delay, texts: '# ' },
-    { delay, texts: 'Heading ' },
-    { delay, texts: '1\n\n' },
-    { delay, texts: '## ' },
-    { delay, texts: 'Heading ' },
-    { delay, texts: '2\n\n' },
-    { delay, texts: '### ' },
-    { delay, texts: 'Heading ' },
-    { delay, texts: '3\n\n' },
-    { delay, texts: '> ' },
-    { delay, texts: 'Blockquote\n\n' },
-    { delay, texts: '- ' },
-    { delay, texts: 'Unordered ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '1\n' },
-    { delay, texts: '- ' },
-    { delay, texts: 'Unordered ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '2\n\n' },
-    { delay, texts: '1. ' },
-    { delay, texts: 'Ordered ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '1\n' },
-    { delay, texts: '2. ' },
-    { delay, texts: 'Ordered ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '2\n\n' },
-    { delay, texts: '- ' },
-    { delay, texts: '[ ' },
-    { delay, texts: '] ' },
-    { delay, texts: 'Task ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '1\n' },
-    { delay, texts: '- ' },
-    { delay, texts: '[x] ' },
-    { delay, texts: 'Task ' },
-    { delay, texts: 'list ' },
-    { delay, texts: 'item ' },
-    { delay, texts: '2\n\n' },
-    { delay, texts: '![Alt ' },
-    {
-      delay,
-      texts:
-        'text](https://images.unsplash.com/photo-1712688930249-98e1963af7bd?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D)\n\n',
-    },
-    {
-      delay,
-      texts: '### Advantage blocks:\n',
-    },
-    { delay, texts: '\n' },
-    { delay, texts: '$$\n' },
-    {
-      delay,
-      texts: 'a^2 + b^2 = c^2\n',
-    },
-    { delay, texts: '$$\n' },
-    { delay, texts: '\n' },
-    { delay, texts: '```python\n' },
-    { delay, texts: '# ' },
-    { delay, texts: 'Code ' },
-    { delay, texts: 'block\n' },
-    { delay, texts: 'print("Hello, ' },
-    { delay, texts: 'World!")\n' },
-    { delay, texts: '```\n\n' },
-    { delay, texts: 'Horizontal ' },
-    { delay, texts: 'rule\n\n' },
-    { delay, texts: '---\n\n' },
-    { delay, texts: '| ' },
-    { delay, texts: 'Header ' },
-    { delay, texts: '1 ' },
-    { delay, texts: '| ' },
-    { delay, texts: 'Header ' },
-    { delay, texts: '2 ' },
-    { delay, texts: '|\n' },
-    {
-      delay,
-      texts: '|----------|----------|\n',
-    },
-    { delay, texts: '| ' },
-    { delay, texts: 'Row ' },
-    { delay, texts: '1   ' },
-    { delay, texts: ' | ' },
-    { delay, texts: 'Data    ' },
-    { delay, texts: ' |\n' },
-    { delay, texts: '| ' },
-    { delay, texts: 'Row ' },
-    { delay, texts: '2   ' },
-    { delay, texts: ' | ' },
-    { delay, texts: 'Data    ' },
-    { delay, texts: ' |' },
-  ],
-];
+  useIsomorphicLayoutEffect(() => {
+    bridge.setSink(controller.sink);
+  }, [bridge, controller.sink]);
 
-const mdxChunks = [
-  [
-    {
-      delay,
-      texts: '## ',
-    },
-    {
-      delay,
-      texts: 'Basic ',
-    },
-    {
-      delay,
-      texts: 'Markdown\n\n',
-    },
-    {
-      delay,
-      texts: '> ',
-    },
-    {
-      delay,
-      texts: 'The ',
-    },
-    {
-      delay,
-      texts: 'following ',
-    },
-    {
-      delay,
-      texts: 'node ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'marks ',
-    },
-    {
-      delay,
-      texts: 'is ',
-    },
-    {
-      delay,
-      texts: 'supported ',
-    },
-    {
-      delay,
-      texts: 'by ',
-    },
-    {
-      delay,
-      texts: 'the ',
-    },
-    {
-      delay,
-      texts: 'Markdown ',
-    },
-    {
-      delay,
-      texts: 'standard.\n\n',
-    },
-    {
-      delay,
-      texts: 'Format ',
-    },
-    {
-      delay,
-      texts: 'text ',
-    },
-    {
-      delay,
-      texts: 'with **b',
-    },
-    {
-      delay,
-      texts: 'old**, _',
-    },
-    {
-      delay,
-      texts: 'italic_,',
-    },
-    {
-      delay,
-      texts: ' _**comb',
-    },
-    {
-      delay,
-      texts: 'ined sty',
-    },
-    {
-      delay,
-      texts: 'les**_, ',
-    },
-    {
-      delay,
-      texts: '~~strike',
-    },
-    {
-      delay,
-      texts: 'through~',
-    },
-    {
-      delay,
-      texts: '~, `code',
-    },
-    {
-      delay,
-      texts: '` format',
-    },
-    {
-      delay,
-      texts: 'ting, an',
-    },
-    {
-      delay,
-      texts: 'd [hyper',
-    },
-    {
-      delay,
-      texts: 'links](https://en.wikipedia.org/wiki/Hypertext).\n\n',
-    },
-    {
-      delay,
-      texts: '```javascript\n',
-    },
-    {
-      delay,
-      texts: '// Use code blocks to showcase code snippets\n',
-    },
-    {
-      delay,
-      texts: 'function greet() {\n',
-    },
-    {
-      delay,
-      texts: '  console.info("Hello World!")\n',
-    },
-    {
-      delay,
-      texts: '}\n',
-    },
-    {
-      delay,
-      texts: '```\n\n',
-    },
-    {
-      delay,
-      texts: '- Simple',
-    },
-    {
-      delay,
-      texts: ' lists f',
-    },
-    {
-      delay,
-      texts: 'or organ',
-    },
-    {
-      delay,
-      texts: 'izing co',
-    },
-    {
-      delay,
-      texts: 'ntent\n',
-    },
-    {
-      delay,
-      texts: '1. ',
-    },
-    {
-      delay,
-      texts: 'Numbered ',
-    },
-    {
-      delay,
-      texts: 'lists ',
-    },
-    {
-      delay,
-      texts: 'for ',
-    },
-    {
-      delay,
-      texts: 'sequential ',
-    },
-    {
-      delay,
-      texts: 'steps\n\n',
-    },
-    {
-      delay,
-      texts: '| **Plugin**  | **Element** | **Inline** | **Void** |\n',
-    },
-    {
-      delay,
-      texts: '| ----------- | ----------- | ---------- | -------- |\n',
-    },
-    {
-      delay,
-      texts: '| **Heading** |             |            | No       |\n',
-    },
-    {
-      delay,
-      texts: '| **Image**   | Yes         | No         | Yes      |\n',
-    },
-    {
-      delay,
-      texts: '| **Ment',
-    },
-    {
-      delay,
-      texts: 'ion** | Yes         | Yes        | Yes      |\n\n',
-    },
-    {
-      delay,
-      texts:
-        '![](https://images.unsplash.com/photo-1712688930249-98e1963af7bd?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D)\n\n',
-    },
-    {
-      delay,
-      texts: '- [x] Co',
-    },
-    {
-      delay,
-      texts: 'mpleted ',
-    },
-    {
-      delay,
-      texts: 'tasks\n',
-    },
-    {
-      delay,
-      texts: '- [ ] Pe',
-    },
-    {
-      delay,
-      texts: 'nding ta',
-    },
-    {
-      delay,
-      texts: 'sks\n\n',
-    },
-    {
-      delay,
-      texts: '---\n\n## Advan',
-    },
-    {
-      delay,
-      texts: 'ced Feat',
-    },
-    {
-      delay,
-      texts: 'ures\n\n',
-    },
-    {
-      delay,
-      texts: '<callout> ',
-    },
-    {
-      delay,
-      texts: 'The ',
-    },
-    {
-      delay,
-      texts: 'following ',
-    },
-    {
-      delay,
-      texts: 'node ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'marks ',
-    },
-    {
-      delay,
-      texts: 'are ',
-    },
-    {
-      delay,
-      texts: 'not ',
-    },
-    {
-      delay,
-      texts: 'supported ',
-    },
-    {
-      delay,
-      texts: 'in ',
-    },
-    {
-      delay,
-      texts: 'Markdown ',
-    },
-    {
-      delay,
-      texts: 'but ',
-    },
-    {
-      delay,
-      texts: 'can ',
-    },
-    {
-      delay,
-      texts: 'be ',
-    },
-    {
-      delay,
-      texts: 'serialized ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'deserialized ',
-    },
-    {
-      delay,
-      texts: 'using ',
-    },
-    {
-      delay,
-      texts: 'MDX ',
-    },
-    {
-      delay,
-      texts: 'or ',
-    },
-    {
-      delay,
-      texts: 'specialized ',
-    },
-    {
-      delay,
-      texts: 'UnifiedJS ',
-    },
-    {
-      delay,
-      texts: 'plugins. ',
-    },
-    {
-      delay,
-      texts: '</callout>\n\n',
-    },
-    {
-      delay,
-      texts: 'Advanced ',
-    },
-    {
-      delay,
-      texts: 'marks: ',
-    },
-    {
-      delay,
-      texts: '<kbd>⌘ ',
-    },
-    {
-      delay,
-      texts: '+ ',
-    },
-    {
-      delay,
-      texts: 'B</kbd>,<u>underlined</u>, ',
-    },
-    {
-      delay,
-      texts: '<mark',
-    },
-    {
-      delay,
-      texts: '>highli',
-    },
-    {
-      delay,
-      texts: 'ghted</m',
-    },
-    {
-      delay,
-      texts: 'ark',
-    },
-    {
-      delay,
-      texts: '> text, ',
-    },
-    {
-      delay,
-      texts: '<span s',
-    },
-    {
-      delay,
-      texts: 'tyle="co',
-    },
-    {
-      delay,
-      texts: 'lor: #93',
-    },
-    {
-      delay,
-      texts: 'C47D;">c',
-    },
-    {
-      delay,
-      texts: 'olored t',
-    },
-    {
-      delay,
-      texts: 'ext</spa',
-    },
-    {
-      delay,
-      texts: 'n> and ',
-    },
-    {
-      delay,
-      texts: '<spa',
-    },
-    {
-      delay,
-      texts: 'n',
-    },
-    {
-      delay,
-      texts: ' style="',
-    },
-    {
-      delay,
-      texts: 'backgrou',
-    },
-    {
-      delay,
-      texts: 'nd-color',
-    },
-    {
-      delay,
-      texts: ': #6C9EE',
-    },
-    {
-      delay,
-      texts: 'B;">back',
-    },
-    {
-      delay,
-      texts: 'ground h',
-    },
-    {
-      delay,
-      texts: 'ighlight',
-    },
-    {
-      delay,
-      texts: 's</spa',
-    },
-    {
-      delay,
-      texts: 'n> for ',
-    },
-    {
-      delay,
-      texts: 'visual e',
-    },
-    {
-      delay,
-      texts: 'mphasis.\n\n',
-    },
-    {
-      delay,
-      texts: 'Superscript ',
-    },
-    {
-      delay,
-      texts: 'like ',
-    },
-    {
-      delay,
-      texts: 'E=mc<sup>2</sup> ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'subscript ',
-    },
-    {
-      delay,
-      texts: 'like ',
-    },
-    {
-      delay,
-      texts: 'H<sub>2</sub>O ',
-    },
-    {
-      delay,
-      texts: 'demonstrate ',
-    },
-    {
-      delay,
-      texts: 'mathematical ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'chemical ',
-    },
-    {
-      delay,
-      texts: 'notation ',
-    },
-    {
-      delay,
-      texts: 'capabilities.\n\n',
-    },
-    {
-      delay,
-      texts: 'Add ',
-    },
-    {
-      delay,
-      texts: 'mentions ',
-    },
-    {
-      delay,
-      texts: 'like ',
-    },
-    {
-      delay,
-      texts: '@BB-8, d',
-    },
-    {
-      delay,
-      texts: 'ates (<d',
-    },
-    {
-      delay,
-      texts: 'ate>2025',
-    },
-    {
-      delay,
-      texts: '-05-08</',
-    },
-    {
-      delay,
-      texts: 'date>), ',
-    },
-    {
-      delay,
-      texts: 'and math',
-    },
-    {
-      delay,
-      texts: ' formula',
-    },
-    {
-      delay,
-      texts: 's ($E=mc',
-    },
-    {
-      delay,
-      texts: '^2$).\n\n',
-    },
-    {
-      delay,
-      texts: 'The ',
-    },
-    {
-      delay,
-      texts: 'table ',
-    },
-    {
-      delay,
-      texts: 'of ',
-    },
-    {
-      delay,
-      texts: 'contents ',
-    },
-    {
-      delay,
-      texts: 'feature ',
-    },
-    {
-      delay,
-      texts: 'automatically ',
-    },
-    {
-      delay,
-      texts: 'generates ',
-    },
-    {
-      delay,
-      texts: 'document ',
-    },
-    {
-      delay,
-      texts: 'structure ',
-    },
-    {
-      delay,
-      texts: 'for ',
-    },
-    {
-      delay,
-      texts: 'easy ',
-    },
-    {
-      delay,
-      texts: 'navigation.\n\n',
-    },
-    {
-      delay,
-      texts: '<toc ',
-    },
-    {
-      delay,
-      texts: '/>\n\n',
-    },
-    {
-      delay,
-      texts: 'Math ',
-    },
-    {
-      delay,
-      texts: 'formula ',
-    },
-    {
-      delay,
-      texts: 'support ',
-    },
-    {
-      delay,
-      texts: 'makes ',
-    },
-    {
-      delay,
-      texts: 'displaying ',
-    },
-    {
-      delay,
-      texts: 'complex ',
-    },
-    {
-      delay,
-      texts: 'mathematical ',
-    },
-    {
-      delay,
-      texts: 'expressions ',
-    },
-    {
-      delay,
-      texts: 'simple.\n\n',
-    },
-    {
-      delay,
-      texts: '$$\n',
-    },
-    {
-      delay,
-      texts: 'a^2',
-    },
-    {
-      delay,
-      texts: '+b^2',
-    },
-    {
-      delay,
-      texts: '=c^2\n',
-    },
-    {
-      delay,
-      texts: '$$\n\n',
-    },
-    {
-      delay,
-      texts: 'Multi-co',
-    },
-    {
-      delay,
-      texts: 'lumn lay',
-    },
-    {
-      delay,
-      texts: 'out feat',
-    },
-    {
-      delay,
-      texts: 'ures ena',
-    },
-    {
-      delay,
-      texts: 'ble rich',
-    },
-    {
-      delay,
-      texts: 'er page ',
-    },
-    {
-      delay,
-      texts: 'designs ',
-    },
-    {
-      delay,
-      texts: 'and cont',
-    },
-    {
-      delay,
-      texts: 'ent layo',
-    },
-    {
-      delay,
-      texts: 'uts.\n\n',
-    },
-    // {
-    //  delay,
-    //   texts: '<column_group layout="[50,50]">\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '<column width="50%">\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '  left\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '</column>\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '<column width="50%">\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '  right\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '</column>\n',
-    // },
-    // {
-    //  delay,
-    //   texts: '</column_group>\n\n',
-    // },
-    {
-      delay,
-      texts: 'PDF ',
-    },
-    {
-      delay,
-      texts: 'embedding ',
-    },
-    {
-      delay,
-      texts: 'makes ',
-    },
-    {
-      delay,
-      texts: 'document ',
-    },
-    {
-      delay,
-      texts: 'referencing ',
-    },
-    {
-      delay,
-      texts: 'simple ',
-    },
-    {
-      delay,
-      texts: 'and ',
-    },
-    {
-      delay,
-      texts: 'intuitive.\n\n',
-    },
-    {
-      delay,
-      texts: '<file ',
-    },
-    {
-      delay,
-      texts: 'name="sample.pdf" ',
-    },
-    {
-      delay,
-      texts: 'align="center" ',
-    },
-    {
-      delay,
-      texts:
-        'src="https://s26.q4cdn.com/900411403/files/doc_downloads/test.pdf" width="80%" isUpload="true" />\n\n',
-    },
-    {
-      delay,
-      texts: 'Audio ',
-    },
-    {
-      delay,
-      texts: 'players ',
-    },
-    {
-      delay,
-      texts: 'can ',
-    },
-    {
-      delay,
-      texts: 'be ',
-    },
-    {
-      delay,
-      texts: 'embedded ',
-    },
-    {
-      delay,
-      texts: 'directly ',
-    },
-    {
-      delay,
-      texts: 'into ',
-    },
-    {
-      delay,
-      texts: 'documents, ',
-    },
-    {
-      delay,
-      texts: 'supporting ',
-    },
-    {
-      delay,
-      texts: 'online ',
-    },
-    {
-      delay,
-      texts: 'audio ',
-    },
-    {
-      delay,
-      texts: 'resources.\n\n',
-    },
-    {
-      delay,
-      texts: '<audio ',
-    },
-    {
-      delay,
-      texts: 'align="center" ',
-    },
-    {
-      delay,
-      texts:
-        'src="https://samplelib.com/lib/preview/mp3/sample-3s.mp3" width="80%" />\n\n',
-    },
-    {
-      delay,
-      texts: 'Video ',
-    },
-    {
-      delay,
-      texts: 'playback ',
-    },
-    {
-      delay,
-      texts: 'features ',
-    },
-    {
-      delay,
-      texts: 'support ',
-    },
-    {
-      delay,
-      texts: 'embedding ',
-    },
-    {
-      delay,
-      texts: 'various ',
-    },
-    {
-      delay,
-      texts: 'online ',
-    },
-    {
-      delay,
-      texts: 'video ',
-    },
-    {
-      delay,
-      texts: 'resources, ',
-    },
-    {
-      delay,
-      texts: 'enriching ',
-    },
-    {
-      delay,
-      texts: 'document ',
-    },
-    {
-      delay,
-      texts: 'content.\n\n',
-    },
-    {
-      delay,
-      texts: '<video ',
-    },
-    {
-      delay,
-      texts: 'align="center" ',
-    },
-    {
-      delay,
-      texts:
-        'src="https://videos.pexels.com/video-files/6769791/6769791-uhd_2560_1440_24fps.mp4" width="80%" isUpload="true" />',
-    },
-  ],
-];
+  return React.useMemo<InlineAIChat>(
+    () => ({
+      ...controller.chat,
+      reload: () => {
+        const reloaded = controller.chat.reload();
+        if (reloaded) setInlineAIError(editor, null);
 
-const createCommentChunks = (editor: PlateEditor) => {
-  const selectedBlocksApi = editor.getApi(BlockSelectionPlugin).blockSelection;
+        return reloaded;
+      },
+      reset: () => {
+        resetInlineAIUIState(editor);
+        controller.chat.reset();
+      },
+      submit: (prompt, options) => {
+        const wasReview =
+          hasPlugin(editor, AIPlugin) && getAIState(editor).status === 'review';
+        const prevUI = getInlineAIUIState(editor);
+        const sourceText = wasReview
+          ? prevUI.sourceText
+          : readSourceTextForDiff(editor);
+        const submitted = controller.chat.submit(prompt, options);
 
-  const selectedBlocks = selectedBlocksApi
-    .getNodes({
-      selectionFallback: true,
-      sort: true,
-    })
-    .map(([block]) => block);
+        if (submitted) {
+          setInlineAIError(editor, null);
+          setInlineAIDraftMeta(editor, {
+            ...(wasReview ? {} : { showChanges: false }),
+            sourceText,
+            turnCount: wasReview ? prevUI.turnCount + 1 : 1,
+          });
+        }
 
-  const isSelectingSome = editor.getOption(
-    BlockSelectionPlugin,
-    'isSelectingSome'
+        return submitted;
+      },
+    }),
+    [controller.chat, editor]
   );
-
-  const blocks =
-    selectedBlocks.length > 0 && (editor.api.isExpanded() || isSelectingSome)
-      ? selectedBlocks
-      : editor.children;
-
-  const max = blocks.length;
-
-  const commentCount = Math.ceil(max / 2);
-
-  const result = new Set<number>();
-
-  while (result.size < commentCount) {
-    const num = Math.floor(Math.random() * max); // 0 to max-1 (fixed: was 1 to max)
-    result.add(num);
-  }
-
-  const indexes = Array.from(result).sort((a, b) => a - b);
-
-  const chunks = indexes
-    .map((index, i) => {
-      const block = blocks[index];
-      if (!block) {
-        return [];
-      }
-
-      const blockString = NodeApi.string(block);
-      const endIndex = blockString.indexOf('.');
-      const content =
-        endIndex === -1 ? blockString : blockString.slice(0, endIndex);
-
-      return [
-        {
-          delay: faker.number.int({ max: 500, min: 200 }),
-          texts: `{"id":"${nanoid()}","data":{"comment":{"blockId":"${block.id}","comment":"${faker.lorem.sentence()}","content":"${content}"},"status":"${i === indexes.length - 1 ? 'finished' : 'streaming'}"},"type":"data-comment"}`,
-        },
-      ];
-    })
-    .filter((chunk) => chunk.length > 0);
-
-  const result_chunks = [
-    [{ delay: 50, texts: '{"data":"comment","type":"data-toolName"}' }],
-    ...chunks,
-  ];
-
-  return result_chunks;
-};
-
-const createTableCellChunks = (editor: PlateEditor) => {
-  // Get selected table cells from the TablePlugin
-  const selectedCells =
-    editor.getOption({ key: KEYS.table }, 'selectedCells') || [];
-
-  // If no cells selected, try to get cells from current selection
-  let cellIds: string[] = [];
-
-  if (selectedCells.length > 0) {
-    cellIds = selectedCells
-      .map((cell: { id?: string }) => cell.id)
-      .filter(Boolean);
-  } else {
-    // Try to find table cells in current selection
-    const cells = Array.from(
-      editor.api.nodes({
-        at: editor.selection ?? undefined,
-        match: (n) =>
-          (n as { type?: string }).type === KEYS.td ||
-          (n as { type?: string }).type === KEYS.th,
-      })
-    );
-    cellIds = cells
-      .map(([node]) => (node as { id?: string }).id)
-      .filter(Boolean) as string[];
-  }
-
-  // If still no cells, return empty chunks
-  if (cellIds.length === 0) {
-    return [
-      [{ delay: 50, texts: '{"data":"edit","type":"data-toolName"}' }],
-      [
-        {
-          delay: 100,
-          texts: `{"id":"${nanoid()}","data":{"cellUpdate":null,"status":"finished"},"type":"data-table"}`,
-        },
-      ],
-    ];
-  }
-
-  // Generate mock content for each cell
-  const chunks = cellIds.map((cellId, i) => [
-    {
-      delay: faker.number.int({ max: 300, min: 100 }),
-      texts: `{"id":"${nanoid()}","data":{"cellUpdate":{"id":"${cellId}","content":"${faker.lorem.sentence()}"},"status":"${i === cellIds.length - 1 ? 'finished' : 'streaming'}"},"type":"data-table"}`,
-    },
-  ]);
-
-  const result_chunks = [
-    [{ delay: 50, texts: '{"data":"edit","type":"data-toolName"}' }],
-    ...chunks,
-  ];
-
-  return result_chunks;
-};
+}

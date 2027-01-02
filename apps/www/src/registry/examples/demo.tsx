@@ -1,25 +1,29 @@
 'use client';
 
-import * as React from 'react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { Plate, usePlateEditor } from 'platejs/react';
-
-import { EditorKit } from '@/registry/components/editor/editor-kit';
-import { Editor, EditorContainer } from '@/registry/ui/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
+import { EditorKit } from '@/registry/components/editor/plugins';
 
 import { createValue } from './values/demo-values';
 
 export default function Demo({ id }: { id: string }) {
-  const editor = usePlateEditor({
+  const editor = useCreateEditor({
     plugins: EditorKit,
-    value: createValue(id),
+    initialValue: createValue(id),
   });
 
   return (
-    <Plate editor={editor}>
-      <EditorContainer variant="demo">
-        <Editor />
-      </EditorContainer>
-    </Plate>
+    <EditorRoot editor={editor}>
+      <EditorFrame className="h-[650px]">
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
   );
 }

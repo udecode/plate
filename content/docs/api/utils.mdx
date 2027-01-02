@@ -1,149 +1,150 @@
 ---
-title: Plate Utils
-description: API reference for @platejs/utils.
+title: Utilities
+description: Use shared framework utilities, node helpers, and plugin identity types.
 ---
 
-`@platejs/utils` contains Plate's shared key constants, editor value types, and
-small utility plugins. `@platejs/utils/react` adds React hooks and the block
-placeholder plugin used by registry UI.
+`platejs` contains Plate's shared framework utilities and plugin identities.
+`platejs/react` contains React-only hooks and utility plugins.
 
 ## Installation
 
 ```bash
-npm install @platejs/utils
+npm install platejs
 ```
 
-Application code usually imports this surface from `platejs` and `platejs/react`.
-Direct package imports are useful inside packages that should not depend on the
-umbrella `platejs` package.
+Import headless utilities from `platejs` and React utilities from
+`platejs/react`.
 
-## Import Paths
+## Import paths
 
-| Import | Re-exports | Use |
+| Import | Exports | Use |
 | --- | --- | --- |
-| `@platejs/utils` | `plate-keys`, `plate-types`, utility plugins | Shared node keys, Plate element/mark types, and headless utility plugins. |
-| `@platejs/utils/react` | React hooks, `BlockPlaceholderPlugin` | Registry controls and React-only utility behavior. |
-| `platejs` | `@platejs/utils` | App-level imports for headless constants, types, and utility plugins. |
-| `platejs/react` | `@platejs/utils/react` | App-level imports for React hooks and `BlockPlaceholderPlugin`. |
+| `platejs` | URL helpers, shared object types, `PLUGINS`, utility plugins | Framework-wide headless contracts and first-party identities. |
+| `platejs/react` | Ref/effect hooks, `useSelectionFragmentProp`, `BlockPlaceholderPlugin` | React-only framework and registry behavior. |
 
-## Key Constants
+## Shared utilities
 
-`KEYS` is the canonical key map used by Plate packages, registry components, and
-plugin configuration.
+| Export | Contract |
+| --- | --- |
+| `isDefined(value)` | Narrows `null` and `undefined` out of a value. |
+| `isUrl(value)` | Loosely validates URL strings with a recognized protocol and domain. |
+| `UnknownObject` | String-keyed object whose values require narrowing. |
+| `Nullable<T>` | Adds `null` to every property of `T`. |
 
-| Export | Contains | Notes |
+`isUrl` does not decide which links an editor accepts. [`getLinkHref`](/docs/link#getlinkhref) does. When the editor installs `LinkPlugin`, pass it that plugin's `allowedSchemes`.
+
+## Plugin identities
+
+`PLUGINS` is the first-party capability-name catalog used by copied registry
+code. An element plugin separately exposes its persisted `type`; a property
+plugin exposes its persisted `key`. Both default to the plugin `name`, but a
+plugin author can declare a different value at creation.
+
+| Export | Contains | Use |
 | --- | --- | --- |
-| `NODES` | Element and mark node keys such as `p`, `blockquote`, `codeBlock`, `table`, `bold`, and `link` | `link` maps to the same node type as `a`. |
-| `STYLE_KEYS` | Style property keys such as `color`, `fontSize`, `indent`, and `textAlign` | Used by style plugins and registry controls. |
-| `KEYS` | `NODES`, `STYLE_KEYS`, and plugin keys such as `exitBreak`, `normalizeTypes`, `singleBlock`, and `trailingBlock` | Also includes grouped values such as `heading`. |
-| `NodeKey` | Union of values from `NODES` | Use for node-type values. |
-| `StyleKey` | Union of values from `STYLE_KEYS` | Use for style keys. |
-| `PlateKey` | Union of values from `KEYS` | Includes string values and grouped key arrays. |
+| `PLUGINS` | First-party capability names such as `paragraph`, `codeBlock`, `bold`, and `fixedToolbar` | Plugin lookup, dependencies, targets, and copied registry plugin references. Persisted identities come from `pluginElementType(editor, Plugin)`, generated schema handles, or explicit document literals. |
 
-```ts title="Use Plate keys"
-import { KEYS, TrailingBlockPlugin } from 'platejs';
+```ts title="Use one identity"
+const value = [
+  {
+    type: 'paragraph',
+    children: [{ bold: true, text: 'Hello' }],
+  },
+];
+```
+
+Behavior-only plugins such as `PLUGINS.fixedToolbar` still have a name but do
+not create a document node or property.
+
+```ts title="Configure a target identity"
+import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
 
 export const trailingBlock = TrailingBlockPlugin.configure({
-  options: {
-    type: KEYS.p,
+  initialState: {
+    type: ParagraphPlugin,
   },
 });
 ```
 
-## Shared Types
+## Schema-derived types
 
-`plate-types` exports common element, prop, media, list, table, mark, and
-suggestion shapes used across feature packages.
+Feature packages own their persisted types. Their readable aliases are derived
+from the same plugin schema used at runtime, so `platejs` does not carry
+a central AST map.
 
-| Type group | Examples | Use |
-| --- | --- | --- |
-| Block elements | `TCalloutElement`, `TCodeBlockElement`, `TColumnElement`, `TDateElement`, `TEquationElement` | Typed element props for feature packages and registry nodes. |
-| Media elements | `TImageElement`, `TAudioElement`, `TFileElement`, `TVideoElement`, `TMediaEmbedElement` | Media nodes with `url`, `id`, upload, provider, and source metadata. |
-| Table elements | `TTableElement`, `TTableRowElement`, `TTableCellElement`, `TTableCellBorder` | Table structure, spans, sizes, backgrounds, and borders. |
-| Shared props | `TIdProps`, `TCaptionProps`, `TIndentProps`, `TResizableProps`, `TListProps` | Reusable node property contracts. |
-| Marks | `TBasicMarks`, `TFontMarks`, `TCommentText`, `TSuggestionText` | Text marks and collaboration text state. |
-| Suggestions | `TSuggestionData`, `TInsertSuggestionData`, `TRemoveSuggestionData`, `TUpdateSuggestionData` | Suggestion metadata stored on elements or text. |
+```ts title="Use an owner-derived element type"
+import type { ImageElement } from 'platejs/media';
 
-```ts title="Type a media element"
-import type { TImageElement } from 'platejs';
-
-export function getImageUrl(element: TImageElement) {
+export function getImageUrl(element: ImageElement) {
   return element.url;
 }
 ```
 
-## Utility Plugins
+For the complete installed document vocabulary, import
+the generated `Value` and `Document` types emitted from your authored plugin
+module; `@plate/editor-plugins` does not install generated files. Follow
+[Exact Generated Editor Types](/docs/editor#exact-generated-editor-types) and
+enforce `plate generate --check <entry>` in CI.
 
-| Plugin | Key | Behavior |
-| --- | --- | --- |
-| `ExitBreakPlugin` | `KEYS.exitBreak` | Adds `editor.tf.insert` and `editor.tf.insertBefore` wrappers around `insertExitBreak`. |
-| `NormalizeTypesPlugin` | `KEYS.normalizeTypes` | Normalizes configured root paths to a required `type` or `strictType`. |
-| `SingleBlockPlugin` | `KEYS.singleBlock` | Forces the editor value into one block and turns hard breaks into soft breaks. |
-| `SingleLinePlugin` | `KEYS.singleLine` | Forces one block and strips line-break characters from text nodes. |
-| `TrailingBlockPlugin` | `KEYS.trailingBlock` | Ensures a trailing block exists at the configured level and type. |
-| `withTrailingBlock` | Override editor helper | Implements the trailing block normalization logic used by `TrailingBlockPlugin`. |
+```ts title="Use generated document types"
+import type { Document, Value } from '@/components/editor/plugins.generated';
 
-Use the plugin guide pages for options and examples:
-[Exit Break](/docs/exit-break), [Forced Layout](/docs/forced-layout),
-[Single Block](/docs/single-block), and [Trailing Block](/docs/trailing-block).
-
-## React Hooks
-
-| Hook | Returns | Use |
-| --- | --- | --- |
-| `useEditorString()` | `string` | Reads `editor.api.string([])` through `useEditorSelector`. |
-| `useFormInputProps(options?)` | `{ props }` | Adds an optional `onKeyDownCapture` handler that prevents Enter from submitting a wrapper form. |
-| `useMarkToolbarButtonState({ nodeType, clear? })` | `{ clear, nodeType, pressed }` | Reads whether a mark is active. |
-| `useMarkToolbarButton(state)` | `{ props }` | Provides `pressed`, `onClick`, and `onMouseDown` props that toggle a mark and focus the editor. |
-| `useRemoveNodeButton({ element })` | `{ props }` | Provides button props that remove an element by path. |
-| `useSelectionCollapsed()` | `boolean` | Selection is collapsed. |
-| `useSelectionExpanded()` | `boolean` | Selection is expanded. |
-| `useSelectionWithinBlock()` | `boolean` | Selection is inside one block. |
-| `useSelectionAcrossBlocks()` | `boolean` | Selection spans blocks. |
-| `useSelectionFragment()` | `Descendant[]` | Reads the selected fragment while unwrapping container types. |
-| `useSelectionFragmentProp(options?)` | `unknown` | Reads a property from the selected fragment. |
-
-```tsx title="registry/ui/mark-toolbar-button.tsx"
-import {
-  useMarkToolbarButton,
-  useMarkToolbarButtonState,
-} from 'platejs/react';
-
-export function MarkToolbarButton({ nodeType }: { nodeType: string }) {
-  const state = useMarkToolbarButtonState({ nodeType });
-  const { props } = useMarkToolbarButton(state);
-
-  return <button type="button" aria-pressed={props.pressed} {...props} />;
+export function saveDocument(value: Value, document: Document) {
+  return { document, value };
 }
 ```
 
-## React Plugins
+## Utility plugins and kits
 
-| Plugin | Key | Behavior |
+| Export                 | Name                   | Behavior                                                                         |
+| ---------------------- | ---------------------- | -------------------------------------------------------------------------------- |
+| `SingleBlockPlugin`    | `PLUGINS.singleBlock`     | Forces the editor value into one block and turns hard breaks into soft breaks.   |
+| `SingleLinePlugin`     | `PLUGINS.singleLine`      | Forces one block and strips line-break characters from text nodes.               |
+| `TrailingBlockPlugin`  | `PLUGINS.trailingBlock`   | Ensures the active document root ends with the configured block plugin.          |
+
+Use the plugin guide pages for options and examples:
+[Exit Break](/docs/exit-break), [Schema](/docs/schema#require-a-title),
+[Single Block](/docs/single-block), and [Trailing Block](/docs/editing-behavior#trailing-block).
+
+## React hooks
+
+| Hook | Returns | Use |
 | --- | --- | --- |
-| `BlockPlaceholderPlugin` | `KEYS.blockPlaceholder` | Tracks the current empty block and injects `placeholder` and optional `className` props into matching block components. |
+| `useSelectionFragmentProp(options?)` | `unknown` | Reads a property from the selected fragment. |
 
-`BlockPlaceholderPlugin` defaults to paragraph placeholders and only targets a
-focused, editable, collapsed selection. Configure `placeholders` by plugin key
-and `query` by node/path.
+## React plugins
 
-```tsx title="components/editor/plugins/block-placeholder-kit.tsx"
-import { KEYS } from 'platejs';
+| Plugin                   | Name                    | Behavior                                                                                                                |
+| ------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `BlockPlaceholderPlugin` | `PLUGINS.blockPlaceholder` | Tracks the current empty block and injects `placeholder` and optional `className` props into matching block components. |
+
+`BlockPlaceholderPlugin` ships with a neutral `placeholder: null` default and
+targets only a focused, editable, collapsed empty block. Configure `placeholder`
+as a static string or a per-block resolver callback.
+
+```tsx title="components/editor/block-placeholder.tsx"
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
-  options: {
-    placeholders: {
-      [KEYS.p]: 'Type something...',
-    },
-    query: ({ path }) => path.length === 1,
+  initialState: {
+    placeholder: ({ type }) =>
+      type === 'paragraph' ? 'Type something...' : undefined,
   },
 });
 ```
+
+## Resizable
+
+`platejs/react` exports headless `Resizable` and `ResizeHandle` components (`ResizeDirection`, `ResizeLength`, `ResizeEvent`) with pointer, touch, keyboard, RTL, and ARIA slider support. Pass `align`, `minWidth`, `maxWidth`, `width`, and `onResizeEnd` to `Resizable`, and render `<ResizeHandle direction="left" | "right" />` inside it. See [Resize Handle](/docs/components/resize-handle) for styled registry wrappers.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'getLinkHref', 'transformTextCapitalization', 'createEditor', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
+
+<ApiReference entrypoint="platejs/react" runtimeOnly />
 
 ## Related APIs
 
 - [Plate](/docs/api/plate) covers the umbrella package that re-exports these APIs.
 - [Plate Core](/docs/api/core) covers editor creation, plugin contracts, and stores.
-- [React Utils](/docs/api/react-utils) covers `@udecode/react-utils`, which is re-exported through `platejs/react`.
 - [Toolbar](/docs/toolbar) covers registry controls that use the React hook helpers.

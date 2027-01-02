@@ -1,3 +1,4 @@
+import { remarkHeading } from 'fumadocs-core/mdx-plugins';
 import matter from 'gray-matter';
 import { toc } from 'mdast-util-toc';
 import { remark } from 'remark';
@@ -33,7 +34,6 @@ export type FlatTocItem = {
   url: string;
 };
 
-// Helper function to flatten nested items into flat structure with depth
 function flattenItems(items: Item[], depth = 2): FlatTocItem[] {
   const flattened: FlatTocItem[] = [];
 
@@ -102,8 +102,14 @@ export type TocItem = {
   title?: React.ReactNode;
 };
 
-export async function getTableOfContents(content: string): Promise<TocItem[]> {
-  const result = await remark().use(getToc).process(matter(content).content);
+export async function getTableOfContents(
+  content: string,
+  { stripped = false }: { stripped?: boolean } = {}
+): Promise<TocItem[]> {
+  const result = await remark()
+    .use(remarkHeading, { generateToc: false })
+    .use(getToc)
+    .process(stripped ? content : matter(content).content);
   const nestedResult = result.data as Items;
 
   if (!nestedResult.items) {

@@ -1,22 +1,55 @@
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
 
-const SITE_URL = 'https://platejs.org';
+import {
+  replaceComponentTags,
+  replaceMdxPrimitives,
+  replaceReferenceTags,
+} from './docs-markdown';
+import { getDocsSidebar } from './docs-page-tree';
+import {
+  renderApiReferenceMarkdown,
+  renderComponentPropsMarkdown,
+  renderSpecListMarkdown,
+} from './docs-reference';
+import { isMainDocsHref } from './docs-sidebar';
+import {
+  getAbsoluteUrl,
+  getPlateLLMPageMarkdown,
+  PLATE_REGISTRY_MARKDOWN,
+  PLATE_REGISTRY_URL,
+  type PlateLLMPage,
+} from './llm-http';
+import {
+  PUBLISHED_REGISTRY_NAMES,
+  renderToolbarButtonsCatalogMarkdown,
+} from './llm-registry-docs';
+import { hrefWithLocale } from './withLocale';
+
+export {
+  AGENT_CONTENT_SIGNAL,
+  createMarkdownNotFoundResponse,
+  estimateMarkdownTokens,
+  getAbsoluteUrl,
+  getLLMsTextResponseHeaders,
+  getMarkdownResponseHeaders,
+  getPlateLLMPageMarkdown,
+  MARKDOWN_CACHE_CONTROL,
+  type PlateLLMPage,
+  safeGetPlateLLMPage,
+} from './llm-http';
+export {
+  getCategoryIndexLLMPageMarkdown,
+  getComponentLLMPageMarkdown,
+  getExampleLLMPageMarkdown,
+  getPlateLLMsIndex,
+  getRegistryDocLLMPageMarkdown,
+  stripNestedRootNodes,
+} from './llm-registry-docs';
 
 type PlateLLMFrontmatter = {
   description?: string;
   title?: string;
 };
-
-export type PlateLLMPage = {
-  url: string;
-  data: {
-    description?: string;
-    title?: string;
-    getText: (kind: 'processed' | 'raw') => Promise<string>;
-  };
-};
-
-const getAbsoluteUrl = (url: string) => `${SITE_URL}${url}`;
 
 const getPageFrontmatter = async (page: PlateLLMPage) => {
   try {
@@ -29,104 +62,191 @@ const getPageFrontmatter = async (page: PlateLLMPage) => {
   }
 };
 
-const stripFrontmatter = (raw: string) => {
-  try {
-    return frontmatter(raw).content.trimStart();
-  } catch {
-    return raw;
-  }
-};
-
 const getPageTitle = async (page: PlateLLMPage) => {
   const frontmatterData = await getPageFrontmatter(page);
 
   return (
-    page.data.title?.trim() ||
     frontmatterData.title?.trim() ||
-    page.url.split('/').filter(Boolean).at(-1) ||
+    page.data.title?.trim() ||
+    page.url.split('/').findLast(Boolean) ||
     'Docs'
   );
 };
 
-export const getPlateLLMPageMarkdown = ({
-  content,
-  docUrl,
-  title,
-}: {
-  content: string;
-  docUrl: string;
-  title: string;
-}) => `# ${title}
-
-Source: ${docUrl}
-
-## Registry URLs
-
-- Components index: https://platejs.org/r/registry.json
-- Docs index: https://platejs.org/r/registry-docs.json
-- Component content: https://platejs.org/r/{name}
-
-Any \`<ComponentSource name="..." />\` or \`<ComponentPreview name="..." />\` in this page can be resolved at \`https://platejs.org/r/{name}\`.
-
----
-
-${content}`;
-
 export const getPlateLLMPageMarkdownFromPage = async ({
   docUrl,
+  includeRegistryUrls,
   page,
+  rawContent,
+  rawTitle,
   textKind = 'processed',
 }: {
   docUrl?: string;
+  includeRegistryUrls?: boolean;
   page: PlateLLMPage;
+  rawContent?: string;
+  rawTitle?: string;
   textKind?: 'processed' | 'raw';
 }) => {
   let content: string;
+  let isRaw = textKind === 'raw';
 
-  try {
-    content = await page.data.getText(textKind);
-  } catch (error) {
-    if (
-      textKind !== 'processed' ||
-      !(error instanceof Error) ||
-      !error.message.includes('includeProcessedMarkdown')
-    ) {
-      throw error;
+  if (rawContent !== undefined && isRaw) {
+    content = rawContent.trimStart();
+  } else {
+    try {
+      content = await page.data.getText(textKind);
+    } catch (error) {
+      if (
+        textKind !== 'processed' ||
+        !(error instanceof Error) ||
+        !error.message.includes('includeProcessedMarkdown')
+      ) {
+        throw error;
+      }
+
+      content = await page.data.getText('raw');
+      isRaw = true;
     }
 
-    content = stripFrontmatter(await page.data.getText('raw'));
+    if (isRaw) {
+      content = frontmatter(content).content.trimStart();
+    }
   }
 
-  if (textKind === 'raw') {
-    content = stripFrontmatter(content);
-  }
+  const title =
+    rawTitle !== undefined
+      ? rawTitle.trim() ||
+        page.data.title?.trim() ||
+        page.url.split('/').findLast(Boolean) ||
+        'Docs'
+      : await getPageTitle(page);
 
   return getPlateLLMPageMarkdown({
     content: processMdxForLLMs(content),
     docUrl: docUrl ?? getAbsoluteUrl(page.url),
-    title: await getPageTitle(page),
+    includeRegistryUrls:
+      includeRegistryUrls ?? isMainDocsHref(getDocsSidebar(), page.url),
+    title,
   });
 };
 
-export const getPlateLLMFullMarkdown = async (pages: PlateLLMPage[]) => {
-  const content = await Promise.all(
-    pages.map((page) => getPlateLLMPageMarkdownFromPage({ page }))
-  );
+export const DOCS_SECTION_BUNDLES = ['agents', 'pro'] as const;
 
-  return content.join('\n\n');
+export type DocsSectionBundleSlug = (typeof DOCS_SECTION_BUNDLES)[number];
+
+const SECTION_BUNDLE_META: Record<
+  DocsSectionBundleSlug,
+  { intro: string; title: string }
+> = {
+  agents: {
+    intro: 'Plate agent setup, skills, and MCP server documentation.',
+    title: 'Plate Agents Bundle',
+  },
+  pro: {
+    intro:
+      'Plate Pro templates, copy-owned @plate-pro/* modules, Plate Business security modules, and plate verify CI.',
+    title: 'Plate Pro & Business Bundle',
+  },
 };
 
-export const getPlateLLMPromptUrl = ({
-  baseUrl,
-  docUrl,
+export function isSectionBundleSlug(
+  value: string | undefined
+): value is DocsSectionBundleSlug {
+  return (
+    value !== undefined &&
+    (DOCS_SECTION_BUNDLES as readonly string[]).includes(value)
+  );
+}
+
+function collectSidebarHrefs(
+  items: Array<{ href?: string; items?: unknown[] }> | undefined,
+  seen: Set<string>,
+  out: string[]
+) {
+  for (const item of items ?? []) {
+    if (item.href && item.href.startsWith('/docs') && !seen.has(item.href)) {
+      seen.add(item.href);
+      out.push(item.href);
+    }
+    if (Array.isArray(item.items)) {
+      collectSidebarHrefs(
+        item.items as Array<{ href?: string; items?: unknown[] }>,
+        seen,
+        out
+      );
+    }
+  }
+}
+
+export async function getSectionBundleMarkdown({
+  locale = 'en',
+  section,
+  source,
 }: {
-  baseUrl: string;
-  docUrl: string;
-}) =>
-  `${baseUrl}?${new URLSearchParams({
-    q: `I'm looking at this Plate documentation: ${docUrl}.
-Help me understand how to use it. Be ready to explain concepts, give examples, or help debug based on it.`,
-  })}`;
+  locale?: 'cn' | 'en';
+  section: DocsSectionBundleSlug;
+  source: {
+    getPage: (
+      slugs: string[] | undefined,
+      language?: string
+    ) => PlateLLMPage | undefined;
+  };
+}): Promise<string | null> {
+  const sidebar = getDocsSidebar(locale);
+  const seen = new Set<string>();
+  const hrefs: string[] = [];
+
+  if (section === 'pro') {
+    const pro = sidebar.nested.find((root) => root.href === '/docs/pro');
+    collectSidebarHrefs(pro?.sections, seen, hrefs);
+  } else {
+    const agents = sidebar.main.sections.find(
+      (s) => s.title === 'For Coding Agents'
+    );
+    collectSidebarHrefs(agents ? [agents] : [], seen, hrefs);
+  }
+
+  const chunks: string[] = [];
+
+  for (const href of hrefs) {
+    const slug =
+      href === '/docs' ? [] : href.replace(/^\/docs\//, '').split('/');
+    const page =
+      locale === 'cn'
+        ? (source.getPage(slug, 'cn') ?? source.getPage(slug, 'en'))
+        : source.getPage(slug, 'en');
+
+    if (!page) continue;
+
+    chunks.push(
+      await getPlateLLMPageMarkdownFromPage({
+        docUrl: getAbsoluteUrl(
+          locale === 'cn' ? hrefWithLocale(href, 'cn') : href
+        ),
+        includeRegistryUrls: false,
+        page,
+      })
+    );
+  }
+
+  if (chunks.length === 0) return null;
+
+  const meta = SECTION_BUNDLE_META[section];
+  const headerLines = [
+    `<!-- ${meta.title}: ${meta.intro} -->`,
+    `# ${meta.title}`,
+    '',
+    `> ${meta.intro}`,
+    '',
+  ];
+
+  if (section !== 'pro') {
+    headerLines.push(PLATE_REGISTRY_MARKDOWN, '');
+  }
+
+  return [...headerLines, chunks.join('\n\n---\n\n')].join('\n');
+}
 
 export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
   if (slug.length === 0) return slug;
@@ -139,8 +259,64 @@ export const stripMarkdownSuffixFromSlug = (slug: string[] = []) => {
 };
 
 export const processMdxForLLMs = (content: string) =>
-  content.replace(
-    /<Component(?:Preview|Source)[\s\S]*?name="([^"]+)"[\s\S]*?\/>/g,
-    (_match, name: string) =>
-      `[${name} registry content](https://platejs.org/r/${name})`
+  replaceMdxPrimitives(
+    replaceReferenceTags(
+      replaceComponentTags(content, ({ caption, name, src }) => {
+        const withCaption = (line: string) => {
+          if (!caption) return line;
+          if (!line) return `_${caption}_`;
+
+          return `${line}\n\n_${caption}_`;
+        };
+
+        if (!name) {
+          return withCaption(
+            src
+              ? `_Source in the Plate repository: \`apps/www/src/registry/${src}\`._`
+              : ''
+          );
+        }
+
+        if (PUBLISHED_REGISTRY_NAMES.has(name)) {
+          return withCaption(
+            `[${name} registry content](${PLATE_REGISTRY_URL}/${name}.json)`
+          );
+        }
+
+        return withCaption('');
+      }),
+      ({
+        entrypoint,
+        kind,
+        name,
+        prefix,
+        runtimeOnly,
+        spec,
+        symbolKind,
+        symbols,
+      }) => {
+        if (kind === 'ApiReference') {
+          return renderApiReferenceMarkdown({
+            entrypoint,
+            kind: symbolKind,
+            prefix,
+            runtimeOnly,
+            symbols,
+          });
+        }
+
+        if (kind === 'ComponentProps' && name) {
+          return renderComponentPropsMarkdown(name);
+        }
+
+        if (kind === 'SpecList' && spec) {
+          return renderSpecListMarkdown(spec);
+        }
+
+        return '';
+      }
+    ),
+    {
+      toolbarButtonsCatalog: renderToolbarButtonsCatalogMarkdown,
+    }
   );

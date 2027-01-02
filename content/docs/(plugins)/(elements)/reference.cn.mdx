@@ -1,0 +1,234 @@
+---
+title: Reference
+description: 插入重命名安全的 wikilink、反向链接、悬停嵌入卡片以及固定版本的引用。
+docs:
+  - route: /docs/combobox
+    title: Combobox
+  - route: /docs/mention
+    title: Mention
+  - route: /docs/footnote
+    title: Footnote
+  - route: /docs/link
+    title: Link
+  - route: /pricing
+    title: Pro & Business
+---
+
+键入 `[[` 会打开一个内联弹出层，用于搜索工作区文档和块。选中某一项会插入一个可标记的 void `reference` 节点，其中存储了稳定的文档 `ref` 以及可选的 `blockId`、`root`、`label`、`alias`、`revision` 和 `quote`。该包负责节点 schema 验证、插入、无损 Markdown 和 HTML 序列化、分离式引用提取以及引用漂移评估。复制的 registry UI 则负责 `[[` combobox 触发器、响应式工作区标题查找、异步悬停嵌入卡片和 Backlinks 面板。
+
+<ComponentPreview name="reference-demo" caption="Switch documents, rename the active document title to watch wikilinks and backlinks update in place, click a reference chip to inspect its hover transclusion card, or toggle a Security Policy clause edit to see citation drift and Update pin." />
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 内联可标记的 void `reference` 节点，包含必填的非空 `ref` 以及可选的 `blockId`、`root`、`label`、`alias`、`revision` 和 `quote`。
+- 通过 `ReferenceWorkspaceProvider` 实现重命名安全的实时标题解析，显式 `alias` 覆盖（`[[Policy|Residency Clause`）在重命名时保持不变。
+- 异步 `FloatingPopover` 悬停嵌入卡片，支持请求取消、过期响应拒绝、祖先循环检测、键盘/指针支持以及 `Update pin` 操作。
+- 跨 `main` 和命名 `roots` 的分离式 `extractDocumentReferences(document)`（默认跳过作者删除的节点）以及用于固定版本引用验证的 `evaluateReferenceDrift(reference, target)`。
+- 可移植的 RFC 3986 Markdown（`[display](ref:docId?root=...&rev=...&label=...&alias=1#blockId "quote")`）、HTML（`data-editor-html-reference-*`）、DOCX 和纯文本输出。
+
+</PackageInfo>
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 添加套件 [#add-the-kit]
+
+`ReferenceKit` 将 `ReferencePlugin` 与用于 `ReferenceElement` 的 `nodeView` 以及用于 `ReferenceCombobox`（`[[`）插槽的 `slotView` 组合在一起。将你的编辑器和 `BacklinksPanel` 包裹在 `ReferenceWorkspaceProvider` 中。
+
+<ComponentSource name="reference" />
+
+```tsx
+import { createEditor } from 'platejs';
+
+import {
+  BacklinksPanel,
+  createReferenceWorkspaceStore,
+  ReferenceKit,
+  ReferenceWorkspaceProvider,
+} from '@/components/editor/reference';
+
+export const editor = createEditor({
+  plugins: ReferenceKit,
+});
+```
+
+### 添加静态渲染 [#add-static-rendering]
+
+`reference-static` 将 `ReferencePlugin` 与 `ReferenceElementStatic` 配对，用于服务端安全的只读渲染，无需递归嵌入。
+
+<ComponentSource name="reference-static" />
+
+</Steps>
+
+## 职责划分 [#ownership]
+
+| 层级 | 归属 | 作用 |
+|-------|-------|--------------|
+| `platejs/labs/reference` | Package | 导出 `ReferencePlugin`、`extractDocumentReferences`、`evaluateReferenceDrift` 以及 reference 的 TypeScript 类型契约。 |
+| `platejs/react` | Package | 导出 `useCombobox`，在键入输入时打开 `[[` 弹出层。 |
+| `reference` | Registry UI | 将 `ReferencePlugin` 与 `nodeView` 和 `slotView` 配对，并包含 `ReferenceWorkspaceProvider`、`ReferenceElement`、`ReferenceCombobox`、`BacklinksPanel` 和 `ReferenceKit`。 |
+| `reference-static` | Registry UI | 在 `BaseReferenceKit` 中将 `ReferencePlugin` 与 `ReferenceElementStatic` 配置在一起。 |
+| `platejs/markdown` | Package | 以优先级 `11` 将引用序列化为 `ref:` 链接，并与 mention 和普通链接一起解析还原。 |
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装包 [#install-package]
+
+```bash
+npm install platejs
+```
+
+### 注册插件 [#register-the-plugin]
+
+```tsx
+import { ReferencePlugin as CoreReferencePlugin } from 'platejs/labs/reference';
+import { createEditor } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
+
+import {
+  ReferenceCombobox,
+  ReferenceElement,
+} from '@/components/editor/reference';
+
+const ReferencePlugin = CoreReferencePlugin;
+
+export const editor = createEditor({
+  plugins: [
+    ReferencePlugin,
+    nodeView({ component: ReferenceElement, type: ReferencePlugin.key }),
+    slotView('afterEditable', ReferenceCombobox),
+  ],
+});
+```
+
+### 插入引用或固定版本引用 [#insert-a-reference-or-pinned-citation]
+
+在事务中调用 `referenceInsert`。当引用位于块末尾时，传入 `{ trailingSpace: true }` 可插入尾随空格。
+
+```tsx
+import { referenceInsert } from 'platejs/labs/reference';
+
+editor.update((tx) => {
+  referenceInsert(
+    tx,
+    {
+      blockId: 'clause-4',
+      label: 'Security Policy # Clause 4',
+      quote: 'Customer data must remain within customer-owned infrastructure.',
+      ref: 'doc-security-policy',
+      revision: 'v1',
+    },
+    { trailingSpace: true }
+  );
+});
+```
+
+### 提取反向链接并检查引用漂移 [#extract-backlinks-and-check-citation-drift]
+
+在分离的 `DocumentJSON` 有效负载上使用 `extractDocumentReferences` 和 `evaluateReferenceDrift`，无需构建活动的编辑器实例。
+
+```ts
+import type { DocumentJSON } from 'platejs';
+import {
+  evaluateReferenceDrift,
+  extractDocumentReferences,
+} from 'platejs/labs/reference';
+
+export function checkCitationDrift(
+  sourceDocument: DocumentJSON,
+  targetDocument: DocumentJSON,
+  targetRevision: string
+) {
+  const references = extractDocumentReferences(sourceDocument);
+  return evaluateReferenceDrift(references[0], {
+    document: targetDocument,
+    revision: targetRevision,
+  });
+}
+```
+
+</Steps>
+
+## 值结构 [#value-shape]
+
+`PLUGINS.reference` 标识该能力，其默认持久化的元素类型为 `reference`。
+
+```tsx
+const value = [
+  {
+    children: [
+      { text: 'Enforces ' },
+      {
+        alias: 'Residency Clause',
+        blockId: 'clause-4',
+        children: [{ text: '' }],
+        label: 'Security Policy',
+        quote: 'Customer data must remain within customer-owned infrastructure.',
+        ref: 'doc-security-policy',
+        revision: 'v1',
+        type: 'reference',
+      },
+      { text: '.' },
+    ],
+    type: 'paragraph',
+  },
+];
+```
+
+| 字段 | 类型 | 说明 |
+|-------|------|-------|
+| `type` | `'reference'` | 内联可标记 void 引用节点。 |
+| `ref` | `string` | 必填的非空目标文档或源标识符（不含 NUL 字节）。 |
+| `blockId` | `string` | 目标文档中可选的非空白块或子句 ID；在复制和粘贴时保持不变。 |
+| `root` | `string` | 整标签页引用的可选非空白命名根节点；块查找会按 `blockId` 跨所有根节点搜索。 |
+| `label` | `string` | 可选的离线与导出回退标题快照；重命名时让位于实时工作区标题。 |
+| `alias` | `string` | 可选的显式显示覆盖项，目标文档重命名时保持不变。 |
+| `revision` | `string` | 与引用一同固定的可选不透明应用或内容版本标识。 |
+| `quote` | `string` | 可选的逐字引用，在漂移评估期间独立于 `revision` 的相等性进行验证。 |
+| `children` | `[{ text: '' }]` | Plate 内联 void 节点所需的空子节点。 |
+
+## 格式 [#formats]
+
+### Markdown
+
+`platejs/markdown` 以优先级 `11`（区别于 `10` 的 `MentionPlugin` 和 `0` 的 `LinkPlugin`）写入引用，使用 RFC 3986 查询优先于片段的 `ref:` URL：`[display](ref:<ref>[?root=...&rev=...&label=...&alias=1&quote=...][#<blockId>] "quote")`。单行引用序列化在 CommonMark 链接标题中；多行引用序列化在 `quote` 查询参数中，以保证空行无损保留。引用子叶节点上的统一标记可无损往返；部分标记则会报告有损诊断信息。
+
+### HTML
+
+序列化为 `<span data-editor-html-reference data-editor-html-reference-ref="..." ...>display</span>`，带有可选的 `block-id`、`root`、`label`、`alias`、`revision` 和 `quote` 属性，外层包裹已安装的标记标签，并支持无损解析还原。
+
+### DOCX 与纯文本 [#docx-and-plain-text]
+
+导出解析后的显示文本（`alias ?? label ?? ref`），不带前缀。DOCX 导出仅支持编码，直接写入纯显示文本，而不是覆盖 `LinkPlugin` 的超链接解码器。
+
+## API 参考 [#api-reference]
+
+| API | 包 | 用途 |
+|-----|---------|-----|
+| `ReferencePlugin` | `platejs/labs/reference` | 无状态 Headless 内联可标记 void 引用插件，包含插入和格式映射。 |
+| `ReferenceInsertInput`, `ReferenceInsertOptions` | `platejs/labs/reference` | `update.insert` 的输入负载和插入选项（`trailingSpace?: boolean`）。 |
+| `ReferenceDefinition`, `ReferenceElement` | `platejs/labs/reference` | `ReferencePlugin` 的衍生插件定义和元素类型。 |
+| `extractDocumentReferences(document, options?)` | `platejs/labs/reference` | 纯分离式提取器，跨 `main` 和命名 `roots` 返回出站引用出现项。 |
+| `evaluateReferenceDrift(reference, target)` | `platejs/labs/reference` | 纯漂移评估器，返回 `'unpinned' \| 'unavailable' \| 'unverifiable' \| 'current' \| 'drifted'`，始终独立于 `revision` 验证 `quote`。 |
+| `ExtractedDocumentReference`, `ExtractDocumentReferencesOptions`, `ReferenceDriftTarget`, `ReferenceDriftResult` | `platejs/labs/reference` | 分离提取和引用漂移评估的类型契约。 |
+| `ReferenceWorkspaceProvider`, `createReferenceWorkspaceStore`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, `ReferenceKit` | 复制的 Registry UI（`reference`） | 工作区标题存储、带异步悬停嵌入卡片的重命名安全内联标签、`[[` combobox 以及 Backlinks 面板。 |
+| `ReferenceElementStatic`, `BaseReferenceKit` | 复制的 Registry UI（`reference-static`） | 服务端安全的静态引用渲染器和套件。 |
+
+
+## 组件 [#components]
+
+安装此插件的复制版 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/reference
+```
+
+<ComponentProps name="reference" />
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供 [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)，支持仅存位置的 D1 和内存反向链接索引（具备重命名安全性）、带循环和节点预算的嵌入解析器，以及工作区引用漂移扫描器。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，提供完全原子引用脱敏、鉴权的反向链接和嵌入，以及哈希链式 WORM 引用审计日志，通过 `plate verify --suite sync-security` 验证。详见[定价](/pricing)。

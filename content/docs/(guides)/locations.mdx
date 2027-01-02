@@ -1,0 +1,281 @@
+---
+title: Locations
+description: Use paths, points, ranges, node targets, selections, and anchors in a Plate root.
+---
+
+Locations tell Plate where to read or write inside an editor root. The core
+location types are `Path`, `Point`, and `Range`. Public read and update methods
+with an `at` option also accept a live node, a runtime `NodeKey`, or a stored
+element ID target (`{ id }`).
+
+## Root resolution
+
+Rootless locations resolve against the current editor or view root. The base
+editor uses the primary document, and root-bound views use their own root.
+Locations in named roots carry that root key on their points.
+
+## Path
+
+A path is an array of numeric indexes from a root to a node.
+
+```ts
+type Path = number[];
+```
+
+In this root value, the paragraph has path `[0]` and its text node has path
+`[0, 0]`.
+
+```ts
+const children = [
+  {
+    type: 'paragraph',
+    children: [{ text: 'A line of text!' }],
+  },
+];
+```
+
+Use `[]` for the root itself. Passing `[]` to `select(tx, [])` selects the
+entire current root.
+
+```ts
+import { select, span } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, span(0, tx.state.doc.size()));
+});
+```
+
+Use flat point and tree helpers (`chainAt`, `point`, `span`) for document coordinates.
+
+```ts
+import { chainAt, point } from 'platejs';
+
+const ancestors = chainAt(editor, point(1));
+```
+
+## Node targets
+
+Target a node by its runtime `NodeKey`, a `Point` or `Span`, or look up a
+stored `id` with `byId(editor, id)`.
+
+```ts
+import type {
+  NodeJSON,
+  ElementNode,
+  Span,
+  NodeKey,
+} from 'platejs';
+
+type ElementIdTarget = Readonly<{ id: string }>;
+type TextTarget<N extends NodeJSON = NodeJSON> = Location | N | NodeKey;
+type NodeTarget<N extends NodeJSON = NodeJSON> =
+  | TextTarget<N>
+  | ([Extract<N, ElementNode>] extends [never] ? never : ElementIdTarget);
+```
+
+Pass a live node when component code already owns that element, a `NodeKey`
+from `editor.key(node)` when tracking a node across renders, or `{ id }` when
+addressing an element by its persisted ID. Plate resolves the current path
+before running the read or update.
+
+```ts
+import {
+  type Editor,
+  type NodeKey,
+  byId,
+  setProps,
+} from 'platejs';
+
+export function updateCallout(editor: Editor, calloutKey: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, calloutKey, { icon: 'info' });
+  });
+  const byStoredId = byId(editor, 'callout-1');
+  if (byStoredId) {
+    editor.update((tx) => {
+      setProps(tx, byStoredId, { icon: 'info' });
+    });
+  }
+}
+```
+
+An object is treated as an `ElementIdTarget` only when `id` is its sole key,
+so a live element that carries an `id` stays a live node target.
+
+A live node or `NodeKey` follows the same logical node through property updates
+and moves. It resolves only while that node belongs to the current editor root.
+A removed, detached, foreign-editor, or different-root target does not resolve,
+so writes do nothing.
+
+Use `elementOf(editor, ...)` when you need the resolved path itself. It
+returns `undefined` when the target does not resolve.
+
+```ts
+import { type Editor, type NodeKey, elementOf } from 'platejs';
+
+export function getCalloutBlock(editor: Editor, calloutKey: NodeKey) {
+  return elementOf(editor, calloutKey);
+}
+```
+
+`Location` remains `Path | Point | Range`. Live nodes, node keys, and element
+ID targets are accepted at the public editor read and update boundary, while
+pure location utilities such as `path*`, `point*`, and `range*` helpers operate
+on structural locations. Destination fields such as `replace(tx, { to })`
+require explicit paths.
+
+## Point
+
+A point targets a character offset inside a text node.
+
+```ts
+interface Point {
+  readonly offset: number;
+  readonly path: Path;
+  readonly root?: string;
+}
+```
+
+The start of the first text node is:
+
+```ts
+const start = {
+  path: [0, 0],
+  offset: 0,
+};
+```
+
+A point in a named root carries that root key.
+
+```ts
+const headerStart = {
+  path: [0, 0],
+  offset: 0,
+  root: 'header',
+};
+```
+
+Points always resolve to text nodes. Elements do not have cursor offsets.
+
+## Range
+
+A range spans between two points.
+
+```ts
+interface Range {
+  readonly anchor: Point;
+  readonly focus: Point;
+}
+```
+
+The anchor is where the selection starts, and the focus is where it ends. A
+backward range has an anchor after its focus in document order.
+
+Use flat range helpers (`ends`, `isCollapsed`, `ends`) when you need ordered edges or direction checks.
+
+```ts
+import {
+  type Span,
+  ends,
+  isCollapsed,
+} from 'platejs';
+
+export function inspectRange(range: Span) {
+  const { from, to } = ends(range);
+  const collapsed = isCollapsed(range);
+  const backward = range.anchor.pos > range.focus.pos;
+  return { backward, collapsed, end: to, start: from };
+}
+```
+
+Both points in a range must resolve inside the same root. For named roots, put
+the same `root` on both points.
+
+```ts
+const headerRange = {
+  anchor: { path: [0, 0], offset: 0, root: 'header' },
+  focus: { path: [0, 0], offset: 6, root: 'header' },
+};
+```
+
+## Selection
+
+The complete editor selection is `Selection | null` (text, multi-range, node,
+or grid selection). Core owns mapping, serialization, and DOM projection.
+
+`state.selection()` returns the active representative `Range | null`. Use
+`state.selection.value()` when you need the full `EditorSelection | null`.
+
+```ts
+import { selectionOf } from 'platejs';
+
+const selection = selectionOf(editor);
+```
+
+```ts
+import { select, span } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, span(1, 16));
+});
+```
+
+Set the selection to `null` to clear it.
+
+```ts
+import { select } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, null);
+});
+```
+
+Use read helpers for common editor-derived points and ranges.
+
+```ts
+import { blockOf, point, span } from 'platejs';
+
+const start = editor.doc.point([0, 0], 0);
+const block = start ? blockOf(editor, start) : null;
+const blockSpan = block ? span(block.start, block.end, block.root) : null;
+```
+
+See [Selection](/docs/selection) for selection kinds and focus behavior, and
+use [Path API](/docs/api/path), [Point API](/docs/api/range#point),
+[Range API](/docs/api/range), and [Selection API](/docs/api/selection) for the
+full helper lists.
+
+## Anchors
+
+Use anchors for runtime locations that map through canonical document changes.
+Choose association and deletion policy explicitly. `editor.anchor` creates a
+persistent handle that the owner must release.
+
+```ts
+import { span } from 'platejs';
+
+const anchor = editor.doc.anchor(span(2, 8));
+const located = editor.doc.locate(anchor);
+const range = located.pieces[0];
+```
+
+Use `editor.doc.anchor` before an update when a mapped location should stay tracked across mutations.
+
+```ts
+import { blockOf, select, unwrap } from 'platejs';
+
+if (range) {
+  const target = editor.doc.anchor(range);
+
+  editor.update((tx) => {
+    const block = blockOf(tx);
+    if (block) unwrap(tx, block.key);
+
+    const mapped = tx.state.doc.locate(target).pieces[0];
+
+    if (mapped) select(tx, mapped);
+  });
+}
+```
+
+See [Anchor API](/docs/api/anchor) for the two handle contracts.

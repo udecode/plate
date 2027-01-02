@@ -1,0 +1,376 @@
+import { invariantStep, runsScript } from './affected.mjs';
+
+const uiFocusScriptAffected = runsScript(
+  'apps/www/scripts/ui-focus-invariants.tsx',
+  'apps/www/scripts/ui-focus-invariants/',
+  'apps/www/scripts/styles-toolbar-invariants-dom.ts',
+  'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/basic-nodes.tsx',
+  'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/comment.tsx',
+  'apps/www/src/registry/components/editor/discussion.tsx',
+  'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+  'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/mark-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/overlay-host.tsx',
+  'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
+  'apps/www/src/registry/components/editor/upload.tsx',
+  'apps/www/src/registry/examples/version-history-demo.tsx',
+  'packages/platejs/src/dom/create-dom.ts',
+  'packages/platejs/src/dom/create-leaf.ts',
+  'packages/platejs/src/dom/dom-tree.ts',
+  'packages/platejs/src/dom/mount-port.ts'
+);
+
+export const plateUiInvariantSteps = [
+  {
+    name: 'styles-toolbar-invariants',
+    cores: 1,
+    lane: 'www',
+    invariant:
+      'Copied styles toolbar buttons uphold combobox/listbox ARIA, grid boundary keys, caller onClick/defaultPrevented forwarding, sticky format painter, and single ms-auto grouping.',
+    fix: "Fix copied toolbar components under apps/www/src/registry/components/editor/; debug with pnpm check:styles-toolbar-invariants --case='<id>'",
+    affected: runsScript(
+      'apps/www/scripts/styles-toolbar-invariants.tsx',
+      'apps/www/scripts/styles-toolbar-invariants-dom.ts',
+      'apps/www/src/registry/components/editor/font-size-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/mark-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/more-toolbar-button.tsx'
+    ),
+  },
+  {
+    name: 'ui-focus-invariants',
+    cores: 1,
+    lane: 'www',
+    landInvariant: true,
+    light: true,
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ui-focus-invariants.tsx',
+    invariant:
+      'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, toolbar buttons, and FloatingToolbar selection/Alt+F10/Escape/yield across compact plain-text and wrapped DOM) never orphan focus onto document.body, detached nodes, or disabled buttons, and editor specs never scrape [data-editor-string] wrappers instead of resolveDOMPoint/resolveDOMRange.',
+    fix: "Restore focus to the owning editor/control or replace [data-editor-string] queries with resolveDOMPoint/resolveDOMRange from platejs; debug with pnpm check:ui-focus-invariants --case='<id>'",
+    affected: (files, retargeted) =>
+      uiFocusScriptAffected(files, retargeted) ||
+      files.some((file) =>
+        /^apps\/www\/src\/registry\/components\/editor\/[^/]+\.spec\.tsx?$/u.test(
+          file
+        )
+      ),
+  },
+  {
+    name: 'callout-ui-invariants',
+    cores: 1,
+    lane: 'www',
+    invariant:
+      'Callout and Details registry UI uphold live/static first-line alignment, BaseCalloutPlugin highest-mode and cross-container wrap targets, non-hardcoded DnD callout type checks, DetailsToolbarButton selector/disabled/focus invariants, and non-orphaning callout action focus return.',
+    fix: "Fix the reported callout/details UI, container wrap or DnD type check issue and rerun pnpm check callout-ui-invariants (or debug with pnpm check:callout-ui-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/callout-ui-invariants.tsx',
+      'apps/www/scripts/styles-toolbar-invariants-dom.ts',
+      'apps/www/src/registry/components/editor/callout.tsx',
+      'apps/www/src/registry/components/editor/callout-static.tsx',
+      'apps/www/src/registry/components/editor/details.tsx',
+      'apps/www/src/registry/components/editor/details-static.tsx',
+      'apps/www/src/registry/components/editor/details-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/dnd.tsx',
+      'packages/platejs/src/features/callout/lib/BaseCalloutPlugin.ts',
+      'packages/platejs/src/features/details/index.ts'
+    ),
+  },
+  {
+    name: 'database-ui-invariants',
+    cores: 1,
+    lane: 'www',
+    private: false,
+    land: false,
+    run: 'pnpm check:database-ui-invariants',
+    light: true,
+    invariant:
+      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, scopes horizontal table pinning off mobile (plate-private#509), keeps FloatingPopover inputs Escape-safe and touch-visible, clamps CellOverlay to visualViewport, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with single arrow-focus and scroll-fade owners, bans export * in platejs/database/lib/index.ts, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps every split module present.',
+    fix: 'Fix the reported database UI structural invariant and rerun pnpm check:database-ui-invariants',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'apps/www/scripts/check-database-ui-invariants.mts' ||
+          file.startsWith('apps/www/scripts/check-database-ui-invariants/') ||
+          file === 'apps/www/scripts/check-database-ui-invariants.test.mts' ||
+          file === 'apps/www/src/registry/bases/base/ui/checkbox.tsx' ||
+          file === 'apps/www/src/registry/registry-verticals.ts' ||
+          file.startsWith('packages/platejs/src/database/') ||
+          /^apps\/www\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
+            file
+          )
+      ),
+  },
+  {
+    name: 'ui-overlay-invariants',
+    cores: 1,
+    lane: 'www',
+    private: false,
+    landInvariant: true,
+    run: 'bun apps/www/scripts/check-ui-overlay-invariants.mts',
+    light: true,
+    invariant:
+      'Copied range-anchored overlays portal with fixed positioning, floating toolbars subscribe to useFloatingToolbarYielded, base adapters resolve ownerDocument.body without bare () => document.body, HTML export callers use EditorStatic variant="export", tw-animate-css app stylesheets hold --animate-out with forwards fill-mode, tooltip adapters suppress closed exit fades, and suggestion review callers route decisions, withdrawals, refusals, and review-bar sync/layout controls through one suggestion-review owner.',
+    fix: 'Fix the reported copied UI overlay, base adapter, stylesheet, HTML export caller, or suggestion review invariant and rerun pnpm check:ui-overlay-invariants',
+    affected: runsScript(
+      'apps/www/scripts/check-ui-overlay-invariants.mts',
+      'apps/www/scripts/ui-overlay-invariants/',
+      'apps/www/src/app/globals.css',
+      'apps/www/src/components/ui/menubar.tsx',
+      'apps/www/src/registry/hooks/use-floating-rect.ts',
+      'apps/www/src/registry/lib/suggestion-review.ts',
+      'apps/www/src/registry/components/editor/discussion-suggestion-card.tsx',
+      'apps/www/src/registry/components/editor/floating-toolbar.tsx',
+      'apps/www/src/registry/components/editor/floating-popover.tsx',
+      'apps/www/src/registry/components/editor/link.tsx',
+      'apps/www/src/registry/components/editor/link-commands.ts',
+      'apps/www/src/registry/components/editor/media-toolbar.tsx',
+      'apps/www/src/registry/components/editor/mode-toolbar-button.tsx',
+      'apps/www/src/registry/components/editor/overlay-host.tsx',
+      'apps/www/src/registry/components/editor/suggestion.tsx',
+      'apps/www/src/registry/components/editor/suggestion-review-bar.tsx',
+      'apps/www/src/registry/components/editor/suggestion-review-queue.ts',
+      'apps/www/src/registry/components/editor/table-menus.tsx',
+      'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
+      'apps/www/src/registry/components/editor/menu-close-focus.tsx',
+      'apps/www/src/registry/components/editor/discussion.tsx',
+      'apps/www/src/registry/components/editor/editor-static.tsx',
+      'apps/www/src/registry/components/editor/document-export.ts',
+      'apps/www/src/registry/blocks/html-export/page.tsx',
+      'apps/www/src/registry/bases/base/tooltip.tsx',
+      'apps/www/src/registry/bases/radix/tooltip.tsx',
+      'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
+      'apps/www/src/registry/bases/ui-sdk/context-menu.tsx',
+      'apps/www/src/registry/bases/ui-sdk/toolbar.tsx',
+      'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
+      'private-apps/agent/src/app/globals.css',
+      'private-apps/agent/src/registry-overrides/',
+      'private-apps/space/apps/web/src/registry-overrides/',
+      'private-apps/space/apps/web/src/styles/globals.css',
+      'private-apps/space/apps/web/src/components/ui/tooltip.tsx',
+      'private-apps/space/apps/web/src/components/navbar/export-dialog.tsx',
+      'private-apps/paper/src/registry-overrides/',
+      'private-apps/paper/src/styles/globals.css',
+      'private-apps/paper/src/components/ui/tooltip.tsx',
+      'private-apps/paper/src/components/navbar/export-dialog.tsx'
+    ),
+  },
+  {
+    name: 'mobile-layout-invariants',
+    cores: 1,
+    lane: 'www',
+    private: false,
+    landInvariant: true,
+    run: 'pnpm check:mobile-layout-invariants',
+    invariant:
+      'Narrow phone viewports (360px/390px/411px) keep Paged sheets fitted without overflow, offline HTML export padding >= 24px, callout install commands clamped, InkDock expanded pill bounded within 390px, demo toolbars wrapping/scrolling, mobile overflow browser-test contracts in sync with guarded UI sources, Paper status-bar zoom aligned, @ui-sdk/core visualViewport coordinate-normalized, keyboard toolbars touch-isolated with single-line mobile menus, Space row drawers non-editing on open, and hand-rolled <button role="switch"> controls carrying touch-target hit halos (after:-inset-y-2) or >=40px height.',
+    fix: "Fix the reported mobile viewport overflow/clipping invariant and rerun pnpm check mobile-layout-invariants (or debug with pnpm check:mobile-layout-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/mobile-layout-invariants.ts',
+      'apps/www/scripts/mobile-layout-invariants/',
+      'apps/www/src/components/code-block-command.tsx',
+      'apps/www/src/components/demo-hosts/pagination-host.tsx',
+      'apps/www/src/components/ui/alert.tsx',
+      'apps/www/src/previews/',
+      'apps/www/src/registry/components/editor/',
+      'api/pro/registry/',
+      'apps/www/src/registry/examples/document-tabs-demo.tsx',
+      'apps/www/src/registry/examples/ink-demo.tsx',
+      'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
+      'apps/www/src/registry/examples/pagination-demo.tsx',
+      'apps/www/tests/browser/l2-ime-mobile-390.spec.ts',
+      'patches/@ui-sdk__core@0.1.0-beta.24.patch',
+      'private-apps/paper/src/components/editor/paper-paged-canvas.tsx',
+      'private-apps/paper/src/components/editor/paper-pagination-content.tsx',
+      'private-apps/paper/src/components/editor/plate-editor-zoom.ts',
+      'private-apps/paper/src/components/editor/plate-editor.tsx',
+      'private-apps/paper/src/components/status-bar/docs-status-bar.tsx',
+      'private-apps/space/apps/web/src/components/row-peek/row-peek.tsx'
+    ),
+  },
+  {
+    name: 'ai-core-invariants',
+    cores: 1,
+    lane: 'www',
+    private: false,
+    landInvariant: true,
+    light: true,
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ai-core-invariants.ts',
+    invariant:
+      'AI barrels stay free of .internal imports and duplicate/dead types, SpeculativeLane stages per TxDraft without LANE_TX_FIELD, createBranch records baseValue, lens/lock/proposal/inline/recordRef paths fail closed under hidden prefixes, AuthoredPlugin suggestions flag hasPendingSuggestion, AI Block refresh checks updateResult and structural diff, Copilot type-ahead is rollback-safe and aborts lanes on stop(), AIPlugin fences late writes after error, and registry ai-kit-core/live-block-store avoid showAI/global counter mutations.',
+    fix: "Fix packages/platejs/src/{core/branch.ts,lens/write-check.ts,authored/hydrate-review.ts,ai/**} or apps/www/src/registry/components/editor/{ai-kit-core,workspace-ai-edits,live-block-store}.ts(x); debug with bun --preload ./config/plate-source-aliases.ts apps/www/scripts/ai-core-invariants.ts --case='<id>'",
+    affected: runsScript(
+      'apps/www/scripts/ai-core-invariants.ts',
+      'packages/platejs/src/core/branch.ts',
+      'packages/platejs/src/core/editor.ts',
+      'packages/platejs/src/lens/write-check.ts',
+      'packages/platejs/src/authored/hydrate-review.ts',
+      'packages/platejs/src/ai/',
+      'apps/www/src/registry/components/editor/ai-kit-core.tsx',
+      'apps/www/src/registry/components/editor/workspace-ai-edits.ts',
+      'apps/www/src/registry/components/editor/workspace-ai-threads.ts',
+      'apps/www/src/registry/components/editor/live-block-store.ts'
+    ),
+  },
+  {
+    name: 'agent-workspace-invariants',
+    cores: 1,
+    lane: 'www',
+    reads: ['packages/platejs/dist'],
+    holds: ['private-apps/agent'],
+    private: false,
+    land: false,
+    light: true,
+    run: 'bun apps/www/scripts/agent-workspace-invariants.ts',
+    invariant:
+      'Artifact workspace light chrome stays free of platejs/react, ArtifactHydrationState enforces monotonic server versions and dirty-doc preservation, createSerializedPersistQueue preserves FIFO ordering, and private-apps/agent enforces atomic sign-out reset, single session/guest-store boundaries, zero CustomEvent buses, 40px coarse touch tokens without alpha dilution or focus-ring kills, fail-closed /rooms/* WS auth, and single kernel.authorizeWorkspaceTurn() per structured MCP write.',
+    fix: "Fix apps/www/src/registry/components/editor/{agent-artifact-workspace,agent-workspace-*,artifact-*}.ts(x) or private-apps/agent/src/{components,lib,server/sync}/**; debug with pnpm check:agent-workspace-invariants --case='<id>'",
+    affected: runsScript(
+      'apps/www/scripts/agent-workspace-invariants.ts',
+      'apps/www/scripts/agent-workspace-invariants/',
+      'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
+      'apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx',
+      'apps/www/src/registry/components/editor/agent-workspace-shell.tsx',
+      'apps/www/src/registry/components/editor/artifact-chrome-menus.tsx',
+      'apps/www/src/registry/components/editor/artifact-chrome-tokens.ts',
+      'apps/www/src/registry/components/editor/artifact-design.tsx',
+      'apps/www/src/registry/components/editor/artifact-doc-pane.tsx',
+      'apps/www/src/registry/components/editor/artifact-hydration.ts',
+      'apps/www/src/registry/components/editor/artifact-modality-shell.tsx',
+      'apps/www/src/registry/components/editor/artifact-sandbox.tsx',
+      'apps/www/src/registry/components/editor/artifact-sheets.tsx',
+      'apps/www/src/registry/components/editor/artifact-slides.tsx',
+      'apps/www/src/registry/components/editor/artifact-status-pill.tsx',
+      'apps/www/src/registry/components/editor/artifact-storage-cache.ts',
+      'apps/www/src/registry/components/editor/artifact-ux.tsx',
+      'apps/www/src/registry/components/editor/artifact-whiteboard.tsx',
+      'apps/www/src/registry/components/editor/artifact-workspace-store.ts',
+      'private-apps/agent/oxlint.config.ts',
+      'private-apps/agent/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/agent/src/'
+    ),
+  },
+  {
+    name: 'space-shell-invariants',
+    cores: 1,
+    lane: 'pro',
+    holds: ['private-apps/space'],
+    land: false,
+    light: true,
+    run: 'pnpm check:space-shell-invariants',
+    invariant:
+      'Space app shell keeps space.schema.json / SPACE_SCHEMA / SPACE_SCHEMA_FINGERPRINT synchronized, keeps the 7 deleted components/ui primitives absent, enforces combined (pointer: coarse), (max-width: 767.98px) 40px/44px touch tokens and unlayered iOS 16px anti-zoom, bans bespoke pointer-coarse sizing, semantic text alpha dilution, focus-ring kills, wireframe ring-input borders, <kbd> font-mono badges, raw <select> controls, and out-of-boundary guest-store imports, requires per-route titles on user routes, keeps Home grids on @container queries, and preserves editor-layout.ts as the sole editor column gutter owner.',
+    fix: "Fix the reported Space shell invariant in private-apps/space/apps/web/src/ and rerun pnpm check space-shell-invariants (or debug with pnpm check:space-shell-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/space-shell-invariants.ts',
+      'private-apps/space/oxlint.config.ts',
+      'private-apps/space/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/space/apps/web/src/'
+    ),
+  },
+  {
+    name: 'paper-shell-invariants',
+    cores: 1,
+    lane: 'pro',
+    holds: ['private-apps/paper'],
+    land: false,
+    light: true,
+    run: 'pnpm check:paper-shell-invariants',
+    invariant:
+      'Paper app shell keeps paper.schema.json / PAPER_SCHEMA / PAPER_SCHEMA_FINGERPRINT / document-migrations.ts synchronized, keeps the 7 deleted components/ui primitives absent, enforces combined (pointer: coarse), (max-width: 767.98px) 40px/44px touch tokens and unlayered iOS 16px anti-zoom, bans bespoke pointer-coarse sizing, semantic text alpha dilution, focus-ring kills, wireframe ring-input borders, <kbd> font-mono badges, raw <select> controls, and out-of-boundary guest-store imports, requires per-route titles on user routes, keeps Home grids on @container queries, portals fixed drawers/overlays to document.body while isolating workspace stacking contexts above Find (z-30), and enforces defaultPrevented + isComposingKeyEvent guards on drawer Escape and inline-input Enter/Escape handlers.',
+    fix: "Fix the reported Paper shell invariant in private-apps/paper/src/ and rerun pnpm check paper-shell-invariants (or debug with pnpm check:paper-shell-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/paper-shell-invariants.ts',
+      'private-apps/paper/oxlint.config.ts',
+      'private-apps/paper/tooling/oxlint-ui-guardrails.mjs',
+      'private-apps/paper/src/'
+    ),
+  },
+  {
+    name: 'pricing-launch-invariants',
+    cores: 1,
+    lane: 'www',
+    landInvariant: true,
+    light: true,
+    run: 'bun --cwd apps/www scripts/pricing-launch-invariants.ts',
+    invariant:
+      'Account seat, plan-label, profile-action (incl. founder setup call), setup-copy transition, checkout-step, 1,024-state primary CTA, and catalog search/commandLabel resolvers uphold exhaustive single-owner invariants across all plan/GitHub/invite/checkout states (with matching server-side owner-seat revoke 403 guard), /pricing dynamic tier selection/emphasis and PLATE_SITE_URL stay single-owner, BusinessInvoicePoSection stays purely controlled on runtime PLATE_API_URL with exact api/ validation/billing/attribution parity, pricing terms strip keeps /pricing.md and beta links popover-only, CN catalog and skills/plate/references/pricing.md stay in parity, all ga-cutover PRE_CUTOVER_RULES exist and transform cleanly while covering every skills/plate, content/docs, and commercial plate-plus pin, and PRICING_CHECKOUT_FLAGS match api/wrangler.jsonc CHECKOUT_DISABLED.',
+    fix: "Fix the reported pricing/account state-owner, CN/skills parity, ga-cutover preflight/coverage, or api/ contract drift and rerun pnpm check pricing-launch-invariants (or debug with bun --cwd apps/www scripts/pricing-launch-invariants.ts --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/pricing-launch-invariants.ts',
+      'apps/www/scripts/pricing-launch-invariants/',
+      'apps/www/src/app/(app)/account/',
+      'apps/www/src/app/(app)/pricing/',
+      'apps/www/src/app/(app)/pricing.md/',
+      'apps/www/src/app/(app)/terms/',
+      'apps/www/src/app/(app)/privacy/',
+      'apps/www/src/app/(app)/security/',
+      'apps/www/src/app/cn/account/',
+      'apps/www/src/app/cn/pricing/',
+      'apps/www/src/lib/pricing.ts',
+      'apps/www/src/lib/trust-subprocessors.ts',
+      'apps/www/src/lib/account-session',
+      'skills/plate/',
+      'content/docs/(guides)/',
+      'content/docs/pro/',
+      'content/docs/business/',
+      'content/docs/agents/',
+      'content/docs/installation/',
+      'content/docs/migrate/',
+      'content/docs/license.mdx',
+      'README.md',
+      'packages/cli/README.md',
+      'tooling/cn/README.md',
+      'tooling/scripts/ga-cutover/',
+      'api/src/domain/billing.ts',
+      'api/src/domain/invoice-request.ts',
+      'api/src/routes/licenses.ts',
+      'api/wrangler.jsonc'
+    ),
+  },
+  {
+    name: 'prompt-input-invariants',
+    cores: 1,
+    lane: 'www',
+    landInvariant: true,
+    light: true,
+    run: 'bun --preload ./config/plate-source-aliases.ts apps/www/scripts/prompt-input-invariants.ts',
+    invariant:
+      'Prompt input keeps single owners for wire/turn-metadata codecs (platejs/agent/prompt), PromptQueueRail (prompt-queue.tsx), usePromptComposer (use-prompt-composer.ts), and paste folding (classifyPromptPaste), forbids DOM aria-controls/menuitem/rawPaste/beforeinput scraping and chat-scroll leaks in prompt-editor, enforces <=500 LOC per prod file, and verifies headless PromptEditorPlugin, reducePromptQueue, and PromptComposer context-rail/trigger state invariants calibrated 11/11 against mutants.',
+    fix: "Fix the reported prompt-input architecture, LOC or runtime invariant and rerun pnpm check prompt-input-invariants (or debug with pnpm check:prompt-input-invariants --case='<id>')",
+    affected: runsScript(
+      'apps/www/scripts/prompt-input-invariants.ts',
+      'apps/www/scripts/prompt-input-invariants/',
+      'packages/platejs/src/features/prompt-editor/',
+      'packages/platejs/src/agent/prompt/',
+      'apps/www/src/registry/components/editor/prompt-',
+      'apps/www/src/registry/components/editor/use-prompt-',
+      'apps/www/src/registry/components/editor/chat-scroll-pin.ts',
+      'apps/www/src/registry/components/editor/agent-starter.tsx',
+      'apps/www/src/registry/blocks/editor-prompt/',
+      'apps/www/src/registry/registry-verticals-agent.ts'
+    ),
+  },
+  {
+    name: 'book-studio-invariants',
+    cores: 1,
+    lane: 'www',
+    private: false,
+    land: false,
+    invariant:
+      'Live Book Studio consumes LayoutIntrospector as its single page-to-block authority, shows both pages of a spread in one editor and copies pages only for the turning sheet, without MutationObserver or full-book DOM scans, and enforces mutually exclusive turn/cover stage transitions with confined closed-cover shadows.',
+    fix: 'Fix the reported Book Studio stage, slice, work-count, or single-authority invariant and rerun pnpm check book-studio-invariants',
+    affected: runsScript(
+      'apps/www/scripts/book-studio-invariants.ts',
+      'apps/www/src/registry/components/editor/book-studio.tsx',
+      'apps/www/src/registry/components/editor/book-studio-model.ts',
+      'apps/www/src/registry/components/editor/book-studio-mirror.tsx',
+      'apps/www/src/registry/components/editor/book-studio.spec.ts',
+      'apps/www/src/registry/examples/book-demo.tsx',
+      'packages/platejs/src/pagination/'
+    ),
+  },
+].map(invariantStep);

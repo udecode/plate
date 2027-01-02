@@ -1,423 +1,398 @@
 ---
 title: HTML
-description: Convert Plate content to HTML and vice-versa.
-toc: true
+description: Parse semantic HTML into Plate documents or slices, and serialize Plate documents to HTML.
 ---
 
-This guide covers converting Plate editor content to HTML (`serializeHtml`) and parsing HTML back into Plate's format (`editor.api.html.deserialize`).
+HTML conversion has two jobs:
 
-<ComponentPreview name="html-demo" />
+- Parse semantic HTML into a complete `DocumentJSON` or a closed insertion `Slice`.
+- Serialize a schema-valid Plate document into semantic HTML.
 
-## Kit Usage
+Use `platejs/html` across browsers, Node.js, and Workers. Browser builds resolve `platejs/html` to native inert `DOMParser` / `<template>` so browser bundles do not include `parse5`; Node.js and Worker builds resolve `platejs/html` to `parse5` with parser-recovery diagnostics and UTF-16 code-unit source locations. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
 
-<Steps>
+## Parse HTML
 
-### Installation
+### Installed editor
 
-The fastest way to enable HTML serialization is with the `BaseEditorKit`, which includes pre-configured base plugins that support HTML conversion for most common elements and marks.
-
-<ComponentSource name="editor-base-kit" />
-
-### Add Kit
-
-```tsx
-import { createSlateEditor } from 'platejs';
-import { serializeHtml } from 'platejs/static';
-import { BaseEditorKit } from '@/components/editor/editor-base-kit';
-
-const editor = createSlateEditor({
-  plugins: BaseEditorKit,
-  value: [
-    { type: 'h1', children: [{ text: 'Hello World' }] },
-    { type: 'p', children: [{ text: 'This content will be serialized to HTML.' }] },
-  ],
-});
-
-// Serialize to HTML
-const html = await serializeHtml(editor);
-```
-
-### Example
-
-See a complete server-side HTML generation example:
-
-<ComponentSource name="slate-to-html" />
-
-</Steps>
-
-## Plate to HTML
-
-Convert Plate editor content (Plate nodes) into an HTML string. This is often done server-side.
-
-[View Server-Side Example](/docs/examples/slate-to-html)
-
-<Callout type="warning" title="Key Server-Side Constraint">
-  When using `serializeHtml` or other Plate utilities in a server environment (Node.js, RSC), you **must not** import from `/react` subpaths of any `platejs*` package. Always use the base imports (e.g., `@platejs/basic-nodes` instead of `@platejs/basic-nodes/react`).
-
-  This means you should use `createSlateEditor` from `platejs` for server-side editor instances, not `usePlateEditor` or `createPlateEditor` from `platejs/react`.
-</Callout>
-
-<Steps>
-
-### Basic Usage
-
-Provide a server-side editor instance and configure your Plate components during editor creation.
-
-```tsx title="lib/generate-html.ts"
-import { createSlateEditor } from 'platejs';
-import { serializeHtml } from 'platejs/static'; // Static import
-// Import base plugins (NOT from /react paths)
-import { BaseHeadingPlugin } from '@platejs/basic-nodes';
-// Import your STATIC components for rendering
-import { ParagraphElementStatic } from '@/components/ui/paragraph-node-static';
-import { HeadingElementStatic } from '@/components/ui/heading-node-static';
-// For a styled static output, you might use a wrapper like EditorStatic
-import { EditorStatic } from '@/components/ui/editor-static';
-
-// Map plugin keys to their STATIC rendering components
-const components = {
-  p: ParagraphElementStatic, // 'p' is the default key for paragraphs
-  h1: HeadingElementStatic,
-  // ... add mappings for all your elements and marks
-};
-
-// Create a server-side editor instance with components
-const editor = createSlateEditor({
-  plugins: [
-    BaseHeadingPlugin,   // Base plugin for headings
-    // ... add all other base plugins relevant to your content
-  ],
-  components,
-});
-
-async function getMyHtml() {
-  // Example: set some content on the server-side editor
-  editor.children = [
-    { type: 'h1', children: [{text: 'My Title'}] },
-    { type: 'p', children: [{text: 'My content.'}] }
-  ];
-
-  const html = await serializeHtml(editor, {
-    // Optional: Use a custom wrapper like EditorStatic for styling
-    // editorComponent: EditorStatic,
-    // props: { variant: 'none', className: 'p-4 m-4 border' },
-  });
-
-  return html;
-}
-```
-
-### Styling Serialized HTML
-
-`serializeHtml` returns only the HTML for the editor content itself. If you use styled components (like `EditorStatic` or custom static components with specific classes), you must ensure the necessary CSS is available in the final context where the HTML will be displayed.
-
-This often means wrapping the serialized HTML in a full HTML document that includes your stylesheets:
-
-```tsx title="lib/generate-full-html-document.ts"
-// ... (previous setup from generate-html.ts)
-
-async function getFullHtmlDocument() {
-  const editorHtmlContent = await getMyHtml(); // From previous example
-
-  const fullHtml = `<!DOCTYPE html>
-  <html>
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <link rel="stylesheet" href="/path/to/your-global-styles.css" />
-      <link rel="stylesheet" href="/path/to/tailwind-or-component-styles.css" />
-      <title>Serialized Content</title>
-    </head>
-    <body>
-      <div class="my-document-wrapper prose dark:prose-invert">
-        ${editorHtmlContent}
-      </div>
-    </body>
-  </html>`;
-  return fullHtml;
-}
-```
-
-<Callout type="info" title="Static Output Only">
-  The serialization process converts Plate nodes to static HTML. Interactive features (React event handlers, client-side hooks) or components relying on browser APIs will not function in the serialized output.
-</Callout>
-
-### Using Static Components
-
-For server-side serialization, you **must** use static versions of your components (no client-only code, no React hooks like `useEffect` or `useState`).
-
-Refer to the [Static Rendering Guide](/docs/static) for detailed instructions on creating server-safe static components for your Plate elements and marks.
-
-```tsx title="components/ui/paragraph-node-static.tsx"
-import React from 'react';
-import type { SlateElementProps } from 'platejs/static';
-
-// Example static paragraph component
-export function ParagraphElementStatic(props: SlateElementProps) {
-  return (
-    <SlateElement {...props} className={cn('m-0 px-0 py-1')}>
-      {props.children}
-    </SlateElement>
-  );
-}
-```
-
-</Steps>
-
----
-
-## HTML to Plate
-
-The HTML deserializer allows you to convert HTML content (strings or DOM elements) back into Plate format. This supports round-trip conversion, preserving structure, formatting, and attributes where corresponding plugin rules exist.
-
-<Steps>
-
-### Basic Usage
-
-Use `editor.api.html.deserialize` within a client-side Plate editor context.
-
-```tsx title="components/my-html-importer.tsx"
-import { PlateEditor, usePlateEditor } from 'platejs/react'; // React-specific imports for client-side
-// Import ALL Plate plugins needed to represent the HTML content
-import { HeadingPlugin } from '@platejs/basic-nodes/react';
-// ... and so on for bold, italic, tables, lists, etc.
-
-function MyHtmlImporter({ htmlString }: { htmlString: string }) {
-  const editor = usePlateEditor({
-    plugins: [
-      HeadingPlugin,     // For <h1>, <h2>, etc.
-      // ... include all plugins corresponding to the HTML you expect to parse
-    ],
-  });
-
-  const handleImport = () => {
-    const slateValue = editor.api.html.deserialize({ element: htmlString });
-    editor.tf.setValue(slateValue);
-  };
-
-  // ... render your editor and a button to trigger handleImport ...
-  return <button onClick={handleImport}>Import HTML</button>;
-}
-```
-
-<Callout type="warning" title="Client-Side Operation">
-  HTML deserialization using `editor.api.html.deserialize` is typically a client-side operation as it interacts with a live Plate editor instance configured with React components and plugins.
-</Callout>
-
-### Plugin Deserialization Rules Overview
-
-Each Plate plugin can define rules for how it interprets specific HTML tags, styles, and attributes during deserialization. Below is a summary of common HTML structures and the Plate plugins typically responsible for them.
-
-| HTML Element / Style                                       | Plate Plugin (Typical)  | Notes                                                                    |
-| :--------------------------------------------------------- | :---------------------- | :----------------------------------------------------------------------- |
-| `<strong>`, `<b>`, `font-weight: 600,700,bold`          | [`BoldPlugin`](/docs/bold)            | Converts to `bold: true` mark.                                           |
-| `<em>`, `<i>`, `font-style: italic`                      | [`ItalicPlugin`](/docs/italic)          | Converts to `italic: true` mark.                                         |
-| `<u>`, `text-decoration: underline`                       | [`UnderlinePlugin`](/docs/underline)       | Converts to `underline: true` mark.                                      |
-| `<s>`, `<del>`, `<strike>`, `text-decoration: line-through` | [`StrikethroughPlugin`](/docs/strikethrough)   | Converts to `strikethrough: true` mark.                                  |
-| `<sub>`, `vertical-align: sub`                            | [`SubscriptPlugin`](/docs/subscript)       | Converts to `subscript: true` mark.                                      |
-| `<sup>`, `vertical-align: super`                           | [`SuperscriptPlugin`](/docs/superscript)     | Converts to `superscript: true` mark.                                    |
-| `<code>` (not in `<pre>`), `font-family: Consolas`         | [`CodePlugin`](/docs/code)            | Converts to `code: true` mark (inline code).                             |
-| `<kbd>`                                                    | [`KbdPlugin`](/docs/kbd)             | Converts to `kbd: true` mark.                                            |
-| `<p>`                                                      | [`ParagraphPlugin`](/docs/basic-blocks)       | Converts to paragraph element.                                           |
-| `<h1>` - `<h6>`                                            | [`HeadingPlugin`](/docs/heading)         | Converts to corresponding heading elements (`h1` - `h6`).                |
-| `<ul>`                                                     | [`ListPlugin` (classic)](/docs/list-classic)            | Converts to unordered list (`ul` type). Items become `li`.               |
-| `<ol>`                                                     | [`ListPlugin` (classic)](/docs/list-classic)            | Converts to ordered list (`ol` type). Items become `li`.                 |
-| `<li>` (within `<ul>` or `<ol>`)                           | [`ListPlugin` (classic)](/docs/list-classic)            | Converts to list item (`li` type), with `lic` (list item content) child. |
-| `<li>` (with `aria-level` for indent)                      | [`ListPlugin`](/docs/list)      | Converts to paragraph with `indent` and `listStyleType` props.           |
-| `<blockquote>`                                             | [`BlockquotePlugin`](/docs/blockquote)      | Converts to blockquote element.                                          |
-| `<pre>` (often with `<code>` inside)                       | [`CodeBlockPlugin`](/docs/code-block)       | Converts to `code_block` element. Content split into `code_line`.        |
-| `<hr>`                                                     | [`HorizontalRulePlugin`](/docs/horizontal-rule)  | Converts to horizontal rule element.                                     |
-| `<a>`                                                      | [`LinkPlugin`](/docs/link)            | Converts to link element (`a` type) with `url` property.                 |
-| `<img>`                                                    | [`ImagePlugin`](/docs/media)           | Converts to image element (`img` type) with `url` property.              |
-| `<iframe>`                                                 | [`MediaEmbedPlugin`](/docs/media)      | Converts to media embed element, attempting to parse URL.                |
-| `<table>`                                                  | [`TablePlugin`](/docs/table)           | Converts to `table` element.                                             |
-| `<tr>`                                                     | [`TablePlugin`](/docs/table)           | Converts to `tr` (table row) element.                                    |
-| `<td>`                                                     | [`TablePlugin`](/docs/table)           | Converts to `td` (table cell) element.                                   |
-| `<th>`                                                     | [`TablePlugin`](/docs/table)           | Converts to `th` (table header cell) element.                            |
-| `style="background-color: ..."`                          | [`FontColorPlugin`](/docs/font)    | Converts to `backgroundColor` mark. (Plugin name might seem inverse) |
-| `style="color: ..."`                                     | [`FontColorPlugin`](/docs/font)       | Converts to `color` mark.                                                |
-| `style="font-family: ..."`                               | [`FontFamilyPlugin`](/docs/font)      | Converts to `fontFamily` mark.                                           |
-| `style="font-size: ..."`                                 | [`FontSizePlugin`](/docs/font)        | Converts to `fontSize` mark.                                             |
-| `style="font-weight: ..."` (other than bold values)      | [`FontWeightPlugin`](/docs/font)      | Converts to `fontWeight` mark for non-standard bold values.              |
-| `<mark>`                                                   | [`HighlightPlugin`](/docs/highlight)       | Converts to `highlight: true` mark.                                      |
-| `style="text-align: ..."`                                | [`TextAlignPlugin`](/docs/text-align)           | Sets `align` property on block elements.                                 |
-| `style="line-height: ..."`                               | [`LineHeightPlugin`](/docs/line-height)      | Sets `lineHeight` property on block elements.                            |
-
-<Callout type="note" title="Plugin Configuration">
-  The exact Plate type (e.g., `ParagraphPlugin.key` vs. `'p'`) depends on how plugins are configured. The table shows typical associations. Ensure the corresponding Plate plugins are included in your editor for these rules to apply.
-</Callout>
-
-### Deserialization Properties in Plugins
-
-Plugins can define how they handle HTML deserialization using properties within their `parsers.html.deserializer` configuration:
-
--   **`parse`**: A function `({ editor, element, getOptions, ... }) => Partial<SlateNode>` that takes an HTML element and returns a partial Plate node. This is where the main conversion logic resides.
--   **`query`**: An optional function `({ element, getOptions }) => boolean` that determines if the deserializer rule should even be considered for the current HTML element.
--   **`rules`**: An array of rule objects, each defining conditions for matching an HTML element:
-    -   `validNodeName`: String or array of strings for matching HTML tag names (e.g., `'P'`, `['STRONG', 'B']`).
-    -   `validAttribute`: Object or array of objects specifying required attribute names and/or values (e.g., `{ align: ['left', 'center'] }`).
-    -   `validClassName`: String or array of strings for matching CSS class names.
-    -   `validStyle`: Object or array of objects specifying required CSS style properties and/or values (e.g., `{ fontWeight: ['600', '700', 'bold'] }`).
--   **`isElement`**: Boolean, `true` if the plugin deserializes an HTML element into a Plate Element node.
--   **`isLeaf`**: Boolean, `true` if the plugin deserializes an HTML element or style into a Plate Leaf (mark) on a Text node.
--   **`attributeNames`**: Array of HTML attribute names whose values should be preserved on the `node.attributes` property of the resulting Plate node.
--   **`withoutChildren`**: Boolean, if `true`, child nodes of the HTML element are not processed by `convertHtmlAttributes`.
-
-### Customizing Deserialization Behavior
-
-You can extend a plugin to modify its HTML parsing logic. This is useful for supporting non-standard HTML attributes or structures.
-
-```tsx title="lib/custom-code-block-plugin.ts"
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-import { CodeLinePlugin } from '@platejs/code-block'; // Base if needed
-
-const MyCustomCodeBlockPlugin = CodeBlockPlugin.configure({
-  parsers: {
-    html: {
-      deserializer: {
-        // Inherit most rules and properties, then override or add
-        ...CodeBlockPlugin.parsers.html.deserializer,
-        parse: ({ element, editor }) => { // editor might be needed for getType
-          const language = element.getAttribute('data-custom-lang') || element.className.match(/language-(?<lang>[^\s]+)/)?.groups?.lang;
-          const textContent = element.textContent || '';
-          const lines = textContent.split('\n');
-
-          return {
-            type: CodeBlockPlugin.key, // Or editor.getType(CodeBlockPlugin.key)
-            lang: language,
-            code: textContent, // Example: store full code string
-            children: lines.map((line) => ({
-              type: editor.getType(CodeLinePlugin.key),
-              children: [{ text: line }],
-            })),
-          };
-        },
-        rules: [
-          // Inherit existing rules if desired
-          ...(CodeBlockPlugin.parsers.html.deserializer.rules || []),
-          // Add a new rule to match based on a custom attribute
-          { validAttribute: { 'data-custom-lang': true } },
-        ],
-      },
-    },
-  },
-});
-
-// Then use MyCustomCodeBlockPlugin in your editor configuration.
-```
-This example customizes `CodeBlockPlugin` to look for a `data-custom-lang` attribute or a `language-*` class for determining the code language.
-
-### Advanced Deserialization Example (`ListPlugin`)
-
-The `ListPlugin` demonstrates a more complex deserialization scenario where it transforms HTML list structures (`<li>` elements) into indented paragraphs within Plate, using `aria-level` to determine indentation.
-
-Here's a conceptual look at its deserialization logic:
+Install `HtmlPlugin` to reuse the editor's compiled plugins, schema, and plugin state.
 
 ```ts
-// Simplified concept from ListPlugin
-export const ListPluginConfig = {
-  // ... other configurations ...
-  parsers: {
-    html: {
-      deserializer: {
-        isElement: true,
-        // query: ({ element }) => hasListAncestor(element), // Example condition
-        parse: ({ editor, element }) => ({
-          type: 'p', // Converts <li> to <p>
-          indent: Number(element.getAttribute('aria-level') || '1'),
-          listStyleType: element.style.listStyleType || undefined,
-          // Children are processed by Plate's default deserializer after this node is created
-        }),
-        rules: [
-          { validNodeName: 'LI' }, // Only applies to <li> elements
-        ],
-      },
-    },
-  },
-};
-```
-This illustrates how a plugin can completely reinterpret HTML structures into a different Plate representation.
+import {
+  BoldPlugin,
+  ParagraphPlugin,
+  createEditor,
+  rootsReplace,
+} from 'platejs';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 
-</Steps>
+const editor = createEditor({
+  plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
+});
+
+const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
+
+if (!result.ok) throw new Error(result.diagnostics[0].message);
+
+editor.update((tx) =>
+  rootsReplace(tx, undefined, result.document.children)
+);
+```
+
+`parseHtml` reads one complete HTML document by default. If the source contains one
+`[data-editor="true"]` element, its children are the document body. Without a
+marker, Plate reads the HTML `body`. More than one marker is an error.
+
+Pass `{ slice: true }` for insertion. It returns a closed `Slice` and does not
+treat an editor marker as complete-document authority. The slice carries
+`roots` only for elements whose mapping decodes a
+[content root](#content-roots).
+
+```ts
+import { insertSlice } from 'platejs';
+import { parseHtml } from 'platejs/html';
+
+const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
+
+if (result.ok) {
+  editor.update((tx) => {
+    insertSlice(tx, result.slice);
+  });
+  console.warn(result.diagnostics);
+}
+```
+
+The insertion owner fits the slice after a destination exists. Direct HTML
+parsing does not invent open edges.
+
+### Detached conversion
+
+Use `parseHtml` without an editor when no configured editor owns the operation.
+Pass the plugins that define the document schema and HTML mappings.
+
+```ts
+import { parseHtml } from 'platejs/html';
+
+import { EditorKit } from '@/components/editor/plugins';
+
+const source = '<p>Hello <strong>world</strong>.</p>';
+const documentResult = parseHtml(source, {
+  plugins: EditorKit,
+});
+```
+
+Detached calls compile the supplied declarations for this call and discard
+the temporary target afterward. They do not activate plugin handlers, effects,
+or React hooks.
+
+### Node.js
+
+Node.js parsing and serialization use `parse5` with Plate's built-in minimal document adapter through the same `platejs/html` entrypoint:
+
+```ts
+import { BoldPlugin, ParagraphPlugin } from 'platejs';
+import { parseHtml, serializeHtml } from 'platejs/html';
+
+const result = parseHtml(source, {
+  plugins: [ParagraphPlugin, BoldPlugin],
+});
+
+if (result.ok) {
+  const output = serializeHtml(result.document, {
+    plugins: [ParagraphPlugin, BoldPlugin],
+  });
+}
+```
+
+Install the optional `parse5` peer when a Node process parses HTML:
+
+```bash
+npm install platejs parse5
+```
+
+Browser and server parsing are inert. Plate inlines safe `<style>` rules without
+executing scripts, attaching the tree, loading external resources, or installing
+DOM globals. Safety checks reject or
+remove executable elements, event attributes, unsafe URLs, external resource
+attributes, CSS resource loads, and unsafe foreign content before feature
+mappings run.
+
+## Serialize HTML
+
+### Installed editor
+
+```ts
+import { serializeHtml } from 'platejs/html';
+
+const result = serializeHtml(editor, {
+  projection: 'proposed',
+});
+
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
+```
+
+Pass `document` to serialize a captured document through the installed target:
+
+```ts
+import { valueOf } from 'platejs';
+import { serializeHtml } from 'platejs/html';
+
+const document = valueOf(editor);
+const result = serializeHtml(editor, { document, projection: 'accepted' });
+```
+
+### Detached conversion
+
+```ts
+import { serializeHtml } from 'platejs/html';
+
+const result = serializeHtml(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+```
+
+Serialization asserts the input document and the selected authored projection.
+Invalid model data throws because it is a programmer or persistence-boundary
+failure. Expected representational loss returns a diagnosed result.
+
+`lossPolicy` defaults to `'reject'`. Under that policy, unsupported visible
+content returns `{ ok: false, diagnostics }` and no `data`. Use
+`lossPolicy: 'allow'` only when the caller accepts the diagnosed drop,
+replacement, or unwrap.
+
+## Authored content
+
+Semantic HTML supports the visible `accepted` and `proposed` projections. It
+does not embed a hidden Plate document or restore review state from HTML.
+
+A document with pending suggestions needs `projection: 'accepted'` or
+`'proposed'`. Without it, `serializeHtml` throws a `TypeError`. A document
+with no pending suggestion serializes as it is when `projection` is omitted.
+Any other `projection` value throws a `TypeError`.
+
+```ts
+const proposed = serializeHtml(editor, { projection: 'proposed' });
+const accepted = serializeHtml(editor, { projection: 'accepted' });
+```
+
+Persist exact proposals, decisions, roots, and metadata with authored JSON. Use
+DOCX review export when Word revisions are required. See
+[Authored Changes](/docs/authored-changes#export-explicit-projections).
+
+## Define HTML mappings
+
+Declare feature mappings on the plugin that owns the node or mark with
+`htmlRule` (`formatFacet`) inside `build()`. Mapping callbacks receive frozen
+operation state, registry and schema views, and a format-specific `report`
+function; they do not receive a live editor or store.
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          properties: { variant: { kind: 'string' } },
+        },
+      },
+      'note'
+    ),
+  ],
+});
+```
+
+- `match` selects source elements, and `priority` orders overlapping rules
+  (higher runs first). `decode` returns the element's properties, and
+  optionally its `children`. `undefined` declines the element, so the next
+  mapping runs. `null` leaves the element out.
+- `encode` returns a node spec: `tag`, `attributes`, `style`, and `children`,
+  where `content` places the node's children. `null` omits the element. Set
+  `decodeOnly: true` and omit `encode` for a parse-only rule.
+- `preserve(...keys)` claims that the returned output carries these properties
+  of the mapping's target. Claims count only when `encode` returns output.
+  Reading a property claims nothing.
+- `decode` receives `preserve(...names)` to claim the attributes that it read
+  from `element`, such as `preserve('data-editor-html-indent')`. Claims count
+  only when `decode` returns a result.
+- A mapping for one mark receives its `value` and returns a wrapper, such as
+  `{ tag: 'strong' }`, or a patch, such as `{ style: { color: value } }`, which
+  Plate writes on a `<span>`.
+- A mapping for one element property receives its `value` and returns a patch,
+  such as `{ style: { textAlign: value } }`, for the element's own tag. If the
+  plugin declares several properties, the patch can carry the others too, and
+  `preserve` claims them.
+- Output that writes the value represents it. Return `null` to leave it
+  unrepresented.
+- A mapping for element properties that also stands for a block sets
+  `createsElement: true`. Plate reads the children of the matched element as
+  blocks. The first block takes the decoded properties if it is a paragraph.
+  Otherwise an empty paragraph, or an empty block of the decoded `type`, takes
+  them and comes first. An optional `continuation({ block, element, preserve })`
+  callback returns properties for each later block of a type that can have an
+  indent. This kind of mapping only reads. Set `decodeOnly: true`, and write the
+  property with a second `htmlRule` for the same key.
+
+Serialization reports every content property that no mapping represents as
+`html-unsupported-content` with `kind: 'attribute'` and `model.property`. A lost
+mark follows `lossPolicy`. A lost property of an element is a warning under
+every policy.
+
+Register HTML codec rules inside `definePlugin({ build })` with `htmlRule(key, codec, isMark?)` from `platejs`. MIME negotiation does not belong in `htmlRule`.
+
+For pastes from Word, Excel, Google Docs, Sheets, or Notion, add
+`WordPastePlugin` from `platejs/docx/paste` to the editor. It requires
+`HtmlPlugin`. The optional third argument to `DataTransferFormat.decode`
+contains all clipboard formats, so an HTML decoder can also read `text/rtf`.
+
+If a browser transfer format owns a complete `text/html` payload, register a
+`DataTransferFormat` through `dataTransferFormats`. That owner can inspect the
+whole payload, prepare it, and read it with
+`parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })`. Return the `slice`
+of the result to claim the paste, or return `null` to let the next format try.
+See [Clipboard](/docs/clipboard#custom-datatransfer-formats).
+
+### Content roots
+
+An element that owns a [content root](/docs/roots#content-roots) places that
+root's blocks with `contentRoot(slot)` and reads them back through the
+`decode` result's `contentRoots`.
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
+        },
+      },
+      'aside'
+    ),
+  ],
+});
+```
+
+This mapping writes `<aside><p>One</p></aside>` for an aside whose `body` root
+holds one paragraph.
+
+- `contentRoot(slot)` returns a token that renders the blocks of the root
+  `slot` names on the node, or `null` when the node has no root for that slot.
+  Place each token exactly once. `content` is still placed once, even on a void
+  element, whose children render empty.
+- `contentRoots` maps each slot to the HTML element whose child nodes hold that
+  root's blocks. Plate does not read such a container as the element's own
+  children. A slot left out gets no root.
+- Each decoded root gets a fresh name. `parse` returns its blocks in the
+  document's `roots`, and `parseSlice` in the slice's `roots`.
+- Serialization reports each named root that no mapping places as
+  `html-unsupported-root`, a warning.
+
+## Results and diagnostics
+
+Parse success contains warning diagnostics and exactly one carrier:
+
+```ts
+import type {
+  HtmlDiagnostic,
+  HtmlDocumentParseResult,
+  HtmlSliceParseResult,
+} from 'platejs/html';
+
+type DocumentResult = HtmlDocumentParseResult;
+type SliceResult = HtmlSliceParseResult;
+type Diagnostic = HtmlDiagnostic;
+```
+
+Serialization success contains `data`; failure does not. Configuration errors,
+mapping bugs, and invalid model input throw. Source errors, resource limits,
+schema recovery, safety actions, and expected format loss are returned as
+diagnostics.
+
+Each URL is checked for what it does: an `href` must be safe to open, `img`
+`src` and `poster` must be images, an `iframe` `src` must be an absolute web
+page, and other `src` values must be media. Safety removal reports
+`html-unsafe-content` with an `impact`. A removed link destination keeps its
+label (`action: 'unwrapped'`) and warns under every policy; it is `lossless`
+only when the destination could run script, such as `javascript:` or `data:`.
+An `img` without a usable `src` is replaced by its alt text. Removing
+metadata, scripts, style sheets, event handlers, a script resource URL, or
+graphics inside an `aria-hidden="true"` subtree, such as icon SVG, is
+`lossless`. Removing other SVG, MathML in an editor without an equation plugin,
+embedded objects, media sources that cannot load, inline frame documents, or
+resource-loading styles is `lossy`. In an editor with an equation plugin,
+removing an element that is not MathML from inside a `math` element follows
+the same rules, so removing a link inside `mtext` is `lossy`. Removing an
+element after the first child of a `semantics` element, such as the Content
+MathML that LaTeXML writes beside its TeX, is `lossless`, because browsers draw
+only that first child.
+Serialization removes an unsafe attribute or CSS value from its output and
+reports it the same way.
+
+Embedded media (`img`, `video`, `audio`, `iframe`, `canvas`) that no installed
+mapping owns reports `html-unsupported-content`, even when its fallback content
+is kept. Every `html-unsupported-content` report has `impact: 'lossy'`,
+because no installed mapping represents the content. A lost property of an
+element (`kind: 'attribute'` or `'style'`) is a warning under every policy.
+Under the default `lossPolicy: 'reject'`, a lossy removal, a lost element and a
+lost mark are errors. Serialization names a lost property or mark in
+`model.property`. `html-parser-recovery` warnings carry `impact: 'lossless'`;
+`html-unsupported-metadata` and `html-unsupported-root` warnings carry
+`impact: 'lossy'`.
+
+Parsed content fits the schema. A property that the schema does not allow on
+its block, such as an indent on a quote, is left out with an
+`html-unsupported-content` warning that names it in `model.property`.
+
+`html-malformed-text` reports half of a UTF-16 surrogate pair, which U+FFFD
+replaces. It is an error under `'reject'` and a warning under `'allow'`.
+
+Parsing reports each attribute in Plate's reserved `data-editor-html-*`
+namespace, such as `data-editor-html-list-type` or
+`data-editor-html-media-provider`, that no installed mapping claims on that
+element. The report is `html-unsupported-content` with `kind: 'attribute'` and
+names the attribute in `source.attribute`; it warns under every policy. An
+element reported lost does not repeat its attributes. The report covers only
+`data-editor-html-*` attributes: other markup, such as `class`, `style` or `id`,
+and a custom mapping's own `data-*` attributes are not reported. A custom
+decoder that reads one of Plate's attributes claims it with `preserve`.
+
+Parsing defaults to these limits:
+
+| Limit | Default |
+| --- | --- |
+| UTF-8 source bytes | `5 * 1024 * 1024` |
+| Tree nodes | `100_000` |
+| Tree depth | `256` |
+
+Override them with `limits`. Each override must be a positive safe integer;
+invalid values throw a `TypeError`. Plate enforces the byte limit before parsing.
+Node and Worker builds enforce node and depth limits while `parse5` builds the tree; browser builds enforce them in a post-parse walk over the inert DOM tree.
 
 ## API Reference
 
-### `serializeHtml(editor, options)`
+| API | Import | Purpose |
+| --- | --- | --- |
+| `HtmlPlugin` | `platejs/html` | Registers HTML clipboard and editor conversion ports. |
+| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | Parse an HTML document (or a `Slice` with `{ slice: true }`) in browsers, Node.js, or Workers. |
+| `serializeHtml(source, options?)` | `platejs/html` | Serialize an editor, document, or node list into semantic HTML. |
 
-Converts Plate nodes from `editor.children` (or a provided `value`) into an HTML string. This function is typically used server-side.
+Direct parse options require `plugins` and accept `schema`, `limits`,
+`lossPolicy`, and `collapseWhitespace`. Direct serialization options require
+`plugins` and accept `schema`, `projection`, and `lossPolicy`. Installed editor
+methods omit `plugins` and `schema` because the plugin captures them from the
+editor.
 
-<API name="serializeHtml">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    A server-side Plate editor instance, created via `createSlateEditor` with components configured.
-  </APIItem>
-  <APIItem name="options" type="SerializeHtmlOptions">
-    Options for serialization.
-  </APIItem>
-</APIParameters>
-<APIOptions type="SerializeHtmlOptions<P = PlateStaticProps>">
-  <APIItem name="editorComponent" type="React.ComponentType<P>" optional>
-    A React component to wrap the entire editor content during static rendering. Defaults to `PlateStatic`.
-    The component receives `editor`, `value`, and any `props` passed here.
-  </APIItem>
-  <APIItem name="props" type="Partial<P>" optional>
-    Props to pass to the `editorComponent`. `P` defaults to `PlateStaticProps`.
-  </APIItem>
-  <APIItem name="value" type="Descendant[]" optional>
-    Plate nodes to serialize. If not provided, `editor.children` will be used.
-  </APIItem>
-  <APIItem name="preserveClassNames" type="string[]" optional>
-    Class name prefixes to preserve when `stripClassNames` is true. Default preserve list in the stripping helper: `['slate-']`.
-  </APIItem>
-  <APIItem name="stripClassNames" type="boolean" optional>
-    If `true`, removes all class names from the output HTML except those whose prefixes are listed in `preserveClassNames`. Default: `false`.
-  </APIItem>
-  <APIItem name="stripDataAttributes" type="boolean" optional>
-    If `true`, removes all `data-*` attributes from the output HTML. Default: `false`.
-  </APIItem>
-</APIOptions>
-<APIReturns>
-  <APIItem type="Promise<string>">
-    A promise that resolves to the serialized HTML string.
-  </APIItem>
-</APIReturns>
-</API>
+## Pro and Business
 
----
-
-### `api.html.deserialize(options)`
-
-Parses an HTML string or `HTMLElement` into a Plate `Value` (an array of `Descendant` nodes). This is typically used on the client-side with a fully configured Plate editor.
-
-<API name="deserializeHtml">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    The client-side Plate editor instance.
-  </APIItem>
-  <APIItem name="options" type="DeserializeHtmlOptions">
-    Options for deserialization.
-  </APIItem>
-</APIParameters>
-<APIOptions type="DeserializeHtmlOptions">
-  <APIItem name="element" type="HTMLElement | string">
-    The HTML string or `HTMLElement` to deserialize.
-  </APIItem>
-  <APIItem name="collapseWhiteSpace" type="boolean" optional>
-    If `true` (default), collapses whitespace from text nodes similarly to how browsers treat whitespace in HTML. Set to `false` to preserve all whitespace. Default: `true`.
-  </APIItem>
-  <APIItem name="stripWhitespace" type="boolean" optional>
-    **Deprecated.** Use `collapseWhiteSpace`. If `true`, leading/trailing whitespace is trimmed and sequences of whitespace are collapsed. Default: `true`.
-  </APIItem>
-</APIOptions>
-<APIReturns>
-  <APIItem type="Descendant[]">
-    The deserialized Plate `Value`.
-  </APIItem>
-</APIReturns>
-</API>
-
-## Next Steps
-
--   Explore the [Static Rendering guide](/docs/static) for creating server-safe components.
--   Review individual plugin documentation for specific HTML serialization/deserialization capabilities and default rules.
--   See the [Server-Side HTML Generation Example](/docs/examples/slate-to-html).
+Try semantic HTML export and copy in the live [Export demo](/blocks/export-demo). Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for CSS `@page` print stylesheets, self-hosted PDF workers, and single-source web, RSS, and email-client HTML newsletters, [`@plate-pro/connectors`](/docs/pro/slices/connectors) for batch HTML and Notion/Confluence workspace imports, and [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for clean audience HTML exports. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted HTML-to-PDF rendering with forensic watermarks and signed SHA-256 attestations, plus [`plate verify`](/docs/business/verify) CI suites for HTML conversion safety, migration quarantine, and redaction proofs. See [Pricing](/pricing).

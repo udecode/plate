@@ -1,1197 +1,476 @@
 ---
 title: Table
+description: Build editable tables with row, column, cell merge, and border controls.
 docs:
-  - route: https://pro.platejs.org/docs/examples/table
-    title: Plus
   - route: /docs/components/table-toolbar-button
     title: Table Toolbar Button
-  - route: /docs/components/table-node
-    title: Table Nodes
 ---
 
-<ComponentPreview name="table-demo" />
+<ComponentPreview
+  name="table-demo"
+  caption="Hover row or column borders for quick + inserts, double-click a column border to auto-fit width, open Table options for border, stripe, density, sticky, layout, and CSV/Markdown copy controls, or sort from any column handle."
+/>
 
 <PackageInfo>
 
 ## Features
 
-- Enables creation and editing of tables with advanced behaviors.
-- Arrow navigation (up/down).
-- Grid cell selection.
-- Cell selection expansion with `Shift+Arrow` keys.
-- Copying and pasting cells.
-- Row drag-and-drop reordering
-- Row selection via drag handle
+- Insert, duplicate, clear, and remove tables, rows, and columns, including hover `+` insert buttons between rows and columns and bottom/right `+` extend bars that click to add or drag to add and crop empty axes.
+- Select cells with the pointer, `Shift+Arrow`, 3-stage `Cmd+A` (cell text, then table, then document), or programmatic `update.select`.
+- Merge cells while preserving rich content, batch-unmerge every merged cell in a multi-cell selection, split a single `1x1` cell into custom rows and columns, align cell content vertically (`top`, `middle`, `bottom`), and toggle header rows, columns, or cells with distinct `<th>` styling.
+- Style tables with `borderStyle` (`grid`, `horizontal`, `none`), alternating `striped` rows, `density` (`comfortable`, `compact`), `stickyHeader` (pins leading header rows while scrolling in Pageless mode, repeats them on continuation pages in [Paged mode](/docs/pagination#tables), and groups them in native `<thead>` for `@media print`), `stickyColumn`, and `layout` (`default`, `wide`, `full`).
+- Sort body rows ascending or descending by any unspanned column (`update.sortColumn`) with numeric-aware ordering that keeps leading header rows pinned and blank cells last.
+- Copy and paste cell rectangles, serialize tables or rectangular selections to CSV, Markdown, or TSV (`read.serialize`), and format multi-cell selections directly from the floating toolbar.
+- Resize fluid or fixed-width columns and rows with pointer, touch, or keyboard separator controls, double-click a column border to auto-fit width, distribute columns evenly, and format cell backgrounds and borders.
+- Reorder, sort, duplicate, clear, toggle headers, color, and select rows and columns from symmetric hover row and column handles.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add table functionality is with the `TableKit`, which includes pre-configured `TablePlugin`, `TableRowPlugin`, `TableCellPlugin`, and `TableCellHeaderPlugin` with their [Plate UI](/docs/installation/plate-ui) components.
+`TableKit` includes `TablePlugin`, `TableRowPlugin`, and `TableCellPlugin` with their [Plate UI](/docs/installation/plate-ui) components. The copied row drag handle comes from the `dnd` component, and `DndKit` paints its drop indicator.
 
-<ComponentSource name="table-kit" />
+```bash
+pnpm dlx shadcn@latest add @plate/table @plate/dnd
+```
 
-- [`TableElement`](/docs/components/table-node): Renders table containers.
-- [`TableRowElement`](/docs/components/table-node): Renders table rows.
-- [`TableCellElement`](/docs/components/table-node): Renders table cells.
-- [`TableCellHeaderElement`](/docs/components/table-node): Renders table header cells.
+<ComponentSource name="table" />
 
-### Add Kit
+- [`TableElement`](#components): Renders the passive table shell.
+- [`TableRowElement`](#components): Renders passive rows.
+- [`TableCellElement`](#components): Renders `tableCell` nodes as `<td>` or, when `header: true`, `<th>`.
+- [`TableActiveOverlay`](#components): Mounts column width `<colgroup>` sync, hover resize/row/column handles, `+` extend bars, and the floating toolbar for the active table.
 
-Add the kit to your plugins:
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { TableKit } from '@/components/editor/plugins/table-kit';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...TableKit,
-  ],
+import { DndKit } from '@/components/editor/dnd';
+import { TableKit } from '@/components/editor/table';
+
+const editor = createEditor({
+  plugins: [...TableKit, ...DndKit],
 });
 ```
 
 </Steps>
 
-## Manual Usage
+## Examples
+
+### Calculated workbooks, relational rollups, and multi-view charts
+
+Install the copied `@plate/records` registry bundle to add exact-decimal single-table and cross-sheet workbook formula evaluation (`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`, `=INDEX(...)`, `=MATCH(...)`, `=PMT(...)`, `=SUM(line_total)`), a live footer summary row with heading-derived sheet badges, `RelationalWorkspaceView` for typed relations, two-way back-links, and bounded rollups (`SUM`, `COUNT`, `UNIQUE`, `MIN`, `MAX`, `AVG`, `LIST`), sanitized CSV export, and Obsidian-Bases style ` ```base ` live query views (`table`, `board`, `cards`, `list`, `timeline`, `calendar`, `gallery`, `pivot`, `chart`) over workspace frontmatter or calculated ledger tables without adding runtime dependencies or modifying table core. `@plate/records`, `@plate/records-portal`, `@plate/records-tableio`, and `@plate/records-autofill-views` all share the edge-safe `platejs/database/records` subpath (`evaluateFormula`, `evaluateLedgerTable`, `evaluateRelationalWorkspace`, `evaluateWorkbook`, `evaluateBasesQuery`, `projectTimelineView`, `projectCalendarView`, `projectGalleryView`, `projectPivotView`, `projectChartView`, `renderChartSvg`, `parseCsvSource`, `parseXlsxSource`, `parseAirtableSource`, `planTableMerge`, `applyTableMerge`, `exportStyledXlsxWorkbook`, `projectPortalView`, `evaluatePortalMutation`, `planAutofillColumn`, `runAutofillColumn`, `resolveLinkedView`, `projectDashboardView`, `projectFeedView`, `projectMapView`).
+
+- **Timeline / Gantt:** Inclusive UTC day bars with four dependency link types (`FS`, `SS`, `FF`, `SF`), critical-path highlighting, cycle badges, and interactive bar drag/resize with cascade shift.
+- **Calendar:** Month and week grids with multi-day clipped span bars, `+N more` overflow badges, and keyboard date navigation.
+- **Gallery:** Responsive media cards with strict `https:`/`http:`/`/` image URL sanitization and inline field chips.
+- **Pivot:** Interactive row-by-column cross-tabulation with cell-count caps and raw-population average totals.
+- **Charts:** Exact-decimal `bar`, `line`, and `donut` SVG charts with keyboard-accessible data points, hover tooltips, and server-safe static SVG rendering (`RecordsChartSvg`).
+
+```bash
+pnpm dlx shadcn@latest add @plate/records
+```
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { LedgerTableKit } from '@/components/editor/records';
+import {
+  RecordsQueryKit,
+  RelationalWorkspaceView,
+} from '@/components/editor/records-query';
+
+const editor = createEditor({
+  plugins: [...LedgerTableKit, ...RecordsQueryKit],
+});
+```
+
+<ComponentPreview
+  name="records-demo"
+  caption="Edit a Rate Card price or Qty cell to recalculate cross-sheet XLOOKUP, INDEX/MATCH, PMT, and footer sums live, relink a deal in the Accounts/Deals relational workspace, export sanitized CSV, or switch between Table, Board, Timeline, Calendar, Gallery, Pivot, and Bar, Line, and Donut charts."
+/>
+
+### Row automations, action buttons, and Update Requests
+
+Install `@plate/row-automations` to attach Coda-style row action buttons (`DisableIf` expressions, multi-step cell updates, atomic approve-and-lock on `LockPlugin`), status-change and field-change triggers, UTC Vixie cron rules, and Smartsheet-style scoped Update Request drawers to live Plate tables. Its headless automation logic ships in the edge-safe `platejs/labs/database/automations` subpath (`evaluateRowCondition`, `evaluateRowTriggers`, `executeRowButton`, `evaluateCronRules`, `createRowUpdateRequest`, `submitRowUpdateRequest`, `unlockApprovedRow`, `checkRowApprovalSod`).
+
+```bash
+pnpm dlx shadcn@latest add @plate/row-automations
+```
+
+<ComponentPreview
+  name="records-demo"
+  defaultTab="automations"
+  caption="Click a row button to submit, approve, and lock a row in the table, trigger a status cascade or due UTC cron slot, or open an external Update Request drawer that shows only its allowed fields."
+/>
+
+## Usage
+
+Use the installed table descriptor for insertion, selection reads, and updates:
+
+```tsx
+import { createEditor } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+import {
+  tableCanMerge,
+  tableInsert,
+  tableInsertColumn,
+  tableMerge,
+} from 'platejs/table';
+
+const editor = createEditor({ plugins: [TablePlugin] });
+tableInsert(editor, { rows: 3, cols: 4, header: true }, { select: true });
+tableInsertColumn(editor, { before: true });
+
+if (tableCanMerge(editor)) {
+  tableMerge(editor);
+}
+```
+
+For headless use, import `createEditor` from `platejs` and `TablePlugin` from `platejs/table`.
+
+### Target a cell
+
+Omit `at` to use the invoking editor view's selection. Pass `at` to address a specific target independently of that selection:
+
+```tsx
+import { rangeOf, selectionOf } from 'platejs';
+import {
+  tableCell,
+  tableInsertRow,
+  tableSetCellBackground,
+} from 'platejs/table';
+
+const selected = rangeOf(selectionOf(editor));
+
+if (selected) {
+  tableInsertRow(editor, { at: selected, before: true });
+
+  const cell = tableCell(editor, selected);
+  if (cell) {
+    tableSetCellBackground(editor, { at: cell.entry[1], color: '#fef9c3' });
+  }
+}
+```
+
+`TableTargetOptions.at` accepts a table, row, or cell target, or a `GridCellSelection` / `Selection`. A node target can be a path, point, range, live node, or `NodeKey`. A deleted key or detached node does not fall back to the current selection. Paths are local to the invoking root; root-bearing targets retain their root.
+
+`read.cell` accepts a cell target and returns `null` unless it resolves to one cell. Use `read.selection` for a multi-cell selection. Its `cells` contain the exact selected entries; `bounds` does not fill gaps in a nonrectangular selection.
+
+### Format selected cells
+
+Group related changes in one update:
+
+```tsx
+import { tableSetBorders, tableSetCellBackground } from 'platejs/table';
+
+editor.update((tx) => {
+  tableSetCellBackground(tx, { color: '#fef9c3' });
+  tableSetBorders(tx, {
+    border: 'outer',
+    value: { color: '#334155', style: 'solid', width: 2 },
+  });
+});
+```
+
+Set `color: null` to clear a background. A border `value` replaces that edge's formatting; `null` clears the override, and `{ width: 0 }` hides it. Omitted border fields use the renderer defaults.
+
+`read.borders()` returns `true`, `false`, or `'mixed'` for each border predicate. Check `'mixed'` explicitly in controls. `toggleBorders` hides an all-visible border and shows an off or mixed border; `border: 'none'` toggles the no-border state.
+
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/table
+npm install platejs
 ```
 
-### Add Plugin
+### Configure plugins
 
-Include `TablePlugin` in your Plate plugins array when creating the editor.
-
-```tsx
-import { TablePlugin } from '@platejs/table/react';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    TablePlugin,
-  ],
-});
-```
-
-### Configure Plugins
-
-Configure the table plugins with custom components and options.
+`TablePlugin` installs the row and cell descriptors as required dependencies. Add those descriptors directly when configuring their components. Add `DndKit` to paint the drop indicator for the copied row drag handle.
 
 ```tsx
+import { createEditor } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
+
+import { DndKit } from '@/components/editor/dnd';
 import {
-  TableCellHeaderPlugin,
-  TableCellPlugin,
-  TablePlugin,
-  TableRowPlugin,
-} from '@platejs/table/react';
-import { createPlateEditor } from 'platejs/react';
-import {
+  TableActiveOverlay,
   TableCellElement,
-  TableCellHeaderElement,
   TableElement,
   TableRowElement,
-} from '@/components/ui/table-node';
+} from '@/components/editor/table';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...otherPlugins,
+    ...DndKit,
     TablePlugin.configure({
-      node: { component: TableElement },
-      options: {
-        initialTableWidth: 600,
-        disableMerge: false,
+      initialState: {
+        allowCellSpanEditing: true,
+        defaultTableWidth: null,
+        expandOnPaste: true,
         minColumnWidth: 48,
       },
     }),
-    TableRowPlugin.withComponent(TableRowElement),
-    TableCellPlugin.withComponent(TableCellElement),
-    TableCellHeaderPlugin.withComponent(TableCellHeaderElement),
-  ],
+    nodeView({ component: TableElement, type: TablePlugin.key }),
+    slotView('afterEditable', TableActiveOverlay),
+    TableRowPlugin,
+    nodeView({ component: TableRowElement, type: TableRowPlugin.key }),
+    TableCellPlugin,
+    nodeView({ component: TableCellElement, type: TableCellPlugin.key }),
+    ],
 });
 ```
 
-- `node.component`: Assigns [`TableElement`](/docs/components/table-node) to render table containers.
-- `withComponent`: Assigns components for table rows, cells, and header cells.
-- `options.initialTableWidth`: Sets the initial width for new tables.
-- `options.disableMerge`: Disables cell merging functionality.
-- `options.minColumnWidth`: Sets the minimum width for table columns.
+### Add toolbar button
 
-### Add Toolbar Button
+Add [`TableToolbarButton`](/docs/components/table-toolbar-button) to your [Toolbar](/docs/toolbar) to insert tables.
 
-You can add [`TableToolbarButton`](/docs/components/table-toolbar-button) to your [Toolbar](/docs/toolbar) to insert tables.
+</Steps>
 
-### Insert Toolbar Button
+### Disable merging and splitting
 
-You can add this item to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert table elements:
+Set `initialState.allowCellSpanEditing` to `false` to disable both operations. Existing spans can still be displayed and pasted.
 
 ```tsx
-{
-  icon: <TableIcon />,
-  label: 'Table',
-  value: KEYS.table,
+import { TablePlugin } from 'platejs/table';
+
+const NoMergeTablePlugin = TablePlugin.configure({
+  initialState: { allowCellSpanEditing: false },
+});
+```
+
+## Editing behavior
+
+`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell selection (`GridCellSelection` or `Selection`), `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
+
+Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Calling `update.split()` without `rows` or `columns` unmerges every merged cell in the targeted single-cell or multi-cell selection in one atomic transaction, keeping original content in each anchor cell, creating empty peer cells, and keeping body rows as `<td>` cells when unmerging a span that crossed header and body rows. Passing `{ rows, columns }` (with `rows > 1` or `columns > 1`) splits one unmerged `1x1` cell into the requested grid, expanding sibling `rowSpan` and `colSpan` values and dividing explicit `columnWidths` in one undo step. The copied table floating toolbar and `TableToolbarButton` expose both **Unmerge cells** and the **Split cell** preset and stepper menu (`TableSplitCellPicker`).
+
+Structural table paste requires a closed `Slice` containing exactly one table. Open slices, row or cell lists, and tables with siblings are fitted as complete ordinary content. Ordinary content can be broadcast to each selected cell.
+
+Pasting a table into a selected rectangle requires complete tiles. Partial tiles and destination spans crossing the intended coverage are rejected; fully covered spans can be replaced. With `expandOnPaste: false`, overflow is rejected rather than cropped. An unsuccessful fit leaves the document and selection unchanged, and the paste tries the clipboard's next format, such as plain text.
+
+Structural cell copy and cut require a rectangular selection that fully covers its spans. A nonrectangular selection still supports deletion, formatting, and ordinary-content paste. Cut clears cells only after a successful clipboard write. Exact slices retain rich content and reachable owned roots. The `text/plain` copy is tab-separated text: one line per row, one field per cell, and a cell's blocks joined by line breaks. Copy wraps a field in quotes and doubles its inner quotes when the field holds a tab or a line break, or starts with a quote.
+
+### Paste tab-separated text
+
+Tab-separated text pasted onto a rectangular selection of two or more cells fills them one field per cell, keeping the rows and columns that fit and dropping overflowing fields. Outside a multi-cell selection, pasting a uniform rectangular tab-separated grid of at least two rows and two columns (up to 100 columns and 1,000 cells) creates a table in the document body, or fills from a single table cell (expanding only when `expandOnPaste` is `true`; in Suggesting mode or on a grid-locked table, single-cell TSV falls back to plain text). Each line of a quoted field becomes a paragraph in its cell. Single-line tabs, comma-separated text, indented code, Markdown blocks, code-block paste targets, plain-text pastes (`Cmd+Shift+V`), and clipboards that carry HTML, Markdown, or VS Code Markdown metadata paste as ordinary content.
+
+## Custom resizing
+
+Table widths are stored in `columnWidths`; `null` means an unknown imported width. `api.columnWidths(table)` resolves every logical column to a number without persisting fallback values. The renderer owns temporary size overrides. Each row stores its own `height`.
+
+`api.createResize(table, target)` captures starting sizes and returns a function from pixel delta to `TableResize`. Preview calculation does not change the document:
+
+```tsx
+import { TablePlugin } from 'platejs/table';
+import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
+
+const selected = tableSelection(editor);
+
+if (selected) {
+  const preview = tableCreateResize(editor, selected.table[0], {
+    colIndex: 0,
+  });
+
+  tableResize(editor, {
+    at: selected.tableKey,
+    ...preview(24),
+  });
 }
 ```
 
-### Disable Merging Example
+Targets are `{ colIndex }` for a logical column boundary or `{ rowIndex, height }` for a row's bottom edge. A row target requires the measured starting row height. Interior column boundaries preserve adjacent columns' combined width. Imported widths below `minColumnWidth` retain their starting width as the gesture's lower bound.
 
-<ComponentPreview name="table-nomerge-demo" />
-
-</Steps>
+A column resize commit contains a nonempty `columns` array of `{ colIndex, width }`. A row resize commit contains `rowIndex` and `height`. `TableActiveOverlay` mounts one table-level active-edge resize overlay with keyboard-focusable `role="separator"` handles, row drag handles, and one top-edge column handle for selection, menu actions, and column reordering.
 
 ## Plugins
 
 ### TablePlugin
 
-<API name="TablePlugin">
-<APIOptions>
-  <APIItem name="disableMerge" type="boolean" optional>
-    Disables the merging behavior of cells.
-  </APIItem>
-  <APIItem name="disableExpandOnInsert" type="boolean" optional>
-    Disables the expansion of the table when inserting cells.
-  </APIItem>
-  <APIItem name="disableMarginLeft" type="boolean" optional>
-    Disables the left resizer of the first column in the table.
-  </APIItem>
-  <APIItem name="enableUnsetSingleColSize" type="boolean" optional>
-    Disables unsetting the width of the first column when the table has only one column. Set this to `true` if you want to resize the table width when there's only one column. Leave it `false` if you have a full-width table.
-  </APIItem>
-  <APIItem name="initialTableWidth" type="number" optional>
-    If defined, a normalizer will set each undefined table `colSizes` to this value divided by the number of columns. Note that merged cells are not yet supported.
-  </APIItem>
-  <APIItem name="minColumnWidth" type="number" optional>
-    The minimum width of a column in the table.
-    - **Default:** `48`
-  </APIItem>
-</APIOptions>
-</API>
+Configure these values through `initialState`:
+
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `allowCellSpanEditing` | `boolean` *(optional)* | Allows merge and split commands. Default: `true`. |
+| `defaultTableWidth` | `number \| null` *(optional)* | Supplies the table width used to resolve missing column widths. A non-null value must be positive and finite. Default: `null`. |
+| `expandOnPaste` | `boolean` *(optional)* | Allows table paste to grow the destination. Does not restrict explicit row or column insertion. Default: `true`. |
+| `minColumnWidth` | `number` *(optional)* | Positive finite minimum for resize gestures. Default: `48`. |
 
 ### TableRowPlugin
 
-Plugin for table rows.
+Required structural descriptor for rows. A row can have no direct cells when spans from earlier rows cover it.
 
 ### TableCellPlugin
 
-Plugin for table cells.
-
-### TableCellHeaderPlugin
-
-Plugin for table header cells.
-
-## API
-
-### editor.api.create.table
-
-<API name="create.table">
-<APIParameters>
-<APIItem name="options" type="GetEmptyTableNodeOptions" optional>
-Extends `GetEmptyRowNodeOptions`.
-</APIItem>
-</APIParameters>
-
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-Specify `true` if the table has a header row.
-</APIItem>
-<APIItem name="rowCount" type="number" optional>
-The number of rows in the table.
-
-- **Default:** `0`
-
-</APIItem>
-<APIItem name="colCount" type="number | undefined" optional>
-The number of columns in the table.
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-
-The table node.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.create.tableCell
-
-Creates an empty cell node for a table.
-
-<API name="create.tableCell">
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-Specify `true` if the cell is a header cell.
-</APIItem>
-<APIItem name="row" type="TTableRowElement" optional>
-The row element. If `header` is not specified, it will determine if the cell is a header cell based on the row's children.
-</APIItem>
-<APIItem name="children" type="Descendant[]" optional>
-The children of the new cell node.
-
-- **Default:** `[editor.api.create.block()]`
-
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-
-The cell node.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.create.tableRow
-
-Creates an empty row node with the specified number of columns.
-
-<API name="create.tableRow">
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-Specify `true` if the row is a header row.
-</APIItem>
-<APIItem name="colCount" type="number" optional>
-The number of columns in the row.
-
-- **Default:** `1`
-
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-
-The row node.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellBorders
-
-Gets the border styles for a table cell, handling special cases for first row and first column cells.
-
-<API name="getCellBorders">
-<APIOptions>
-<APIItem name="element" type="TTableCellElement">
-The table cell element to get the border styles for.
-</APIItem>
-<APIItem name="path" type="Path" optional>
-The path of `element`. It must be the path of this cell: it is not validated. When provided, the cell is not looked up in the document, which is slow without a DOM (static rendering).
-</APIItem>
-<APIItem name="defaultBorder" type="Required<TTableCellElementBorder>" optional>
-The default border style to use when cell borders are not defined.
-<APISubList>
-<APISubListItem parent="defaultBorder" name="color" type="string">
-  The border color.
-  - **Default:** `'rgb(209 213 219)'`
-</APISubListItem>
-<APISubListItem parent="defaultBorder" name="size" type="number">
-  The border size.
-  - **Default:** `1`
-</APISubListItem>
-<APISubListItem parent="defaultBorder" name="style" type="string">
-  The border style.
-  - **Default:** `'solid'`
-</APISubListItem>
-</APISubList>
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="BorderStylesDefault">
-    An object containing:
-    <APISubList>
-      <APISubListItem parent="return" name="bottom" type="Required<TTableCellElementBorder>">
-        The bottom border style.
-      </APISubListItem>
-      <APISubListItem parent="return" name="right" type="Required<TTableCellElementBorder>">
-        The right border style.
-      </APISubListItem>
-      <APISubListItem parent="return" name="left" type="Required<TTableCellElementBorder>" optional>
-        The left border style. Only present for cells in the first column.
-      </APISubListItem>
-      <APISubListItem parent="return" name="top" type="Required<TTableCellElementBorder>" optional>
-        The top border style. Only present for cells in the first row.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellChildren
-
-Gets the children of a table cell.
-
-<API name="getCellChildren">
-<APIParameters>
-<APIItem name="cell" type="TElement">
-The table cell element.
-</APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="Descendant[]">
-
-The children of the table cell.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellSize
-
-Gets the width and minimum height of a table cell, taking into account column spans and column sizes.
-
-<API name="getCellSize">
-<APIOptions>
-<APIItem name="element" type="TTableCellElement">
-The table cell element to get the size for.
-</APIItem>
-<APIItem name="colSizes" type="number[]" optional>
-Optional array of column sizes. If not provided, will use the table's overridden column sizes.
-</APIItem>
-<APIItem name="path" type="Path" optional>
-The path of `element`. It must be the path of this cell: it is not validated. When provided, the cell is not looked up in the document, which is slow without a DOM (static rendering).
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem name="width" type="number">
-The total width of the cell, calculated by summing the widths of all columns it spans.
-</APIItem>
-<APIItem name="minHeight" type="number | undefined">
-The minimum height of the cell, derived from the row's size property.
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getColSpan
-
-Gets the column span of a table cell.
-
-<API name="getColSpan">
-<APIParameters>
-<APIItem name="element" type="TTableCellElement">
-The table cell element to get the column span for.
-</APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="number">
-    The number of columns this cell spans.
-    - **Default:** `1`
-  </APIItem>
-</APIReturns>
-</API>  
-
-### editor.api.table.getRowSpan
-
-Gets the row span of a table cell.
-
-<API name="getRowSpan">
-<APIParameters>
-  <APIItem name="element" type="TTableCellElement">
-    The table cell element to get the row span for.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="number">
-    The number of rows this cell spans.
-    - **Default:** `1`
-  </APIItem>
-</APIReturns>
-</API>
-
-### getCellType
-
-Get the plugin cell types.
-
-<API name="getCellType">
-<APIReturns>
-
-<APIItem type="string[]">
-  An array of element types for table cells (td and th) in the editor.
-</APIItem>
-
-</APIReturns>
-</API>
-
-### getNextTableCell
-
-Gets the next cell in the table.
-  
-<API name="getNextTableCell">
-<APIParameters>
-  <APIItem name="currentCell" type="NodeEntry">
-    The entry of the current cell.
-  </APIItem>
-  <APIItem name="currentPath" type="Path">
-    The path of the current cell.
-  </APIItem>
-  <APIItem name="currentRow" type="NodeEntry">
-    The entry of the current row.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="NodeEntry | undefined">
-    The node entry of the cell in the next row, or `undefined` if the current
-    row is the last row.
-  </APIItem>
-</APIReturns>
-</API>
-
-### getPreviousTableCell
-
-Gets the previous cell in the table.
-
-<API name="getPreviousTableCell">
-<APIParameters>
-  <APIItem name="currentCell" type="NodeEntry">
-    The entry of the current cell.
-  </APIItem>
-  <APIItem name="currentPath" type="Path">
-    The path of the current cell.
-  </APIItem>
-  <APIItem name="currentRow" type="NodeEntry">
-    The entry of the current row.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="NodeEntry | undefined">
-    The node entry of the cell in the previous row, or `undefined` if the
-    current row is the first row.
-  </APIItem>
-</APIReturns>
-</API>
-
-### getTableColumnCount
-
-Gets the number of columns in a table.
-
-<API name="getTableColumnCount">
-<APIParameters>
-  <APIItem name="tableNode" type="TElement">
-    The table node for which to retrieve the column count.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-
-The number of columns in the table.
-
-</APIItem>
-</APIReturns>
-</API>
-### getTableColumnIndex
-
-Gets the column index of a cell node within a table.
-
-<API name="getTableColumnIndex">
-<APIParameters>
-  <APIItem name="cellNode" type="TElement">
-    The cell node for which to retrieve the column index.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-
-The column index of the cell node.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### getTableEntries
-
-Gets the table, row, and cell node entries based on the current selection or a specified location.
-
-<API name="getTableEntries">
-<APIOptions>
-<APIItem name="at" type="Location | null" optional>
-The location where the table cell is located.
-
-- **Default:** `editor.selection`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem name="table" type="NodeEntry | undefined">
-    The table node entry.
-  </APIItem>
-  <APIItem name="row" type="NodeEntry | undefined">
-    The row node entry.
-  </APIItem>
-  <APIItem name="cell" type="NodeEntry | undefined">
-    The cell node entry.
-  </APIItem>
-</APIReturns>
-</API>
-
-
-### getTableGridAbove
-
-Gets the sub table above the anchor and focus positions based on the specified format (tables or cells).
-
-<API name="getTableGridAbove">
-<APIOptions>
-<APIItem name="format" type="string" optional>
-The format of the sub table to retrieve.
-
-- **Default:** `'table'`
-
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="ElementEntry[]">The sub table entries.</APIItem>
-</APIReturns>
-</API>
-### getTableGridByRange
-
-Gets the sub table between two cell paths within a given range.
-
-<API name="getTableGridByRange">
-<APIOptions>
-<APIItem name="at" type="TRange">
-The range specifying the start and end cell paths.
-</APIItem>
-<APIItem name="format" type="'table' | 'cell'" optional>
-The format of the output.
-
-- **Default:** `'table'`
-
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="ElementEntry[]">The sub table entries.</APIItem>
-</APIReturns>
-</API>
-
-### getTableRowIndex
-
-Gets the row index of a cell node within a table.
-
-<API name="getTableRowIndex">
-<APIParameters>
-  <APIItem name="cellNode" type="TElement">
-    The cell node for which to retrieve the row index.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-
-The row index of the cell node.
-
-</APIItem>
-</APIReturns>
-</API>
-
-### getTopTableCell
-
-Gets the cell above the current cell in the table.
-
-<API name="getTopTableCell">
-<APIParameters>
-  <APIItem name="at" type="Path" optional>
-    The path to the current cell. If not provided, the function will search for
-    the current cell in the editor.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="ElementEntry | undefined">
-
-The cell node entry.
-
-</APIItem>
-</APIReturns>
-</API>
-### isTableBorderHidden
-
-Checks if the border of a table cell or the table itself is hidden based on the specified border direction.
-
-<API name="isTableBorderHidden">
-<APIParameters>
-  <APIItem name="border" type="'top' | 'left' | 'bottom' | 'right'">
-    The border direction to check.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="boolean">
-
-`true` if the border is hidden, `false` otherwise.
-
-</APIItem>
-</APIReturns>
-</API>
-
-## Editing Behavior
-
-Table editing behavior is split across table transforms and plugin extensions. Use `tf.table.merge` and `tf.table.split` for merge controls, `tf.moveSelectionFromCell` for keyboard navigation out of cells, and the table extension hooks below for deletion, paste, normalization, and fragment handling.
+Required structural descriptor for all cells. Header cells use `type: 'tableCell'` and `header: true`. Spans use positive safe integer `colSpan` and `rowSpan` values; omitted spans are one.
+
+## API Reference
+
+Import standalone table queries, transforms, and types directly from `platejs/table`.
+
+| Pure API | Result | Purpose |
+| --- | --- | --- |
+| `tableColumnWidths(editor, tableElement)` | `readonly number[]` | Resolve widths for every logical column; array length is the column count. |
+| `tableCreateResize(editor, tableElement, target)` | `(delta: number) => TableResize` | Calculate constrained resize previews; throws `RangeError` for every edge while `authoredGridLocked(editor, tableElement)` is `true`. |
+
+| Read | Result | Purpose |
+| --- | --- | --- |
+| `tableSelection(editor, options?)` | `TableSelection \| null` | Exact cell membership, direction, table identity, and bounds. |
+| `tableCell(editor, options?)` | `TableCellInfo \| null` | One cell's entry, logical coordinates, spans, borders, and size. |
+| `tableBorders(editor, options?)` | `TableBorderStates \| null` | Aggregate `top`, `right`, `bottom`, `left`, `none`, and `outer` as `true \| false \| 'mixed'`. |
+| `tableHeader(editor, options)` | `boolean \| 'mixed' \| null` | Header state across the targeted `cell`, `row`, or `column` scope, or `null` outside a table. |
+| `tableCanMerge(editor, options?)` | `boolean` | Whether a span-complete rectangular multi-cell target can merge under the current policy and view permissions. |
+| `tableCanSplit(editor, options?)` | `boolean` | Whether targeted merged cells can batch-unmerge (when `rows` and `columns` are omitted) or one unmerged `1x1` cell can subdivide into `{ rows, columns }` under the current policy and view permissions. |
+| `tableCanMoveColumn(editor, options)` | `boolean` | Whether moving logical column `from` (or the selected single column) to `to` is valid without crossing `colSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `tableCanMoveRow(editor, options)` | `boolean` | Whether moving logical row `from` (or the selected single row) to `to` is valid without crossing `rowSpan > 1` or authored restrictions (lock plugins enforce separately on update). |
+| `tableCanSortColumn(editor, options?)` | `boolean` | Whether sorting body rows by column `colIndex` (or the selected single column) is valid without crossing `rowSpan > 1`, overlapping `colSpan > 1`, or authored restrictions. |
+| `tableLockState(editor, options?)` | `TableLockState` | Per-command lock availability flags matching `LockPlugin` and `TablePlugin` write-target rules; returns an O(1) unlocked constant when no lock exists. |
+| `tableSerialize(editor, options)` | `string \| null` | Serialize the target table or rectangular multi-cell selection as `'csv'` (RFC 4180), `'markdown'` (GFM pipe table), or `'tsv'`; returns `null` outside a table or on nonrectangular selections. |
+
+Read options are `TableTargetOptions`, except `tableCell` (`TableCellReadOptions`), `tableHeader` (`TableHeaderOptions`), `tableCanSplit` (`TableSplitOptions`), `tableCanMoveColumn` / `tableCanMoveRow` (`TableAxisMoveOptions`), `tableCanSortColumn` (`TableSortColumnTargetOptions`), `tableLockState` (`TableLockStateOptions`), and `tableSerialize` (`TableSerializeOptions`). `countTableLeadingHeaderRows(table)` counts contiguous leading header rows that do not span into body rows.
+
+`TableSelection` contains `table`, `tableKey`, `cells`, `anchor`, `focus`, `bounds`, `rectangular`, and optional `root`. `table` and `cells` are live element entries; `tableKey`, `anchor`, and `focus` are `NodeKey` values. `rectangular` indicates complete rectangular span coverage.
+
+`TableCellInfo` contains `entry`, `row`, `col`, `rowSpan`, `colSpan`, `borders`, `size`, and optional `root`. `size` contains `width` and `minHeight`. Resolved borders contain `color`, `style`, and `width`: bottom/right are present; top/left are present at the corresponding table edge. In both read results, an omitted `root` means the primary root.
 
 ## Transforms
 
-### `tf.insert.table`
-
-Inserts a table at the current selection if there is no existing table in the editor. Selects the start of the inserted table.
-
-<API name="insert.table">
-<APIParameters>
-<APIItem name="getEmptyTableNodeOptions" type="GetEmptyTableNodeOptions" optional>
-Extends `GetEmptyRowNodeOptions`.
-<APISubList>
-<APISubListItem parent="getEmptyTableNodeOptions" name="rowCount" type="number" optional>
-The number of rows in the table.
-
-- **Default:** `2`
-
-</APISubListItem>
-<APISubListItem parent="getEmptyTableNodeOptions" name="colCount" type="number" optional>
-The number of columns in the table.
-
-- **Default:** `2`
-
-</APISubListItem>
-<APISubListItem parent="getEmptyTableNodeOptions" name="header" type="boolean" optional>
-If `true`, the first row of the table will be treated as a header row.
-</APISubListItem>
-</APISubList>
-
-</APIItem>
-
-<APIItem name="options" type="InsertNodesOptions" optional>
-The options for inserting the table nodes.
-</APIItem>
-</APIParameters>
-</API>
-
-### `tf.insert.tableColumn`
-
-Inserts a column into the table at the current selection or a specified cell path.
-
-<API name="insert.tableColumn">
-<APIOptions>
-<APIItem name="at" type="Path" optional>
-The exact path of the cell to insert the column at. This overrules the
-`fromCell` option.
-</APIItem>
-<APIItem name="before" type="boolean" optional>
-If true, insert the column before the current column instead of after.
-</APIItem>
-<APIItem name="fromCell" type="Path" optional>
-The path of the cell to insert the column from.
-</APIItem>
-<APIItem name="header" type="boolean" optional>
-If true, the inserted column will be treated as a header column.
-</APIItem>
-<APIItem name="select" type="boolean" optional>
-If true, the inserted column will be selected after insertion.
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.insert.tableRow`
-
-Inserts a row into the table at the current selection or a specified row path.
-
-<API name="insert.tableRow">
-<APIOptions>
-<APIItem name="at" type="Path" optional>
-Exact path of the row to insert the column at. Pass the table path to
-insert at the end of the table. Will overrule `fromRow`.
-</APIItem>
-<APIItem name="before" type="boolean" optional>
-If true, insert the row before the current row instead of after.
-</APIItem>
-<APIItem name="fromRow" type="Path" optional>
-The path of the row to insert the new row from.
-</APIItem>
-<APIItem name="header" type="boolean" optional>
-If true, the inserted row will be treated as a header row.
-</APIItem>
-<APIItem name="select" type="boolean" optional>
-If true, the inserted row will be selected after insertion.
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.remove.tableColumn`
-
-Deletes the column containing the selected cell in a table.
-
-### `tf.remove.tableRow`
-
-Deletes the row containing the selected cell in a table.
-
-### `tf.remove.table`
-
-Deletes the entire table.
-
-### `tf.table.merge`
-
-Merges multiple selected cells into one.
-
-The merged cell will:
-- Have a colSpan equal to the number of columns spanned by the selected cells
-- Have a rowSpan equal to the number of rows spanned by the selected cells
-- Contain the combined content of all merged cells (non-empty cells only)
-- Inherit the header status from the first selected cell
-
-### `tf.table.split`
-
-Splits a merged cell back into individual cells.
-
-The split operation will:
-- Create new cells for each column and row that was spanned
-- Copy the header status from the original merged cell
-- Place the original cell's content in the first cell
-- Create empty cells for the remaining spaces
-
-### `tf.moveSelectionFromCell`
-
-Moves the selection by cell unit within a table.
-
-<API name="moveSelectionFromCell">
-<APIOptions>
-<APIItem name="at" type="Location" optional>
-The location to move the selection from.
-</APIItem>
-<APIItem name="reverse" type="boolean" optional>
-        Set to `true` to move the selection to the cell above, `false` to move
-the selection to the cell below.
-</APIItem>
-<APIItem name="edge" type="'top' | 'left' | 'right' | 'bottom'" optional>
-The edge to expand the cell selection to.
-</APIItem>
-<APIItem name="fromOneCell" type="boolean" optional>
-Set to `true` to move the selection from only one selected cell.
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setBorderSize`
-
-Sets the size of the specified border in a table cell.
-
-<API name="setBorderSize">
-<APIParameters>
-<APIItem name="size" type="number">
-The size of the border.
-</APIItem>
-<APIItem name="options" type="object" optional>
-Options for setting the border size.
-</APIItem>
-</APIParameters>
-
-<APIOptions>
-<APIItem name="at" type="Location" optional>
-The location of the cell to set the border size.
-</APIItem>
-<APIItem name="border" type="'all' | 'top' | 'left' | 'bottom' | 'right'" optional>
-The border direction to set the size.
-
-- **Default:** `'all'`
-
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableColSize`
-
-Sets the width of a specific column in a table.
-
-<API name="setTableColSize">
-<APIOptions>
-<APIItem name="colIndex" type="number" optional>
-The index of the column to set the width.
-</APIItem>
-<APIItem name="width" type="number" optional>
-The desired width of the column.
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-Additional options for finding the table node.
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableMarginLeft`
-
-Sets the margin left of a table.
-
-<API name="setTableMarginLeft">
-<APIOptions>
-<APIItem name="marginLeft" type="number">
-An object containing the desired margin left value.
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-Additional options for finding the table node.
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableRowSize`
-
-Sets the size (height) of a table row.
-
-<API name="setTableRowSize">
-<APIOptions>
-<APIItem name="rowIndex" type="number">
-The index of the row to set the size.
-</APIItem>
-<APIItem name="height" type="number">
-The desired height of the row.
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-Additional options for finding the table node.
-</APIItem>
-</APIOptions>
-</API>
-
-## Plugin Extensions
-
-### `onKeyDownTable`
-
-Handles the keyboard events for tables.
-
-<API name="onKeyDownTable">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    The plate plugin.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="KeyboardHandlerReturnType">
-    The keyboard handler return type.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `withDeleteTable`
-
-Prevents the deletion of cells in tables.
-
-### `withGetFragmentTable`
-
-If the selection is inside a table, it retrieves the subtable above the selection as the fragment. This is useful when copying and pasting table cells.
-
-### `withInsertFragmentTable`
-
-If inserting a table:
-
-- If the block above the anchor of the selection is a table, replace each cell above with the inserted table until out of bounds. Select the inserted cells.
-- If there is no table above the anchor, check if the selection is inside a table. If it is, find the cell at the anchor position and replace its children with the inserted fragment.
-
-### `withInsertTextTable`
-
-If the selection is expanded:
-
-- Check if the selection is inside a table. If it is, collapse the selection to the focus edge.
-
-### `withNormalizeTable`
-
-Normalize table structure by performing the following actions:
-
-- Wrap cell children in a paragraph if they are texts.
-- Unwrap nodes that are not valid table elements.
-- Set initial column sizes for tables if specified.
-
-### `withSelectionTable`
-
-Handle table selections by performing the following actions:
-
-- Adjust the focus of the selection when the anchor is inside a table and the focus is in a block before or after the table.
-- Adjust the focus of the selection when the focus is inside a table and the anchor is in a block before or after the table.
-- Override the selection from a cell if the previous and new selections are in different cells.
-
-### `withSetFragmentDataTable`
-
-Handle setting data to the clipboard when copying or cutting table data by performing the following actions:
-
-- Check if a table entry and selected cell entries exist.
-- Handle single-cell copy or cut operations by copying the cell content instead of the table structure.
-- Create a table structure with the selected cells' content.
-- Set the text, HTML, CSV, TSV, and Slate fragment data to the clipboard.
-
-### `withTable`
-
-Enhance the editor instance with table-related functionality by applying the following higher-order functions:
-
-- `withNormalizeTable`: Normalize table structure and content.
-- `withDeleteTable`: Prevent cell deletion within a table.
-- `withGetFragmentTable`: Handle getting the fragment data when copying or cutting table cells.
-- `withInsertFragmentTable`: Handle inserting table fragments.
-- `withInsertTextTable`: Handle inserting text within a table.
-- `withSelectionTable`: Handle adjusting the selection within a table.
-- `withSetFragmentDataTable`: Handle setting the fragment data when copying or cutting table data.
+Every table transform accepts `editor` or an active `tx` and returns `boolean`: `true` for an accepted change, `false` for an unavailable target, rejected operation, or unchanged request. Whole row, column, table, and table, row, or cell formatting updates record in Suggesting, one pending suggestion per table at a time. When the editor refuses an update up front (such as a second pending row, column, or format suggestion on one table, a second suggested column on a resized table, a merge, split, row move, or edit on a table with merged cells in Suggesting, an Editing structural or property write on a locked table, or an undo or redo that crosses another author's waiting row or column change), no mutation is committed. Invalid dimensions and numeric options throw before publication. Each transform rechecks eligibility even after a capability read. The copied table reads `authoredGridLocked(editor, element)` to hide resize handles while a table holds a pending row, column, or format suggestion or waits as a pending deletion.
+
+| Transform | Options | Purpose |
+| --- | --- | --- |
+| `tableInsert(target, options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
+| `tableUpsert(target, options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
+| `tableSelect(target, options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `Selection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
+| `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
+| `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
+| `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |
+| `tableDuplicateRow(target, options?)` | `TableAxisDuplicateOptions` | Duplicate targeted rows after their trailing boundary. |
+| `tableMoveColumn(target, options)` | `TableAxisMoveOptions` | Move one logical column (`from?`, `to: 'previous' \| 'next' \| number`) and permute `columnWidths` atomically. |
+| `tableMoveRow(target, options)` | `TableAxisMoveOptions` | Move one logical row (`from?`, `to: 'previous' \| 'next' \| number`) without crossing `rowSpan > 1`. |
+| `tableRemoveColumn(target, options?)` | `TableTargetOptions` | Remove targeted columns; remove the table when none remain. |
+| `tableRemoveRow(target, options?)` | `TableTargetOptions` | Remove targeted rows; remove the table when none remain. |
+| `tableRemove(target, options?)` | `TableTargetOptions` | Remove the containing table. |
+| `tableClearCells(target, options?)` | `TableTargetOptions` | Reset targeted cells to an empty default paragraph without stealing selection. |
+| `tableToggleHeader(target, options)` | `TableToggleHeaderOptions` | Toggle or set `header` across the targeted `cell`, `row`, or `column` scope. |
+| `tableDistributeColumns(target, options?)` | `TableDistributeColumnsOptions` | Distribute columns evenly across `width` or clear `columnWidths` to fluid auto sizing (`width: null`). |
+| `tableMerge(target, options?)` | `TableTargetOptions` | Merge a complete rectangular selection. |
+| `tableSplit(target, options?)` | `TableSplitOptions` | Batch-unmerge every merged cell in the targeted selection, or pass `{ rows, columns }` to subdivide one unmerged `1x1` cell. |
+| `tableSetCellBackground(target, options)` | `TableCellBackgroundOptions` | Set or clear backgrounds on exact selected cells. |
+| `tableSetCellVerticalAlign(target, options)` | `TableCellVerticalAlignOptions` | Set or clear vertical alignment (`'top' \| 'middle' \| 'bottom' \| null`) on exact selected cells. |
+| `tableSetStyle(target, options)` | `TableStyleOptions` | Update optional table-level presentation properties (`borderStyle`, `density`, `layout`, `striped`, `stickyHeader`, `stickyColumn`), unsetting omitted defaults. |
+| `tableSortColumn(target, options?)` | `TableSortColumnOptions` | Sort content body rows ascending or descending by a column while keeping leading header rows pinned, blank cells last, and non-content rows anchored. |
+| `tableSetBorders(target, options)` | `TableSetBordersOptions` | Replace or clear border formatting. |
+| `tableToggleBorders(target, options)` | `TableToggleBordersOptions` | Toggle a border predicate uniformly while preserving custom color and style. |
+| `tableResize(target, options)` | `TableResizeOptions` | Resize columns (`{ at?, columns }`) or one row (`{ at?, rowIndex, height }`). |
+
+`TableCreateOptions` contains `rows`, `columns`, and `header`. Counts must be positive safe integers. `header: true` makes the first row a header row. The placement is `BlockInsertOptions`. Pass one of `at` for exact insertion, or `after` or `before` for a live block target. `select` works with every placement, and `replaceEmpty` only with `after` or no placement. Without explicit placement, insertion follows the containing table or block.
+
+`TableAxisInsertOptions` contains `at`, `before`, `header`, and `select`. For a spanning cell, insertion uses its logical leading or trailing boundary. Table targets prepend or append. Row and column indexes for sizing are zero-based; widths and heights must be positive and finite.
+
+Background and border updates accept `TableTargetOptions.at`, including exact nonrectangular cell selections. `setBorders.border` is `'top'`, `'right'`, `'bottom'`, `'left'`, `'all'`, or `'outer'`; `toggleBorders.border` accepts the four sides, `'none'`, or `'outer'`. `TableCellBorder` contains optional `color`, `style`, and non-negative finite `width`.
+
+Sizing updates accept `at?: TableNodeTarget`. Inside an `editor.update` callback, pass `tx` directly as the first argument to any of the same standalone transforms.
+
+`TablePlugin` paints structural cell selections on the rendered cell hosts. A custom `TableCellPlugin` component must attach `props.attributes`, including its `ref`, to exactly one canonical `<td>` or `<th>` element.
 
 ## Hooks
 
-### `useTableCellElementResizable`
+### `useTableSurface`
 
-A hook that provides resizing functionality for table cell elements.
+Draw your own row and column controls with `useTableSurface`. Call it without arguments in a component of the `afterEditable` slot. It gives the controls of one table at a time: the table under the pointer, or else the one with the selection.
 
-<API name="useTableCellElementResizable">
-<APIOptions type="TableCellElementResizableOptions">
-<APIItem name="colIndex" type="number">
-The index of the column.
-</APIItem>
-<APIItem name="colSpan" type="number">
-The number of columns this cell spans.
-</APIItem>
-<APIItem name="rowIndex" type="number">
-        The index of the row.
-</APIItem>
-<APIItem name="step" type="number" optional>
-Resize by step instead of by pixel.
-</APIItem>
-<APIItem name="stepX" type="number" optional>
-Step size for horizontal resizing.
-</APIItem>
-<APIItem name="stepY" type="number" optional>
-Step size for vertical resizing.
+```tsx
+import { useTableSurface } from 'platejs/table/react';
 
-- **Default:** `step`
+function ColumnResizer() {
+  const { active, controls, resize } = useTableSurface();
 
-</APIItem>
-</APIOptions>
+  if (!active || !resize.column) return null;
 
-<APIReturns>
-  <APIItem name="bottomProps" type="ResizeHandleProps">
-    Props for the bottom resize handle, including resize direction and handler.
-  </APIItem>
-  <APIItem name="hiddenLeft" type="boolean">
-    Whether the left resize handle should be hidden. True if not the first column or margin left is disabled.
-  </APIItem>
-  <APIItem name="leftProps" type="ResizeHandleProps">
-    Props for the left resize handle, including resize direction and handler.
-  </APIItem>
-  <APIItem name="rightProps" type="ResizeHandleProps">
-    Props for the right resize handle, including resize direction, initial size, and handler.
-  </APIItem>
-</APIReturns>
-</API>
-  
+  return <div {...controls.column.resize} style={resize.column} />;
+}
+```
 
-### `useTableStore`
+Render the controls inside `active.wrapperEl`, because their styles are relative to it. The copied `TableActiveOverlay` does this with a portal.
 
-The table store stores the state of the table plugin.
+| Value | Purpose |
+| --- | --- |
+| `active`, `selected` | The table that shows its controls and the one that shows its toolbar, each `{ key, tableEl, wrapperEl }` or `null`. |
+| `controls` | Props to spread: `overlay` for the element around the controls, and `extend`, `handle`, `insert`, and `resize` for each of `row` and `column`. |
+| `resize`, `insert`, `handle` | Where each control is, by axis. `null` means that the control is hidden. `handle` holds `isSelected`, `key`, and `style`. |
+| `line`, `extend`, `cursor`, `setGuide` | Feedback for a drag: where the rows or columns land, how many are added, the cursor, and the ref of the line that follows a column resize. |
+| `menu`, `closeMenu`, `moveBand`, `sort` | The open row or column menu and its actions. |
+| `isLocked`, `locks` | What `LockPlugin` keeps from edits in the active table. |
+| `cellCount` | The number of selected cells. |
+| `mounted` | The view that the controls belong to. |
 
-<API name="useTableStore">
-<APIAttributes>
-  <APIItem name="colSizeOverrides" type="TableStoreSizeOverrides">
-    The column size overrides.
-  </APIItem>
-  <APIItem name="rowSizeOverrides" type="TableStoreSizeOverrides">
-    The row size overrides.
-  </APIItem>
-  <APIItem name="marginLeftOverride" type="number | null">
-    The margin left override.
-  </APIItem>
-  <APIItem name="selectedCells" type="TElement[] | null">
-    The selected cells.
-  </APIItem>
-  <APIItem name="selectedTables" type="TElement[] | null">
-    The selected tables.
-  </APIItem>
-</APIAttributes>
-</API>
+Each `PlateView` controls only the tables that it draws. Read-only views and previews of suggested changes have no `active` table.
 
-### `useIsCellSelected`
+A drag edits the document once, when the pointer lets go. Escape, a lost window focus, or an edit that changes the rows or columns cancels it.
 
-Custom hook that checks if a table cell is selected.
+Call `bindPassiveTableElement(editor, element, tableEl)` in the `ref` of the `<table>` of your own table component. It applies the column widths and lets `useTableSurface` find the table.
 
-<API name="useIsCellSelected">
-<APIParameters>
-  <APIItem name="element" type="TElement">
-    The table cell element to check.
-  </APIItem>
-</APIParameters>
-</API>
+### `useTableToolbarState` and `useTableFloatingToolbar`
 
-### `useSelectedCells`
+`useTableToolbarState` tells a toolbar what it can do with the table around the selection. Its `can*` values cover the selection, the locks, and read-only views.
 
-A hook that manages the selection of cells in a table.
+```tsx
+import { useEditor } from 'platejs/react';
+import { tableMerge } from 'platejs/table';
+import { useTableToolbarState } from 'platejs/table/react';
 
-It keeps track of the currently selected cells and updates them based on changes in editor selection.
+function MergeCellsButton() {
+  const editor = useEditor();
+  const { canMerge } = useTableToolbarState();
 
-### `useTableBordersDropdownMenuContentState`
+  return (
+    <button
+      disabled={!canMerge}
+      onClick={() => tableMerge(editor)}
+      type="button"
+    >
+      Merge cells
+    </button>
+  );
+}
+```
 
-A state hook for the table borders dropdown menu content.
+Pass `{ tableNodeKey, singleCell }` to name a table and to choose the buttons of one cell or of several. The hook also returns `copy('csv' | 'markdown')`, which writes the table to the clipboard.
 
-<API name="useTableBordersDropdownMenuContentState">
-<APIReturns>
-An object with the following properties:
-<APIItem name="hasBottomBorder" type="boolean">
-Indicates whether the selected table cells have a bottom border.
-</APIItem>
-<APIItem name="hasTopBorder" type="boolean">
-Indicates whether the selected table cells have a top border.
-</APIItem>
-<APIItem name="hasLeftBorder" type="boolean">
-Indicates whether the selected table cells have a left border.
-</APIItem>
-<APIItem name="hasRightBorder" type="boolean">
-Indicates whether the selected table cells have a right border.
-</APIItem>
-<APIItem name="hasNoBorders" type="boolean">
-Indicates whether the selected table cells have no borders.
-</APIItem>
-<APIItem name="hasOuterBorders" type="boolean">
-Indicates whether the selected table cells have outer borders (i.e.,
-borders on all sides).
-</APIItem>
-<APIItem
-  name="getOnSelectTableBorder"
-  type="function"
->
-A factory function that returns the `onSelectTableBorder` handler for a
-specific border type.
+`useTableFloatingToolbar(table, cellCount)` takes `selected` and `cellCount` from `useTableSurface`. It returns `isOpen`, `showContent`, `singleCell`, and `dismiss`. A toolbar for several cells opens after 150 ms, and a dismissed toolbar opens again with the next press in the table.
 
-- The `onSelectTableBorder` handler is responsible for setting the border style for the selected table cells.
+## Exports
 
-</APIItem>
-</APIReturns>
-</API>
+<ApiReference entrypoint="platejs/table" runtimeOnly />
 
-### `useTableColSizes`
+<ApiReference entrypoint="platejs/table/react" runtimeOnly />
 
-Custom hook that returns the column sizes of a table with overrides applied. If the `colCount` of the table updates to 1 and the `enableUnsetSingleColSize` option is enabled, it unsets the `colSizes` node.
+## Verified behavior
 
-<API name="useTableColSizes">
-<APIOptions>
-<APIItem name="disableOverrides" type="boolean" optional>
-If `true`, disables applying overrides to the column sizes.
-- **Default:** `false`
-</APIItem>
-</APIOptions>
+<SpecList spec="table" />
 
-<APIReturns>
-  <APIItem name="overriddenColSizes" type="number[]">
-    The column sizes of the table with overrides applied.
-  </APIItem>
-</APIReturns>
-</API>
 
-### `useTableElement`
+## Components
 
-A hook for a table element that handles cell selection and margin left calculations.
+Install the copied UI components for this plugin:
 
-<API name="useTableElement">
-<APIReturns>
-  <APIItem name="isSelectingCell" type="boolean">
-    Whether cells are currently being selected.
-  </APIItem>
-  <APIItem name="marginLeft" type="number">
-    The margin left of the table, considering overrides and plugin options.
-  </APIItem>
-  <APIItem name="props" type="object">
-    Props for the table element:
-    <APISubList>
-      <APISubListItem parent="props" name="onMouseDown" type="function">
-        Handler that collapses selection when clicking on the table while cells are selected.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-  
-### `useTableCellElement`
+```bash
+npx shadcn@latest add @plate/table
+```
 
-A hook for a table cell element that provides state and functionality for table cells.
+<ComponentProps name="table" />
+## Pro and Business
 
-<API name="useTableCellElement">
-<APIReturns>
-  <APIItem name="borders" type="BorderStylesDefault">
-    The border styles of the table cell.
-  </APIItem>
-  <APIItem name="colIndex" type="number">
-    The ending column index (considering colSpan).
-  </APIItem>
-  <APIItem name="colSpan" type="number">
-    The number of columns this cell spans.
-  </APIItem>
-  <APIItem name="isSelectingCell" type="boolean">
-    Whether cells are currently being selected.
-  </APIItem>
-  <APIItem name="minHeight" type="number | undefined">
-    The minimum height of the cell.
-  </APIItem>
-  <APIItem name="rowIndex" type="number">
-    The ending row index (considering rowSpan).
-  </APIItem>
-  <APIItem name="selected" type="boolean">
-    Whether this cell is currently selected.
-  </APIItem>
-  <APIItem name="width" type="number | string">
-    The width of the cell.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTableCellBorders`
-
-A hook that returns the border styles for a table cell.
-
-<API name="useTableCellBorders">
-<APIReturns>
-  <APIItem type="BorderStylesDefault">
-    An object containing the border styles for the cell:
-    <APISubList>
-      <APISubListItem parent="return" name="bottom" type="Required<TTableCellElementBorder>">
-        The bottom border style.
-      </APISubListItem>
-      <APISubListItem parent="return" name="right" type="Required<TTableCellElementBorder>">
-        The right border style.
-      </APISubListItem>
-      <APISubListItem parent="return" name="left" type="Required<TTableCellElementBorder>" optional>
-        The left border style. Only present for cells in the first column.
-      </APISubListItem>
-      <APISubListItem parent="return" name="top" type="Required<TTableCellElementBorder>" optional>
-        The top border style. Only present for cells in the first row.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTableCellSize`
-
-A hook that returns the size (width and minimum height) of a table cell.
-
-<API name="useTableCellSize">
-<APIReturns>
-  <APIItem type="object">
-    An object containing:
-    <APISubList>
-      <APISubListItem parent="return" name="width" type="number">
-        The total width of the cell, calculated by summing the widths of all columns it spans.
-      </APISubListItem>
-      <APISubListItem parent="return" name="minHeight" type="number | undefined">
-        The minimum height of the cell, derived from the row's size property.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+For client-side role-scoped views, install `@plate/records-portal` (and `@plate/records-portal-static` for server rendering) or explore the interactive [Database Portal demo](/blocks/records-demo). For row action buttons, status triggers, UTC cron schedules, and scoped external Update Requests bound to live tables, install `@plate/row-automations` (and `@plate/row-automations-static`) or try the [Row Automations demo](/blocks/records-demo). For schema-mapped `.csv`, `.xlsx`, and Airtable imports with primary-key Merge with CSV dry-run diffs and styled multi-sheet `.xlsx` workbook export, install `@plate/records-tableio` (and `@plate/records-tableio-static` for server merge reports) or open the [Table Import & Export demo](/blocks/records-demo). For reactive BYOK AI Autofill columns (`Summarize`, `Translate`, `Custom prompt`), multi-source Linked Views across pages, 12-column Dashboard multi-widget layouts, Feed and Map (`Place`) views, Conditional color rules, and monotonic auto-increment IDs, install `@plate/records-autofill-views` (and `@plate/records-autofill-views-static` for server rendering) or open the [AI Autofill & Linked Views demo](/blocks/records-demo). Plate Pro ships [`@plate-pro/database-block`](/docs/pro/slices/database-block) for structured database, timeline, calendar, gallery, pivot, and chart views with column schema validation, tenant-scoped relational D1 persistence (`relational-store.ts`), `/records/relations/evaluate`, `/records/workbook/evaluate`, `/records/dataviz/project`, `/records/chart.svg` CSP-sandboxed SVG, `/records/io/preview`, `/records/io/import`, and `/records/io/export.xlsx` Worker routes (`tableio-handler.ts`), external database portals with signed visitor tokens (`portal-handler.ts`), row automations with D1 CAS state, UTC cron catch-up, and single-use `pur1.` Update Request links (`row-automations-worker.ts`), conditional intake forms, CSV export endpoints, and D1 or Postgres row persistence, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for cross-browser table navigation proofs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.recordsAccess` row/field ACL redaction, two-world relational join/rollup non-interference, `pwb1.` signed multi-sheet workbook attestation receipts, `AggregateOracleGuard` contributor-level `k`-anonymity, `(1, k)`/`p%` dominance, and 2D complementary pivot suppression via `evaluateSecureAggregateQuery`, `policy.recordsAccess.portals` Row Owner wire projection, cell-condition transitions, Separation of Duties approval checks, hard schema lock, WORM-audited View As simulation, signed `ppt1.` portal receipts, `policy.recordsAccess.tableIo` quarantined `.csv`/`.xlsx`/Airtable import gates with ZIP-bomb/XXE/DLP/column-ACL enforcement, zero-oracle redacted multi-sheet `.xlsx` exports with formula/DDE neutralization, signed `pti1.`/`ptx1.` receipts, `exportSecureRecordsCsv` OWASP CSV-injection neutralization, and `policy.rowAutomations` SoD row-approval locks blocking self-approval and admin lock bypass, loop/hop caps, Update Request field firewalls, SSRF-pinned signed webhooks, and `pra1.` WORM audit receipts) paired with `plate verify --suite sync-security` CI (`RECORDS-CSV-INJECTION`, `RECORDS-AGGREGATE-*`, `RELATIONS-TRANSITIVE-ROLLUP-LEAK`, `RELATIONS-CYCLE-OR-DEPTH-DOS`, `WORKBOOK-CROSS-SHEET-TAMPER`, `WORKBOOK-ATTESTATION-RECEIPT-TAMPER`, `PORTAL-ROW-OWNER-WIRE-LEAK`, `PORTAL-CELL-CONDITION-TRANSITION-BYPASS`, `PORTAL-SCHEMA-LOCK-OR-VIEW-AS-BYPASS`, `PORTAL-INTAKE-SPOOF-OR-RECEIPT-TAMPER`, `ROWAUTO-SOD-OR-LOCK-BYPASS`, `ROWAUTO-LOOP-OR-REPLAY-BYPASS`, `ROWAUTO-UPDATE-REQUEST-SCOPE-BYPASS`, `ROWAUTO-WEBHOOK-SSRF-OR-LEDGER-TAMPER`, `TABLEIO-ZIP-BOMB-OR-XXE-BYPASS`, `TABLEIO-PII-OR-COLUMN-ACL-BYPASS`, `TABLEIO-XLSX-ZERO-ORACLE-REDACTION-LEAK`, `TABLEIO-XLSX-FORMULA-DDE-OR-RECEIPT-TAMPER`). See [Pricing](/pricing).

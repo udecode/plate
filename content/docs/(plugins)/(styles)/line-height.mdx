@@ -1,56 +1,60 @@
 ---
 title: Line Height
-description: Set block line height.
+description: Set block line height, before and after paragraph spacing, and pagination flow controls.
 docs:
-  - route: /docs/examples/line-height
-    title: Line Height Demo
   - route: /docs/components/line-height-toolbar-button
     title: Line Height Toolbar Button
 ---
 
-`LineHeightPlugin` stores line height on blocks with a `lineHeight` property. Setting the default value removes the property, so saved values only carry overrides.
+`LineHeightPlugin` stores line height (`lineHeight`) and paragraph spacing (`spaceBefore` and `spaceAfter`, in CSS pixels) on targeted blocks. `PageFlowPlugin` pairs with it in `LineHeightKit` to control pagination flow (`keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, and `widowControl`). A block without these properties follows the theme defaults.
 
-<ComponentPreview name="line-height-demo" />
+<ComponentPreview name="line-height-demo" caption="Select a paragraph and change its line height, paragraph spacing, or Keep with next flow from the toolbar dropdown." />
 
 <PackageInfo>
 
 ## Features
 
-- Block-level `lineHeight` storage.
-- HTML `line-height` style deserialization.
-- Default-value cleanup.
-- Configurable target block types.
-- Shared `setLineHeight` transform.
-- Registry dropdown toolbar driven by valid node values.
+- Block-level `lineHeight` storage as a positive number plus `spaceBefore` and `spaceAfter` paragraph spacing in CSS pixels.
+- First-party `PageFlowPlugin` for `keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, and `widowControl` with `@media print` break hints and live `PaginationContent` attributes.
+- HTML (`line-height`, `margin-top`, `margin-bottom`, `data-editor-space-before`, `data-editor-space-after`, and `data-editor-keep-with-next`) and DOCX (`w:before`, `w:after`, `w:keepNext`, `w:keepLines`, `w:pageBreakBefore`, and `w:widowControl`) round-trip.
+- Configurable target block types for `LineHeightPlugin`.
+- Standalone `lineHeightSet`, `lineHeightClear`, `lineHeightSetSpacing`, `lineHeightClearSpacing`, and `pageFlowSetKeepWithNext`, `pageFlowSetKeepLinesTogether`, `pageFlowSetPageBreakBefore`, `pageFlowSetWidowControl`, `pageFlowClear` helpers.
+- Registry dropdown toolbar with line-height presets, before/after spacing toggles and custom point inputs, and a Keep with next toggle.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
-### Add the Kit
+### Add the kit
 
-Use `LineHeightKit` for the Plate UI setup. It targets paragraphs and all heading levels, with valid values `1`, `1.2`, `1.5`, `2`, and `3`.
+Use `LineHeightKit` for live and static Plate UI setups. The server-safe kit bundles `LineHeightPlugin` targeting paragraphs and all heading levels alongside `PageFlowPlugin`.
 
-<ComponentSource name="line-height-kit" />
+<ComponentSource name="line-height" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from "platejs";
 
-import { LineHeightKit } from '@/components/editor/plugins/line-height-kit';
+import { LineHeightKit } from "@/components/editor/line-height";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [...LineHeightKit],
 });
 ```
 
-### Add the Toolbar Control
+### Add the toolbar control
 
-`LineHeightToolbarButton` reads `defaultNodeValue` and `validNodeValues` from the plugin inject props.
+Install `LineHeightToolbarButton` separately when the editor needs a line-height control.
+
+```bash
+npx shadcn@latest add @plate/line-height-toolbar-button
+```
+
+The dropdown lists the presets `1`, `1.2`, `1.5`, `2`, and `3`, a Default item that clears `lineHeight`, quick toggles and point inputs for space before and after a paragraph (`setSpacing` and `clearSpacing`), and a **Keep with next** toggle when `PageFlowPlugin` is installed. Blocks with no line height check Default, and a selection with mixed values checks nothing.
 
 ```tsx
-import { LineHeightToolbarButton } from '@/components/ui/line-height-toolbar-button';
+import { LineHeightToolbarButton } from "@/components/editor/line-height-toolbar-button";
 
 export function LineHeightControls() {
   return <LineHeightToolbarButton />;
@@ -59,50 +63,61 @@ export function LineHeightControls() {
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
-### Install Package
+### Install package
 
 ```bash
-npm install @platejs/basic-styles
+npm install platejs
 ```
 
-### Add the Plugin
+### Add the plugin
 
-Configure target block types and the values your UI should expose.
+Configure the blocks that can store line height and paragraph spacing, and include `PageFlowPlugin` (or `PageFlowPlugin` from `platejs/react`) for pagination flow flags.
 
 ```tsx
-import { LineHeightPlugin } from '@platejs/basic-styles/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+import { LineHeightPlugin, PageFlowPlugin, PLUGINS } from "platejs";
+import { createEditor } from "platejs";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [
     LineHeightPlugin.configure({
-      inject: {
-        nodeProps: {
-          defaultNodeValue: 1.5,
-          validNodeValues: [1, 1.2, 1.5, 2, 3],
-        },
-        targetPlugins: [...KEYS.heading, KEYS.p],
-      },
+      targetPlugins: [
+        PLUGINS.heading,
+        PLUGINS.paragraph,
+      ],
     }),
+    PageFlowPlugin,
   ],
 });
 ```
 
-### Set Line Height
+### Set line height, spacing, and page flow
 
-Use the bound transform or the headless utility.
+Use the standalone helpers from `platejs` (or `platejs/react`). Passing `null` for `before` or `after` in `lineHeightSetSpacing` clears that side; `lineHeightClear` removes `lineHeight`, and `lineHeightClearSpacing` removes both `spaceBefore` and `spaceAfter`.
 
 ```tsx
-import { setLineHeight } from '@platejs/basic-styles';
+import {
+  lineHeightClear,
+  lineHeightClearSpacing,
+  lineHeightSet,
+  lineHeightSetSpacing,
+  pageFlowClear,
+  pageFlowSetKeepLinesTogether,
+  pageFlowSetKeepWithNext,
+  span,
+} from "platejs";
 
-editor.tf.lineHeight.setNodes(2);
+lineHeightSet(editor, 2);
+lineHeightSetSpacing(editor, { before: 12, after: 16 });
+lineHeightClearSpacing(editor);
+lineHeightClear(editor, { at: span(0, editor.doc.size()) });
 
-setLineHeight(editor, 1.5, { at: [] });
+pageFlowSetKeepWithNext(editor, true);
+pageFlowSetKeepLinesTogether(editor, true);
+pageFlowClear(editor);
 ```
 
 </Steps>
@@ -110,55 +125,74 @@ setLineHeight(editor, 1.5, { at: [] });
 ## Ownership
 
 | Surface | Owner | What It Does |
-|---------|-------|--------------|
-| `BaseLineHeightPlugin` | `@platejs/basic-styles` | Headless plugin that stores `lineHeight`, injects block props, and parses HTML line-height styles. |
-| `LineHeightPlugin` | `@platejs/basic-styles/react` | React wrapper around `BaseLineHeightPlugin`. |
-| `setLineHeight` | `@platejs/basic-styles` | Sets or clears `lineHeight` on matching blocks. |
-| `tf.lineHeight.setNodes` | `@platejs/basic-styles` | Bound transform exposed by the plugin. |
-| `BaseLineHeightKit` | Registry kit | Static/headless setup for paragraphs and headings. |
-| `LineHeightKit` | Registry kit | React setup plus toolbar dependency. |
-| `LineHeightToolbarButton` | Registry UI | Dropdown that writes values through `lineHeight.setNodes`. |
+| --- | --- | --- |
+| `LineHeightPlugin` | `platejs` | Headless plugin that stores `lineHeight`, `spaceBefore`, and `spaceAfter`, injects block styles, and round-trips HTML and DOCX spacing. |
+| `LineHeightPlugin` | `platejs/react` | React wrapper around `LineHeightPlugin`. |
+| `PageFlowPlugin` | `platejs` | Headless plugin that stores `keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, and `widowControl`, emits `data-editor-*` attributes and print CSS break hints, and round-trips HTML and DOCX flow rules. |
+| `PageFlowPlugin` | `platejs/react` | React wrapper around `PageFlowPlugin`. |
+| `LineHeightKit` | Registry kit | Server-safe setup bundling `LineHeightPlugin` and `PageFlowPlugin` for live and static kits. |
+| `LineHeightToolbarButton` | Registry UI | Dropdown that writes line-height presets, before/after paragraph spacing in points, and `keepWithNext`. |
 
-The package owns line-height storage and parsing. The registry owns the dropdown UI and allowed value list.
+The package owns storage, styles, and codecs. The registry owns the dropdown UI and its presets.
 
 ## Behavior
 
 | Behavior | Source |
-|----------|--------|
-| Plugin key | `KEYS.lineHeight` |
-| Stored property | `lineHeight` |
-| Default target plugins | `[KEYS.p]` |
-| Registry target plugins | `[...KEYS.heading, KEYS.p]` |
-| Default node value | `1.5` |
-| Registry valid values | `[1, 1.2, 1.5, 2, 3]` |
-| HTML parser | Reads `element.style.lineHeight`. |
-| Setting a custom value | Sets `{ lineHeight: value }` on matching blocks. |
-| Setting the default value | Unsets `lineHeight` on matching blocks. |
-| Non-target blocks | Are ignored by `setLineHeight`. |
+| --- | --- |
+| Plugin names | `PLUGINS.lineHeight` and `PLUGINS.pageFlow` |
+| Stored properties | `lineHeight` (positive finite number), `spaceBefore` / `spaceAfter` (finite CSS pixel number), and `keepWithNext` / `keepLinesTogether` / `pageBreakBefore` / `widowControl` (boolean). |
+| Default target plugins | `[ParagraphPlugin]` for `LineHeightPlugin`; `core:block-content` blocks for `PageFlowPlugin`. |
+| Registry target plugins | `[PLUGINS.heading, PLUGINS.paragraph]` for `LineHeightPlugin`. |
+| Rendering | `lineHeight` renders as `line-height`; `spaceBefore` and `spaceAfter` render as `margin-top` and `margin-bottom`; flow flags render as `data-editor-*` attributes plus `break-after: avoid`, `break-inside: avoid`, and `break-before: page`. |
+| HTML and DOCX codecs | Parses and encodes inline styles, `data-editor-*` attributes, and Word `w:before`, `w:after`, `w:keepNext`, `w:keepLines`, `w:pageBreakBefore`, and `w:widowControl` properties. |
+| Clear formatting | [Clear formatting](/docs/clear-formatting) unsets `lineHeight`, `spaceBefore`, `spaceAfter`, `keepWithNext`, `keepLinesTogether`, and `widowControl` on fully covered blocks (`pageBreakBefore` is preserved). |
+| Non-target blocks | Are ignored by `lineHeight` updates. |
 
 ## HTML
 
-The plugin injects an HTML deserializer into each target plugin. When pasted HTML contains an inline `line-height` style on a target block, Plate stores the value on that block.
+`targetPlugins` is the schema placement truth. The plugin derives
+its render and HTML-parser injection targets from the same list. When pasted
+HTML contains an inline `line-height` style on a target block, Plate parses it
+into a multiplier and stores that number on the block.
 
 ```html
-<p style="line-height: 2">Readable spacing</p>
+<p style="line-height: 150%">Readable spacing</p>
 ```
+
+| Pasted CSS line height | Saved value | Diagnostic |
+| --- | --- | --- |
+| `1.5`, `150%`, `1.5em` | `1.5` | none |
+| `107%` from Word | `1.07` | none |
+| `normal`, another keyword, `calc()` or `var()` | nothing, so the block follows the theme | a dropped-property warning |
+| `24px`, `18pt`, `1.5rem` | nothing, so the block follows the theme | a dropped-property warning |
+| zero | nothing | a dropped-property warning |
+| a negative number or other invalid CSS | nothing | none in a browser, a dropped-property warning on the server |
+
+A browser drops a negative number or other invalid CSS before Plate reads the style, so that paste saves nothing and warns about nothing. Server-side `platejs/html` parsing keeps those declarations, so a server parse warns about them too.
+
+The warning arrives with the paste's other [HTML diagnostics](/docs/html#results-and-diagnostics).
 
 ## API Reference
 
 | API | Package | Use |
-|-----|---------|-----|
-| `LineHeightPlugin` | `@platejs/basic-styles/react` | React line-height plugin. |
-| `BaseLineHeightPlugin` | `@platejs/basic-styles` | Headless line-height plugin. |
-| `editor.tf.lineHeight.setNodes(value, options?)` | `@platejs/basic-styles` | Sets or clears line height on matching blocks. |
-| `setLineHeight(editor, value, options?)` | `@platejs/basic-styles` | Headless transform behind the bound API. |
+| --- | --- | --- |
+| `LineHeightPlugin` | `platejs/react` | React line-height and paragraph-spacing plugin. |
+| `LineHeightPlugin` | `platejs` | Headless line-height and paragraph-spacing plugin. |
+| `PageFlowPlugin` | `platejs/react` | React pagination flow plugin. |
+| `PageFlowPlugin` | `platejs` | Headless pagination flow plugin (`keepWithNext`, `keepLinesTogether`, `pageBreakBefore`, `widowControl`). |
+| `lineHeightSet(editor, value, options?)` | `platejs` | Sets `lineHeight` on matching blocks. |
+| `lineHeightClear(editor, options?)` | `platejs` | Removes `lineHeight` from matching blocks. |
+| `lineHeightSetSpacing(editor, spacing, options?)` | `platejs` | Sets or clears `spaceBefore` and `spaceAfter` (`ParagraphSpacingInput`: `{ before?: number \| null, after?: number \| null }`). |
+| `lineHeightClearSpacing(editor, options?)` | `platejs` | Removes both `spaceBefore` and `spaceAfter` from matching blocks. |
+| `pageFlowSetKeepWithNext(editor, value, options?)` | `platejs` | Sets or clears `keepWithNext` (`boolean \| null`). |
+| `pageFlowSetKeepLinesTogether(editor, value, options?)` | `platejs` | Sets or clears `keepLinesTogether` (`boolean \| null`). |
+| `pageFlowSetPageBreakBefore(editor, value, options?)` | `platejs` | Sets or clears `pageBreakBefore` (`boolean \| null`). |
+| `pageFlowSetWidowControl(editor, value, options?)` | `platejs` | Sets or clears `widowControl` (`boolean \| null`). |
+| `pageFlowClear(editor, options?)` | `platejs` | Clears all four pagination flow flags from matching blocks. |
 
 ## Options
 
 | Option | Surface | Use |
-|--------|---------|-----|
-| `inject.targetPlugins` | `LineHeightPlugin` | Block types that can keep `lineHeight`. |
-| `inject.nodeProps.nodeKey` | `BaseLineHeightPlugin` | Stored block property; defaults to `lineHeight`. |
-| `inject.nodeProps.defaultNodeValue` | `BaseLineHeightPlugin` | Value that clears the stored property when selected. |
-| `inject.nodeProps.validNodeValues` | Registry toolbar | Dropdown values used by `LineHeightToolbarButton`. |
-| `SetNodesOptions` | `setLineHeight` | Slate node update options passed to `setNodes` or `unsetNodes`. |
+| --- | --- | --- |
+| `targetPlugins` | `LineHeightPlugin` | Element plugin descriptors or dynamic names whose nodes can keep `lineHeight`, `spaceBefore`, and `spaceAfter`; injection is derived from this list. |
+| `options` | `lineHeight` and `pageFlow` updates | Plate node update options (`at`, `match`, `mode`) for targeting blocks. |

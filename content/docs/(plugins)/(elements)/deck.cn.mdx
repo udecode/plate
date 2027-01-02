@@ -1,0 +1,230 @@
+---
+title: Deck
+description: 将文档和画板作为包含演讲者备注和导出功能的实时幻灯片进行演示。
+---
+
+<ComponentPreview name="deck-demo" caption="Edit slides directly inside the Deck Studio workbench, switch between Document and Slides views, tweak persisted design tokens, drop spatial comment pins, draw Ink callouts, edit whiteboard frames live, or open fullscreen Present mode." />
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 将标题（`h1` 和 `h2`）、水平分割线（`horizontalRule`）以及嵌入的画板画框（`boardFrame`）直接投影为实时双向幻灯片，无需独立的演示文稿格式或文档迁移。
+- 提供完整的 Slide Studio 工作台（`DeckWorkbench`），包含 `Document | Slides` 切换器、支持单步撤销幻灯片操作的实时多画幅缩略图侧栏（`16:9`、`4:5`、`1:1`、`9:16`）、持久化 CRDT `DeckDesignPlugin` 视觉主题样式选单、带有一键对比度修复的 WCAG 对比度徽标、自适应排版（Auto-fit）、强调样式与图片文字控制、安全区域叠加层切换、CSS/URL 品牌包导入、支持一键批量应用的空间评审标注（`Comment` 模式）、实时 `InkPlugin` 幻灯片笔迹批注（`Ink` 模式和 `I` 快捷键），以及内置确定性可读性检查（`lintDeckSlideReadability`）的 Slide Agent 抽屉。
+- 通过可写 `EditorLens` 视图（默认为 `mode="live"`）在 `DeckWorkbench`、`DeckPresenter` 和 `DeckSlideCanvas` 内渲染实时 Plate 插件（表格、代码块、墨水笔迹、数学公式、分栏、callout、`LiveBlock` KPI 卡片、图表和流程图，以及交互式 `boardFrame` 白板画布），支持实时编辑/锁定切换、16:9 垂直溢出警告，并可选 `mode="static"` 快照渲染。
+- 提供无边框且支持 iframe 的只读播放器（`DeckEmbed`）以及单张幻灯片视觉自检组件（字体和图片就绪后标记 `data-deck-preview="ready"` 的 `DeckSlidePreview`）。
+- 通过 `DECK_THEMES` 和 `deckThemeToCssVars` 在实时演示、暗色安全的 16:9 打印和 Pro 导出之间共享四套零依赖主题令牌（`minimal`、`editorial`、`swiss`、`dark`），并支持实时主题循环切换（`T`）。
+- 通过 `parseOutlineToSlidePlan` 和 `compileSlidePlanToPlateBlocks` 将 Markdown 和散文大纲（包括 `Metric:` KPI 网格、```` ```chart ```` 柱状图和 ```` ```mermaid ```` 流程图）编译为规范的 Plate 块和 `LiveBlock` 节点，提供密度预算警告（`checkSlideDensityWarnings`），并在 `DeckPresenter` 内支持行内 `AuthoredPlugin` 接受/拒绝提议评审。
+- 在渲染观众端幻灯片之前提取演讲者备注和可选的单页幻灯片时间预算（`[90s]` / `[2m]` 标题标签或 `Duration: 90s` 备注行），将备注从 `details` 块、`callout` 块（`variant: 'speaker-notes'`）、画板便签以及尾随的 `Notes: <Frame>` 折叠块中剔除，使其不会出现在观众视图中。
+- 隐藏带有 `[draft]` 或 `[hidden]` 前缀的幻灯片和子章节（以及隐藏章节内的嵌套标题、画板、画框和脚注定义），限制画框外的画板草稿区和待处理的 `AuthoredPlugin` 更改，并清理孤立的脚注定义。
+- 通过 `createDeckSlideExcerpt` 和 `createDeckMultiBuffer` 在整个 `Workspace` 中组合跨文档的实时幻灯片合辑。
+- 提供全屏 16:9 舞台，配备自动隐藏的悬浮控制胶囊、数字直达跳转（`0-9` + `Enter`）、触控滑动导航、下一张幻灯片资源预加载、渐进式步骤展示（`stepReveal="auto"`）、轻量级 Web Animations API 转场（`transition`）、激光笔（`L`）、黑屏（`B` 或 `.`）、白屏（`W`）、幻灯片概览网格（`O` 或 `G`）、快捷键浮层（`?`）、全屏切换（`F`），以及带有演讲与单页预算计时器及下一张幻灯片预览的演讲者备注抽屉（`S`）。
+- 通过 `createDeckSyncChannel`（带有 `localStorage` 回退和后加入 `request-state` 注水的 `BroadcastChannel`）在演讲者和观众浏览器标签页之间同步，支持可选的弹出式演讲者窗口（`presenterUrl`）。
+- 通过 `printDeck` 将幻灯片打印为 16:9 PDF，遵循当前激活的 `theme`，快进动画以供捕获，并在安装了 `AuthoredPlugin` 时默认采用已接受的内容，确保待处理建议绝不泄露到讲义中。
+
+</PackageInfo>
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+`deck` 注册项会将双向幻灯片透镜、全屏演讲者舞台、Slide Studio 工作台和工具栏菜单安装到你的项目中，底层由支持边缘计算的 `platejs/labs/deck` 幻灯片投影器提供支持。
+
+<ComponentSource name="deck" />
+
+- `platejs/labs/deck`：纯函数 `projectDeck`，用于将文档和画板画框拆分为带类型的幻灯片，同时剥离演讲者备注和隐藏章节。
+- `deck-lenses.ts`：`createDeckSlideLens`、`createDeckSlideExcerpt` 和 `createDeckMultiBuffer`，用于双向可写 `EditorLens` 幻灯片视图和多文档 `MultiBuffer` 幻灯片合辑。
+- `deck-design.ts`：`DeckDesignPlugin` CRDT 记录集（`aspectRatio`、`autoFit`、`accentStyle`、`photoTextStyle`、调色板、字体、缩放、圆角）、`resolveDeckDesignTokens`、`applyDeckDesignUpdate`、`applyDeckDesignPreset`、`shuffleDeckDesign`、`checkDeckDesignContrast`、`getDeckSafeZones`、`analyzePhotoRegionReadability`、`extractDeckBrandKitFromCss`、`applyDeckBrandKit` 和 `loadDeckGoogleFont`。
+- `deck.tsx`：大纲到幻灯片的编译（`parseOutlineToSlidePlan`、`compileSlidePlanToPlateBlocks`）、密度预算警告（`checkSlideDensityWarnings`）以及可读性检查（`lintDeckSlideReadability`）。
+- `export-document-shell.ts`：`printDeck` 使用的共享 HTML 文档外壳和打印/导出样式表包装器。
+- `deck-presenter.tsx`：`DeckPresenter`、`DeckEmbed`、`DeckSlidePreview`、`DeckProgressBar`、`DeckSlideCanvas`、`DeckLiveSlide`、`createDeckSlideView`、`useDeckSlideLens`、`projectEditorDeck`、`DEFAULT_DECK_PRESENTATION`、`createDeckSyncChannel` 和 `printDeck`。
+- `deck-workbench.tsx`：`DeckWorkbench` Slide Studio、空间评论图钉（`formatDeckSlideCommentsPrompt`）以及规范幻灯片结构操作（`insertDeckSlideAfter`、`duplicateDeckSlide`、`moveDeckSlide`、`deleteDeckSlide`）。
+- `deck-toolbar-button.tsx`：用于启动演示幻灯片、演示画板画框和打印幻灯片 (PDF) 的 `DeckToolbarButton` 下拉菜单。
+
+### 添加工具栏按钮 [#add-toolbar-button]
+
+在编辑器工具栏中渲染 `DeckToolbarButton`。它会从 `Plate` 上下文中读取当前活动的编辑器，并在 Portal 中打开 `DeckPresenter`。
+
+```tsx
+import { DeckToolbarButton } from '@/components/editor/deck-toolbar-button';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import { ToolbarGroup } from '@/components/editor/toolbar';
+
+export function MyToolbar() {
+  return (
+    <FixedToolbar>
+      <ToolbarGroup>
+        <DeckToolbarButton />
+      </ToolbarGroup>
+    </FixedToolbar>
+  );
+}
+```
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+直接使用 `DeckPresenter` 控制演示模式，或调用 `projectDeck` 构建自定义幻灯片条带或导出管道。
+
+```tsx
+'use client';
+
+import * as React from 'react';
+import { useEditor } from 'platejs/react';
+
+import {
+  DEFAULT_DECK_PRESENTATION,
+  DeckPresenter,
+  printDeck,
+} from '@/components/editor/deck-presenter';
+
+export function CustomDeckControls() {
+  const editor = useEditor();
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Present
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void printDeck(editor, {
+            presentation: DEFAULT_DECK_PRESENTATION,
+          });
+        }}
+      >
+        Print 16:9 PDF
+      </button>
+      <DeckPresenter
+        channelId="team-review"
+        editable
+        editor={editor}
+        mode="live"
+        onOpenChange={setOpen}
+        open={open}
+      />
+    </>
+  );
+}
+```
+
+## 双向实时透镜 [#bidirectional-live-lenses]
+
+在 `mode="live"`（`DeckPresenter` 和 `DeckSlideCanvas` 的默认模式）下，文档幻灯片会在由 `createDeckSlideLens` 创建的可写 `EditorLens` 之上挂载 `<DeckLiveSlide>`。在幻灯片上进行的编辑会实时直接写回规范文档块，文档编辑也会立即更新幻灯片，无需克隆文档树。演讲者备注、`[draft]` / `[hidden]` 章节、画框外的画板草稿区以及待处理的 `AuthoredPlugin` 建议均会排除在观众视图之外。
+
+当启用 `editable` 且安装了 `BoardKit` 时，画板画框幻灯片会在 `DeckLiveSlide` 内部挂载实时可编辑的 `BoardSurface` 画布，自动将投影画框自适应缩放至 16:9 舞台中，同时通过透镜排除画框外的草稿区和演讲者备注。锁定的观众视图和静态缩略图会渲染 `EditorStatic`。传入 `editable={false}` 可以默认锁定实时编辑（观众可以在 `DeckPresenter` 中切换实时编辑/锁定状态），或者传入 `mode="static"` 以通过 `EditorStatic` 渲染静态快照。
+
+## 幻灯片分界 [#slide-boundaries]
+
+`projectDeck(document, options)` 在不修改源文档的情况下推导幻灯片：
+
+- `splitBy: 'auto'`（默认）：在每个顶层 `horizontalRule`、每个级别在 `headingLevels` 中的顶层标题（默认为 `[1, 2]`）以及嵌入画板内的每个可见 `boardFrame` 处开启新幻灯片。
+- `splitBy: 'headings'`：仅在 `headingLevels` 中的顶层标题处拆分。
+- `splitBy: 'hr'`：仅在顶层 `horizontalRule` 块处拆分。
+- `splitBy: 'frames'`：仅从文档中的画板投影可见的 `boardFrame` 幻灯片。
+
+画板画框幻灯片按照规范的画板绘制顺序，相对于画框原点渲染每个保留的成员图形，排除画框外的草稿图形和画框包装器边框。
+
+## 演讲者备注与隐藏幻灯片 [#speaker-notes-and-hidden-slides]
+
+备注会被提取到 `slide.notesText` 和 `slide.notesBlocks` 中，并在渲染前从观众端幻灯片 AST 中移除：
+
+- 首个 `summary` 子项匹配 `Speaker notes`、`Presenter notes`、`Notes` 或 `备注`（不区分大小写）的 `details` 块。
+- 具有 `variant: 'speaker-notes'` 的 `callout` 块。
+- 画框内部文本以 `Speaker notes:`、`Presenter notes:`、`Notes:` 或 `备注:` 开头的画板便签（`boardNote`）。
+- 位于带画框画板之后的尾随 `details` 块，其 `summary` 匹配 `Notes: <Frame Title>`（或 `Speaker notes: <Frame Title>` / `备注: <Frame Title>`），它会关联到对应的画板画框幻灯片。
+
+任何以 `[draft]` 或 `[hidden]`（不区分大小写）开头的标题或画板画框标题都会从投影幻灯片中省略，该章节内部更低级别的子标题、容器内的嵌套标题、嵌入式画板以及脚注定义也会一并省略。
+
+## 键盘快捷键 [#keyboard-shortcuts]
+
+当 `DeckPresenter` 打开且焦点不在可编辑字段内时，快捷键生效。
+
+| 按键 | 操作 |
+| --- | --- |
+| `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `N` | 下一张幻灯片或步骤 |
+| `ArrowLeft`, `ArrowUp`, `PageUp`, `P` | 上一张幻灯片或步骤 |
+| `0-9` + `Enter` | 直接跳转到指定幻灯片编号 |
+| `Home` / `End` | 第一张 / 最后一张幻灯片 |
+| `S` | 切换演讲者备注抽屉和单页计时器 |
+| `O`, `G` | 切换幻灯片概览网格 |
+| `B`, `.` | 切换黑屏 |
+| `W` | 切换白屏 |
+| `L` | 切换激光笔 |
+| `I` | 切换实时 Ink 笔迹批注（需安装 `InkPlugin`） |
+| `T` | 循环切换幻灯片主题（`minimal`、`editorial`、`swiss`、`dark`） |
+| `?` | 切换键盘快捷键浮层 |
+| `F` | 切换浏览器全屏 |
+| `Escape` | 关闭活动浮层、幕布、激光笔，或退出演示器 |
+
+## API 参考 [#api-reference]
+
+### `projectDeck(document, options?)`
+
+将 Plate 文档（`{ children, roots? }`）投影为 `DeckProjection`（`{ slides, stats, title }`）。
+
+| 选项 | 类型 | 默认值 | 描述 |
+| --- | --- | --- | --- |
+| `splitBy` | `'auto' \| 'headings' \| 'hr' \| 'frames'` | `'auto'` | 控制哪些边界会开启新幻灯片。 |
+| `headingLevels` | `readonly number[]` | `[1, 2]` | 在 `'auto'` 和 `'headings'` 模式下开启幻灯片的标题级别。 |
+| `frameOrder` | `'spatial' \| 'stored'` | `'spatial'` | 按行从左到右（`'spatial'`）或文档顺序（`'stored'`）排列画板画框。 |
+| `defaultStageSize` | `{ width: number; height: number }` | `{ width: 1280, height: 720 }` | 文档幻灯片的目标舞台尺寸（像素）。 |
+| `includeHidden` | `boolean` | `false` | 为 `true` 时保留 `[draft]` 和 `[hidden]` 幻灯片。 |
+| `title` | `string` | 首个可见幻灯片标题 | 覆盖投影幻灯片的标题。 |
+| `getHeadingLevel` | `(node: DeckJsonNode) => number \| null` | 内置标题解析器 | 为自定义 Schema 解析标题级别。 |
+| `isHiddenSlide` | `(candidate: DeckHiddenSlideCandidate) => boolean` | `[draft]` / `[hidden]` 前缀 | 自定义判断隐藏幻灯片和画框的谓词函数。 |
+| `isSpeakerNote` | `(node: DeckJsonNode, context: DeckSpeakerNoteContext) => boolean` | 内置备注匹配器 | 自定义判断演讲者备注块和便签的谓词函数。 |
+| `types` | `Partial<DeckNodeTypes>` | 标准 Plate 键名 | 为自定义 Schema 覆盖节点类型名称。 |
+
+### `DeckPresenter`
+
+全屏模态 Portal 舞台，通过实时双向 `EditorLens` 视图（`mode="live"`，默认）或静态 `EditorStatic` 快照（`mode="static"`）渲染投影幻灯片。
+
+| 属性 | 类型 | 默认值 | 描述 |
+| --- | --- | --- | --- |
+| `open` | `boolean` | 必填 | 控制演示浮层是否挂载。 |
+| `onOpenChange` | `(open: boolean) => void` | 必填 | 演示器通过按钮或 `Escape` 关闭时调用。 |
+| `editor` | `Editor` | 上下文编辑器 | 在 `EditorRoot` 外部渲染时的可选编辑器实例。 |
+| `mode` | `'live' \| 'static'` | `'live'` | 渲染实时双向 `EditorLens` 幻灯片（`'live'`）或静态快照（`'static'`）。 |
+| `editable` | `boolean` | `true` | `'live'` 模式下文档幻灯片的初始实时编辑状态；可在演示器工具栏中切换。 |
+| `presentation` | `readonly Plugin[]` | `DEFAULT_DECK_PRESENTATION` | 用于 `'static'` 模式、画板画框、概览缩略图和打印导出的静态插件集。 |
+| `projection` | `'accepted' \| 'proposed'` | `'accepted'` | 当 `AuthoredPlugin` 处于激活状态时使用的作者修改视图。 |
+| `options` | `ProjectDeckOptions` | `{}` | 转发给 `projectDeck` 的选项。 |
+| `channelId` | `string` | `undefined` | 通过带有 `request-state` 注水的 `createDeckSyncChannel` 启用跨标签页幻灯片、步骤和幕布同步。 |
+| `initialSlideId` | `string` | 第一张幻灯片 | 打开演示器时显示的幻灯片 ID。 |
+| `defaultShowNotes` | `boolean` | `false` | 默认打开演示者控制台侧边栏（挂钟、时间进度差、接下来内容、可调整大小的演讲者备注、跳转输入框）。 |
+| `theme` | `DeckThemeName \| DeckThemeTokens` | 持久化的 `DeckDesignPlugin` 或 `'minimal'` | 共享幻灯片主题令牌（`'minimal'`、`'editorial'`、`'swiss'`、`'dark'` 或自定义令牌）。 |
+| `transition` | `'fade' \| 'none' \| 'slide'` | `'fade'` | 幻灯片切换转场效果（遵循 `prefers-reduced-motion`）。 |
+| `stepReveal` | `'auto' \| 'none'` | `'none'` | 观众播放中的渐进式块步骤展示（无宿主的缩略图、概览、实时编辑和打印始终展示全部块）。 |
+| `presenterUrl` | `string` | `undefined` | 在弹出窗口中打开的可选 URL，通过 `channelId` 保持同步。 |
+| `onRequestSlideAi` | `(context: DeckSlideAiContext) => Promise<void> \| void` | `undefined` | 点击演示器 AI 按钮时触发的可选回调，附带当前幻灯片、溢出状态和主题上下文。 |
+
+### `DeckWorkbench`、`DeckEmbed` 与 `DeckSlidePreview` [#deckworkbench-deckembed-and-deckslidepreview]
+
+- `DeckWorkbench`：Slide Studio 创作外壳，集成了 `Document | Slides` 切换器、实时多画幅缩略图侧栏（`insertDeckSlideAfter`、`duplicateDeckSlide`、`moveDeckSlide`、`deleteDeckSlide`）、持久化 `DeckDesignPlugin` 视觉主题样式选单、画幅切换器（`16:9`、`4:5`、`1:1`、`9:16`）、自适应排版、安全区域叠加层、WCAG 对比度防护、品牌包导入（`onImportBrandKit` 或本地 CSS 令牌）、支持一键批量应用的空间评论图钉、实时 Ink 切换，以及内置确定性可读性检查的 Slide Agent 面板。
+- `DeckEmbed`：无边框且支持 iframe 的只读 Deck 播放器，支持键盘、触控滑动、边缘点击导航、可点击的 `DeckProgressBar` 以及全屏切换。
+- `DeckSlidePreview`：单张幻灯片 16:9 预览组件，在字体和幻灯片图片就绪后设置 `data-deck-preview="ready"`（超出范围时为 `data-deck-preview="error"`）。
+
+### `DeckLiveSlide` 与 `DeckSlideCanvas` [#deckliveslide-and-deckslidecanvas]
+
+- `DeckLiveSlide`：为单张投影文档幻灯片挂载 `<EditorRoot editor={editor} lens={lens}>`，支持可选的 `editable`、`authored`、`projection` 和 `options`。
+- `DeckSlideCanvas`：以 `'live'`（默认）或 `'static'` 模式渲染单张 16:9 幻灯片卡片，在舞台上的画板画框回退到静态画板渲染。
+
+### 实时透镜与工作区多文档幻灯片集 [#live-lenses-and-workspace-multi-doc-decks]
+
+- `createDeckSlideLens(slide, options?)`：创建一个只投影该幻灯片规范块的可写双向 `EditorLens`（`readOnly: true` 会锁定写入）。
+- `createDeckSlideView(editor, slide, options?)` 与 `useDeckSlideLens(slide, options?)`：在 `Editor` 上创建无头透镜视图或在 React 中记忆化幻灯片透镜。
+- `createDeckSlideExcerpt(doc, slide, options?)` 与 `createDeckMultiBuffer(workspace, sources, options?)`：将来自一个或多个 `Workspace` 文档的实时可编辑幻灯片组合为单个 `MultiBuffer`。
+
+### `printDeck(editor, options?)`
+
+将投影幻灯片渲染到隐藏的 16:9 打印 iframe 中，遵循当前激活的 `theme` 并进行精确的打印颜色调整，快进 CSS 动画以便捕获，等待字体和图片加载完成，触发 `window.print()`，并在 `afterprint` 时进行清理。接受所有 `ProjectDeckOptions`，外加 `includeNotes`、`presentation`、`projection`（默认为 `'accepted'`）和 `theme`。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供 [`@plate-pro/deck`](/docs/pro/slices/deck)，支持自托管 HTML、多画幅 PDF 以及原生 OOXML `.pptx` 幻灯片导出、防 SSRF 的 URL 品牌包提取、基于 Cloudflare Durable Objects 的演讲者-观众 HTTP 跟随房间，以及 `plate-deploy-cloudflare` Worker 配方。Plate Business 增加了用于故障安全块与章节 RBAC 脱敏和哈希链 WORM 审计日志的 [`@plate-business/security-kernel`](/docs/business/security-kernel)，以及用于取证水印和零网络脱敏 PDF 导出的 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，均在 CI 中通过 `plate verify --suite sync-security` 验证。参见[定价](/pricing)。

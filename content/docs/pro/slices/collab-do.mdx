@@ -1,0 +1,42 @@
+---
+title: Cloudflare DO Collab
+description: Run hibernatable Cloudflare Durable Object collaboration rooms, zero-knowledge E2EE blind relays, workspace shape sync, Ink handwriting AI review loops, and comments in a live room.
+---
+
+<ProSliceInfo name="collab-do" />
+
+Builds on the MIT [`platejs/sync`](/docs/sync) client and server.
+
+## What it includes
+
+- **Durable Object document rooms:** Hibernatable real-time rooms on Cloudflare Durable Objects with SQLite storage, durable presence leases, debounced D1 snapshot projection, and signed short-lived room tokens with optional revocation checks.
+- **In-room MCP server:** Streamable HTTP MCP endpoint inside the room so propose-only AI agents connect with Bearer auth, per-actor visibility filtering, and tool allowlists.
+- **Zero-knowledge E2EE blind relay:** Append-only encrypted envelope storage on `BlindRelayRoomHost` (`platejs/sync/server`) with causal BeeKEM `KeyEpochRecord` chain verification, cursor pagination, streaming byte caps, and hibernatable WebSocket fan-out without holding decryption keys.
+- **Workspace Shape partial sync:** Tenant-scoped multi-document partial sync with fail-closed `canReadDocument` filtering, signed cursors, and atomic SQLite batch commits.
+- **Ink handwriting review loop:** End-to-end pen markup and server-side vision LLM review that turns annotations into tracked suggestions.
+- **Comments in a live room:** Comments from your own server show up for everybody in the room at once, and only people who may read them receive them. Comments written offline go out when the connection returns. Pairs with the MIT right-margin layout (`@plate/floating-discussion`).
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+npx @platejs/cli sync @plate-pro/collab-do
+```
+
+Deploy on Cloudflare Workers with `deploy-collab-do-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/sync/README.md` with the installed file map, Durable Object and Worker route prefixes, dependencies, and the `deploy-collab-do-worker.mjs --check` command.
+
+## Pairing Business pack
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): wire and scoped-lens redaction, comment governance, and E2EE key-epoch and opacity enforcement.
+
+## Related
+
+- [Sync](/docs/sync)
+- [Discussion](/docs/discussion)
+- [Ink](/docs/ink)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

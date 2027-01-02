@@ -1,0 +1,109 @@
+import type { Doc, NodeJSON, Program, Rule, Step } from '../kernel/model';
+import type { Plugin } from './facet';
+import {
+  capabilityFacet,
+  correctionFacet,
+  invariantFacet,
+  lifecycleFacet,
+} from './facets';
+import { compilePlugins, isPlainObject } from './plugin';
+import { span } from './read';
+import { createHost, hostSlot, type PluginHost } from './reader';
+import { recall } from './recall';
+import { schemaFacet } from './schema';
+
+/** Lets a deleted element come back under its own id. The kernel then leaves the check to `hasRepeat`. */
+const RETURNING_IDS: Rule = {
+  id: 'returning-ids',
+  type: '*',
+  builtin: 'unique-id',
+  params: { defer: true },
+  check: () => [],
+};
+/** Whether an inserted id shows twice. It reads the whole document only when it might. */
+function hasRepeat(was: Doc, doc: Doc, steps: readonly Step[]): boolean {
+  const added = new Set<string>();
+  let isInDoubt = false;
+  const visit = (node: NodeJSON) => {
+    if (typeof node.id === 'string') {
+      isInDoubt ||= added.has(node.id) || was.byId(node.id) !== null;
+      added.add(node.id);
+    }
+    node.children?.forEach(visit);
+  };
+  for (const step of steps) {
+    if (step.kind === 'replace') step.insert.value.children.forEach(visit);
+    else if (step.kind === 'root') step.children?.forEach(visit);
+  }
+  if (!isInDoubt) return false;
+  const found = new Set<string>();
+  for (const root of [undefined, ...doc.roots()]) {
+    for (const hit of doc.nodes(span(0, doc.size(root), root))) {
+      const { id } = hit[2];
+      if (typeof id !== 'string' || !added.has(id)) continue;
+      if (found.has(id)) return true;
+      found.add(id);
+    }
+  }
+  return false;
+}
+
+const freezeClone = <T>(value: T): T =>
+  Array.isArray(value)
+    ? (Object.freeze(value.map(freezeClone)) as unknown as T)
+    : isPlainObject(value)
+      ? (Object.freeze(
+          Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k, freezeClone(v)])
+          )
+        ) as T)
+      : value;
+
+const schemas = new WeakMap<PluginHost['compiled'], Program['schema']>();
+
+/** What the kernel runs for these plugins. */
+export function programOf(host: PluginHost): Program {
+  const { getFacet } = host.compiled;
+  host.schema ??= () => host.compiled.getFacet(schemaFacet);
+  const invariants = getFacet(invariantFacet);
+  const lifecycles = getFacet(lifecycleFacet);
+  return {
+    schema: recall(schemas, host.compiled, () => {
+      const parts = getFacet(schemaFacet);
+      return freezeClone({
+        id: 'platejs',
+        ...parts.kernel(parts),
+        rules: [RETURNING_IDS, ...getFacet(correctionFacet)],
+      });
+    }),
+    fields(register) {
+      register(hostSlot(host));
+      for (const slot of getFacet(capabilityFacet)) register(slot);
+    },
+    before(tx) {
+      host.history?.rest();
+      for (const { before } of lifecycles) before?.(tx);
+    },
+    admit(start, next, change) {
+      const isHistory = change.origin === 'undo' || change.origin === 'redo';
+      if (!isHistory && hasRepeat(start.doc, next.doc, change.steps)) {
+        return 'duplicate-id';
+      }
+      for (const { blockHistory, check } of invariants) {
+        const code =
+          !isHistory || blockHistory ? check(start, next, change) : null;
+        if (code !== null) return code;
+      }
+      return null;
+    },
+    after(receipt) {
+      const { editor } = host;
+      if (!editor) return;
+      for (const { onCommit } of lifecycles) onCommit?.({ editor, receipt });
+    },
+  };
+}
+/** A program without an editor, as a room on a server needs it. */
+export function compileProgram(plugins: readonly Plugin[]): Program {
+  return programOf(createHost(compilePlugins(plugins)));
+}

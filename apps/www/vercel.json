@@ -1,6 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "pnpm -w build:www:ci",
+  "functions": {
+    "src/app/api/ai/**/*": {
+      "maxDuration": 15
+    },
+    "src/app/**/*": {
+      "maxDuration": 10
+    }
+  },
   "git": {
     "deploymentEnabled": {
       "**": false,

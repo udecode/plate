@@ -1,369 +1,966 @@
 ---
 title: 编辑器配置
-description: 学习如何配置和自定义Plate编辑器。
+description: 配置和自定义 Plate 编辑器、插件与初始状态。
 ---
 
-本指南涵盖Plate编辑器的配置选项，包括基础设置、插件管理和高级配置技巧。
+使用初始文档和插件元组创建编辑器。在此处配置编辑器范围的运行时策略；在所属插件上配置具体特性行为。
 
-## 基础编辑器配置
+## 基础编辑器配置 [#basic-editor-configuration]
 
-创建基础Plate编辑器可以使用`createPlateEditor`函数，或在React组件中使用`usePlateEditor`：
+使用 `createEditor` 创建 Plate 编辑器，或在 React 组件中使用 `useCreateEditor`：
 
 ```ts
-import { createPlateEditor } from 'platejs/react';
+import { createEditor, HeadingPlugin } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [HeadingPlugin],
 });
 ```
 
-### 初始值
+### 初始值 [#initial-value]
 
 设置编辑器的初始内容：
 
 ```ts
-const editor = createPlateEditor({
-  value: [
+const editor = createEditor({
+  initialValue: [
     {
-      type: 'p',
-      children: [{ text: '你好，Plate!' }],
+      type: "paragraph",
+      children: [{ text: "Hello, EditorRoot!" }],
     },
   ],
 });
 ```
 
-也可以使用HTML字符串和关联插件初始化编辑器：
+当一个编辑器拥有内容根（roots）或其他具名区域时，传入包含 `children`、`roots` 以及持久化 `meta` 的 `DocumentJSON`。Plate 会通过 `onValueChange` 发布完全相同的结构。
+
+当解码需要已编译的插件模型时，使用同步初始化函数：
 
 ```ts
-const editor = createPlateEditor({
-  plugins: [BoldPlugin, ItalicPlugin],
-  value: '<p>这是<b>加粗</b>和<i>斜体</i>文本！</p>',
+import { HtmlPlugin, parseHtml } from 'platejs/html';
+import { BoldPlugin, createEditor, ItalicPlugin } from 'platejs';
+
+const plugins = [HtmlPlugin, BoldPlugin, ItalicPlugin] as const;
+const parsed = parseHtml(
+  '<p>This is <b>bold</b> and <i>italic</i> text!</p>',
+  { plugins }
+);
+
+if (!parsed.ok) throw new Error(parsed.diagnostics[0]?.message);
+
+const editor = createEditor({
+  initialValue: parsed.document,
+  plugins,
 });
 ```
 
-支持HTML字符串反序列化的完整插件列表，请参阅[插件反序列化规则](/docs/html#plugin-deserialization-rules)部分。
+关于自定义元素和 mark 的转换，请参阅 [HTML 映射](/docs/html#define-html-mappings)。
 
-### 异步初始值
+### 监听值变化 [#observing-value-changes]
 
-如果需要异步获取初始值（例如从API），可以使用`skipInitialization`选项并在数据就绪后调用`editor.tf.init`：
+在 `<EditorRoot>` 上挂载 `onValueChange` 以响应修改文档值的提交。要在 `onValueChange` 中读取纯文本，请将活跃的 `editor` 传入 `serializePlainText` 并读取 `.data`：
 
 ```tsx
-function AsyncEditor() {
-  const [initialValue, setInitialValue] = React.useState();
-  const [loading, setLoading] = React.useState(true);
-  const editor = usePlateEditor({
-    skipInitialization: true,
+import * as React from 'react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot } from 'platejs/react';
+
+export function PlainTextEditor({
+  onPlainTextChange,
+}: {
+  onPlainTextChange: (text: string) => void;
+}) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          onPlainTextChange(serializePlainText(editor).data);
+        }
+      }),
+    [onPlainTextChange]
+  );
+
+  return <EditorRoot editor={editor} />;
+}
+```
+
+从 `platejs` 或 `platejs/react` 导入 `serializePlainText`。它返回 `{ data, diagnostics }`，而非裸字符串。通过 `serializePlainText(editor).data` 传入活跃编辑器，或者通过 `serializePlainText(document, { plugins }).data` 传入独立文档和插件元组。不要单独传入 `value`。参阅[受控编辑器值](/docs/controlled)和[导入与导出](/docs/serializing#serialize-plain-text)。
+
+## 选择宿主和视图特性 [#choosing-a-host-and-view-features]
+
+根据挂载的编辑器数量以及每个视图所需的能力，选择最轻量的宿主层：
+
+| 宿主 | 入口 | 开销 | 使用场景 |
+| --- | --- | --- | --- |
+| `mountEditor(host, editor, opts)` | `platejs/dom` | 零 React 运行时 | 原生 JS、Web Components 或超密集内联网格（`handle.destroy()` 负责清理）。参阅 [DOM API](/docs/api/dom#framework-free-dom-mount)。 |
+| 裸 `<Plate editor={editor}><PlateView /></Plate>` | `platejs/react` | 仅 Context provider | 100+ 轻量级 React 输入框或电子表格/网格单元格；避免了 `<EditorRoot>` 观察者、视图作用域和控制器的开销。 |
+| `<EditorRoot editor={editor}><PlateView /></EditorRoot>` | `platejs/react` | 作用域视图、观察者、焦点协调 | 需要 `onValueChange`、`lens`、`readOnly` 或 `virtual` 窗口化的完整文档编辑器。 |
+
+对于 React 中 100+ 内联富文本单元格，挂载裸 `<Plate>` + `<PlateView>`（或在 `ref` effect 中使用来自 `platejs/dom` 的 `mountEditor`），以替代 100+ 个 `<EditorRoot>` 树：
+
+```tsx title="components/grid-cell-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  BoldPlugin,
+  ItalicPlugin,
+} from 'platejs';
+import {
+  Plate,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function GridCellEditor({ initialText }: { initialText: string }) {
+  const editor = useCreateEditor({
+    initialValue: [{ type: 'paragraph', children: [{ text: initialText }] }],
+    plugins: [BoldPlugin, ItalicPlugin],
   });
-
-  React.useEffect(() => {
-    // 模拟异步获取
-    setTimeout(() => {
-      setInitialValue([
-        {
-          type: 'p',
-          children: [{ text: '异步加载的值！' }],
-        },
-      ]);
-      setLoading(false);
-    }, 1000);
-  }, []);
-
-  React.useEffect(() => {
-    if (!loading && initialValue) {
-      editor.tf.init({ value: initialValue });
-    }
-  }, [loading, initialValue, editor]);
-
-  if (loading) return <div>加载中…</div>;
 
   return (
     <Plate editor={editor}>
-      <EditorContainer>
-        <Editor />
-      </EditorContainer>
+      <PlateView className="px-2 py-1 text-sm outline-none" />
     </Plate>
   );
 }
 ```
 
-这种模式适用于需要等待数据才能初始化编辑器的情况，例如从服务器或数据库加载内容时。
+在完整的 `<EditorRoot>` 文档编辑器上，可直接在 `<PlateView>` 上或通过插件启用可选宿主能力：
 
-### 添加插件
+- 将来自 `platejs/dom` 的 `virtual()` 传给 `<PlateView>` 的 `virtual` prop 以对长文档进行窗口化。
+- 从 `platejs/react/external-text` 导入 `externalText()` 以在 root 内嵌入第三方文本编辑器。
+- 传入 `nodeView({ type, component })` 插件以挂载自定义 React 元素渲染器。
 
-通过`plugins`数组添加插件：
+```tsx title="components/long-doc-editor.tsx" showLineNumbers
+'use client';
+
+import { virtual } from 'platejs/dom';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function LongDocEditor() {
+  const editor = useCreateEditor();
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        style={{ height: 640, overflowY: 'auto' }}
+        virtual={virtual({ estimate: 32, overscan: 10 })}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+为了在不引起每次按键都重新渲染的情况下干净地订阅 React 工具栏和界面修饰（chrome），请将 `{ dependsOn }` 传给 `useEditorSelector`，将 `{ mode }` 传给 `useNodeSelection`，并将每个编辑器的 `usePluginStore` 与每个视图的 `useViewStore` 分离（参阅 [React Hooks](/docs/api/react-hooks)）。
+
+### Schema 标识 [#schema-identity]
+
+Plate 会根据安装的插件编译文档 schema。普通编辑器可以省略 `schema`。`editor.state.schema.identity()` 返回带有精确编译指纹的派生标识：
 
 ```ts
-const editor = createPlateEditor({
+import { createEditor, HeadingPlugin } from 'platejs';
+
+const editor = createEditor({
+  plugins: [HeadingPlugin],
+});
+
+editor.state.schema.id;
+// compiled schema identity string
+```
+
+当文档参与持久化存储、历史记录序列化、schema 迁移或协作对等端协商时，请在 `schema` 中放入 `id` 和 `version`。同一个对象承载应用 schema 覆盖项和具名谱系。指纹仅与编译后的 schema 绑定：
+
+```ts
+import { createEditor, HeadingPlugin } from 'platejs';
+
+const editor = createEditor({
+  plugins: [HeadingPlugin],
+});
+```
+
+每当 schema 更改需要迁移时（`diffEditorSchemaContracts` 报告 `requiresMigration: true`），递增 `version`。当每个存储的节点、属性和记录在当前 schema 下均通过验证时，同版本的增量更改支持无损加载。
+
+### 自定义主根 [#custom-primary-root]
+
+对于 Plate 标准的非空段落根，可省略 `schema.root`。仅当应用需要不同的顶级语法时才进行声明。
+
+```ts
+import {
+  createEditor,
+  defineEditorSchema,
+  definePlugin,
+  ParagraphPlugin,
+  schemaContribution,
+} from "platejs";
+
+const SectionPlugin = definePlugin({
+  key: "section",
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            content: "paragraph+",
+            group: "block",
+            type: "section",
+          },
+        },
+        "section"
+      ),
+    ];
+  },
+});
+
+const SectionRootPlugin = defineEditorSchema("sectionRoot", {
+  root: "section+",
+});
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, SectionPlugin, SectionRootPlugin],
+});
+```
+
+`root` 必须通过正整数 `min` 或非空 `prefix` 保证至少有一个子节点。根描述符必须匹配安装的插件系列：在 `createEditor` 中使用 Plate 描述符，在无头 Base 插件元组中使用 Base 描述符。对于 `schema.content.elements([...])`，第一个描述符用于构造默认根子节点。
+
+自定义根会改变编译指纹。对于具名持久化 schema，在加载使用早期根语法的文档之前，需递增 `version` 并添加文档迁移。生成的 `Value` 类型包含所有合法的根变体；`min` 和 `max` 仍为运行时验证规则。
+
+### 文档迁移 [#document-migrations]
+
+使用 `valueOf(editor)` 持久化完整的 `{ document, schema, selection? }` 信封包，并声明一个应用自有的迁移链。在创建或替换编辑器值之前转换存储的输入。目标版本步骤按升序运行，转换器返回完整的当前信封包。
+
+```ts title="src/editor.ts" showLineNumbers
+import { ListPlugin, ParagraphPlugin } from "platejs";
+import { defineDocumentMigrations, migrateV54 } from "platejs/migrations";
+
+export const EditorKit = [ParagraphPlugin, ListPlugin] as const;
+
+export const EditorSchema = {
+  id: "acme-document",
+  unknown: "reject",
+  version: 54,
+} as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: EditorKit,
+  schema: EditorSchema,
+  steps: { 54: migrateV54 },
+});
+```
+
+具名 schema 默认采用 `unknown: "preserve"`。在迁移 schema 上设置 `unknown: "reject"`，使未迁移的节点类型或字段在存储边界立即报错（fail closed），而不是作为不透明块静默加载。
+
+在应用加载存储文档的位置、在任何组件渲染之前执行转换，然后将其 `output` 传给编辑器。普通编辑器加载仅接受当前输入。`applied` 列出了运行过的步骤；当其不为空时，将 `output` 保存回存储，以便下次加载时不运行任何步骤。`diagnostics` 列出了包含 UTF-16 孤立代理对的文本，这些文本在 `output` 中会被替换为 U+FFFD。
+
+```ts title="src/load-document.ts" showLineNumbers
+import { migrateDocument } from 'platejs/migrations';
+
+declare function readDocument(id: string): Promise<unknown>;
+declare function saveDocument(id: string, output: unknown): Promise<void>;
+
+export async function loadDocument(id: string) {
+  const { applied, output } = migrateDocument(await readDocument(id), {
+    migrations: EditorMigrations,
+  });
+
+  if (applied.length > 0) await saveDocument(id, output);
+
+  return output;
+}
+```
+
+请将转换逻辑移出组件。React 会在每次渲染时运行组件体，而编辑器则保持其创建时获得的值。
+
+```tsx title="src/document-editor.tsx" showLineNumbers
+import type { DocumentJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+export function DocumentEditor({ initialValue }: { initialValue: DocumentJSON }) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: EditorKit,
+  });
+
+  return <EditorRoot editor={editor} />;
+}
+```
+
+由该第 54 版定义转换的第 53 版信封包会运行步骤 54，包括在安装 `ListPlugin` 时为相邻列表序列确定性分配 `listId`。Plate 会拒绝缺失的步骤、不同的 schema ID、未来的版本，或任何会导致内容丢失或在当前 schema 下验证失败的同版本加载。相同具名版本下的增量 schema 更改无需递增版本即可无损加载。
+
+原始的历史文档没有源标识。在该导入边界提供 `source` 作为兜底回退：
+
+```ts
+import { migrateDocument } from 'platejs/migrations';
+
+export function migrateLegacyRaw(legacyDocument: unknown) {
+  return migrateDocument(legacyDocument, {
+    migrations: EditorMigrations,
+    source: 53,
+  }).output;
+}
+```
+
+仅当原始文档已使用当前 schema 时才使用 `source: 'current'`。持久化信封包始终根据其经过验证的 schema 标识进行迁移（即使传入了 `source`），因此包含原始行和持久化信封包的混合存储可以通过一次调用完成转换。
+
+步骤的 `document` 仅包含 `children`、`meta`、`roots` 和 `records`。存储在文档顶层的任何其他字段都会进入 `legacy`。将其提升至 `meta` 并将剩余字段作为 `legacy` 返回；省略 `legacy` 的步骤会将其原样传递。`migrateDocument` 会拒绝未被任何步骤提升的字段。
+
+```ts
+import type { DocumentMigration } from "platejs/migrations";
+
+const liftTitle: DocumentMigration = ({
+  document,
+  legacy: { title, ...legacy },
+}) => ({
+  document:
+    title === undefined
+      ? document
+      : { ...document, meta: { ...document.meta, title } },
+  legacy,
+});
+```
+
+<Callout type="warning" title="历史记录与协作需要割接切换">
+  文档迁移不会重写序列化的历史记录或已有内容的同步房间。请离线作废或迁移存储的历史记录，并在迁移其快照后将升级后的客户端连接到具有新 schema 版本的房间。切勿混用来自不同 schema 版本的对等端。
+</Callout>
+
+### 迁移评论锚点 [#migrate-comment-anchors]
+
+随修订版本保存的评论锚点指向该修订版文档中的块和引用。将它们作为 `anchors` 传入迁移文档的调用中，并将返回的 `anchors` 与 `output` 一同保存（每次迁移都会为缺少永久元素 ID 的块生成 ID，因此请将 `output.document` 和 `anchors` 一同持久化）。此处 `readCommentAnchors` 读取存储层随文档保存的 `CommentAnchors`：
+
+```ts
+import { type CommentAnchors } from 'platejs/comments';
+import { migrateDocument } from 'platejs/migrations';
+
+declare function readCommentAnchors(id: string): Promise<CommentAnchors>;
+
+export async function migrateWithAnchors(id: string) {
+  const { anchors, output } = migrateDocument(await readDocument(id), {
+    anchors: await readCommentAnchors(id),
+    migrations: EditorMigrations,
+  });
+
+  return { anchors, output };
+}
+```
+
+`anchors` 是以 thread ID 为键的记录。传入 `anchors`（`CommentAnchors`）或遗留 `ranges`（来自 `extractLegacyCommentRanges`），切勿两者同时传入。每个解析出的锚点都会通过各个步骤、最终适配以及自身根中的任何准入修复进行映射，并返回带有迁移文档修订版本戳记的新 `CommentAnchor`。与源文档不匹配但结构合法的 V2 锚点会在 `anchors` 中保留；映射范围消失或反转的锚点返回 `null`。仅保存非 null 的条目；任何没有锚点的 thread 加载时都不会高亮。
+
+更改文档的步骤仅通过其返回的 `mapRanges` 传递范围。它按顺序接收仍处于映射状态的范围，并为每个范围返回一个范围或 `null`。被该步骤移动到另一个根的范围返回 `null`。更改文档但不包含 `mapRanges` 的步骤会对所有范围返回 `null`（即使它返回了 `mapSelection`），以防止范围落入另一个块的词句中。返回未更改文档的步骤会保留所有范围。`migrateV54` 会精确映射范围。仅更改元素属性而保持每个块和文本位置不变的步骤，可通过 `mapRanges: ({ ranges }) => ranges` 保留其范围。
+
+### 导入评论标注 [#import-comment-annotations]
+
+在加载包含 `comment`、`comment_*`、`comment_draft` 或 `commentTransient` 属性的文档之前，请运行 `extractLegacyCommentRanges`。其返回的范围指向清理后的文档，因此将二者同时传给一次 `migrateDocument` 调用：
+
+```ts
+import type { NodeJSON } from 'platejs';
+import {
+  extractLegacyCommentRanges,
+  migrateDocument,
+} from 'platejs/migrations';
+
+export function migrateLegacyComments(
+  legacyDocument: readonly NodeJSON[],
+  storedThreads: readonly { id: string }[]
+) {
+  const {
+    document: cleanDocument,
+    ranges,
+    report,
+  } = extractLegacyCommentRanges(legacyDocument, {
+    threadIds: storedThreads.map((thread) => thread.id),
+  });
+  const migrated = migrateDocument(cleanDocument, {
+    migrations: EditorMigrations,
+    ranges,
+    source: 53,
+  });
+
+  console.table(report);
+  return migrated;
+}
+```
+
+检查报告中的每一行，然后将 `migrated.output` 与 `migrated.anchors` 中的非空条目一起作为其 `CommentAnchors` 保存。每个 thread 获取一个锚点。空文本、void 和内联元素边界绝不会将其拆分；没有该 mark 的可见文本则会拆分它，此时该 thread 不会获得范围，并产生一行 `split-group` 报告，按序列出各部分的范围。若要保留此类 thread，请在调用 `migrateDocument` 之前为该 ID 在 `ranges` 中添加一个范围，例如从第一部分的 `anchor` 到最后一部分的 `focus`。媒体说明中的评论 mark 会被移除并在媒体元素的路径处报告。那里的 thread mark 是一行 `reason` 为 `caption-text` 的 `invalid-range`，而格式错误、匿名或仅草稿的 mark 则会得到与文档主体中相同的行。提取器绝不会凭空臆造缺失的 thread ID。请离线运行它；运行时插件没有遗留兜底方案。
+
+### 远程初始值 [#remote-initial-value]
+
+在构造编辑器之前获取远程内容。加载器负责处理中止（abort）、陈旧响应、重试和错误；编辑器接收同步的初始文档。
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+function RemoteDocumentEditor({ initialValue }: { initialValue: DocumentJSON }) {
+  const editor = useCreateEditor({ initialValue });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+仅在路由或数据加载器解析完文档后再渲染 `RemoteDocumentEditor`。参阅[受控编辑器值](/docs/controlled)以了解支持中止的客户端加载器和显式替换模式。
+
+### 添加插件 [#adding-plugins]
+
+在 `plugins` 数组中包含插件：
+
+```ts
+import { createEditor, HeadingPlugin, ListPlugin } from 'platejs';
+
+const editor = createEditor({
   plugins: [HeadingPlugin, ListPlugin],
 });
 ```
 
-### 最大长度
+### 精确生成的编辑器类型 [#exact-generated-editor-types]
 
-设置编辑器的最大长度：
+原始插件数组会对插件 API、读取、更新、store 和单个元素形状进行推导。当应用还需要跨完整插件图谱的精确递归 `Value` 时，请使用生成的编辑器契约。
 
-```ts
-const editor = createPlateEditor({
-  maxLength: 100,
-});
-```
+从单个源文件导出运行时输入：
 
-## 高级配置
+```ts title="src/editor.ts"
+import { HeadingPlugin, propertySchema } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 
-### 编辑器ID
-
-为编辑器设置自定义ID：
-
-```ts
-const editor = createPlateEditor({
-  id: 'my-custom-editor-id',
-});
-```
-
-如果定义了ID，在任何编辑器检索方法中都应该将其作为第一个参数传递。
-
-### 节点ID
-
-Plate内置了为节点自动分配唯一ID的系统，这对于某些插件和依赖稳定标识符的数据持久化策略至关重要。
-
-此功能默认启用。可以通过`nodeId`选项自定义其行为或完全禁用。
-
-#### 配置
-
-创建编辑器时，向`nodeId`属性传递对象来配置节点ID行为：
-
-```ts
-const editor = usePlateEditor({
-  // ... 其他插件和选项
-  nodeId: {
-    // 生成ID的函数（默认：nanoid(10)）
-    idCreator: () => uuidv4(),
-
-    // 排除内联元素获取ID（默认：true）
-    filterInline: true, 
-
-    // 排除文本节点获取ID（默认：true）
-    filterText: true,
-
-    // 在撤销/重做和复制/粘贴时重用ID（默认：false）
-    // 设置为true可使ID在这些操作中保持稳定
-    reuseId: false,
-
-    // 控制初始值中的 ID 分配（默认：'if-needed'）
-    // 使用 'always' 为初始值中的所有缺失 ID 补齐
-    initialValueIds: 'always',
-    
-    // 禁止覆盖插入节点的现有ID（默认：false）
-    disableInsertOverrides: false,
-
-    // 仅允许特定节点类型获取ID（默认：全部）
-    allow: ['p', 'h1'], 
-
-    // 排除特定节点类型获取ID（默认：[]）
-    exclude: ['code_block'],
-
-    // 自定义过滤函数决定节点是否获取ID
-    filter: ([node, path]) => {
-      // 示例：仅对顶层块分配ID
-      return path.length === 1;
+export const AppEditorKit = [
+  HeadingPlugin,
+  TablePlugin,
+  ...propertySchema(
+    'reviewState',
+    {
+      kind: 'enum',
+      targets: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+      values: ['draft', 'approved'],
     },
-  },
+    'reviewState'
+  ),
+] as const;
+
+export const AppEditorSchema = {
+  id: 'app-document',
+  version: 1,
+} as const;
+```
+
+`plate generate` 通过验证后的运行时形状来查找单个导出的 Plate 插件元组和可选应用 schema。它们的导出名称属于你的应用，而非编译器契约。
+
+编辑器级别的 `schema` 可以重映射元素类型、内容、分组或现有属性的目标，并且可以添加应用自有属性。插件自有的属性键和取值规则保持固定；更改其中之一需要新字段和显式迁移。
+
+已安装的代码从 schema 句柄读取最终标识：
+
+```ts
+import { pluginElementType } from 'platejs';
+
+pluginElementType(editor, HeadingPlugin); // 'heading'
+AppEditorSchema.id; // 'app-document'
+```
+
+生成并提交 TypeScript 和 JSON 契约：
+
+```bash
+pnpm add -D @platejs/cli
+pnpm exec plate generate
+```
+
+`plate generate` 读取 `src/editor.ts`。当应用拥有多个编辑器模块时，请传入入口路径。`@plate/editor-plugins` 注册表项仅安装编写的插件模块；它不会复制生成的契约。
+
+更改编辑器模块后重新运行 `plate generate`。在 CI 中对提交的产物进行校验门禁：
+
+```json title="package.json"
+{
+  "scripts": {
+    "editor:check": "plate generate --check src/editor.ts"
+  }
+}
+```
+
+生成的 TypeScript 模块导出精确的 `Value` 和 `Document` 类型、具名根值类型、收窄的每个元素文本接口（例如 `contentMarks: false` 块上的 `CodeBlockText`）、前缀元组元素子项（例如 `DetailsElement`）以及静态 schema 句柄。生成的 JSON 契约（`formatVersion: 2`）包含编译后的 schema 指纹。这两个产物均不负责运行时插件组合：
+
+```tsx title="src/document-editor.tsx"
+import { headingToggle, type DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+export const createDocumentEditor = (initialValue?: DocumentJSON) =>
+  createEditor({
+    plugins: AppEditorKit,
+    initialValue,
+  });
+
+export type DocumentEditorInstance = ReturnType<typeof createDocumentEditor>;
+
+export function insertDocumentContent(editor: DocumentEditorInstance) {
+  headingToggle(editor, { level: 1 });
+}
+
+export function GeneratedDocumentEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({
+    plugins: AppEditorKit,
+    initialValue,
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <button type="button" onClick={() => insertDocumentContent(editor)}>
+        Heading
+      </button>
+    </EditorRoot>
+  );
+}
+```
+
+在静态边界（如存储和协作）使用生成的 `Value` 和 `Document` 类型。活跃的编辑器保持来自 `platejs` 的宽泛 `Value`，因此接收编辑器的辅助函数会使用工厂的返回类型（如 `insertDocumentContent`），或者在仅需要核心 API 时使用来自 `platejs/react` 的普通 `Editor`。运行时构造函数和 hook 直接消费编写的 `EditorKit` 和 `EditorSchema`。
+
+CI 命令会重新编译编写的模块，并在提交的生成产物过时时报错失败。
+
+使用迁移脚手架创建类型化的应用步骤：
+
+```bash
+pnpm exec plate migrate new add-caption
+```
+
+当编辑器模块未使用标准路径时，传入 `--entry <path>`。
+
+脚手架写入三个文件：`from.ts`（历史 `Value` 和 `Document` 类型）、`to.ts`（目标 `Value` 和 `Document` 类型）以及 `migration.ts`（类型化的 `DocumentMigration` 存根）。将完成后的函数添加到其生成的版本对应的 `EditorMigrations.steps` 下。
+
+对于离线 JSON 文件，入口模块将其迁移导出为 `EditorMigrations`。运行器按名称读取该单个导出，因此模块中的其他导出绝不会改变运行哪些迁移。
+
+```bash
+pnpm exec plate migrate run --entry src/editor.ts --check documents/*.json
+pnpm exec plate migrate run --entry src/editor.ts --write documents/*.json
+cat document.json | pnpm exec plate migrate run --entry src/editor.ts --stdin
+```
+
+除非提供 `--write`，否则该命令为 dry run（预演）。当任何文档需要迁移时，`--check` 会以非零状态退出。`--stdin` 将迁移后的信封包写入标准输出，绝不修改存储。信封包的选区通过相同的文档和准备管道进行映射和保留。
+
+原始文档需要 `--from <version>` 或 `--from current`。持久化信封包始终根据其经过验证的嵌入 schema 标识进行迁移，而在混合批处理中 `--from` 仅适用于原始文档输入。
+
+### 编译 Schema 产物 [#compile-schema-artifacts]
+
+在需要 `compileEditor`、`readEditorSchemaContract`、`diffEditorSchemaContracts` 或 `EditorSchemaContract*` 类型的构建工具中使用 `@platejs/cli/compiler`。普通编辑器直接使用 `createEditor` 或 `useCreateEditor`。
+
+```ts title="scripts/compile-editor.ts" showLineNumbers
+import { writeFileSync } from 'node:fs';
+import { compileEditor } from '@platejs/cli/compiler';
+
+const artifact = compileEditor({
+  plugins: AppEditorKit,
+  schema: AppEditorSchema,
+});
+
+writeFileSync('editor.schema.json', JSON.stringify(artifact.schema, null, 2));
+```
+
+结果包含递归冻结的 JSON 数据：
+
+| 字段 | 内容 |
+| --- | --- |
+| `schema` | 验证后的 schema 契约、标识和指纹。 |
+| `bindings` | 安装的能力名称、最终元素类型和 mark。 |
+
+编译会评估配置、API 工厂和验证器。它不会激活插件或生成初始文档。结果不包含编辑器、store 或回调。与创建编辑器类似，`schema` 是可选的。
+
+`plate generate` 生成无需导入 CLI 即可工作的应用类型。
+
+### 最大长度 [#max-length]
+
+使用不变量插件强制限制字符数：
+
+```ts
+import { createEditor, definePlugin, invariantFacet, provide } from 'platejs';
+
+const MaxLengthPlugin = definePlugin({
+  key: 'maxLength',
+  build: () => [
+    provide(invariantFacet, {
+      check: (_start, next) => (next.doc.size() > 100 ? 'max-length' : null),
+      pluginKey: 'maxLength',
+    }),
+  ],
+});
+
+const editor = createEditor({
+  plugins: [MaxLengthPlugin],
+});
+```
+
+## 高级配置 [#advanced-configuration]
+
+### 编辑器 ID [#editor-id]
+
+为编辑器设置自定义 ID：
+
+```ts
+const editor = createEditor({
+  id: "my-custom-editor-id",
+});
+```
+
+该 ID 为应用代码标记模型。对选定的已挂载视图使用上下文 `useEditor()`，或通过 `<Plate editor={editor}>` 绑定现有控件。共享 UI 参阅 [Plate 控制器](/docs/api/core#controller-editorroot-and-plate)。
+
+### 节点标识 [#node-identity]
+
+每个活跃的后代节点都有一个编辑器作用域的 `NodeKey`。Node key 包含文本节点，在移动和不可变更新后仍然保留，并在节点被移除时消失。它们绝不会进入 JSON、剪贴板切片、历史记录或协作有效载荷中。可将它们用于选区、拖放、临时 UI 状态和惰性路径查找。
+
+```ts
+import { blockOf, elementOf, removeNode } from 'platejs';
+
+const entry = blockOf(editor);
+if (entry) {
+  const nodeKey = entry.key;
+  const block = elementOf(editor, nodeKey);
+
+  if (block) {
+    editor.update((tx) => {
+      removeNode(tx, nodeKey);
+    });
+  }
+}
+```
+
+Node key 可以跨单个编辑器的各个文档根定位节点。路径查找是根局部的（root-local）：基础编辑器在主根中解析路径，而编辑器视图在其自己的根中解析路径。
+
+每个编辑器中的每个块和内联元素都携带一个由编辑器核心管理的持久化字符串 `id`，文本节点绝不携带。核心以随机的 12 字符作用域（每个编辑器一个）和计数器生成格式为 `<scope>.<counter>` 的每个 `id`。不需要任何插件，且 schema 不能声明名为 `id` 的元素属性。
+
+```ts
+import { valueOf, isElementNode, byId } from 'platejs';
+
+const block = valueOf(editor).children[0];
+const entry =
+  block && isElementNode(block) && block.id
+    ? byId(editor, block.id)
+    : null;
+```
+
+`byId(editor, id)`（或更新内部的 `byId(tx, id)`）返回元素的 `key`、`node` 和 `path`；当元素位于具名根中时还会返回 `root`；当没有元素持有该 ID 时返回 `null`。存储的 ID 定位一个元素；元素的活跃标识仍然是其 key。节点读取和节点转换接受 `{ id }` 目标，例如 `nodes.path({ id })` 或 `at: { id }`：
+
+```ts
+import { byId, move, point, removeNode } from 'platejs';
+
+// Look up the element key by stored ID, then move it.
+editor.update((tx) => {
+  const key = byId(tx, 'intro');
+  if (key) move(tx, key, point(0));
+});
+
+// Remove by stored ID directly in a raw update.
+editor.update((tx) => {
+  const key = byId(tx, 'intro');
+  if (key) removeNode(tx, key);
+});
+```
+
+`{ id }` 目标指定持有该 ID 的元素。文本、mark、范围和偏移量目标保持其点或范围。目标仅作为对象（而非数组）且自身仅包含一个字符串 `id` 键时才表示 ID，因此携带 `id` 的活跃元素仍是节点目标。当没有元素持有该 ID 时，写入不作任何更改，读取则返回其空结果。
+
+路由决定在哪个文档中查找该 ID：
+
+- 命令、插件更新方法以及 `editor.update` 上的每个单次操作（例如 `wrap`），都会在命令的文档中查找它。可写视图的单次操作和插件更新方法在其视图的根中也是如此。在另一个作者的待处理建议之上，移动元素的 ID 会指向移动后的副本，而仅被划掉的原始元素所持有的 ID 不做任何更改。`to`、`after` 或 `before` 中的路径以及子级 `position` 仍指代存储文档中的位置。
+- 原生 `editor.update((tx) => ...)` 在解析路径或 key 时会在存储草稿中查找它。它会指向被划掉的原始元素。
+- 编辑器视图从其自身文档响应。在命令运行期间对视图的读取从命令的文档响应。绑定到某个根的视图仅在该根中读取 ID，因此对于另一个根持有的 ID，其 `nodes.get({ id })` 和 `nodes.path({ id })` 不返回任何内容。Node key 仍可在持有该元素的任何根中读取该元素。
+
+加载和移动操作会保留有效的非空字符串 ID；已加载文档中缺失的 ID 会获得确定性的 `fill.<n>` ID，空字符串或非字符串 ID 会被拒绝。复制、拆分、副本生成和粘贴的副本会获得新 ID。绝不允许两个元素存储同一个 ID。存储了已被其他元素持有的 ID 的插入或更新在生效时会获得新 ID，因此请从生效后的元素中读回 ID。协作成对端的并发编辑可能会更改元素。编辑器读取函数将每个返回元素的 `id` 类型定为 `string`，而独立输入（`DocumentJSON`）和元素守卫（`isElementNode`）则保持 `id` 为可选。建议的 Enter 键在记录时会存储新元素的 ID，因此[预览与决定](/docs/authored-changes#configure-a-view)会显示该 ID。
+
+已使用当前 schema 的原始文档可以通过独立迁移边界接入：
+
+```ts
+import { migrateDocument } from 'platejs/migrations';
+import { createEditor } from 'platejs';
+
+export function createFromRawCurrent(rawCurrentDocument: unknown) {
+  const current = migrateDocument(rawCurrentDocument, {
+    migrations: EditorMigrations,
+    source: 'current',
+  }).output;
+
+  return createEditor({
+    plugins: EditorKit,
+    initialValue: current.document,
+  });
+}
+```
+
+当前准入策略会保留有效字符串 ID 并补充缺失的 ID。编辑器加载会为重复 ID 的后续副本赋予新 ID，并保留文档顺序中第一个元素上的 ID。`migrateDocument` 会拒绝两次包含同一 ID 的文档。在历史 schema 版本的迁移步骤中转换数值 ID、遗留属性名称和重复 ID，应用可以在该步骤中定义显式的冲突策略。
+
+#### 唯一属性 [#unique-properties]
+
+核心保留的元素 `id` 在所有根之间强制唯一。当两个相同的值意味着同一个复制的标识时，请使用 `unique: true` 声明应用自有的生成元素元数据：
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const AnchorPlugin = definePlugin({
+  key: 'anchor',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          anchorId: { kind: 'string' },
+        },
+      },
+      'anchor'
+    ),
+  ],
+});
+```
+
+未声明 `split` 规则的生成元素属性在拆分时会丢弃其值，因此后半部分会生成一个新值。声明 `split: "preserve"` 则改为复制该值。
+
+`unique` 会将 `copy` 和 `split` 设置为 `"drop"`。它要求提供生成器、`metadata` 角色、确切的键、非 set 类型的值、不依赖于位置的目标、`landing: "preserve"` 以及 `typeChange: "preserve-if-allowed"`。类型更改会保持元素留在原地。因此，当元素或根的内容准入了目标匹配的类型时，该内容准入的每种类型也必须匹配，包括 `unknown: "preserve"` 下的未声明类型。Schema 会拒绝任何其他声明并指出破坏规则的内容。唯一键只接受一个元素声明，因此 schema 也会拒绝来自任何插件对该键的第二次声明。持续返回已持有值的生成器会抛出包含该属性名称的错误。建议模式直接写入唯一值，不产生建议。当存储块重复了存储备用块所持有的值时，构建该备用块的决定会赋予其新值。添加或移除 `unique` 会更改 schema 指纹，因此对此不一致的编辑器绝不会共享协作房间，且保存的文档需要迁移步骤。编译后的 schema 契约携带 `storageRevision: 4`（对写入默认存储、保留元素 `id` 备用块以及 `contentRoots` 结构进行哈希），它以相同的方式更改指纹。
+
+通过 `byId(editor, id)`（或更新内部的 `byId(tx, id)`）根据其存储的 `id` 查找元素。
+
+```ts
+import { byId, removeNode, type Editor } from 'platejs';
+
+export function removeAnchor(editor: Editor, anchorId: string) {
+  const key = byId(editor, anchorId);
+
+  if (key) {
+    editor.update((tx) => removeNode(tx, key));
+  }
+}
+```
+
+### 导航反馈 [#navigation-feedback]
+
+Plate 的导航反馈插件可在目录跳转、脚注导航、搜索跳转以及自定义大纲移动后显示“你已定位至此”的反馈。
+
+导航反馈默认启用。要更改闪烁持续时间或关闭该插件，请在 `plugins` 中配置 `NavigationFeedbackPlugin`。配置后的插件将替换默认插件。
+
+#### 配置 [#configuration]
+
+```ts
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
+
+const editor = createEditor({
+  plugins: [
+    NavigationFeedbackPlugin.configure({ initialState: { duration: 1200 } }),
+  ],
 });
 ```
 
 <Callout type="note">
-  `NodeIdPlugin`（处理此功能）是核心插件的一部分，已自动包含。只有在需要自定义其默认行为时才需要指定`nodeId`选项。
+  `NavigationFeedbackPlugin` 是 React 编辑器默认配置的一部分。仅在更改其配置时才需将其列入 `plugins`。
 </Callout>
 
-#### 禁用节点ID
-
-如果不需要自动节点ID，可以禁用此功能：
+#### 禁用导航反馈 [#disabling-navigation-feedback]
 
 ```ts
-const editor = usePlateEditor({
-  // ... 其他插件和选项
-  nodeId: false, // 这将禁用NodeIdPlugin
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
+
+const editor = createEditor({
+  plugins: [NavigationFeedbackPlugin.configure({ enabled: false })],
 });
 ```
 
-禁用后，依赖节点ID的某些插件将无法正常工作。以下插件需要块ID才能工作：
+### 规范化 [#normalization]
 
-- **[块选择](/docs/block-selection)** - 需要ID来跟踪选中的块
-- **[块菜单](/docs/block-menu)** - 需要ID显示特定块的上下文菜单  
-- **[拖放](/docs/dnd)** - 使用ID在拖拽操作中识别块
-- **[表格](/docs/table)** - 依赖ID进行单元格选择
-- **[目录](/docs/toc)** - 需要标题ID进行导航和滚动
-- **[折叠](/docs/toggle)** - 使用ID跟踪哪些折叠项是打开/关闭的
-
-### 规范化
-
-控制编辑器是否在初始化时规范化其内容：
+`createEditor` 在创建时会根据编译后的 schema 验证并规范化 `initialValue`：
 
 ```ts
-const editor = createPlateEditor({
-  shouldNormalizeEditor: true,
+import { createEditor, type DocumentJSON } from 'platejs';
+
+export function createNormalizedEditor(initialValue: DocumentJSON) {
+  return createEditor({ initialValue });
+}
+```
+
+对于大型文档（如 playground 中的值），修复可能需要几十毫秒。
+
+### 初始选区 [#initial-selection]
+
+设置光标起始位置：
+
+```ts
+import { createEditor, point } from 'platejs';
+
+const editor = createEditor({
+  initialSelection: {
+    kind: 'text',
+    range: { anchor: point(0), focus: point(0) },
+  }, // or null for no caret
 });
 ```
 
-注意，对于大型文档（如playground值），规范化可能需要几十毫秒。
+起始光标不会聚焦编辑器。省略 `initialSelection` 可保留持久化 `initialValue` 中保存的光标。
 
-### 自动选择
+### 组件 [#components]
 
-配置编辑器自动选择范围：
+将每个组件绑定到其所属的插件描述符：
 
-```ts
-const editor = createPlateEditor({
-  autoSelect: 'end', // 或 'start'，或 true
+```tsx
+import {
+  createEditor,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+} from 'platejs/react';
+
+function CustomParagraphComponent(props: EditorElementProps) {
+  return <EditorElement {...props} as="p" />;
+}
+
+function CustomHeadingComponent(props: EditorElementProps) {
+  return <EditorElement {...props} as="h2" />;
+}
+
+const editor = createEditor({
+  plugins: [
+    ParagraphPlugin.configure({ component: CustomParagraphComponent }),
+    HeadingPlugin.configure({ component: CustomHeadingComponent }),
+  ],
 });
 ```
 
-这与自动聚焦不同：可以在不聚焦编辑器的情况下选择文本。
+### 配置插件 [#configure-plugins]
 
-### 组件覆盖
-
-覆盖插件的默认组件：
+当你的应用导入了目标时，可直接配置该描述符：
 
 ```ts
-const editor = createPlateEditor({
-  plugins: [HeadingPlugin],
-  components: {
-    [ParagraphPlugin.key]: CustomParagraphComponent,
-    [HeadingPlugin.key]: CustomHeadingComponent,
+import { createEditor, LinkPlugin } from 'platejs';
+
+const AppLinkPlugin = LinkPlugin.configure({
+  initialState: {
+    allowedSchemes: ['http', 'https'],
   },
 });
+
+const editor = createEditor({
+  plugins: [AppLinkPlugin],
+});
 ```
 
-### 插件覆盖
+### 弱对等端覆盖 [#weak-peer-overrides]
 
-覆盖特定插件配置：
+包插件可能需要在不导入目标包或不控制使用者 editor kit 的情况下适配另一个已安装的包：
 
 ```ts
-const editor = createPlateEditor({
-  plugins: [HeadingPlugin],
-  override: {
-    plugins: {
-      [ParagraphPlugin.key]: {
-        options: {
-          customOption: true,
-        },
-      },
+import { TrailingBlockPlugin, definePlugin } from 'platejs';
+
+const SingleBlockPlugin = definePlugin({
+  key: 'singleBlock',
+  build: () => [TrailingBlockPlugin.configure({ enabled: false })],
+});
+```
+
+该覆盖仅在安装了目标时生效；未安装的目标会被忽略。它不能更改 `name`、`dependencies`，也不能嵌套另一个 `override`。直接针对目标的配置优先级更高。
+
+### 替换依赖默认项 [#replace-dependency-defaults]
+
+一个完整的显式描述符可以替换同名的较低优先级核心或依赖定义。在单个插件数组内部，派生自同一编写插件的终结配置按顺序组合，后定义的值胜出。无关的插件和分化的编写分支不能共享相同的名称。
+
+```tsx
+import {
+  createEditor,
+  ParagraphPlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+} from 'platejs/react';
+
+function AppParagraphElement(props: EditorElementProps) {
+  return <EditorElement {...props} as="p" />;
+}
+
+const AppParagraphPlugin = ParagraphPlugin.configure({
+  component: AppParagraphElement,
+});
+
+const editor = createEditor({
+  plugins: [AppParagraphPlugin],
+});
+```
+
+## 类型化编辑器 [#typed-editor]
+
+`createEditor` 从安装的插件元组派生插件 API、读取、更新和 store。编辑器的文档类型为 `Value`。TypeScript 会根据 `Value` 检查 `initialValue`，且起始文档绝不会收窄编辑器的类型，因为文档在第一次编辑时就会发生变化。
+
+### 插件类型 [#plugins-type]
+
+```ts
+import { createEditor, LinkPlugin } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+import { tableInsertRow } from 'platejs/table';
+
+const AppKit = [TablePlugin, LinkPlugin] as const;
+const editor = createEditor({
+  plugins: AppKit,
+});
+
+// Usage
+editor.update((tx) => {
+  tableInsertRow(tx);
+});
+```
+
+### 值类型 [#value-type]
+
+无论 `initialValue` 包含什么内容，每个编辑器的文档类型都是 `Value`。当其他模块需要时，可以使用 `typeof editor` 或工厂函数的 `ReturnType` 命名编辑器类型。
+
+```ts
+import { createEditor, LinkPlugin } from "platejs";
+import { TablePlugin } from "platejs/table";
+
+const AppKit = [TablePlugin, LinkPlugin] as const;
+
+const editor = createEditor({
+  plugins: AppKit,
+  initialValue: [
+    {
+      type: "paragraph",
+      children: [{ text: "Hello, EditorRoot!" }],
     },
-  },
+  ],
 });
+
+export type MyEditor = typeof editor;
 ```
 
-### 禁用插件
-
-禁用特定插件：
+根据插件读取节点以获取其精确类型：
 
 ```ts
-const editor = createPlateEditor({
-  plugins: [HeadingPlugin, ListPlugin],
-  override: {
-    enabled: {
-      [HistoryPlugin.key]: false,
-    },
-  },
-});
+import { isElementNode, pluginElementType, span } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+
+const tableType = pluginElementType(editor, TablePlugin);
+const table = [...editor.doc.nodes(span(0, editor.doc.size()))].find(
+  ([, , node]) => isElementNode(node) && node.type === tableType
+)?.[2];
 ```
 
-### 覆盖插件
+接收此编辑器的辅助函数使用 `MyEditor`。仅需要核心 API 的辅助函数则使用来自 `platejs/react` 的普通 `Editor`。为了在整个插件图谱中获得单个精确的递归 `Value`，请在存储和协作边界处使用来自[精确生成的编辑器类型](#exact-generated-editor-types)的生成类型。
 
-可以通过添加具有相同键的插件来覆盖核心插件或先前定义的插件。最后一个具有给定键的插件将生效：
+组件从上下文中读取当前编辑器，并通过独立辅助函数查询已安装的插件，而无需重复其插件元组：
 
 ```ts
-const CustomParagraphPlugin = createPlatePlugin({
-  key: 'p',
-  // 自定义实现
-});
+import { hasPlugin, pluginElementType, pluginOptions } from "platejs";
+import { useEditor } from "platejs/react";
+import { TablePlugin } from "platejs/table";
 
-const editor = createPlateEditor({
-  plugins: [CustomParagraphPlugin],
-});
+const editor = useEditor();
+const installed = hasPlugin(editor, TablePlugin);
+const tableType = pluginElementType(editor, TablePlugin);
+const tableOpts = pluginOptions(editor, TablePlugin);
 ```
 
-### 根插件
-
-从根插件可以配置任何插件：
-
-```ts
-const editor = createPlateEditor({
-  plugins: [HeadingPlugin],
-  rootPlugin: (plugin) =>
-    plugin.configurePlugin(LengthPlugin, {
-    options: {
-        maxLength: 100,
-      },
-    }),
-});
-```
-
-## 类型化编辑器
-
-`createPlateEditor`会根据传递的值和插件自动推断编辑器的类型。要显式创建类型，可以使用泛型：
-
-### 插件类型
-
-```ts
-const editor = createPlateEditor<Value, typeof TablePlugin | typeof LinkPlugin>({
-  plugins: [TablePlugin, LinkPlugin],
-});
-
-// 使用
-editor.tf.insert.tableRow()
-```
-
-### 值类型
-
-对于更复杂的编辑器，可以在单独的文件中定义类型（例如`plate-types.ts`）：
-
-```ts
-import type { TElement, TText } from 'platejs';
-import type { TPlateEditor } from 'platejs/react';
-
-// 定义自定义元素类型
-interface ParagraphElement extends TElement {
-  align?: 'left' | 'center' | 'right' | 'justify';
-  children: RichText[];
-  type: typeof ParagraphPlugin.key;
-}
-
-interface ImageElement extends TElement {
-  children: [{ text: '' }]
-  type: typeof ImagePlugin.key;
-  url: string;
-}
-
-// 定义自定义文本类型
-interface FormattedText extends TText {
-  bold?: boolean;
-  italic?: boolean;
-}
-
-export type MyRootBlock = ParagraphElement | ImageElement;
-
-// 定义编辑器的值类型
-export type MyValue = MyRootBlock[];
-
-// 定义自定义编辑器类型
-export type MyEditor = TPlateEditor<MyValue, typeof TablePlugin | typeof LinkPlugin>;
-
-export const useMyEditorRef = () => useEditorRef<MyEditor>();
-
-// 使用
-const value: MyValue = [{
-  type: 'p',
-  children: [{ text: '你好，Plate!' }],
-}]
-
-const editorInferred = createPlateEditor({
-  plugins: [TablePlugin, LinkPlugin],
-  value,
-});
-
-// 或 
-const editorExplicit = createPlateEditor<MyValue, typeof TablePlugin | typeof LinkPlugin>({
-  plugins: [TablePlugin, LinkPlugin],
-  value,
-});
-```
+当组件需要插件状态或配置时，将 `hasPlugin`、`pluginOptions`、`pluginElementType`、`getPluginStore` 和 `facet` 与 `useEditor()` 配合使用。生成的应用类型仅保留在显式的静态边界处。

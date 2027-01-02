@@ -1,0 +1,134 @@
+---
+title: Decorations and annotations
+description: Paint transient ranges and retain application-owned range identities.
+---
+
+Use decorations for transient text paint and annotations for ranges with durable identity.
+
+## Decorate text
+
+The [Find plugin](/docs/find) supplies search ranges and refreshes them as the query or document changes. Configure its appearance on the owning plugin:
+
+```tsx title="search-editor.tsx" showLineNumbers
+import { FindPlugin, findSearch } from 'platejs';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+
+export function SearchEditor() {
+  const editor = useCreateEditor({ plugins: [FindPlugin] });
+
+  return (
+    <EditorRoot editor={editor}>
+      <input
+        aria-label="Find text"
+        onChange={(event) => findSearch(editor, event.target.value)}
+      />
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+Plate collects decoration sources from installed plugins via `decoration(...)`. Keep view paint on plugin decoration sources or a scoped decorator registered with `registerScopeDecorator(scope, source)`.
+
+The [Live Markdown plugin](/docs/live-markdown) uses non-atomic inline `replace` parts (`atomic: false`) and `mark` parts to hide and reveal Markdown syntax delimiters as the caret moves. The [Preview Markdown demo](/blocks/preview-markdown-demo) shows a smaller custom source that keeps markers visible. The [Linting plugin](/docs/lint) paints rule findings with `HighlightPart` and refreshes affected blocks when a late server reply changes them.
+
+## Custom sources
+
+Register a `DecorationSource` inside `definePlugin({ build })` with `decoration({ pluginKey, ... })`. Choose the narrowest lane for what your source reads:
+
+- `block(node, view)`: Computes `BlockPart` items (`DOMPart` or `HighlightPart`) from one block alone. Offsets (`from`, `to`, `at`) count from the start of the block's content. Add `isPaint: true` when `block` returns only `HighlightPart` items so off-screen blocks are skipped. With `isPaint`, add `isActive(editor)` when the source often has nothing to highlight, such as a search without a query. While it returns `false` for every source, the view does not measure the page. Call `refresh` from `observe` when its result changes.
+- `container: { types, decorate(node, view) }`: Computes `BlockPart` lists for each child of a matching container element when a line depends on earlier lines, such as code syntax highlighting.
+- `nodes(state, view)`: Computes `[nodeKey, DOMPart]` pairs from the whole `EditorState` and `DecorationContext` (`{ editor, scope, readOnly, visible }`). Use `cutRange(state, range)` to split a document `Span` into `[block, from, to]` slices.
+- `ranges(editor)`: Returns a `RangeLayer<HighlightLook>` for highlight ranges that track edits automatically, such as comments or pins.
+- `folds(state, scope)`: Returns `FoldSpec` items (`{ key, range, atomic? }`) that collapse blocks or text spans.
+- `selections(state, scope)`: Returns `SelectionLook` items (`{ key, range, channel, visibility?, print? }`) for secondary selections.
+- `overlays(state, scope)`: Returns `OverItem` entries drawn over text (carets, whole blocks, or custom-colored selections with `data-over="caret | range | box"`). For imperative view overlays, call `mounted.drawOver(() => items)` on a `Mounted` view.
+- `observe({ editor, scope, id, refresh })`: Subscribes to external changes and returns a cleanup function. Call `refresh(blocks)` or `refresh(null)` to invalidate `block` and `container` lanes, or `refresh([])` to invalidate `nodes`, `folds`, and `selections`. Static rendering reads sources without subscribing.
+
+```tsx title="highlight-plugin.ts" showLineNumbers
+import {
+  type HighlightPart,
+  decoration,
+  definePlugin,
+} from 'platejs';
+
+export const TodoHighlightPlugin = definePlugin({
+  key: 'todoHighlight',
+  build: () => [
+    decoration({
+      isPaint: true,
+      pluginKey: 'todoHighlight',
+      block: (node) => {
+        const parts: HighlightPart[] = [];
+        let offset = 0;
+
+        for (const child of node.children) {
+          if (typeof child.text === 'string') {
+            const index = child.text.indexOf('TODO');
+            if (index !== -1) {
+              parts.push({
+                channel: 'find',
+                from: offset + index,
+                kind: 'highlight',
+                to: offset + index + 4,
+              });
+            }
+            offset += child.text.length;
+          }
+        }
+
+        return parts;
+      },
+    }),
+  ],
+});
+```
+
+`DOMPart` supports four structural kinds: `mark` (`{ kind: 'mark', from, to, spec, all? }`), `node` (`{ kind: 'node', class?, attrs? }`), `widget` (`{ kind: 'widget', at, key, block? }`), and `replace` (`{ kind: 'replace', from, to, key, atomic?, block? }`). Block widgets (`block: true`) attach to top-level blocks with `at: 0` (before) or `at: 1` (after).
+
+### Styling highlights
+
+`HighlightPart` and `RangeLayer` paint through CSS Custom Highlights without inserting DOM elements. Style channels with `::highlight(editor-<channel>)` (`editor-find`, `editor-find-active`, `editor-comment`, `editor-lint-error`, `editor-secondary`, and so on). Default styles live in `@layer platejs`, so any unlayered rule overrides them.
+
+In print and static output, comments, suggestions, and any `HighlightLook` with `print` (`'mark' | 'ins' | 'del'`) render semantic elements with `data-highlight="<channel>"` and space-separated URI-encoded IDs in `data-highlight-key`. All other highlights are omitted in print and static HTML. Views in Review Accessibility Mode or in browsers without CSS Custom Highlights also render `<mark data-highlight="<channel>" data-highlight-key="...">` elements live.
+
+A static render of another document (`EditorStatic`'s `document`) reads that document through the context editor. Annotation ranges appear only on nodes the rendered document shares with the editor. Session-only state, such as remote cursors, search matches, and authored changes, shows nothing there.
+
+Whole-element reactive paint uses `reactRenderFacet` (`useAttributes`). Keep per-node `inject(...)` and attribute callbacks free of hooks.
+
+## Annotations
+
+Attach durable IDs and application data to retained anchors (`editor.anchor`) or a `RangeLayer<HighlightLook>` supplied through a plugin's `ranges` lane. Track moved anchors with `commit.changed.anchors()` in `editor.subscribeCommit`, or use the [Comments plugin](/docs/comment) for managed threads and attachments.
+
+Query, navigate, and announce painted highlights from `platejs/dom` (types `AnnotationEntry` and `AnnotationHit` import from `platejs`):
+
+- `annotationsAt(mounted, at, channels?)`: Returns `AnnotationHit[]` at a document `Point`, topmost first.
+- `hitTest(mounted, x, y, channels?)`: Returns `{ point, annotations }` at screen coordinates, or `null`.
+- `observeAnnotationHover(mounted, hear, channels?)`: Subscribes to pointer hover changes over highlights (at most once per frame) and returns a cleanup function.
+- `listAnnotations(mounted, channels?)`: Returns `readonly AnnotationEntry[]` (`{ source, key, channel, range, ranges, text }`) in reading order across the mounted root.
+- `nextAnnotation(mounted, delta, channels?)`: Moves the selection to the start of the next (`1`) or previous (`-1`) annotation in reading order and reveals it, returning the `AnnotationEntry` or `null`.
+- `announceAnnotations(mounted, options?)`: Mounts a debounced, deduplicated `aria-live="polite"` announcer behind the host that speaks when the caret enters an annotation while the editor is focused. Returns a cleanup function.
+- `setReviewAccessibilityMode(mounted, enabled)` / `isReviewAccessibilityMode(mounted)`: Switches a mounted view live between zero-DOM CSS Custom Highlights and semantic `<mark>` / `<ins>` / `<del>` elements with `data-highlight` and `data-highlight-key` so screen readers expose every highlight directly. `PlateView` also accepts an initial `reviewAccessibilityMode` prop.
+
+`DiscussionKit` and `FloatingDiscussionKit` wire keyboard accessibility shortcuts and the caret-entry live announcer by default:
+
+- `Alt+F8` / `Shift+Alt+F8`: Cycle to the next or previous annotation across comments, review suggestions, and diagnostics.
+- `Alt+C`: Open and focus the active thread or diagnostic popover for the annotation at the caret.
+- `Escape`: Close the active popover, margin card, or annotations dialog and return focus to the editor caret.
+- **All comments** (`AllCommentsButton`): Includes a keyboard-operable **Annotations** reading-order list (`Enter` jumps and activates) and a **Review accessibility mode** switch.
+
+Document content stays in nodes, named roots, and document metadata. Decoration
+ranges and selection geometry are view data. Keep annotations in their
+application-owned store, and resolve their ranges through each anchor in the
+exact mounted view. See the [Pins demo](/blocks/pins-demo) for an out-of-band
+reading-highlight and agent-citation kit built on `TextQuoteAnchor`,
+`editor.anchor`, `RangeLayer`, and `decoration`, and [React Hooks](/docs/api/react-hooks)
+for exact hook contracts.
+
+## Pro and Business
+
+Production review and citation workflows compose on top of these MIT primitives:
+
+- [`@plate-pro/deep-research`](/docs/pro/slices/deep-research): grounded citations and source provenance over live documents.
+- [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines): clause playbooks and markup re-anchoring across `.docx` round-trips.
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`plate verify`](/docs/business/verify): spanning-anchor comment redaction (`comment-governance`), author pin stripping on share/remix (`artifact-ux-share-remix-security`), and snippet-verified citations. See [Pricing](/pricing).

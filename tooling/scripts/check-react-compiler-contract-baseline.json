@@ -1,0 +1,96 @@
+{
+  "react-compiler-bailout": {
+    "apps/www/src/registry/components/editor/agent-chat.tsx": [
+      "const rawInput = isRecord(toolCall.input) ? toolCall.input : {};"
+    ],
+    "apps/www/src/registry/components/editor/ai-block.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/board.tsx": [
+      "`Copied the board as ${format === 'png' ? 'a PNG' : 'an SVG'}.`"
+    ],
+    "apps/www/src/registry/components/editor/code-block-container.tsx": [
+      "typeof value === 'function' ? value() : value"
+    ],
+    "apps/www/src/registry/components/editor/comment-composer.tsx": [
+      "try {",
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/comment.tsx": ["try {", "try {"],
+    "apps/www/src/registry/components/editor/database-board-dnd.ts": [
+      "next?.columnKey !== target?.columnKey ||"
+    ],
+    "apps/www/src/registry/components/editor/deck-presenter.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/deck-workbench.tsx": [
+      "try {",
+      "try {",
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/deep-research.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/diff.tsx": [
+      "? pickedChange?.comparisonId === comparison?.id &&"
+    ],
+    "apps/www/src/registry/components/editor/discussion-panel-model.tsx": [
+      "onCreated?.(result.value, token);"
+    ],
+    "apps/www/src/registry/components/editor/doc-audio.tsx": [
+      "observedSpeaking ||= synth.speaking;",
+      "observedSpeaking ||= synth.speaking;",
+      "playCueStep(list, index + 1, nextSpeed, runId);",
+      "playCueStep(list, index + 1, nextSpeed, runId);",
+      "throw new Error(`Audio caption fetch failed (${vttRes.status})`);",
+      "throw new Error(`Audio stream fetch failed (${audioRes.status})`);"
+    ],
+    "apps/www/src/registry/components/editor/doc-share-dialog.tsx": [
+      "errorKey = input.targetActorId",
+      "throw new Error('This editor does not have suggestions enabled.');",
+      "try {",
+      "try {",
+      "try {",
+      "try {",
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/emailpress.tsx": [
+      "mode === 'web' ? compiled.web.html : compiled.email.html"
+    ],
+    "apps/www/src/registry/components/editor/floating-popover.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/format-blocks.tsx": ["count > 0"],
+    "apps/www/src/registry/components/editor/gitsync.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/ink-dock.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/page-ruler.tsx": [
+      "event.currentTarget.setPointerCapture?.(event.pointerId);",
+      "event.currentTarget.setPointerCapture?.(event.pointerId);"
+    ],
+    "apps/www/src/registry/components/editor/page-setup-dialog.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/procedure-runner.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/records-autofill-views.tsx": [
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/records.tsx": [
+      "next?.col === previous?.col && next?.row === previous?.row,"
+    ],
+    "apps/www/src/registry/components/editor/sync-review.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/sync-status-indicator.tsx": [
+      "try {",
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/synced-block.tsx": ["try {"],
+    "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx": [
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/workspace-ai-panels.tsx": [
+      "grantTtlMs = 14 * 24 * 60 * 60 * 1000,"
+    ],
+    "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx": [
+      "try {"
+    ],
+    "apps/www/src/registry/components/editor/workspace-query-bar.tsx": [
+      "try {"
+    ],
+    "apps/www/src/registry/hooks/use-floating-rect.ts": [
+      "get contextElement() {"
+    ],
+    "apps/www/src/registry/hooks/use-visible-anchor.ts": [
+      "get contextElement() {"
+    ]
+  },
+  "render-state-read": {}
+}

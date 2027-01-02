@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 
 import { getRegistryChangelogIndex } from '@/lib/registry-changelog';
 
-export const dynamic = 'force-static';
-
 export function GET() {
-  return NextResponse.json(getRegistryChangelogIndex());
+  return NextResponse.json(getRegistryChangelogIndex(), {
+    headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+  });
 }

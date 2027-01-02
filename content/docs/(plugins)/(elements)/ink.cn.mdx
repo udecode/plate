@@ -1,0 +1,441 @@
+---
+title: Ink
+description: 在文本和多媒体上绘制手写墨迹，并向文档智能体发送批注。
+---
+
+<ComponentPreview name="ink-demo" caption="Watch hand-drawn circles, underlines, highlights, and margin marks reflow live, drag the column edge, or click Send to turn ink into AI suggestions." />
+
+打开 [全页面 Ink 演示](/blocks/ink-demo) 即可体验实时自动重排（可从工具栏暂停或恢复，或拖动虚线分栏边缘）、在文本和多媒体上方绘制、直线吸附（按住 `Shift` 或停顿）、混合荧光笔、触控笔橡皮擦末端擦除、原子化删除与撤销，以及一键发送至 `AgentChat` 并支持本地持久化。该演示将文档与评论线程保存在同一个本地存储键下。向智能体发送墨迹前，请先在 Settings 中配置 AI Gateway API 密钥（或在服务器端配置 `AI_GATEWAY_API_KEY`）。
+
+探索基于 `InkPlugin` 构建的兄弟 Ink 演示：
+
+- [PenGPT 笔记本](/blocks/pengpt-demo)：添加横线纸 `PenSheetPlugin` 画布，并在浏览器 Web Worker 中运行 6 MB 的手写模型。
+- [墨迹手势触发操作](/blocks/ink-gestures-demo)：将划除、垂直分割和圈选短语转化为带跟踪的行内建议。
+- [涂黑遮盖标记](/blocks/blackout-redaction-demo)：拖动不透明标记遮盖敏感文本，并切换净化后的客户端视图。
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 底部浮动 `InkDock`：提供钢笔（Pen）、荧光笔（Highlighter）、橡皮擦（Eraser）和套索（Lasso）工具，Okabe-Ito 色盲友好型调色板与自适应 `"Ink"`（`currentColor`）色块、自定义拾色器、非阻塞粗细与 **Finger draws**（手指绘制）弹出面板、针对已处理墨迹的 3 态 **Dim**（暗化）切换（`hide`、`dim`、`show`）、带轮次跟踪和 `"Sent"` 反馈的一键作者级 **Send** 按钮、可选的宿主注册 **Approve** 按钮（`registerInkApproveHandler`）以及折叠切换。画笔颜色和粗细按编辑器持久化保留，而工具状态则随每个挂载视图独立保留。
+- 位于钢笔下方的独立荧光笔图层（`--ink-highlight-blend`：浅色模式下为 `multiply`，深色模式下为 `screen`），使文本保持清晰可读，且荧光笔在高亮块、代码块和图片上方依然可见。
+- 橡皮擦圆环（`[data-ink-eraser-ring]`）与暗化预览（`[data-ink-erasing="true"]`），在 `pointerup` 时作为一个撤销步骤提交，并在 `pointercancel` 时取消。触控笔的橡皮擦末端（`button === 5` 或 `buttons & 32`）可在任意工具激活时执行擦除。除非开启 **Finger draws**，否则手指操作默认为滚动页面；当触控笔落笔时会终止当前手指绘制的笔画。在绘图开启期间，文本不响应输入、选择或拖拽，而 `[data-ink-passthrough]` 评审控件仍保持可点击。
+- 墨迹直接存储在文档本身中（记录在 `ink-marks`、`ink-copies`、`ink-places`、`ink-digitized` 和 `ink-rounds` 记录集中），因此在刷新后依然存在并可在用户间同步。
+- 笔迹在书写、换行、缩放以及调整多媒体大小时会始终跟随对应词语。[笔迹如何跟随文本](#how-marks-follow-text) 列出了每种笔迹的行为机制。
+- 支持使用 `platejs/ink/export` 中的 `InkExportPlugin` 导出静态 HTML 和 Word，无需 DOM 或 canvas。
+- 借助 `platejs/ink/ai` 中的 `InkAIPlugin`，智能体工具可读取墨迹并将其标记为已处理。点击一次 **Send** 即可记录轮次并将标记段落及其文本作为图片发送。修改方案会以内联建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`）的形式呈现。
+
+</PackageInfo>
+
+## Kit 用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+`InkKit` 配置带有墨迹 UI 的 `InkPlugin`，并安装绘图和可见性工具栏控件。
+
+<ComponentSource name="ink" />
+
+- `InkKit`（`ink.tsx`）：通过 `slotFacet` 为 `InkContent` 连接各工具的 `--ink-cursor` SVG 光标以及浅色/深色 `--ink-highlight-blend` 类，并通过 `slotView('afterEditable', InkDock)` 挂载 `InkDock`。
+- `DrawToolbarButton`（`draw-toolbar-button.tsx`）：一键工具栏切换按钮，使用上次的工具和该编辑器记忆的画笔首选项开启绘图，在只读视图和 Authored Preview 下禁用。
+- `InkSwitchToolbarButton`（`ink-switch-toolbar-button.tsx`）：墨迹可见性菜单，包含 **Hide ink**、3 态 **Addressed ink** 选择器（`Hide`、`Dim`、`Show`）以及需二次确认的 **Drop digitized ink** 操作。
+- `InkDock`（`ink-dock.tsx`）：脱离文档流的底部浮动面板，包含钢笔、荧光笔、橡皮擦和套索，Okabe-Ito + 自适应 `"Ink"` 色块，自定义拾色器，非阻塞粗细与 **Finger draws** 弹出菜单，已处理墨迹的 3 态 **Dim** 切换，一键作者级 **Send** 触发器（在宿主注册 `registerInkSendHandler` 时显示），可选的 **Approve** 触发器（在宿主注册 `registerInkApproveHandler` 时显示），折叠切换，完成退出按钮，以及上下文套索操作（计数、**Send**、**Delete**、**Bring back** 和清除选择）。
+
+### 添加 kit [#add-kit]
+
+将 `InkKit` 与编辑器插件一同挂载。如需 **Send** 功能，请添加 `InkAIPlugin` 并将 `registerInkSendHandler` 连接到 `AgentChat`（它通过该插件的工具读取墨迹）。然后将墨迹控件放置在 `EditorRoot` 下方的工具栏中。
+
+```tsx
+'use client';
+
+import { InkAIPlugin } from 'platejs/ink/ai';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
+
+import {
+  AgentChat,
+  type AgentChatInkRequest,
+} from '@/components/editor/agent-chat';
+import { DrawToolbarButton } from '@/components/editor/draw-toolbar-button';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/components/editor/editor';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import {
+  FixedToolbarButtons,
+  FixedToolbarPlugin,
+} from '@/components/editor/fixed-toolbar-buttons';
+import { InkKit } from '@/components/editor/ink';
+import { registerInkSendHandler } from '@/components/editor/ink-dock';
+import { InkSwitchToolbarButton } from '@/components/editor/ink-switch-toolbar-button';
+import { EditorKit } from '@/components/editor/plugins';
+
+const InkEditorKit = [
+  ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
+  ...InkKit,
+  InkAIPlugin,
+];
+
+export function InkEditor() {
+  const editor = useCreateEditor({
+    plugins: InkEditorKit,
+  });
+  const [chatOpen, setChatOpen] = React.useState(false);
+  const [pendingInkRequest, setPendingInkRequest] =
+    React.useState<AgentChatInkRequest | null>(null);
+  const nextIdRef = React.useRef(1);
+
+  React.useEffect(
+    () =>
+      registerInkSendHandler(editor, (request) => {
+        const id = nextIdRef.current;
+
+        nextIdRef.current += 1;
+        setPendingInkRequest({ id, ...request });
+      }),
+    [editor]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <div className="relative flex h-[650px] min-w-0">
+        <EditorFrame className="min-w-0 flex-1">
+          <FixedToolbar>
+            <FixedToolbarButtons>
+              <DrawToolbarButton />
+              <InkSwitchToolbarButton />
+            </FixedToolbarButtons>
+          </FixedToolbar>
+          <EditorContainer>
+            <Editor />
+          </EditorContainer>
+        </EditorFrame>
+        {(chatOpen || pendingInkRequest !== null) && (
+          <AgentChat
+            className={
+              chatOpen
+                ? 'w-80 shrink-0 border-s'
+                : 'pointer-events-none invisible absolute inset-y-0 end-0 z-20 w-80 shrink-0 border-s'
+            }
+            onClose={() => {
+              setChatOpen(false);
+              setPendingInkRequest(null);
+            }}
+            onInkRequestHandled={(id) => {
+              setChatOpen(true);
+              setPendingInkRequest((cur) => (cur?.id === id ? null : cur));
+            }}
+            pendingInkRequest={pendingInkRequest}
+          />
+        )}
+      </div>
+    </EditorRoot>
+  );
+}
+```
+
+### 为智能体轮次启用 `/api/ai/command` [#enable-apiaicommand-for-agent-turns]
+
+`AgentChat` 通过共享的 `/api/ai/command` 路由（`mode: 'agent'`）发送墨迹轮次和智能体工具调用。对于任何 `*_read_ink` 工具结果，`/api/ai/command` 会在将返回的 `inkOnText` 和 `inkAlone` PNG 数据 URL 转发给模型之前，将其转换为多模态文件部分。
+
+</Steps>
+
+## 向文档智能体发送墨迹 [#sending-ink-to-the-document-agent]
+
+### 智能体接收到的内容 [#what-the-agent-receives]
+
+当你在 `InkDock` 上点击 **Send**（或使用套索选中笔迹并点击 **Send**）时，`AgentChat` 会对当前活动编辑器执行其受限的 `<prefix>_read_ink` 工具，并发布带有 `tool: 'read_ink'` 的在线状态元数据，因此在读取和回答该轮次时，`AiCaret` 和 `RemoteCursorOverlay` 会显示 `Reviewing ink`。
+
+- **策略受限：** 只有当智能体的透视范围包含笔迹所在的每个块以及笔迹自身的记录时，智能体才能看到该笔迹。图片和视频块上的墨迹会随同文本上的墨迹一同传递。
+- **两个 PNG 视图加结构化上下文：** 一次读取最多返回 6 个段落。每个段落均包含 `inkOnText`（叠加在文本上的笔画）和 `inkAlone`（仅笔画），绘制在页面显示的行上，并附带 `blockId`、块 `revision`、`text`、带编号的 `words`、`marks`、`clusters`、像素 `boxes` 以及内联空节点的标签。`maxSide` 默认为 1600 像素。在没有页面的情况下（例如在服务器上），每个段落会使用 SVG 代替 PNG。
+- **非阻塞回复：** 在智能体响应期间，编辑器仍保持可交互状态。文本编辑以内嵌建议呈现（`editor_edit`），手写笔记和问题以锚定评论呈现（`editor_comment`，可选的 `question` 元数据渲染在 `comment.tsx` 的第一个回答上方），而 `editor_set_ink_digitized` 在检查 `expectedRevisions` 后将已处理的笔迹暗化，确保绝不会无感知地覆盖用户的编辑操作。
+
+### 暗化墨迹、召回与拒绝的建议 [#dimmed-ink-bring-back-and-rejected-suggestions]
+
+- **暗化上下文：** 点击 **Send** 会将已数字化可见性切换为 `'dim'`，使已处理的笔迹以 30% 不透明度保留在行内建议和评论旁。随时在 `InkDock` 上循环切换 **Dim**（或在 `InkSwitchToolbarButton` 中选择 `Hide`、`Dim` 或 `Show`），以隐藏、暗化或以全不透明度显示已处理的墨迹。
+- **恢复笔迹：** 用套索选中暗化的笔迹时会显示 **Bring back**（召回），以便在一个撤销步骤内将它们重新标记为未处理。当通过 `changeIds` 关联的每个建议均被拒绝（且没有关联的评论 `threadIds`）时，该笔迹重新计为未完成并以全不透明度显示。
+
+## 持久化与兼容性 [#persistence-and-compatibility]
+
+### 统一的文档与评论持久化 [#unified-document-and-comment-persistence]
+
+墨迹存储在 Plate 文档值的记录存储（record store）中。当你的应用支持手写评论或 AI 回复时，请将文档值与 `CommentsPlugin` 状态（`{ document, comments: { anchors, threads } }`）一起持久化，这样刷新后就不会出现缺少对应墨迹的孤立评论。
+
+### 记录集 [#records]
+
+| 记录集 | 存储内容 |
+| --- | --- |
+| `ink-marks` | 每处笔迹由作者绘制时的原始形态：笔、采样点、作者以及其下方的词语或多媒体。 |
+| `ink-copies` | 有人在块上绘制时，该块的文本和行框状态。相同文本上的多处笔迹共享一份副本。 |
+| `ink-places` | 当编辑将其词语移动到另一个块后，该笔迹所处的位置。 |
+| `ink-digitized` | 哪些笔迹已被处理及其处理方式。 |
+| `ink-rounds` | 已发送以获取答复或审批的笔迹轮次。 |
+
+凡是对文档进行脱敏处理的地方，都需对 `ink-copies` 进行脱敏，因为它保存了文档文本。对 `ink-marks` 和 `ink-places` 也要做同样的处理：脱敏掉其引用的副本后，这些笔迹就无法被绘制。只读权限的用户不需要 `ink-places`（其中记录了笔迹曾经存在过的每一个块）。向他们发送 `foldInkPlaces(records)` 即可，其中每处笔迹直接依附在当前的词语上。
+
+### 清除已数字化墨迹 [#dropping-digitized-ink]
+
+已被处理的笔迹仍保留在文档中，因此在刷新后 **Dim** 和 **Bring back** 依然有效。若要彻底删除它们，请调用 `inkDropDigitized`（或从 `InkSwitchToolbarButton` 中选择 **Drop digitized ink**）：
+
+```ts
+import { inkDropDigitized } from 'platejs/ink';
+
+inkDropDigitized(editor);
+```
+
+传入笔迹 ID 数组作为第二个参数可仅删除指定的笔迹。未处理的笔迹和未知的 ID 将保持原样；当某一轮次的最后一处笔迹被移除时，该轮次也会被清除。撤销操作可将笔迹恢复。没有任何笔迹引用的已存副本将在具备写入权限的编辑器下次打开文档时被删除。
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装 [#installation-1]
+
+```bash
+npm install platejs
+```
+
+### 添加插件 [#add-plugins]
+
+安装 `InkPlugin` 并将 `InkContent` 提供给 `slotFacet`。请将 Editable 放置在一个定位祖先容器中，该容器包含 Editable 及其边距，以便 `InkContent` 能在文本和侧边距上方对齐。
+
+```tsx
+'use client';
+
+import { provide, slotFacet } from 'platejs';
+import { InkContent } from 'platejs/ink/react';
+import { InkPlugin } from 'platejs/ink';
+import { EditorRoot, useCreateEditor, type SlotProps } from 'platejs/react';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+
+export function HeadlessInkEditor() {
+  const editor = useCreateEditor({
+    plugins: [
+      InkPlugin,
+      provide(slotFacet, (props: SlotProps) => <InkContent {...props} />, {
+        precedence: 'lowest',
+      }),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorRoot>
+  );
+}
+```
+
+如果需要浮动面板和套索操作栏，请使用 `slotView('afterEditable', InkDock)` 挂载 `InkDock`。
+
+</Steps>
+
+## 笔迹如何跟随文本 [#how-marks-follow-text]
+
+Ink 会保留笔迹绘制时的原始形态。只有沿文本方向绘制的线条才会随文本弯曲折行。
+
+| 笔迹类型 | 当文本移动或折行时的行为 |
+| --- | --- |
+| 下划线、删除线或高亮 | 跟随对应的词语，并在词语换行处断开。 |
+| 边距垂线 | 随旁边的文本行一同拉伸。 |
+| 边距批注 | 随最近的文本行移动，并保持在墨迹图层内。 |
+| 圈选、箭头或文本上的批注 | 随对应的词语移动，并按其字号缩放。当词语断行分散时，整体保留在首个词语处并以 `0.35` 不透明度显示（`data-ink-drifted="true"`），在词语重新契合时恢复全不透明度。 |
+| 多媒体上的墨迹 | 随图片、视频或其他 void 块一同缩放。 |
+
+将带有标记的词语移动到另一个块的编辑操作，会在同一撤销步骤中移动它们的墨迹。删除词语会同时删除对应的墨迹，撤销可同时恢复二者。在建议模式（Suggesting mode）下，当接受移动词语的建议时，墨迹会随之移动。块必须拥有 `id` 才能承载墨迹。
+
+## 通过代码添加笔迹 [#add-a-mark-from-code]
+
+`inkAdd` 接收笔画以及其下方的块排版信息：文本、行框和笔迹覆盖的词语。坐标使用 CSS 像素表示。
+
+```ts
+import { inkAdd } from 'platejs/ink';
+
+const id = inkAdd(editor, {
+  at: Date.now(),
+  blocks: [
+    {
+      block: 'p-1',
+      height: 24,
+      left: 0,
+      lines: [{ end: 12, height: 24, left: 0, top: 0, width: 96 }],
+      runs: [{ end: 6, left: 0, start: 0, width: 48 }],
+      text: 'Review this.',
+      top: 0,
+      width: 320,
+    },
+  ],
+  brush: { color: '#ef4444', opacity: 1, size: 3 },
+  direction: 'ltr',
+  samples: [
+    [0, 22, 0.5, 0],
+    [48, 22, 0.5, 120],
+  ],
+});
+
+if (id === null) {
+  console.warn('The document refused the mark.');
+}
+```
+
+`inkAdd` 返回新笔迹的 ID；当编辑器拒绝更改时返回 `null`。包含无效字段的笔迹会抛出 `TypeError`。在 `editor.update` 内，可传入事务对象代替编辑器，将笔迹添加到该次变更中。
+
+## 导出墨迹 [#export-ink]
+
+当导出的编辑器插件中包含 `InkExportPlugin` 时，静态 HTML 和 Word 导出将会绘制墨迹。
+
+```tsx
+import { createEditor, ParagraphPlugin } from 'platejs';
+import { exportDocx } from 'platejs/docx';
+import { InkPlugin } from 'platejs/ink';
+import { InkExportPlugin } from 'platejs/ink/export';
+import { renderStaticHtml } from 'platejs/static';
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, InkPlugin, InkExportPlugin],
+});
+
+const { data } = await renderStaticHtml(editor, { includeInk: true });
+const word = await exportDocx(editor, { includeInk: true, projection: 'proposed', });
+```
+
+- 除非 `includeInk` 为 `true`，否则 `renderStaticHtml` 会忽略墨迹。墨迹覆盖在其对应的块上方，而 HTML 中不存在的块上的墨迹会被置于末尾的独立区域中。该函数需要传入文档或编辑器，因为普通节点列表不包含记录集。
+- `exportDocx` 将墨迹作为图片插入到对应块的下方。配置了 `InkExportPlugin` 的编辑器默认会导出墨迹，设置 `includeInk: false` 则不导出。对于文档值，需传入 `includeInk: true` 并在 `plugins` 中列出该插件。
+- 若设置了 `includeInk: true` 却未引入 `InkExportPlugin`，二者均会抛出错误。
+
+## 键盘与指针 [#keyboard-and-pointer]
+
+| 输入 | 结果 |
+| --- | --- |
+| 使用钢笔或荧光笔拖拽 | 使用笔或鼠标主键绘制单笔画，并在松开指针（pointer up）时作为一个撤销步骤保存，且不移动光标。 |
+| 拖拽时按住 `Shift`，或在绘制直线末端停顿 | 将笔画转换为直线。 |
+| 在封闭或箭头形状笔画末端停顿 | 转换为矩形、椭圆或箭头。 |
+| 使用触控笔橡皮擦末端拖拽 | 以 SVG 橡皮擦圆环预览接触到的可见笔迹，并在松开指针时作为一个撤销步骤原子化删除，不切换当前选中的工具。 |
+| 手指触摸拖拽 | 默认原生滚动页面，除非启用了 **Finger draws**（`inkSetFingerDraws(editor, true)`）；Apple Pencil 触摸始终执行绘制并会抢占当前活动的手指触摸。 |
+| 使用橡皮擦拖拽 | 显示 SVG 橡皮擦圆环，拖拽过程中渐隐触碰到的可删除可见笔迹，并在松开指针时作为一个撤销步骤原子化删除。在 `pointercancel` 或窗口失焦时干净取消，并跳过已数字化笔迹。 |
+| 使用套索拖拽 | 绘制圈选闭环以选中内部笔迹。当 `digitizedMode` 为 `'dim'` 或 `'show'` 时，套索选中已数字化笔迹会显示 **Bring back**（召回）。 |
+| 绘图激活时按 `Cmd/Ctrl+Z` 或 `Cmd/Ctrl+Shift+Z` | 直接在墨迹图层内执行撤销或重做，无需聚焦到可编辑区域，同时忽略外部文本输入和同级可编辑视图。 |
+| 套索激活时按 `Backspace` 或 `Delete` | 在一个撤销步骤中删除选中的笔迹。 |
+| 套索激活时按 `Tab`、`Shift+Tab` 或方向键 | 按阅读顺序选中下一个或上一个笔迹。方向键以 4 像素移动选中笔迹，按住 `Shift` 时以 16 像素移动。 |
+| 绘图激活时使用两指或三指轻点 | 撤销或重做。 |
+| 绘图激活时点击 `[data-ink-passthrough]` 控件 | 穿透点击评审触发器和按钮（例如讨论触发器和建议接受/拒绝按钮），不会误存落点墨迹。 |
+| `Escape` | 优先关闭打开的画笔弹出面板，其次清除当前套索选择，最后退出绘图模式（`inkSetTool(editor, null)`），恢复桌面端的可编辑区域聚焦和键入输入。 |
+| 切换为只读或 Authored Preview | 关闭活动绘图工具，并阻止绘制、擦除、套索删除以及墨迹智能体写入。 |
+
+## 插件 [#plugins]
+
+### `InkPlugin`
+
+在文档中保留墨迹并随其词语移动。它无需 React 即可工作，且 `platejs/ink/react` 导出了相同的插件。每个挂载的视图都有自己独立的 `tool`、`hidden`、`digitizedMode`、`fingerDraws`、`picked`、`ruler` 及其他视图状态，文档绝不持久化存储这些状态。
+
+### `InkExportPlugin`
+
+如 [导出墨迹](#export-ink) 所示，在静态 HTML 和 Word 导出中绘制墨迹（`platejs/ink/export`）。请在执行导出的位置安装它。
+
+### `InkAIPlugin`
+
+为智能体提供 `editor_read_ink` 和 `editor_set_ink_digitized` 工具（`platejs/ink/ai`）。它依赖 `InkPlugin`。请在智能体运行的每个编辑器中安装它，例如 `AgentChat` 后端的编辑器或同步协同房间中的无头对等端。
+
+## API 参考 [#api-reference]
+
+### 文档（`platejs/ink`） [#document-platejsink]
+
+每次写入均接收一个编辑器或事务对象。作用于编辑器时其本身是一次更新，其返回值表示文档是否接受了该更改。
+
+| API | 用途 |
+| --- | --- |
+| `inkAdd(target, input)` | 添加一个 `InkMarkInput` 并返回笔迹 ID；若更改被拒绝则返回 `null`。 |
+| `inkRemove(target, ids)` | 移除笔迹。若更改被拒绝或编辑器为只读，则返回 `false`。 |
+| `inkUpdateMarks(target, ids, { brush })` | 更改未处理笔迹的画笔配置，并返回被更改的 ID 列表。 |
+| `inkDuplicateMarks(target, ids, { dx?, dy? })` | 复制未处理笔迹（默认偏移 12 像素），并返回新笔迹的 ID 列表。 |
+| `inkReanchor(target, entries)` | 为未处理笔迹分配新的块和采样点，并返回被更改的 ID 列表。 |
+| `inkSetDigitized(target, ids, value)` | 使用 `boolean` 或 `InkDigitizedMeta`（`{ at?, by?, changeIds?, roundId?, threadIds? }`）将墨迹标记为已处理或重新打开。若更改被拒绝则返回 `false`。 |
+| `inkDropDigitized(target, ids?)` | 删除已处理的墨迹及其答复的轮次，并返回对应的 ID 列表。 |
+| `inkSubmitRound(target, markIds?, { status? })` | 将笔迹保存为待答复轮次（`'pending'`）或审批（`'approved'`），并返回 `InkRoundRecord`。当没有剩余待答复笔迹或更改被拒绝时返回 `null`。 |
+| `foldInkPlaces(records)` | 针对只读用户折叠文档记录：每处笔迹直接依附在当前词语位置，并省略 `ink-places`。 |
+| `inkMarks(editor)` | 可读取的所有笔迹，按从旧到新排序。 |
+| `inkShownMarks(editor)` | 尚未被处理的笔迹。 |
+| `inkLiveMarks(editor)` | 其对应词语或多媒体仍在文档中的可见笔迹。 |
+| `inkMark(editor, id)`、`inkCopy(editor, id)` | 单处笔迹、或块的保存副本，不存在时返回 `undefined`。 |
+| `inkDigitized(editor, id)` | 笔迹的处理方式信息，不存在时返回 `undefined`。 |
+| `inkCanRemoveMark(editor, id)` | 笔迹是否存在且编辑器是否具备写入权限。 |
+| `inkRound(editor, id)`、`inkRounds(editor)` | 保存的轮次。待处理轮次在其包含的每处笔迹均被移除或处理后，状态会变为 `'answered'`。 |
+| `strokeToSvgPath(points)` | 穿过指定点集的折线 SVG 路径。 |
+
+### 视图（`platejs/ink/react`） [#view-platejsinkreact]
+
+| API | 用途 |
+| --- | --- |
+| `InkContent` | 在 Editable 之后绘制墨迹图层。接收 `className` 和 `style`，并读取 `--ink-cursor` 和 `--ink-highlight-blend`。 |
+| `inkSetTool(editor, tool)` | 接收 `draw`、`erase`、`lasso` 或 `laser` 工具，或传入 `null` 返回文本输入。若编辑器为只读或值不是合法工具，则返回 `false`。 |
+| `inkToggleLastTool(editor)` | 返回到当前工具之前的上一个工具。 |
+| `inkSetHidden(editor, hidden)` | 在当前视图中隐藏或显示所有墨迹。 |
+| `inkSetHiddenAuthors(editor, authors)`、`inkToggleAuthor(editor, author)` | 隐藏指定作者的笔迹。 |
+| `inkSetDigitizedMode(editor, mode)` | 隐藏、暗化（30% 不透明度）或显示已处理墨迹：`'hide'`、`'dim'` 或 `'show'`。 |
+| `inkSetFingerDraws(editor, fingerDraws)` | 允许手指绘图而非触发滚动。 |
+| `inkSetPicked(editor, ids)` | 设置套索选中的笔迹。 |
+| `inkSetPrintInk(editor, printInk)` | 在打印页面上包含墨迹，或将其省略。 |
+| `inkSetRuler(editor, patch)` | 移动、旋转、显示或隐藏标尺。 |
+| `inkReplayMarks(editor, { ids?, speed? })`、`inkStopReplay(editor)` | 按绘制顺序回放笔迹，并结束回放。 |
+
+### 导出（`platejs/ink/export`） [#export-platejsinkexport]
+
+| API | 用途 |
+| --- | --- |
+| `InkExportPlugin` | 将墨迹包含在 `renderStaticHtml` 和 `exportDocx` 中。 |
+| `renderInkDocumentSvg(editor, options?)` | 将文档的所有墨迹作为一个包含 SVG 图形的 HTML 区块输出；无墨迹时返回 `null`。 |
+| `renderInkDocumentPngs(editor, options?)` | 将每个块的墨迹输出为白色背景的 PNG 字节，无需 DOM 或 canvas。 |
+| `renderInkPassageSvg(editor, passage, options?)` | 输出单个段落及其文本为 `{ boxes, inkAlone, inkOnText, voids }`；当其笔迹已不存在时返回 `null`。 |
+| `overlayInkOnStaticHtml(editor, html, options?)` | 将墨迹叠加到从同一文档渲染出的静态 HTML 之上。 |
+
+### 智能体（`platejs/ink/ai`） [#agents-platejsinkai]
+
+| API | 用途 |
+| --- | --- |
+| `InkAIPlugin` | 为 `createEditorAI` 和 `useEditorAI` 添加 `editor_read_ink` 与 `editor_set_ink_digitized`。 |
+| `inkPassages(editor, ids)` | 获取指定笔迹周围的文本，包含每处笔迹触及的词语以及归属于同一组的笔迹。 |
+| `inkImages(editor, passages, options?)` | 将段落转换为 `inkAlone` 和 `inkOnText` PNG 数据 URL。需要浏览器环境。无法定位笔迹的段落将返回 `null`。 |
+
+### 注册表钩子（`ink-dock.tsx`） [#registry-hooks-ink-docktsx]
+
+`registerInkSendHandler(editor, handler)` 在底栏上显示 **Send**，`registerInkApproveHandler(editor, handler)` 则显示 **Approve**。
+
+### 同步协同房间中的墨迹 [#ink-in-a-sync-room]
+
+若要让智能体在服务器上评审墨迹，请通过 `loopbackTransport(server, { grant })` 将配置了 `SyncPlugin`、`AuthoredPlugin`、`InkPlugin` 和 `InkAIPlugin` 的无头编辑器连接，并将其传入 `createEditorAI`。其 `editor_read_ink` 会返回 SVG 图片。
+
+具有 `access: 'suggest'` 权限的授权无法写入墨迹记录，因此 `editor_set_ink_digitized` 还要求在授权中声明 `digitize: true`。该授权允许连接以自身身份声明其已处理了文档中的墨迹。请仅将其赋予你服务器上的编辑器，因为该工具会检查智能体可见的墨迹，而协同房间本身并不做此检查。
+
+## 组件 [#components]
+
+安装为此插件复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/ink
+```
+
+<ComponentProps name="ink" />
+
+## 已验证行为 [#verified-behavior]
+
+<SpecList spec="ink" />
+
+## 锚点几何 [#anchor-geometry]
+
+使用来自 `platejs/react` 的锚点几何钩子将自定义覆盖层、引导提示和按钮固定到节点或选区范围，并在编辑后使用 `platejs` 重新找到引用的文本：
+
+- 使用 `useRegisterAnchor` 注册工具栏或界面控件目标，并使用 `useAnchorGeometry` / `useAnchorGeometryFrame`（`platejs/react`）测量它们。
+- 使用 `useRangeAnchorGeometry`、`useRangeAnchorGeometryFrame`、`useLineBoxAnchors`、`useLineBoxAnchorsFrame` 和 `readContainerFrame`（`platejs/react`）测量文本选区范围和行框。
+- 使用 `captureTextQuoteAnchor` 和 `relocateTextQuoteAnchor`（`platejs`）在跨编辑操作时重新定位外部锚点。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)，构建于 `InkPlugin`、`InkAIPlugin`、配合 `createEditorAI` 的临时 `loopbackTransport` 对等端、[`@plate-pro/collab-do`](/docs/pro/slices/collab-do) 之上，提供端到端手写批注和服务器端 AI 评审房间，并附带一键 Cloudflare Worker 部署技能，外加用于自动化 Ink 绘制与发送浏览器验证的 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)。
+
+Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.inkLoop`），提供基于修订锁定的墨迹评审执行门禁，具备域隔离的 `pir1.` 签名收据、职责分离审批检查、传输层墨迹段落与轮次脱敏隔离以及防篡改 WORM 审计链，并搭配 [`plate verify`](/docs/business/verify) CI 测试覆盖（`ink-loop-review-gate`）。详见 [价格方案](/pricing)。

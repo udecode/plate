@@ -1,18 +1,22 @@
 'use client';
 
+import { SearchIcon } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import type { Dialog as DialogPrimitive } from 'radix-ui';
 import * as React from 'react';
-
-import type { MainNavItem } from '@/types/nav';
-import type { DialogProps } from '@radix-ui/react-dialog';
 
 import { CommandMenuDialog } from '@/components/command-menu-dialog';
 import { Button } from '@/components/ui/button';
 import {
-  preloadSidebarNav,
-  useLazySidebarNav,
-} from '@/hooks/use-lazy-sidebar-nav';
+  preloadDocsSidebar,
+  useLazyDocsSidebar,
+} from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
+import { isMainDocsHref, selectDocsSidebar } from '@/lib/docs-sidebar';
+import { isEditableEventTarget } from '@/lib/is-editable-target';
 import { cn } from '@/lib/utils';
+import { useMounted } from '@/registry/hooks/use-mounted';
+import type { MainNavItem } from '@/types/nav';
 
 const i18n = {
   cn: {
@@ -25,26 +29,22 @@ const i18n = {
   },
 };
 
-const getHydratedSnapshot = () => true;
-const getServerSnapshot = () => false;
-const subscribeHydration = () => () => {};
-
 export function CommandMenu({
   navItems,
   ...props
-}: Omit<DialogProps, 'onOpenChange' | 'open'> & {
+}: Omit<DialogPrimitive.DialogProps, 'onOpenChange' | 'open'> & {
   navItems: MainNavItem[];
 }) {
   const locale = useLocale();
-  const content = i18n[locale as keyof typeof i18n];
+  const content = i18n[locale];
   const [open, setOpen] = React.useState(false);
-  const isHydrated = React.useSyncExternalStore(
-    subscribeHydration,
-    getHydratedSnapshot,
-    getServerSnapshot
-  );
+  const isHydrated = useMounted();
   const openRef = React.useRef(open);
-  const { sidebarNav } = useLazySidebarNav(locale, open);
+  const pathname = usePathname() ?? '';
+  const sidebar = useLazyDocsSidebar(locale, open);
+  const sidebarNav = selectDocsSidebar(sidebar, pathname, {
+    scope: 'root',
+  }).sections;
 
   React.useEffect(() => {
     openRef.current = open;
@@ -58,7 +58,7 @@ export function CommandMenu({
         return;
       }
 
-      preloadSidebarNav(locale);
+      preloadDocsSidebar(locale);
     },
     [locale]
   );
@@ -74,13 +74,7 @@ export function CommandMenu({
         return;
       }
 
-      if (
-        (event.target instanceof HTMLElement &&
-          event.target.isContentEditable) ||
-        event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement ||
-        event.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableEventTarget(event)) {
         return;
       }
 
@@ -90,33 +84,45 @@ export function CommandMenu({
 
     document.addEventListener('keydown', down);
 
-    return () => document.removeEventListener('keydown', down);
+    return () => {
+      document.removeEventListener('keydown', down);
+    };
   }, [updateOpen]);
 
   return (
     <>
       <Button
+        aria-label={content.searchDocumentation}
         data-command-menu-trigger
         disabled={!isHydrated}
-        variant="outline"
+        variant="ghost"
         className={cn(
-          'relative h-8 w-full justify-start rounded-lg border-none bg-muted pl-3 text-foreground shadow-none transition-colors hover:bg-muted/50 md:w-48 lg:w-40 xl:w-64 dark:bg-card'
+          'extend-touch-target relative size-8 justify-center rounded-md border border-transparent px-0 text-foreground shadow-none transition-colors hover:bg-accent disabled:opacity-100 md:w-36 md:justify-start md:rounded-lg md:bg-muted md:px-3 md:hover:bg-muted/50 lg:w-40 xl:w-64 dark:md:border-border dark:md:bg-card dark:md:hover:bg-muted/50'
         )}
-        onClick={() => updateOpen(true)}
+        onClick={() => {
+          updateOpen(true);
+        }}
         {...props}
       >
+        <SearchIcon aria-hidden="true" className="size-4 md:hidden" />
         <span className="hidden xl:inline-flex">
           {content.searchDocumentation}
         </span>
-        <span className="inline-flex xl:hidden">{content.searchShort}</span>
+        <span className="hidden md:inline-flex xl:hidden">
+          {content.searchShort}
+        </span>
       </Button>
 
-      <CommandMenuDialog
-        navItems={navItems}
-        open={open}
-        sidebarNav={sidebarNav}
-        onOpenChange={updateOpen}
-      />
+      {open ? (
+        <CommandMenuDialog
+          isPlateDocsHref={(href) => isMainDocsHref(sidebar, href)}
+          navItems={navItems}
+          open={open}
+          registryNames={sidebar?.registryNames}
+          sidebarNav={sidebarNav}
+          onOpenChange={updateOpen}
+        />
+      ) : null}
     </>
   );
 }

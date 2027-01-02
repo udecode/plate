@@ -1,1151 +1,476 @@
 ---
 title: 表格
+description: 构建支持行、列、单元格合并与边框控制的可编辑表格。
 docs:
   - route: /docs/components/table-toolbar-button
     title: 表格工具栏按钮
-  - route: /docs/components/table-node
-    title: 表格节点
 ---
 
-<ComponentPreview name="table-demo" />
+<ComponentPreview
+  name="table-demo"
+  caption="Hover row or column borders for quick + inserts, double-click a column border to auto-fit width, open Table options for border, stripe, density, sticky, layout, and CSV/Markdown copy controls, or sort from any column handle."
+/>
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- 支持创建和编辑具有高级行为的表格
-- 箭头键导航（上/下）
-- 网格单元格选择
-- 使用 `Shift+箭头键` 扩展单元格选择范围
-- 单元格复制粘贴功能
-- 行拖拽重新排序
-- 通过拖拽手柄选择整行
+- 插入、复制、清空和删除表格、行与列，包括行列之间的悬停 `+` 插入按钮，以及底部/右侧支持点击添加或拖拽添加并裁剪空白轴的 `+` 扩展条。
+- 支持指针、`Shift+Arrow`、3 阶段 `Cmd+A`（单元格文本 -> 表格 -> 全文档）或编程式 `update.select` 选择单元格。
+- 在保留富文本内容的同时合并单元格，批量取消多单元格选区中的每个已合并单元格，将单个 `1x1` 单元格拆分为自定义行列，垂直对齐单元格内容（`top`、`middle`、`bottom`），以及切换带有独立 `<th>` 样式的表头行、列或单元格。
+- 使用 `borderStyle`（`grid`、`horizontal`、`none`）、交替 `striped` 行、`density`（`comfortable`、`compact`）、`stickyHeader`（无分页模式下滚动时固定顶部表头行，[分页模式](/docs/pagination#tables)下在续页重复显示，并在 `@media print` 下置于原生 `<thead>`）、`stickyColumn` 以及 `layout`（`default`、`wide`、`full`）定制表格样式。
+- 按任意未跨列对主体行进行升序或降序排序（`update.sortColumn`），支持识别数值的排序算法，保持顶部表头行固定且空白单元格置底。
+- 复制和粘贴矩形单元格区域，将表格或矩形选区序列化为 CSV、Markdown 或 TSV（`read.serialize`），并直接从浮动工具栏设置多单元格选区的格式。
+- 使用指针、触摸或键盘分隔条控件调整自适应或固定宽度的列与行，双击列边框自动适应宽度，均分列宽，以及设置单元格背景和边框格式。
+- 通过对称的悬停行和列控制手柄进行重新排序、排序、复制、清空、切换表头、着色以及选择行与列。
 
 </PackageInfo>
 
-## 套件使用指南
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷的表格功能集成方式是使用 `TableKit`，它包含预配置的 `TablePlugin`、`TableRowPlugin`、`TableCellPlugin` 和 `TableCellHeaderPlugin` 及其 [Plate UI](/docs/installation/plate-ui) 组件。
+`TableKit` 包含 `TablePlugin`、`TableRowPlugin` 和 `TableCellPlugin` 及其 [Plate UI](/docs/installation/plate-ui) 组件。复制的行拖拽手柄来自 `dnd` 组件，而 `DndKit` 负责绘制其放置指示器。
 
-<ComponentSource name="table-kit" />
+```bash
+pnpm dlx shadcn@latest add @plate/table @plate/dnd
+```
 
-- [`TableElement`](/docs/components/table-node): 渲染表格容器
-- [`TableRowElement`](/docs/components/table-node): 渲染表格行
-- [`TableCellElement`](/docs/components/table-node): 渲染表格单元格
-- [`TableCellHeaderElement`](/docs/components/table-node): 渲染表头单元格
+<ComponentSource name="table" />
 
-### 添加套件
+- [`TableElement`](#components)：渲染被动的表格外壳。
+- [`TableRowElement`](#components)：渲染被动行。
+- [`TableCellElement`](#components)：将 `tableCell` 节点渲染为 `<td>`，或者在 `header: true` 时渲染为 `<th>`。
+- [`TableActiveOverlay`](#components)：为当前活动表格挂载列宽 `<colgroup>` 同步、悬停调整大小/行/列手柄、`+` 扩展条以及浮动工具栏。
 
-将套件添加到插件列表：
+### 添加 kit [#add-kit]
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { TableKit } from '@/components/editor/plugins/table-kit';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    ...TableKit,
-  ],
+import { DndKit } from '@/components/editor/dnd';
+import { TableKit } from '@/components/editor/table';
+
+const editor = createEditor({
+  plugins: [...TableKit, ...DndKit],
 });
 ```
 
 </Steps>
 
-## 手动配置
+## 示例 [#examples]
 
-<Steps>
+### 计算工作簿、关联汇总与多视图图表 [#calculated-workbooks-relational-rollups-and-multi-view-charts]
 
-### 安装
+安装复制的 `@plate/records` 注册表 bundle，即可添加高精度十进制单表和跨工作表的工作簿公式计算（`=XLOOKUP(A2, rate_card!A2:A4, rate_card!C2:C4)`、`=INDEX(...)`、`=MATCH(...)`、`=PMT(...)`、`=SUM(line_total)`）、带有从标题推断的工作表徽章的实时底部汇总行、用于强类型关系、双向反向链接以及有界汇总（`SUM`、`COUNT`、`UNIQUE`、`MIN`、`MAX`、`AVG`、`LIST`）的 `RelationalWorkspaceView`、经安全清理的 CSV 导出，以及基于工作区 frontmatter 或已计算分类账表格的 Obsidian-Bases 风格 ` ```base ` 实时查询视图（`table`、`board`、`cards`、`list`、`timeline`、`calendar`、`gallery`、`pivot`、`chart`），无需引入运行时依赖或修改表格核心代码。`@plate/records`、`@plate/records-portal`、`@plate/records-tableio` 与 `@plate/records-autofill-views` 共享边缘安全（edge-safe）的 `platejs/database/records` 子路径（`evaluateFormula`、`evaluateLedgerTable`、`evaluateRelationalWorkspace`、`evaluateWorkbook`、`evaluateBasesQuery`、`projectTimelineView`、`projectCalendarView`、`projectGalleryView`、`projectPivotView`、`projectChartView`、`renderChartSvg`、`parseCsvSource`、`parseXlsxSource`、`parseAirtableSource`、`planTableMerge`、`applyTableMerge`、`exportStyledXlsxWorkbook`、`projectPortalView`、`evaluatePortalMutation`、`planAutofillColumn`、`runAutofillColumn`、`resolveLinkedView`、`projectDashboardView`、`projectFeedView`、`projectMapView`）。
+
+- **时间线 / 甘特图：** 包含两端端点的 UTC 日期条，具有四种依赖关联类型（`FS`、`SS`、`FF`、`SF`）、关键路径高亮、循环依赖徽章，以及支持级联偏移的交互式条形拖拽/尺寸调整。
+- **日历：** 带有跨多天裁剪跨度条的月与周网格、`+N 更多` 溢出徽章，以及键盘日期导航。
+- **画廊：** 响应式媒体卡片，具有严格的 `https:`/`http:`/`/` 图片 URL 安全过滤和内联字段标签。
+- **透视表：** 交互式行列交叉分析表，支持单元格计数上限和全量样本平均值汇总。
+- **图表：** 高精度十进制 `bar`、`line` 和 `donut` SVG 图表，支持键盘可访问的数据点、悬停提示（tooltip）以及服务端安全的静态 SVG 渲染（`RecordsChartSvg`）。
 
 ```bash
-npm install @platejs/table
+pnpm dlx shadcn@latest add @plate/records
 ```
 
-### 添加插件
-
-在创建编辑器时将 `TablePlugin` 加入插件数组：
-
 ```tsx
-import { TablePlugin } from '@platejs/table/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    TablePlugin,
-  ],
+import { LedgerTableKit } from '@/components/editor/records';
+import {
+  RecordsQueryKit,
+  RelationalWorkspaceView,
+} from '@/components/editor/records-query';
+
+const editor = createEditor({
+  plugins: [...LedgerTableKit, ...RecordsQueryKit],
 });
 ```
 
-### 插件配置
+<ComponentPreview
+  name="records-demo"
+  caption="Edit a Rate Card price or Qty cell to recalculate cross-sheet XLOOKUP, INDEX/MATCH, PMT, and footer sums live, relink a deal in the Accounts/Deals relational workspace, export sanitized CSV, or switch between Table, Board, Timeline, Calendar, Gallery, Pivot, and Bar, Line, and Donut charts."
+/>
 
-使用自定义组件和选项配置表格插件：
+### 行自动化、操作按钮与更新请求 [#row-automations-action-buttons-and-update-requests]
 
-```tsx
-import {
-  TableCellHeaderPlugin,
-  TableCellPlugin,
-  TablePlugin,
-  TableRowPlugin,
-} from '@platejs/table/react';
-import { createPlateEditor } from 'platejs/react';
-import {
-  TableCellElement,
-  TableCellHeaderElement,
-  TableElement,
-  TableRowElement,
-} from '@/components/ui/table-node';
+安装 `@plate/row-automations`，为实时 Plate 表格添加 Coda 风格的行操作按钮（`DisableIf` 表达式、多步单元格更新、基于 `LockPlugin` 的原子化审批并锁定）、状态变更与字段变更触发器、UTC Vixie cron 规则，以及 Smartsheet 风格的作用域更新请求（Update Request）抽屉。其无头自动化逻辑打包在边缘安全的 `platejs/labs/database/automations` 子路径中（`evaluateRowCondition`、`evaluateRowTriggers`、`executeRowButton`、`evaluateCronRules`、`createRowUpdateRequest`、`submitRowUpdateRequest`、`unlockApprovedRow`、`checkRowApprovalSod`）。
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    TablePlugin.configure({
-      node: { component: TableElement },
-      options: {
-        initialTableWidth: 600,
-        disableMerge: false,
-        minColumnWidth: 48,
-      },
-    }),
-    TableRowPlugin.withComponent(TableRowElement),
-    TableCellPlugin.withComponent(TableCellElement),
-    TableCellHeaderPlugin.withComponent(TableCellHeaderElement),
-  ],
-});
+```bash
+pnpm dlx shadcn@latest add @plate/row-automations
 ```
 
-- `node.component`: 指定 [`TableElement`](/docs/components/table-node) 渲染表格容器
-- `withComponent`: 为表格行、单元格和表头单元格分配组件
-- `options.initialTableWidth`: 设置新建表格的初始宽度
-- `options.disableMerge`: 禁用单元格合并功能
-- `options.minColumnWidth`: 设置表格列的最小宽度
+<ComponentPreview
+  name="records-demo"
+  defaultTab="automations"
+  caption="Click a row button to submit, approve, and lock a row in the table, trigger a status cascade or due UTC cron slot, or open an external Update Request drawer that shows only its allowed fields."
+/>
 
-### 添加工具栏按钮
+## 用法 [#usage]
 
-可以在[工具栏](/docs/toolbar)中添加 [`TableToolbarButton`](/docs/components/table-toolbar-button) 来插入表格。
-
-### 插入工具栏按钮
-
-将此条目添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)以插入表格元素：
+使用已安装的表格描述符进行插入、选区读取与更新：
 
 ```tsx
-{
-  icon: <TableIcon />,
-  label: '表格',
-  value: KEYS.table,
+import { createEditor } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+import {
+  tableCanMerge,
+  tableInsert,
+  tableInsertColumn,
+  tableMerge,
+} from 'platejs/table';
+
+const editor = createEditor({ plugins: [TablePlugin] });
+tableInsert(editor, { rows: 3, cols: 4, header: true }, { select: true });
+tableInsertColumn(editor, { before: true });
+
+if (tableCanMerge(editor)) {
+  tableMerge(editor);
 }
 ```
 
-### 禁用合并示例
+如需以无头（headless）方式使用，从 `platejs` 导入 `createEditor`，并从 `platejs/table` 导入 `TablePlugin`。
 
-<ComponentPreview name="table-nomerge-demo" />
+### 定位单元格 [#target-a-cell]
+
+省略 `at` 将使用当前调用编辑器视图的选区。传入 `at` 可独立于该选区定位指定目标：
+
+```tsx
+import { rangeOf, selectionOf } from 'platejs';
+import {
+  tableCell,
+  tableInsertRow,
+  tableSetCellBackground,
+} from 'platejs/table';
+
+const selected = rangeOf(selectionOf(editor));
+
+if (selected) {
+  tableInsertRow(editor, { at: selected, before: true });
+
+  const cell = tableCell(editor, selected);
+  if (cell) {
+    tableSetCellBackground(editor, { at: cell.entry[1], color: '#fef9c3' });
+  }
+}
+```
+
+`TableTargetOptions.at` 接受表格、行或单元格目标，也可以是 `GridCellSelection` / `Selection`。节点目标可以是路径（path）、点（point）、范围（range）、实时节点（live node）或 `NodeKey`。已被删除的 key 或游离节点不会回退到当前选区。路径相对于调用的根节点；携带根节点的目标会保留其根节点。
+
+`read.cell` 接受单元格目标，只有在解析到单个单元格时才返回非 `null`。多单元格选区请使用 `read.selection`。其 `cells` 包含选中的确切条目；`bounds` 不会为非矩形选区填补空隙。
+
+### 设置选中单元格的格式 [#format-selected-cells]
+
+将相关更改合并到单次更新中：
+
+```tsx
+import { tableSetBorders, tableSetCellBackground } from 'platejs/table';
+
+editor.update((tx) => {
+  tableSetCellBackground(tx, { color: '#fef9c3' });
+  tableSetBorders(tx, {
+    border: 'outer',
+    value: { color: '#334155', style: 'solid', width: 2 },
+  });
+});
+```
+
+设置 `color: null` 可清除背景色。边框 `value` 会替换对应边缘的格式；`null` 会清除该覆盖，而 `{ width: 0 }` 则将其隐藏。省略的边框字段将使用渲染器的默认值。
+
+`read.borders()` 为每个边框断言返回 `true`、`false` 或 `'mixed'`。在控件中请显式检查 `'mixed'`。`toggleBorders` 会隐藏完全可见的边框并显示原本关闭或混合状态的边框；`border: 'none'` 则用于切换无边框状态。
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装 [#installation-1]
+
+```bash
+npm install platejs
+```
+
+### 配置插件 [#configure-plugins]
+
+`TablePlugin` 会将行和单元格描述符作为必需的依赖项一并安装。在配置其组件时可直接添加这些描述符。添加 `DndKit` 以绘制复制的行拖拽手柄的放置指示器。
+
+```tsx
+import { createEditor } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
+
+import { DndKit } from '@/components/editor/dnd';
+import {
+  TableActiveOverlay,
+  TableCellElement,
+  TableElement,
+  TableRowElement,
+} from '@/components/editor/table';
+
+const editor = createEditor({
+  plugins: [
+    ...DndKit,
+    TablePlugin.configure({
+      initialState: {
+        allowCellSpanEditing: true,
+        defaultTableWidth: null,
+        expandOnPaste: true,
+        minColumnWidth: 48,
+      },
+    }),
+    nodeView({ component: TableElement, type: TablePlugin.key }),
+    slotView('afterEditable', TableActiveOverlay),
+    TableRowPlugin,
+    nodeView({ component: TableRowElement, type: TableRowPlugin.key }),
+    TableCellPlugin,
+    nodeView({ component: TableCellElement, type: TableCellPlugin.key }),
+    ],
+});
+```
+
+### 添加工具栏按钮 [#add-toolbar-button]
+
+将 [`TableToolbarButton`](/docs/components/table-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar) 中以插入表格。
 
 </Steps>
 
-## 插件说明
+### 禁用合并与拆分 [#disable-merging-and-splitting]
+
+将 `initialState.allowCellSpanEditing` 设置为 `false` 可同时禁用这两种操作。现有的跨度仍可正常显示和粘贴。
+
+```tsx
+import { TablePlugin } from 'platejs/table';
+
+const NoMergeTablePlugin = TablePlugin.configure({
+  initialState: { allowCellSpanEditing: false },
+});
+```
+
+## 编辑交互行为 [#editing-behavior]
+
+`TablePlugin` 负责处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格之间移动；在最后一个单元格按 `Tab` 可插入新行。在多单元格选区（`GridCellSelection` 或 `Selection`）中，`Escape` 会折叠到焦点单元格末端，`Enter` 折叠到锚点单元格末端，`ArrowUp` 和 `ArrowDown` 退出到表格上方或下方，`Tab` 或 `Shift+Tab` 从锚点单元格开始移动。`Cmd+A` 分三阶段升级作用域：当前单元格的文本 -> 表格内的所有单元格 -> 全文档。同一单元格内的文本拖拽保留原生文本选区。清除结构化单元格选区会保留其确切的成员与方向。
+
+合并操作会按行主序合并所选单元格的所有富文本内容，包括纯媒体内容及持有的根节点。它会保留目标单元格以及幸存节点的标识。在不带 `rows` 或 `columns` 的情况下调用 `update.split()` 会在单个原子事务中取消目标单单元格或多单元格选区中的每个已合并单元格，在各个锚点单元格中保留原始内容，生成空的同级单元格，并在取消跨越表头和表体的跨度时保持主体行为 `<td>` 单元格。传入 `{ rows, columns }`（且 `rows > 1` 或 `columns > 1`）会将单个未合并的 `1x1` 单元格拆分为请求的网格，并在单次撤销步长中扩展同级的 `rowSpan` 和 `colSpan` 值并按比例分配显式的 `columnWidths`。复制的表格浮动工具栏和 `TableToolbarButton` 均提供了**取消合并单元格**以及**拆分单元格**的预设和步进菜单（`TableSplitCellPicker`）。
+
+结构化表格粘贴要求剪贴板中必须是包含恰好一个表格的闭合 `Slice`。开放的切片、行列列表以及包含同级节点的表格将作为完整的普通内容进行适配填充。普通内容可以广播填充到每个选中的单元格中。
+
+将表格粘贴到选定的矩形区域中需要完整的平铺。部分平铺以及跨越预期覆盖范围的目标跨度将被拒绝；完全覆盖的跨度可以被替换。当 `expandOnPaste: false` 时，溢出内容会被直接拒绝而不是裁剪。未能成功适配时将保留原文档和选区不变，粘贴操作会尝试剪贴板的下一种格式，例如纯文本。
+
+结构化单元格的复制和剪切要求选区为完全覆盖其跨度的矩形。非矩形选区仍支持删除、格式设置以及普通内容粘贴。剪切操作仅在成功写入剪贴板后才会清空单元格。精确切片会保留富文本内容和可访问的持有根节点。`text/plain` 复制格式为制表符分隔的文本：每行一行，每单元格一列，单元格内的块通过换行符连接。当字段包含制表符、换行符或以引号开头时，复制操作会用引号包裹该字段并对内部引号进行转义双写。
+
+### 粘贴制表符分隔文本 [#paste-tab-separated-text]
+
+将制表符分隔文本粘贴到两个或更多单元格的矩形选区上时，会按每单元格一个字段的方式填充它们，保留能容纳的行和列并丢弃溢出的字段。在多单元格选区之外，粘贴至少两行两列（最多 100 列和 1,000 个单元格）的均匀矩形制表符分隔网格会在文档主体中创建一个表格，或者从单个表格单元格开始填充（仅在 `expandOnPaste` 为 `true` 时扩展；在建议模式下或网格锁定的表格中，单单元格 TSV 会回退为纯文本）。带引号字段中的每一行都会成为该单元格内的一个段落。单行制表符、逗号分隔文本、缩进代码、Markdown 块、代码块粘贴目标、纯文本粘贴（`Cmd+Shift+V`）以及携带 HTML、Markdown 或 VS Code Markdown 元数据的剪贴板均作为普通内容粘贴。
+
+## 自定义尺寸调整 [#custom-resizing]
+
+表格宽度存储在 `columnWidths` 中；`null` 表示未知的导入宽度。`api.columnWidths(table)` 会将每个逻辑列解析为一个数值，而不会持久化回退值。渲染器拥有临时尺寸覆盖的所有权。每行存储自己的 `height`。
+
+`api.createResize(table, target)` 捕获初始尺寸并返回一个将像素变化量映射为 `TableResize` 的函数。预览计算不会修改文档：
+
+```tsx
+import { TablePlugin } from 'platejs/table';
+import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
+
+const selected = tableSelection(editor);
+
+if (selected) {
+  const preview = tableCreateResize(editor, selected.table[0], {
+    colIndex: 0,
+  });
+
+  tableResize(editor, {
+    at: selected.tableKey,
+    ...preview(24),
+  });
+}
+```
+
+目标为代表逻辑列边界的 `{ colIndex }` 或代表行下边缘的 `{ rowIndex, height }`。行目标需要测得的初始行高。内部列边界会保持相邻列的组合宽度不变。小于 `minColumnWidth` 的导入宽度将保留其初始宽度作为调整手势的下限。
+
+列尺寸调整提交包含非空的 `{ colIndex, width }` 组成的 `columns` 数组。行尺寸调整提交包含 `rowIndex` 和 `height`。`TableActiveOverlay` 挂载了一个表格级别的活动边缘调整遮罩层，带有支持键盘聚焦的 `role="separator"` 手柄、行拖拽手柄，以及一个用于选择、菜单操作和列重新排序的顶边缘列手柄。
+
+## 插件 [#plugins]
 
 ### TablePlugin
 
-<API name="TablePlugin">
-<APIOptions>
-  <APIItem name="disableMerge" type="boolean" optional>
-    禁用单元格合并行为
-  </APIItem>
-  <APIItem name="disableExpandOnInsert" type="boolean" optional>
-    禁用插入单元格时的表格扩展
-  </APIItem>
-  <APIItem name="disableMarginLeft" type="boolean" optional>
-    禁用表格第一列的左侧调整手柄
-  </APIItem>
-  <APIItem name="enableUnsetSingleColSize" type="boolean" optional>
-    禁用当表格只有一列时取消设置第一列宽度。设置为 `true` 可在单列情况下调整表格宽度，保持 `false` 可实现全宽表格
-  </APIItem>
-  <APIItem name="initialTableWidth" type="number" optional>
-    若定义此值，标准化器会将每个未定义的表格 `colSizes` 设置为该值除以列数（注意：暂不支持合并单元格）
-  </APIItem>
-  <APIItem name="minColumnWidth" type="number" optional>
-    表格列的最小宽度
-    - **默认值:** `48`
-  </APIItem>
-</APIOptions>
-</API>
+通过 `initialState` 配置以下属性：
+
+**配置项**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `allowCellSpanEditing` | `boolean` *(可选)* | 允许合并和拆分命令。默认值：`true`。 |
+| `defaultTableWidth` | `number \| null` *(可选)* | 提供用于解析缺失列宽的表格宽度。非 null 值必须为正有限数。默认值：`null`。 |
+| `expandOnPaste` | `boolean` *(可选)* | 允许表格粘贴操作扩大目标区域。不限制显式的行或列插入。默认值：`true`。 |
+| `minColumnWidth` | `number` *(可选)* | 尺寸调整手势的正有限最小值。默认值：`48`。 |
 
 ### TableRowPlugin
 
-表格行插件
+行必需的结构描述符。当前面行的跨度完全覆盖当前行时，该行可以没有直接包含的单元格。
 
 ### TableCellPlugin
 
-表格单元格插件
-
-### TableCellHeaderPlugin
-
-表头单元格插件
-
-## API 参考
-
-### editor.api.create.table
-
-<API name="create.table">
-<APIParameters>
-<APIItem name="options" type="GetEmptyTableNodeOptions" optional>
-扩展 `GetEmptyRowNodeOptions`
-</APIItem>
-</APIParameters>
-
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-设为 `true` 表示表格包含表头行
-</APIItem>
-<APIItem name="rowCount" type="number" optional>
-表格行数
-- **默认值:** `0`
-</APIItem>
-<APIItem name="colCount" type="number | undefined" optional>
-表格列数
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-表格节点
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.create.tableCell
-
-创建表格的空单元格节点
-
-<API name="create.tableCell">
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-设为 `true` 表示创建表头单元格
-</APIItem>
-<APIItem name="row" type="TTableRowElement" optional>
-行元素。若未指定 `header`，将根据行的子元素判断是否为表头单元格
-</APIItem>
-<APIItem name="children" type="Descendant[]" optional>
-新单元格节点的子元素
-- **默认值:** `[editor.api.create.block()]`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-单元格节点
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.create.tableRow
-
-创建具有指定列数的空行节点
-
-<API name="create.tableRow">
-<APIOptions>
-<APIItem name="header" type="boolean" optional>
-设为 `true` 表示创建表头行
-</APIItem>
-<APIItem name="colCount" type="number" optional>
-行的列数
-- **默认值:** `1`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem type="TElement">
-行节点
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellBorders
-
-获取表格单元格的边框样式，处理首行和首列单元格的特殊情况
-
-<API name="getCellBorders">
-<APIOptions>
-<APIItem name="element" type="TTableCellElement">
-要获取边框样式的表格单元格元素
-</APIItem>
-<APIItem name="path" type="Path" optional>
-`element` 的路径。必须是该单元格自身的路径，不会进行校验。提供后不再在文档中查找该单元格；在没有 DOM 的情况下（静态渲染）这种查找很慢
-</APIItem>
-<APIItem name="defaultBorder" type="Required<TTableCellElementBorder>" optional>
-当单元格边框未定义时使用的默认边框样式
-<APISubList>
-<APISubListItem parent="defaultBorder" name="color" type="string">
-  边框颜色
-  - **默认值:** `'rgb(209 213 219)'`
-</APISubListItem>
-<APISubListItem parent="defaultBorder" name="size" type="number">
-  边框尺寸
-  - **默认值:** `1`
-</APISubListItem>
-<APISubListItem parent="defaultBorder" name="style" type="string">
-  边框样式
-  - **默认值:** `'solid'`
-</APISubListItem>
-</APISubList>
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="BorderStylesDefault">
-    包含以下属性的对象:
-    <APISubList>
-      <APISubListItem parent="return" name="bottom" type="Required<TTableCellElementBorder>">
-        底部边框样式
-      </APISubListItem>
-      <APISubListItem parent="return" name="right" type="Required<TTableCellElementBorder>">
-        右侧边框样式
-      </APISubListItem>
-      <APISubListItem parent="return" name="left" type="Required<TTableCellElementBorder>" optional>
-        左侧边框样式（仅首列单元格存在）
-      </APISubListItem>
-      <APISubListItem parent="return" name="top" type="Required<TTableCellElementBorder>" optional>
-        顶部边框样式（仅首行单元格存在）
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellChildren
-
-获取表格单元格的子元素
-
-<API name="getCellChildren">
-<APIParameters>
-<APIItem name="cell" type="TElement">
-表格单元格元素
-</APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="Descendant[]">
-表格单元格的子元素
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getCellSize
-
-获取表格单元格的宽度和最小高度，考虑列跨度和列宽设置
-
-<API name="getCellSize">
-<APIOptions>
-<APIItem name="element" type="TTableCellElement">
-要获取尺寸的表格单元格元素
-</APIItem>
-<APIItem name="colSizes" type="number[]" optional>
-列宽数组。若未提供，将使用表格的覆盖列宽设置
-</APIItem>
-<APIItem name="path" type="Path" optional>
-`element` 的路径。必须是该单元格自身的路径，不会进行校验。提供后不再在文档中查找该单元格；在没有 DOM 的情况下（静态渲染）这种查找很慢
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-<APIItem name="width" type="number">
-单元格总宽度（根据跨列数计算各列宽度之和）
-</APIItem>
-<APIItem name="minHeight" type="number | undefined">
-单元格最小高度（根据行的尺寸属性确定）
-</APIItem>
-</APIReturns>
-</API>
-
-### editor.api.table.getColSpan
-
-获取表格单元格的列跨度
-
-<API name="getColSpan">
-<APIParameters>
-<APIItem name="element" type="TTableCellElement">
-要获取列跨度的表格单元格元素
-</APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="number">
-    单元格跨越的列数
-    - **默认值:** `1`
-  </APIItem>
-</APIReturns>
-</API>  
-
-### editor.api.table.getRowSpan
-
-获取表格单元格的行跨度
-
-<API name="getRowSpan">
-<APIParameters>
-  <APIItem name="element" type="TTableCellElement">
-    要获取行跨度的表格单元格元素
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="number">
-    单元格跨越的行数
-    - **默认值:** `1`
-  </APIItem>
-</APIReturns>
-</API>
-
-### getCellType
-
-获取插件单元格类型
-
-<API name="getCellType">
-<APIReturns>
-
-<APIItem type="string[]">
-  编辑器表格单元格元素类型数组（td 和 th）
-</APIItem>
-
-</APIReturns>
-</API>
-
-### getNextTableCell
-
-获取表格中的下一个单元格
-  
-<API name="getNextTableCell">
-<APIParameters>
-  <APIItem name="currentCell" type="NodeEntry">
-    当前单元格的 entry
-  </APIItem>
-  <APIItem name="currentPath" type="Path">
-    当前单元格的路径
-  </APIItem>
-  <APIItem name="currentRow" type="NodeEntry">
-    当前行的 entry
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="NodeEntry | undefined">
-    下一行单元格的节点 entry，若当前行是最后一行则返回 `undefined`
-  </APIItem>
-</APIReturns>
-</API>
-
-### getPreviousTableCell
-
-获取表格中的上一个单元格
-
-<API name="getPreviousTableCell">
-<APIParameters>
-  <APIItem name="currentCell" type="NodeEntry">
-    当前单元格的 entry
-  </APIItem>
-  <APIItem name="currentPath" type="Path">
-    当前单元格的路径
-  </APIItem>
-  <APIItem name="currentRow" type="NodeEntry">
-    当前行的 entry
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="NodeEntry | undefined">
-    上一行单元格的节点 entry，若当前行是首行则返回 `undefined`
-  </APIItem>
-</APIReturns>
-</API>
-
-### getTableColumnCount
-
-获取表格列数
-
-<API name="getTableColumnCount">
-<APIParameters>
-  <APIItem name="tableNode" type="TElement">
-    要获取列数的表格节点
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-表格列数
-</APIItem>
-</APIReturns>
-</API>
-
-### getTableColumnIndex
-
-获取单元格在表格中的列索引
-
-<API name="getTableColumnIndex">
-<APIParameters>
-  <APIItem name="cellNode" type="TElement">
-    要获取列索引的单元格节点
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-单元格的列索引
-</APIItem>
-</APIReturns>
-</API>
-
-### getTableEntries
-
-根据当前选区或指定位置获取表格、行和单元格的节点 entry
-
-<API name="getTableEntries">
-<APIOptions>
-<APIItem name="at" type="Location | null" optional>
-表格单元格所在位置
-- **默认值:** `editor.selection`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem name="table" type="NodeEntry | undefined">
-    表格节点 entry
-  </APIItem>
-  <APIItem name="row" type="NodeEntry | undefined">
-    行节点 entry
-  </APIItem>
-  <APIItem name="cell" type="NodeEntry | undefined">
-    单元格节点 entry
-  </APIItem>
-</APIReturns>
-</API>
-
-### getTableGridAbove
-
-根据指定格式（表格或单元格）获取锚点和焦点位置上方的子表格
-
-<API name="getTableGridAbove">
-<APIOptions>
-<APIItem name="format" type="string" optional>
-要获取的子表格格式
-- **默认值:** `'table'`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="ElementEntry[]">子表格 entry 数组</APIItem>
-</APIReturns>
-</API>
-
-### getTableGridByRange
-
-获取指定范围内两个单元格路径之间的子表格
-
-<API name="getTableGridByRange">
-<APIOptions>
-<APIItem name="at" type="TRange">
-指定起始和结束单元格路径的范围
-</APIItem>
-<APIItem name="format" type="'table' | 'cell'" optional>
-输出格式
-- **默认值:** `'table'`
-</APIItem>
-</APIOptions>
-
-<APIReturns>
-  <APIItem type="ElementEntry[]">子表格 entry 数组</APIItem>
-</APIReturns>
-</API>
-
-### getTableRowIndex
-
-获取单元格在表格中的行索引
-
-<API name="getTableRowIndex">
-<APIParameters>
-  <APIItem name="cellNode" type="TElement">
-    要获取行索引的单元格节点
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="number">
-单元格的行索引
-</APIItem>
-</APIReturns>
-</API>
-
-### getTopTableCell
-
-获取表格中当前单元格上方的单元格
-
-<API name="getTopTableCell">
-<APIParameters>
-  <APIItem name="at" type="Path" optional>
-    当前单元格路径。若未提供，函数将在编辑器中搜索当前单元格
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="ElementEntry | undefined">
-单元格节点 entry
-</APIItem>
-</APIReturns>
-</API>
-
-### isTableBorderHidden
-
-检查表格单元格或表格本身的指定方向边框是否隐藏
-
-<API name="isTableBorderHidden">
-<APIParameters>
-  <APIItem name="border" type="'top' | 'left' | 'bottom' | 'right'">
-    要检查的边框方向
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-<APIItem type="boolean">
-`true` 表示边框隐藏，`false` 表示可见
-</APIItem>
-</APIReturns>
-</API>
-
-## 转换操作
-
-### `tf.insert.table`
-
-在当前选区插入表格（若编辑器中无现有表格）。选中插入表格的起始位置。
-
-<API name="insert.table">
-<APIParameters>
-<APIItem name="getEmptyTableNodeOptions" type="GetEmptyTableNodeOptions" optional>
-扩展 `GetEmptyRowNodeOptions`
-<APISubList>
-<APISubListItem parent="getEmptyTableNodeOptions" name="rowCount" type="number" optional>
-表格行数
-- **默认值:** `2`
-</APISubListItem>
-<APISubListItem parent="getEmptyTableNodeOptions" name="colCount" type="number" optional>
-表格列数
-- **默认值:** `2`
-</APISubListItem>
-<APISubListItem parent="getEmptyTableNodeOptions" name="header" type="boolean" optional>
-设为 `true` 时表格首行将作为表头行
-</APISubListItem>
-</APISubList>
-</APIItem>
-
-<APIItem name="options" type="InsertNodesOptions" optional>
-插入表格节点的选项
-</APIItem>
-</APIParameters>
-</API>
-
-### `tf.insert.tableColumn`
-
-在表格的当前选区或指定单元格路径处插入一列。
-
-<API name="insert.tableColumn">
-<APIOptions>
-<APIItem name="at" type="Path" optional>
-要插入列的单元格的确切路径。这会覆盖 `fromCell` 选项。
-</APIItem>
-<APIItem name="before" type="boolean" optional>
-如果为 true，则在当前列之前插入列，而不是之后。
-</APIItem>
-<APIItem name="fromCell" type="Path" optional>
-要从中插入列的单元格路径。
-</APIItem>
-<APIItem name="header" type="boolean" optional>
-如果为 true，则插入的列将被视为表头列。
-</APIItem>
-<APIItem name="select" type="boolean" optional>
-如果为 true，则插入后会自动选中该列。
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.insert.tableRow`
-
-在表格的当前选区或指定行路径处插入一行。
-
-<API name="insert.tableRow">
-<APIOptions>
-<APIItem name="at" type="Path" optional>
-要插入行的确切路径。传入表格路径可在表格末尾插入。这将覆盖 `fromRow`。
-</APIItem>
-<APIItem name="before" type="boolean" optional>
-如果为 true，则在当前行之前插入行，而不是之后。
-</APIItem>
-<APIItem name="fromRow" type="Path" optional>
-要从中插入新行的行路径。
-</APIItem>
-<APIItem name="header" type="boolean" optional>
-如果为 true，则插入的行将被视为表头行。
-</APIItem>
-<APIItem name="select" type="boolean" optional>
-如果为 true，则插入后会自动选中该行。
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.remove.tableColumn`
-
-删除表格中包含选中单元格的列。
-
-### `tf.remove.tableRow`
-
-删除表格中包含选中单元格的行。
-
-### `tf.remove.table`
-
-删除整个表格。
-
-### `tf.table.merge`
-
-将多个选中的单元格合并为一个。
-
-合并后的单元格将：
-- 列跨度等于所选单元格跨越的列数
-- 行跨度等于所选单元格跨越的行数
-- 包含所有合并单元格的组合内容（仅非空单元格）
-- 继承第一个选中单元格的表头状态
-
-### `tf.table.split`
-
-将合并的单元格拆分回单独的单元格。
-
-拆分操作将：
-- 为每个跨越的列和行创建新单元格
-- 从原始合并单元格复制表头状态
-- 将原始单元格的内容放在第一个单元格中
-- 为剩余空间创建空单元格
-
-### `tf.moveSelectionFromCell`
-
-在表格内按单元格单位移动选区。
-
-<API name="moveSelectionFromCell">
-<APIOptions>
-<APIItem name="at" type="Location" optional>
-要从中移动选区的位置。
-</APIItem>
-<APIItem name="reverse" type="boolean" optional>
-设置为 `true` 将选区移动到上方单元格，`false` 移动到下方单元格。
-</APIItem>
-<APIItem name="edge" type="'top' | 'left' | 'right' | 'bottom'" optional>
-要扩展单元格选区的边缘。
-</APIItem>
-<APIItem name="fromOneCell" type="boolean" optional>
-设置为 `true` 仅从单个选中单元格移动选区。
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setBorderSize`
-
-设置表格单元格中指定边框的大小。
-
-<API name="setBorderSize">
-<APIParameters>
-<APIItem name="size" type="number">
-边框的大小。
-</APIItem>
-<APIItem name="options" type="object" optional>
-设置边框大小的选项。
-</APIItem>
-</APIParameters>
-
-<APIOptions>
-<APIItem name="at" type="Location" optional>
-要设置边框大小的单元格位置。
-</APIItem>
-<APIItem name="border" type="'all' | 'top' | 'left' | 'bottom' | 'right'" optional>
-要设置大小的边框方向。
-
-- **默认值:** `'all'`
-
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableColSize`
-
-设置表格中特定列的宽度。
-
-<API name="setTableColSize">
-<APIOptions>
-<APIItem name="colIndex" type="number" optional>
-要设置宽度的列索引。
-</APIItem>
-<APIItem name="width" type="number" optional>
-所需的列宽度。
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-查找表格节点的其他选项。
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableMarginLeft`
-
-设置表格的左边距。
-
-<API name="setTableMarginLeft">
-<APIOptions>
-<APIItem name="marginLeft" type="number">
-包含所需左边距值的对象。
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-查找表格节点的其他选项。
-</APIItem>
-</APIOptions>
-</API>
-
-### `tf.setTableRowSize`
-
-设置表格行的大小（高度）。
-
-<API name="setTableRowSize">
-<APIOptions>
-<APIItem name="rowIndex" type="number">
-要设置大小的行索引。
-</APIItem>
-<APIItem name="height" type="number">
-所需的行高度。
-</APIItem>
-<APIItem name="getAboveNodeOptions" type="EditorAboveOptions" optional>
-查找表格节点的其他选项。
-</APIItem>
-</APIOptions>
-</API>
-
-## 插件扩展
-
-### `onKeyDownTable`
-
-处理表格的键盘事件。
-
-<API name="onKeyDownTable">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    Plate 插件。
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="KeyboardHandlerReturnType">
-    键盘处理程序返回类型。
-  </APIItem>
-</APIReturns>
-</API>
-
-### `withDeleteTable`
-
-防止删除表格中的单元格。
-
-### `withGetFragmentTable`
-
-如果选区在表格内，它会获取选区上方的子表格作为片段。这在复制和粘贴表格单元格时很有用。
-
-### `withInsertFragmentTable`
-
-如果插入表格：
-
-- 如果选区锚点上方的块是表格，则用插入的表格替换上方的每个单元格，直到超出边界。选中插入的单元格。
-- 如果锚点上方没有表格，检查选区是否在表格内。如果是，找到锚点位置的单元格并用插入的片段替换其子元素。
-
-### `withInsertTextTable`
-
-如果选区已展开：
-
-- 检查选区是否在表格内。如果是，将选区折叠到焦点边缘。
-
-### `withNormalizeTable`
-
-通过执行以下操作规范化表格结构：
-
-- 如果单元格子元素是文本，则将其包装在段落中。
-- 解包不是有效表格元素的节点。
-- 如果指定了初始列大小，则为表格设置初始列大小。
-
-### `withSelectionTable`
-
-通过执行以下操作处理表格选区：
-
-- 当锚点在表格内且焦点在表格前后的块中时，调整选区的焦点。
-- 当焦点在表格内且锚点在表格前后的块中时，调整选区的焦点。
-- 如果前一个和新选区在不同的单元格中，则覆盖从单元格的选区。
-
-### `withSetFragmentDataTable`
-
-通过执行以下操作处理复制或剪切表格数据时设置剪贴板数据：
-
-- 检查是否存在表格条目和选中的单元格条目。
-- 通过复制单元格内容而不是表格结构来处理单单元格复制或剪切操作。
-- 创建包含选中单元格内容的表格结构。
-- 将文本、HTML、CSV、TSV 和 Slate 片段数据设置到剪贴板。
-
-### `withTable`
-
-通过应用以下高阶函数增强编辑器实例的表格相关功能：
-
-- `withNormalizeTable`：规范化表格结构和内容。
-- `withDeleteTable`：防止删除表格中的单元格。
-- `withGetFragmentTable`：处理复制或剪切表格单元格时获取片段数据。
-- `withInsertFragmentTable`：处理插入表格片段。
-- `withInsertTextTable`：处理在表格中插入文本。
-- `withSelectionTable`：处理调整表格内的选区。
-- `withSetFragmentDataTable`：处理复制或剪切表格数据时设置片段数据。
+所有单元格必需的结构描述符。表头单元格使用 `type: 'tableCell'` 和 `header: true`。跨度使用正安全整数 `colSpan` 和 `rowSpan` 值；省略的跨度默认为 1。
+
+## API 参考 [#api-reference]
+
+可直接从 `platejs/table` 导入独立的表格查询、转换方法和类型。
+
+| 纯 API | 结果 | 用途 |
+| --- | --- | --- |
+| `tableColumnWidths(editor, tableElement)` | `readonly number[]` | 解析每个逻辑列的宽度；数组长度即为列数。 |
+| `tableCreateResize(editor, tableElement, target)` | `(delta: number) => TableResize` | 计算受约束的尺寸调整预览；当 `authoredGridLocked(editor, tableElement)` 为 `true` 时，针对每个边缘抛出 `RangeError`。 |
+
+| 读取操作 | 结果 | 用途 |
+| --- | --- | --- |
+| `tableSelection(editor, options?)` | `TableSelection \| null` | 准确的单元格成员、方向、表格标识和边界。 |
+| `tableCell(editor, options?)` | `TableCellInfo \| null` | 单个单元格的条目、逻辑坐标、跨度、边框和尺寸。 |
+| `tableBorders(editor, options?)` | `TableBorderStates \| null` | 聚合的 `top`、`right`、`bottom`、`left`、`none` 和 `outer` 状态，值为 `true \| false \| 'mixed'`。 |
+| `tableHeader(editor, options)` | `boolean \| 'mixed' \| null` | 目标 `cell`、`row` 或 `column` 作用域内的表头状态，表格外为 `null`。 |
+| `tableCanMerge(editor, options?)` | `boolean` | 在当前策略和视图权限下，跨度完整的矩形多单元格目标是否可以合并。 |
+| `tableCanSplit(editor, options?)` | `boolean` | 在当前策略和视图权限下，目标合并单元格是否可以批量取消合并（省略 `rows` 和 `columns` 时），或者单个未合并的 `1x1` 单元格是否可以细分为 `{ rows, columns }`。 |
+| `tableCanMoveColumn(editor, options)` | `boolean` | 将逻辑列 `from`（或选定的单个列）移动到 `to` 是否有效且不跨越 `colSpan > 1` 或编辑限制（锁定插件会在更新时单独强制执行）。 |
+| `tableCanMoveRow(editor, options)` | `boolean` | 将逻辑行 `from`（或选定的单行）移动到 `to` 是否有效且不跨越 `rowSpan > 1` 或编辑限制（锁定插件会在更新时单独强制执行）。 |
+| `tableCanSortColumn(editor, options?)` | `boolean` | 按列 `colIndex`（或选定的单个列）对主体行进行排序是否有效且不跨越 `rowSpan > 1`、重叠的 `colSpan > 1` 或编辑限制。 |
+| `tableLockState(editor, options?)` | `TableLockState` | 匹配 `LockPlugin` 和 `TablePlugin` 写入目标规则的每命令锁定可用性标记；不存在锁定时返回 O(1) 未锁定常量。 |
+| `tableSerialize(editor, options)` | `string \| null` | 将目标表格或矩形多单元格选区序列化为 `'csv'`（RFC 4180）、`'markdown'`（GFM 管道表格）或 `'tsv'`；在表格外部或非矩形选区上返回 `null`。 |
+
+读取配置项为 `TableTargetOptions`，但以下除外：`tableCell`（`TableCellReadOptions`）、`tableHeader`（`TableHeaderOptions`）、`tableCanSplit`（`TableSplitOptions`）、`tableCanMoveColumn` / `tableCanMoveRow`（`TableAxisMoveOptions`）、`tableCanSortColumn`（`TableSortColumnTargetOptions`）、`tableLockState`（`TableLockStateOptions`）以及 `tableSerialize`（`TableSerializeOptions`）。`countTableLeadingHeaderRows(table)` 计算不跨入主体行的连续顶部表头行数。
+
+`TableSelection` 包含 `table`、`tableKey`、`cells`、`anchor`、`focus`、`bounds`、`rectangular` 以及可选的 `root`。`table` 和 `cells` 为实时元素条目；`tableKey`、`anchor` 和 `focus` 为 `NodeKey` 值。`rectangular` 表示完整的矩形跨度覆盖。
+
+`TableCellInfo` 包含 `entry`、`row`、`col`、`rowSpan`、`colSpan`、`borders`、`size` 以及可选的 `root`。`size` 包含 `width` 和 `minHeight`。解析后的边框包含 `color`、`style` 和 `width`：底/右边框必定存在；顶/左边框在对应的表格边缘存在。在这两个读取结果中，省略 `root` 均表示主根节点。
+
+## Transforms
+
+每个表格转换方法都接受 `editor` 或活动的 `tx`，并返回 `boolean`：`true` 表示更改被接受，`false` 表示目标不可用、操作被拒绝或请求无变化。整行、整列、整表以及表格、行或单元格的格式更新在建议模式（Suggesting）下记录，每个表格一次只能有一个待处理建议。当编辑器预先拒绝更新时（例如同一个表格上的第二个待处理行、列或格式建议；已调整大小表格上的第二个建议列；在建议模式下对含有合并单元格的表格执行合并、拆分、移动行或编辑；在锁定表格上执行 Editing 结构或属性写入；或者撤销/重做跨越了其他作者正在等待的行列更改），不会提交任何变更。非法的尺寸和数值选项在发布前会抛出异常。即使在完成能力读取之后，每个转换方法仍会重新检查执行资格。复制的表格组件会读取 `authoredGridLocked(editor, element)`，当表格持有待处理的行、列或格式建议，或正等待作为待删除项时，将隐藏尺寸调整手柄。
+
+| 转换方法 | 配置项 | 用途 |
+| --- | --- | --- |
+| `tableInsert(target, options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | 插入表格；默认为两行两列。 |
+| `tableUpsert(target, options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | 插入表格或替换空的目标块。 |
+| `tableSelect(target, options)` | `TableSelectOptions` | 通过 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置规范单元格选区（矩形目标为 `GridCellSelection`，稀疏选区为 `Selection`），自动包含跨度闭包。 |
+| `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | 在逻辑列边界处插入列。 |
+| `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | 在逻辑行边界处插入行。 |
+| `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | 在目标列的后边缘之后复制列，并原子化切片 `columnWidths`。 |
+| `tableDuplicateRow(target, options?)` | `TableAxisDuplicateOptions` | 在目标行的后边缘之后复制行。 |
+| `tableMoveColumn(target, options)` | `TableAxisMoveOptions` | 移动一个逻辑列（`from?`, `to: 'previous' \| 'next' \| number`）并原子化重排 `columnWidths`。 |
+| `tableMoveRow(target, options)` | `TableAxisMoveOptions` | 移动一个逻辑行（`from?`, `to: 'previous' \| 'next' \| number`），不可跨越 `rowSpan > 1`。 |
+| `tableRemoveColumn(target, options?)` | `TableTargetOptions` | 移除目标列；无剩余列时移除表格。 |
+| `tableRemoveRow(target, options?)` | `TableTargetOptions` | 移除目标行；无剩余行时移除表格。 |
+| `tableRemove(target, options?)` | `TableTargetOptions` | 移除包含的表格。 |
+| `tableClearCells(target, options?)` | `TableTargetOptions` | 将目标单元格重置为空的默认段落，而不改变选区。 |
+| `tableToggleHeader(target, options)` | `TableToggleHeaderOptions` | 在目标 `cell`、`row` 或 `column` 作用域内切换或设置 `header`。 |
+| `tableDistributeColumns(target, options?)` | `TableDistributeColumnsOptions` | 在 `width` 范围内平均分配列宽，或清除 `columnWidths` 以使用自适应自动尺寸（`width: null`）。 |
+| `tableMerge(target, options?)` | `TableTargetOptions` | 合并完整的矩形选区。 |
+| `tableSplit(target, options?)` | `TableSplitOptions` | 批量取消目标选区中的每个已合并单元格，或传入 `{ rows, columns }` 细分单个未合并的 `1x1` 单元格。 |
+| `tableSetCellBackground(target, options)` | `TableCellBackgroundOptions` | 设置或清除精确选中单元格的背景。 |
+| `tableSetCellVerticalAlign(target, options)` | `TableCellVerticalAlignOptions` | 设置或清除精确选中单元格的垂直对齐方式（`'top' \| 'middle' \| 'bottom' \| null`）。 |
+| `tableSetStyle(target, options)` | `TableStyleOptions` | 更新可选的表格级展示属性（`borderStyle`、`density`、`layout`、`striped`、`stickyHeader`、`stickyColumn`），未指定的重置为默认值。 |
+| `tableSortColumn(target, options?)` | `TableSortColumnOptions` | 按某一列对主体内容行进行升序或降序排序，同时固定顶部表头行、空白单元格置底并锚定非内容行。 |
+| `tableSetBorders(target, options)` | `TableSetBordersOptions` | 替换或清除边框格式。 |
+| `tableToggleBorders(target, options)` | `TableToggleBordersOptions` | 统一切换边框断言状态，同时保留自定义颜色和样式。 |
+| `tableResize(target, options)` | `TableResizeOptions` | 调整列尺寸（`{ at?, columns }`）或单行尺寸（`{ at?, rowIndex, height }`）。 |
+
+`TableCreateOptions` 包含 `rows`、`columns` 和 `header`。数量必须为正安全整数。`header: true` 将第一行设为表头行。放置位置参数类型为 `BlockInsertOptions`。传入用于精确定位插入的 `at`，或者用于实时块目标的 `after` 或 `before` 之一。`select` 适用于每种放置方式，而 `replaceEmpty` 仅在 `after` 或未指定放置位置时有效。若未显式指定放置位置，插入将跟随当前包含的表格或块。
+
+`TableAxisInsertOptions` 包含 `at`、`before`、`header` 和 `select`。对于跨度单元格，插入使用其逻辑起始或结束边界。表格目标执行前置追加或后置追加。用于调整大小的行列索引基于 0；宽度和高度必须为正有限数。
+
+背景和边框更新接受 `TableTargetOptions.at`，包括精确的非矩形单元格选区。`setBorders.border` 为 `'top'`、`'right'`、`'bottom'`、`'left'`、`'all'` 或 `'outer'`；`toggleBorders.border` 接受四边、`'none'` 或 `'outer'`。`TableCellBorder` 包含可选的 `color`、`style` 以及非负有限数 `width`。
+
+尺寸调整更新接受 `at?: TableNodeTarget`。在 `editor.update` 回调中，可将 `tx` 直接作为第一个参数传递给上述任何相同的独立转换方法。
+
+`TablePlugin` 在渲染的单元格宿主上绘制结构化单元格选区。自定义的 `TableCellPlugin` 组件必须将 `props.attributes`（包括其 `ref`）附加到恰好一个规范的 `<td>` 或 `<th>` 元素上。
 
 ## Hooks
 
-### `useTableCellElementResizable`
+### `useTableSurface`
 
-提供表格单元格元素调整大小功能的 hook。
+使用 `useTableSurface` 绘制自定义的行列控件。在 `afterEditable` 插槽的组件中无参数调用它。它每次提供一个表格的控件：位于指针下方的表格，或者包含当前选区的表格。
 
-<API name="useTableCellElementResizable">
-<APIOptions type="TableCellElementResizableOptions">
-<APIItem name="colIndex" type="number">
-列索引。
-</APIItem>
-<APIItem name="colSpan" type="number">
-此单元格跨越的列数。
-</APIItem>
-<APIItem name="rowIndex" type="number">
-行索引。
-</APIItem>
-<APIItem name="step" type="number" optional>
-按步长而不是像素调整大小。
-</APIItem>
-<APIItem name="stepX" type="number" optional>
-水平调整大小的步长。
-</APIItem>
-<APIItem name="stepY" type="number" optional>
-垂直调整大小的步长。
+```tsx
+import { useTableSurface } from 'platejs/table/react';
 
-- **默认值:** `step`
+function ColumnResizer() {
+  const { active, controls, resize } = useTableSurface();
 
-</APIItem>
-</APIOptions>
+  if (!active || !resize.column) return null;
 
-<APIReturns>
-  <APIItem name="bottomProps" type="ResizeHandleProps">
-    底部调整大小手柄的属性，包括调整方向和处理器。
-  </APIItem>
-  <APIItem name="hiddenLeft" type="boolean">
-    是否应该隐藏左侧调整大小手柄。如果不是第一列或左边距被禁用则为 true。
-  </APIItem>
-  <APIItem name="leftProps" type="ResizeHandleProps">
-    左侧调整大小手柄的属性，包括调整方向和处理器。
-  </APIItem>
-  <APIItem name="rightProps" type="ResizeHandleProps">
-    右侧调整大小手柄的属性，包括调整方向、初始大小和处理器。
-  </APIItem>
-</APIReturns>
-</API>
-  
+  return <div {...controls.column.resize} style={resize.column} />;
+}
+```
 
-### `useTableStore`
+请在 `active.wrapperEl` 内部渲染控件，因为其样式是相对于该容器定位的。复制的 `TableActiveOverlay` 通过 portal 实现了这一点。
 
-表格存储存储表格插件的状态。
+| 值 | 用途 |
+| --- | --- |
+| `active`, `selected` | 显示其控件的表格以及显示其工具栏的表格，各自为 `{ key, tableEl, wrapperEl }` 或 `null`。 |
+| `controls` | 供解构展开的属性：用于控件外层包裹元素的 `overlay`，以及针对 `row` 和 `column` 各自的 `extend`、`handle`、`insert` 和 `resize`。 |
+| `resize`, `insert`, `handle` | 每个控件按轴向所处的位置。`null` 表示隐藏该控件。`handle` 包含 `isSelected`、`key` 和 `style`。 |
+| `line`, `extend`, `cursor`, `setGuide` | 拖拽反馈：行或列落点位置、添加的数量、光标形态，以及跟随列宽调整的参考线 ref。 |
+| `menu`, `closeMenu`, `moveBand`, `sort` | 打开的行或列菜单及其操作。 |
+| `isLocked`, `locks` | `LockPlugin` 在活动表格中禁止编辑的内容。 |
+| `cellCount` | 选中的单元格数量。 |
+| `mounted` | 控件所属的视图。 |
 
-<API name="useTableStore">
-<APIAttributes>
-  <APIItem name="colSizeOverrides" type="TableStoreSizeOverrides">
-    列大小覆盖。
-  </APIItem>
-  <APIItem name="rowSizeOverrides" type="TableStoreSizeOverrides">
-    行大小覆盖。
-  </APIItem>
-  <APIItem name="marginLeftOverride" type="number | null">
-    左边距覆盖。
-  </APIItem>
-  <APIItem name="selectedCells" type="TElement[] | null">
-    选中的单元格。
-  </APIItem>
-  <APIItem name="selectedTables" type="TElement[] | null">
-    选中的表格。
-  </APIItem>
-</APIAttributes>
-</API>
+每个 `PlateView` 仅控制其自身绘制的表格。只读视图和建议修改的预览视图没有 `active` 表格。
 
-### `useIsCellSelected`
+拖拽操作仅在指针释放时对文档执行一次编辑。按下 Escape、窗口失焦或修改了行列的编辑操作都会取消拖拽。
 
-检查表格单元格是否被选中的自定义 hook。
+在自定义表格组件的 `<table>` 的 `ref` 中调用 `bindPassiveTableElement(editor, element, tableEl)`。它会应用列宽并让 `useTableSurface` 能够找到该表格。
 
-<API name="useIsCellSelected">
-<APIParameters>
-  <APIItem name="element" type="TElement">
-    要检查的表格单元格元素。
-  </APIItem>
-</APIParameters>
-</API>
+### `useTableToolbarState` 与 `useTableFloatingToolbar` [#usetabletoolbarstate-and-usetablefloatingtoolbar]
 
-### `useSelectedCells`
+`useTableToolbarState` 会告诉工具栏它可以对选区周围的表格执行哪些操作。其 `can*` 属性涵盖了选区状态、锁定情况以及只读视图限制。
 
-管理表格中单元格选择的 hook。
+```tsx
+import { useEditor } from 'platejs/react';
+import { tableMerge } from 'platejs/table';
+import { useTableToolbarState } from 'platejs/table/react';
 
-它跟踪当前选中的单元格，并根据编辑器选择的变化更新它们。
+function MergeCellsButton() {
+  const editor = useEditor();
+  const { canMerge } = useTableToolbarState();
 
-### `useTableBordersDropdownMenuContentState`
+  return (
+    <button
+      disabled={!canMerge}
+      onClick={() => tableMerge(editor)}
+      type="button"
+    >
+      Merge cells
+    </button>
+  );
+}
+```
 
-表格边框下拉菜单内容的状态 hook。
+传入 `{ tableNodeKey, singleCell }` 可指定表格并选择显示单单元格或多单元格的按钮。该 hook 还会返回 `copy('csv' | 'markdown')`，用于将表格写入剪贴板。
 
-<API name="useTableBordersDropdownMenuContentState">
-<APIReturns>
-一个具有以下属性的对象：
-<APIItem name="hasBottomBorder" type="boolean">
-  指示选中的表格单元格是否有底部边框。
-</APIItem>
-<APIItem name="hasTopBorder" type="boolean">
-  指示选中的表格单元格是否有顶部边框。
-</APIItem>
-<APIItem name="hasLeftBorder" type="boolean">
-  指示选中的表格单元格是否有左侧边框。
-</APIItem>
-<APIItem name="hasRightBorder" type="boolean">
-  指示选中的表格单元格是否有右侧边框。
-</APIItem>
-<APIItem name="hasNoBorders" type="boolean">
-  指示选中的表格单元格是否没有边框。
-</APIItem>
-<APIItem name="hasOuterBorders" type="boolean">
-  指示选中的表格单元格是否有外部边框（即所有边都有边框）。
-</APIItem>
-<APIItem
-  name="getOnSelectTableBorder"
-  type="function"
->
-  返回特定边框类型的 `onSelectTableBorder` 处理程序的工厂函数。
+`useTableFloatingToolbar(table, cellCount)` 接收来自 `useTableSurface` 的 `selected` 和 `cellCount`。它返回 `isOpen`、`showContent`、`singleCell` 和 `dismiss`。适用于多单元格的工具栏会在 150 毫秒后打开，而被关闭的工具栏会在下一次点击表格时重新打开。
 
-- `onSelectTableBorder` 处理程序负责为选中的表格单元格设置边框样式。
+## 导出项 [#exports]
 
-</APIItem>
-</APIReturns>
-</API>
+<ApiReference entrypoint="platejs/table" runtimeOnly />
 
-### `useTableColSizes`
+<ApiReference entrypoint="platejs/table/react" runtimeOnly />
 
-返回应用了覆盖的表格列大小的自定义 hook。如果表格的 `colCount` 更新为 1 且启用了 `enableUnsetSingleColSize` 选项，它将取消设置 `colSizes` 节点。
+## 验证行为 [#verified-behavior]
 
-<API name="useTableColSizes">
-<APIOptions>
-<APIItem name="disableOverrides" type="boolean" optional>
-如果为 `true`，则禁用对列大小应用覆盖。
-- **默认值：** `false`
-</APIItem>
-</APIOptions>
+<SpecList spec="table" />
 
-<APIReturns>
-  <APIItem name="overriddenColSizes" type="number[]">
-    应用了覆盖的表格列大小。
-  </APIItem>
-</APIReturns>
-</API>
 
-### `useTableElement`
+## 组件 [#components]
 
-处理单元格选择和左边距计算的表格元素 hook。
+安装此插件复制的 UI 组件：
 
-<API name="useTableElement">
-<APIReturns>
-  <APIItem name="isSelectingCell" type="boolean">
-    是否正在选择单元格。
-  </APIItem>
-  <APIItem name="marginLeft" type="number">
-    表格的左边距，考虑覆盖和插件选项。
-  </APIItem>
-  <APIItem name="props" type="object">
-    表格元素的属性：
-    <APISubList>
-      <APISubListItem parent="props" name="onMouseDown" type="function">
-        当单元格被选中时点击表格时折叠选择的处理程序。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-  
-### `useTableCellElement`
+```bash
+npx shadcn@latest add @plate/table
+```
 
-为表格单元格提供状态和功能的表格单元格元素 hook。
+<ComponentProps name="table" />
+## Pro 与 Business [#pro-and-business]
 
-<API name="useTableCellElement">
-<APIReturns>
-  <APIItem name="borders" type="BorderStylesDefault">
-    表格单元格的边框样式。
-  </APIItem>
-  <APIItem name="colIndex" type="number">
-    结束列索引（考虑 colSpan）。
-  </APIItem>
-  <APIItem name="colSpan" type="number">
-    此单元格跨越的列数。
-  </APIItem>
-  <APIItem name="isSelectingCell" type="boolean">
-    是否正在选择单元格。
-  </APIItem>
-  <APIItem name="minHeight" type="number | undefined">
-    单元格的最小高度。
-  </APIItem>
-  <APIItem name="rowIndex" type="number">
-    结束行索引（考虑 rowSpan）。
-  </APIItem>
-  <APIItem name="selected" type="boolean">
-    此单元格当前是否被选中。
-  </APIItem>
-  <APIItem name="width" type="number | string">
-    单元格的宽度。
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTableCellBorders`
-
-返回表格单元格边框样式的 hook。
-
-<API name="useTableCellBorders">
-<APIReturns>
-  <APIItem type="BorderStylesDefault">
-    包含单元格边框样式的对象：
-    <APISubList>
-      <APISubListItem parent="return" name="bottom" type="Required<TTableCellElementBorder>">
-        底部边框样式。
-      </APISubListItem>
-      <APISubListItem parent="return" name="right" type="Required<TTableCellElementBorder>">
-        右侧边框样式。
-      </APISubListItem>
-      <APISubListItem parent="return" name="left" type="Required<TTableCellElementBorder>" optional>
-        左侧边框样式。仅在第一列的单元格中存在。
-      </APISubListItem>
-      <APISubListItem parent="return" name="top" type="Required<TTableCellElementBorder>" optional>
-        顶部边框样式。仅在第一行的单元格中存在。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useTableCellSize`
-
-返回表格单元格大小（宽度和最小高度）的 hook。
-
-<API name="useTableCellSize">
-<APIReturns>
-  <APIItem type="object">
-    包含以下内容的对象：
-    <APISubList>
-      <APISubListItem parent="return" name="width" type="number">
-        单元格的总宽度，通过对其跨越的所有列的宽度求和计算得出。
-      </APISubListItem>
-      <APISubListItem parent="return" name="minHeight" type="number | undefined">
-        单元格的最小高度，从行的 size 属性派生。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+如需客户端角色作用域视图，请安装 `@plate/records-portal`（服务端渲染需安装 `@plate/records-portal-static`）或体验交互式 [Database Portal 演示](/blocks/records-demo)。如需绑定到实时表格的行操作按钮、状态触发器、UTC cron 调度以及作用域受限的外部更新请求（Update Requests），请安装 `@plate/row-automations`（以及 `@plate/row-automations-static`）或试用 [Row Automations 演示](/blocks/records-demo)。如需支持模式映射的 `.csv`、`.xlsx` 和 Airtable 导入、基于主键的 Merge with CSV 预演差异对比以及带样式的多工作表 `.xlsx` 工作簿导出，请安装 `@plate/records-tableio`（服务端合并报告需安装 `@plate/records-tableio-static`）或打开 [Table Import & Export 演示](/blocks/records-demo)。如需响应式 BYOK AI 自动填充列（`Summarize`、`Translate`、`Custom prompt`）、跨页面的多源关联视图（Linked Views）、12 列表盘多小部件布局、动态流（Feed）和地图（`Place`）视图、条件着色规则以及单调自增 ID，请安装 `@plate/records-autofill-views`（服务端渲染需安装 `@plate/records-autofill-views-static`）或打开 [AI Autofill & Linked Views 演示](/blocks/records-demo)。Plate Pro 提供 [`@plate-pro/database-block`](/docs/pro/slices/database-block)，支持结构化数据库、时间线、日历、画廊、透视表和图表视图，包含列模式校验、租户级关联 D1 持久化（`relational-store.ts`）、`/records/relations/evaluate`、`/records/workbook/evaluate`、`/records/dataviz/project`、`/records/chart.svg` CSP 沙箱隔离 SVG、`/records/io/preview`、`/records/io/import` 和 `/records/io/export.xlsx` Worker 路由（`tableio-handler.ts`）、带签名访问令牌的外部数据库门户（`portal-handler.ts`）、具备 D1 CAS 状态的行自动化、UTC cron 追补和一次性 `pur1.` 更新请求链接（`row-automations-worker.ts`）、条件录入表单、CSV 导出端点以及 D1 或 Postgres 行持久化，另外包含用于跨浏览器表格导航验证的 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite)。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.recordsAccess` 行/字段级 ACL 脱敏、两世界关系连接/汇总无干扰隔离、`pwb1.` 签名多工作表工作簿证明凭证、`AggregateOracleGuard` 贡献者级 `k`-匿名性、`(1, k)`/`p%` 优势度，以及通过 `evaluateSecureAggregateQuery` 实现的二维互补透视抑制、`policy.recordsAccess.portals` 行所有者网络传输投影、单元格条件流转、职责分离审批检查、严格模式锁、WORM 审计的“视作（View As）”模拟、签名 `ppt1.` 门户凭证、`policy.recordsAccess.tableIo` 隔离式 `.csv`/`.xlsx`/Airtable 导入网关与 ZIP 炸弹/XXE/DLP/列级 ACL 强制校验、带公式/DDE 中和的零预言机脱敏多工作表 `.xlsx` 导出、签名 `pti1.`/`ptx1.` 凭证、`exportSecureRecordsCsv` OWASP CSV 注入中和，以及阻止自身审批与管理员锁定绕过的 `policy.rowAutomations` SoD 行审批锁、循环/跳数上限、更新请求字段防火墙、SSRF 固定签名 Webhook 与 `pra1.` WORM 审计凭证），配合 `plate verify --suite sync-security` CI（`RECORDS-CSV-INJECTION`、`RECORDS-AGGREGATE-*`、`RELATIONS-TRANSITIVE-ROLLUP-LEAK`、`RELATIONS-CYCLE-OR-DEPTH-DOS`、`WORKBOOK-CROSS-SHEET-TAMPER`、`WORKBOOK-ATTESTATION-RECEIPT-TAMPER`、`PORTAL-ROW-OWNER-WIRE-LEAK`、`PORTAL-CELL-CONDITION-TRANSITION-BYPASS`、`PORTAL-SCHEMA-LOCK-OR-VIEW-AS-BYPASS`、`PORTAL-INTAKE-SPOOF-OR-RECEIPT-TAMPER`、`ROWAUTO-SOD-OR-LOCK-BYPASS`、`ROWAUTO-LOOP-OR-REPLAY-BYPASS`、`ROWAUTO-UPDATE-REQUEST-SCOPE-BYPASS`、`ROWAUTO-WEBHOOK-SSRF-OR-LEDGER-TAMPER`、`TABLEIO-ZIP-BOMB-OR-XXE-BYPASS`、`TABLEIO-PII-OR-COLUMN-ACL-BYPASS`、`TABLEIO-XLSX-ZERO-ORACLE-REDACTION-LEAK`、`TABLEIO-XLSX-FORMULA-DDE-OR-RECEIPT-TAMPER`）。详见[价格页面](/pricing)。

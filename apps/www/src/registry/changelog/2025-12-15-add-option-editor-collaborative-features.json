@@ -45,24 +45,32 @@
   "targets": [
     {
       "name": "inline-combobox",
-      "files": ["apps/www/src/registry/ui/inline-combobox.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox-menu.ts",
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },
     {
       "name": "mention-kit",
-      "files": [
-        "apps/www/src/registry/components/editor/plugins/mention-kit.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-kits.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for mention-kit."
+        }
+      ]
     }
   ],
   "entries": [
     {
       "id": "2025-12-15-27-2-inline-combobox-collaborative-trigger-ownership-from-f8b64879",
       "kind": "behavior",
-      "summary": "Read collaborative trigger ownership from `editor.meta.userId`.",
+      "summary": "Read collaborative trigger ownership from `editor.runtime.userId`.",
       "details": [
         "Move trigger ownership from `getUserId` options to the editor `userId` option."
       ],
@@ -71,7 +79,7 @@
       ],
       "targets": ["inline-combobox", "mention-kit"],
       "source": {
-        "line": 13,
+        "line": 50,
         "row": 1,
         "legacyRelease": {
           "date": "2025-12-15",

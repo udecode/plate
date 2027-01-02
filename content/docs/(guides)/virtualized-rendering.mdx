@@ -1,0 +1,203 @@
+---
+title: "Virtualized Rendering"
+description: "Keep only the blocks near the viewport in the DOM of a long document."
+---
+
+Pass `virtual()` from `platejs/dom` to `<PlateView>` to mount only the top-level blocks near the viewport. Gaps in normal flow stand for the others. Use it when the complete DOM of a document exceeds your product's tested interaction or memory budget. Without the prop, `PlateView` mounts every block and the virtualizer stays out of your bundle.
+
+## Usage
+
+Install `platejs` with React:
+
+```bash
+npm install platejs react react-dom
+```
+
+Give the editable or an element around it a bounded height.
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import { virtual } from 'platejs/dom';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function VirtualizedEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({ initialValue });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        style={{ height: 480, overflowY: 'auto' }}
+        virtual={virtual({ estimate: 32, overscan: 4 })}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+- `estimate` is the height in CSS pixels of a block that was never measured. It defaults to `24`.
+- `overscan` is how many blocks to keep above and below the viewport. It defaults to `2`.
+- The view reads `virtual` when it mounts. To change the policy, mount the view again with another `key`.
+- For a DOM mount, pass `mountEditor(host, editor, { virtual: virtual() })`.
+
+Plate measures the blocks on the page and keeps the first visible one in place while heights above it change. Blocks with the selection, the focus or a running composition stay on the page wherever you scroll.
+
+## DOM omission
+
+Unmounted content remains in the Plate value, history, and collaboration state. Model selection and clipboard serialization can cross an omitted range. `beforeprint` and `matchMedia('print')` mount every block, and the viewport and its scroll position come back after printing.
+
+## Browser features for omitted blocks
+
+A browser finds, links to, and announces only what is in the DOM. Add the plugins your product needs. Each one is a separate module that costs nothing until you import it.
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import {
+  deepLinks,
+  dragScroll,
+  itemPositions,
+  multiCursor,
+  nativeFind,
+  virtual,
+} from 'platejs/dom';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+export function LongDocument({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [
+      nativeFind(),
+      deepLinks(),
+      dragScroll(),
+      itemPositions('feed'),
+      multiCursor(),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        aria-label="Long document"
+        role="feed"
+        style={{ height: 480, overflowY: 'auto' }}
+        virtual={virtual()}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+| Export | What it does |
+| --- | --- |
+| `nativeFind()` | Keeps the text of omitted blocks in a hidden index of at most 385 elements, so the find command of the browser reaches them. A match scrolls to its block. Above `MAX_NATIVE_FIND_BLOCKS` (20,000 blocks) there is no index. An editor with `FindPlugin` has its own search, so it gets none either. |
+| `deepLinks()` | Goes to the block with the `id` in `location.hash`, or to the first heading whose `slugOf(text)` matches it, on mount and on `hashchange`. |
+| `dragScroll()` | Scrolls and extends the selection while a drag is held at an edge of the scroll container, which can be the editor itself. |
+| `itemPositions('feed')`, `itemPositions('list')` | Gives each top-level block its `role`, `aria-posinset`, and `aria-setsize`. A heading sits inside a `div` that has them, so it stays a heading for screen readers. Use it with the same `role` on `PlateView`. A `textbox`, the default role, has no numbered items. |
+| `gridPositions(type, spans)` | Draws a table type as a `grid` inside of its block and numbers its rows and cells. A component that draws the table puts `gridAttributes(table, spans)` on the element around its rows. |
+| `headingOutline(mounted)` | Adds a visually hidden `<nav>` with a link to every heading, including omitted ones. Returns its cleanup. |
+| `announceViewportJump(mounted, say)` | Says in a polite live region where a jump went. Continuous scrolling stays silent. Returns its cleanup. |
+| `multiCursor()` | Adds a caret with `Alt` + click and edits, copies, cuts, and pastes at each one. `Escape` keeps the primary caret. The rows of at most `MAX_MULTI_CURSOR_PINS` (64) carets stay on the page. |
+
+`headingOutline` and `announceViewportJump` take the mounted view that `onMount` of `PlateView` receives.
+
+## 2D virtualized grids and tables
+
+Use `useGridWindow` from `platejs/virtualized` to
+virtualize 2D table and sheet cells across visible row and column windows
+without mounting offscreen DOM cells.
+
+```tsx
+import { useGridWindow } from 'platejs/virtualized';
+
+export function useVirtualizedTable({
+  scrollElement,
+}: {
+  scrollElement: HTMLElement | null;
+}) {
+  return useGridWindow({
+    cols: Array.from({ length: 50 }, (_, index) => ({ key: `col-${index}` })),
+    defaultColWidth: 140,
+    defaultRowHeight: 36,
+    pinnedCols: 1,
+    pinnedRows: 1,
+    rows: Array.from({ length: 50_000 }, (_, index) => ({
+      key: `row-${index}`,
+    })),
+    scrollElement,
+  });
+}
+```
+
+- `window.rowSegments` and `window.colSegments` return canonical interleaved
+  mounted tracks (`kind: 'mounted'`) and omitted gap ranges (`kind: 'missing'`)
+  that conserve total pixel height and width across pinned prefixes, retained
+  cells, and paged table row breaks.
+- `getGridProps()` emits 1-based total `aria-rowcount` and `aria-colcount` for the `<table>` or `[role="grid"]` host
+  (`rowCount` and `colCount` include header tracks).
+- `getRowProps(row)` emits 1-based `aria-rowindex` on mounted `<tr>` or
+  `[role="row"]` elements.
+- `getCellProps(row, col)` emits 1-based `aria-rowindex`, `aria-colindex`, and
+  optional `aria-rowspan`/`aria-colspan` (resolved to the canonical span origin
+  for merged cells; native `<td>`/`<th>` elements continue using HTML `rowSpan`
+  and `colSpan`). Inside a live `PlateView`, it omits `contentEditable` so
+  mounted cells inherit the editor's native editing host, and promotes cells to
+  native `contentEditable` on focus in standalone non-editor sheets.
+- `getRowSpacerProps(range)` and `getColSpacerProps(range)` emit valid
+  `aria-hidden` `data-editor-dom-coverage-boundary` spacer props for omitted runs.
+- `measureRow(key, height)` and `measureCol(key, width)`
+  update measured track sizes by key so stale measurements after a splice are
+  ignored.
+
+## Native behavior limits
+
+| Area | Behavior |
+| --- | --- |
+| Browser find | Finds mounted blocks only, unless you add `nativeFind()`. |
+| Links to a text | A page opened with `#:~:text=` finds omitted blocks through `nativeFind()` in Chromium. Firefox and WebKit look for the text once, before the editor draws. |
+| Screen readers | Assistive technology traverses mounted blocks only. `headingOutline` lists the omitted headings. |
+| Custom export | DOM-based export outside of printing sees mounted blocks only. |
+| Copy | Plate serializes selected model content to plain text, HTML, and its fragment format. |
+
+Leave `virtual` out when your product requires complete accessibility traversal or
+third-party DOM access. Virtualized mobile selection and IME behavior need browser
+and device proof for your product's supported matrix.
+
+See [DOM Coverage Boundaries](/docs/dom-coverage) for selection, copy,
+materialization, and native find limits at unmounted ranges.
+
+## 4-axis scaling architecture
+
+Large-scale Plate apps tune four independent axes instead of reaching for one knob:
+
+| Axis | Fast default | Scale up when | Docs |
+| --- | --- | --- | --- |
+| **1. Surface / host** | `<EditorRoot><PlateView /></EditorRoot>` for a single full editor with toolbars/chrome | Bare `<Plate editor={editor}><PlateView /></Plate>` (100+ editor grids/feeds, skips `<EditorRoot>` overhead) or `mountEditor` (`platejs/dom`, zero React) | [Editor Configuration](/docs/editor#choosing-a-host-and-view-features), [DOM API](/docs/api/dom#framework-free-dom-mount) |
+| **2. Node rendering (`nodeView`)** | `nodeView({ type, spec })` for styled blocks | `nodeView({ type, component })` for blocks with hooks or interactive controls | [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier) |
+| **3. Large-doc DOM windowing** | No `virtual` prop below 500 blocks: every block is on the page | `virtual={virtual({ estimate: 32, overscan: 4 })}` on `<PlateView>` or the copied `<Editor>` for scrollable documents of 500 or more blocks, and `virtual={pagedRows()}` for paged ones | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
+| **4. React subscriptions** | `useEditorSelector(fn, { dependsOn })` and `useNodeSelection({ mode })` | Separate `usePluginStore` (`initialState`) from `useViewStore` (`initialViewState`) and `pluginStoreFacet` | [React Hooks](/docs/api/react-hooks) |
+
+## Multiple editors and benchmarks
+
+When a page mounts many independent editors instead of one long document, keep
+each instance lightweight and see [Editor benchmarks](/bench) for measured
+single-document, table, and multi-editor latency across editors.
+
+<ComponentPreview
+  name="hundreds-editors-demo"
+  caption="Mount hundreds of independent Plate editors on one page."
+/>

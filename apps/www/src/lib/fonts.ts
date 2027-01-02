@@ -4,12 +4,12 @@ export const fontSans = localFont({
   display: 'swap',
   src: [
     {
-      path: '../assets/fonts/Inter-Regular.ttf',
+      path: '../../public/fonts/Inter-Regular.ttf',
       style: 'normal',
       weight: '400',
     },
     {
-      path: '../assets/fonts/Inter-Bold.ttf',
+      path: '../../public/fonts/Inter-Bold.ttf',
       style: 'normal',
       weight: '700',
     },

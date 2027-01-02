@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-render-prop-per-base-parts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-render-prop-per-base-parts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Compose editor UI with render, and keep Radix and Base UI installs free of @ui-sdk/react",
+  "targets": [
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-dialog",
+      "files": [
+        "apps/www/src/registry/bases/base/dialog.tsx",
+        "apps/www/src/registry/bases/radix/dialog.tsx",
+        "apps/www/src/registry/bases/ui-sdk/dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-popover",
+      "files": [
+        "apps/www/src/registry/bases/base/popover.tsx",
+        "apps/www/src/registry/bases/radix/popover.tsx",
+        "apps/www/src/registry/bases/ui-sdk/popover.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-sheet",
+      "files": [
+        "apps/www/src/registry/bases/base/sheet.tsx",
+        "apps/www/src/registry/bases/radix/sheet.tsx",
+        "apps/www/src/registry/bases/ui-sdk/sheet.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-command",
+      "files": [
+        "apps/www/src/registry/bases/base/command.tsx",
+        "apps/www/src/registry/bases/radix/command.tsx",
+        "apps/www/src/registry/bases/ui-sdk/command.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-date-calendar",
+      "files": [
+        "apps/www/src/registry/bases/base/date-calendar.tsx",
+        "apps/www/src/registry/bases/radix/date-calendar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/date-calendar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-colors",
+      "files": ["apps/www/src/registry/lib/editor-colors.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-render-prop-per-base-parts-tooltip",
+      "kind": "behavior",
+      "summary": "Compose `TooltipTrigger` with `render` on Radix, as on Base UI and UI SDK.",
+      "details": [],
+      "migrationNotes": [
+        "On Radix, replace `<TooltipTrigger asChild><Button /></TooltipTrigger>` from `@/components/editor/tooltip` with `<TooltipTrigger render={<Button />} />`. Your own `@/components/ui/*` files keep `asChild`."
+      ],
+      "targets": ["editor-tooltip"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-render-prop-per-base-parts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-render-prop-per-base-parts-2",
+      "kind": "behavior",
+      "summary": "Add dialog, popover and sheet parts whose triggers and close buttons take `render` on every base.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-dialog", "editor-popover", "editor-sheet"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-render-prop-per-base-parts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-render-prop-per-base-parts-command",
+      "kind": "wiring",
+      "summary": "Use the shadcn command and calendar of your own base instead of `@ui-sdk/react` on Radix and Base UI.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-command", "editor-date-calendar"],
+      "source": {
+        "line": 17,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-render-prop-per-base-parts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-render-prop-per-base-parts-colors",
+      "kind": "wiring",
+      "summary": "Drop the `@ui-sdk/react` dependency. The color picker accepts any CSS color that the browser can draw.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-colors", "font-color-toolbar-button", "footnote"],
+      "source": {
+        "line": 19,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-render-prop-per-base-parts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

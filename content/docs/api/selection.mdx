@@ -1,0 +1,112 @@
+---
+title: Selection
+description: "Read active ranges, inspect selection kinds, and write selections inside transactions."
+---
+
+`selectionOf(editor)` returns the active `Selection | null`, and `rangeOf(selection)` returns its primary text `Span | null`. Plate owns five built-in serializable selection kinds: `text`, `multi-range`, `node`, `grid`, and `record`.
+
+```typescript
+import type { NodeKey, Span } from "platejs";
+
+type Selection =
+  | Readonly<{ kind: "text"; range: Span }>
+  | Readonly<{ kind: "multi-range"; ranges: readonly Span[]; primary: number }>
+  | Readonly<{ kind: "node"; keys: readonly NodeKey[]; mode?: string }>
+  | Readonly<{ kind: "grid"; table: NodeKey; anchor: NodeKey; focus: NodeKey }>
+  | Readonly<{ kind: "record"; collection: string; ids: readonly string[] }>;
+```
+
+## Reading selection
+
+#### `selectionOf(reader) => Selection | null`
+
+Read the active selection from an `Editor`, `EditorState`, or `Transaction`.
+
+#### `rangeOf(selection: Selection | null) => Span | null`
+
+Return the text `Span` for a `text` selection or the primary `Span` for a `multi-range` selection. Returns `null` for `node`, `grid`, `record`, or `null` selections.
+
+```typescript
+import { ends, isCollapsed, rangeOf, selectionOf } from "platejs";
+
+const selection = selectionOf(editor);
+const range = rangeOf(selection);
+
+if (range) {
+  const collapsed = isCollapsed(range);
+  const { from, to, root } = ends(range);
+}
+```
+
+#### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
+
+Create a document position with optional named `root` and affinity `assoc` (`1` default).
+
+#### `span(from: number, to?: number, root?: string) => Span`
+
+Create a text range from `from` to `to` (defaults to `from` for a collapsed caret).
+
+#### `ends(range: Span) => { from: number; to: number; root: string | undefined }`
+
+Return ordered numeric bounds `{ from, to, root }` for a forward or backward `Span`.
+
+#### `isCollapsed(range: Span) => boolean`
+
+Return `true` when `range.anchor.pos === range.focus.pos`.
+
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
+
+Return the text block at the current selection focus, at a `Point`, or for a `NodeKey`. For a `node` selection, resolves the first selected node key.
+
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
+
+Return all text blocks covered by `range` or by the current selection in document order.
+
+## Writing selection
+
+#### `select(tx, target: Selection | Span | Point | null)`
+
+Update the selection inside `editor.update((tx) => ...)`. Accepts a `Point`, a `Span`, a structured `Selection`, or `null` to clear.
+
+```typescript
+import { type Editor, type NodeKey, point, select, span } from "platejs";
+
+export function selectTextRange(editor: Editor, from: number, to: number) {
+  editor.update((tx) => {
+    select(tx, span(from, to));
+  });
+}
+
+export function selectBlockKeys(editor: Editor, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
+}
+
+export function collapseAtStart(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
+  });
+}
+```
+
+## Anchors across edits
+
+Pin a `Point` or `Span` across subsequent edits, sync updates, or history steps using `doc.anchor(target)` and `doc.locate(anchor)`:
+
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
+
+export function pinCurrentRange(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
+
+  const anchor = editor.doc.anchor(range);
+  return () => editor.doc.locate(anchor);
+}
+```
+
+## React selection components
+
+In Plate React, `node`, `grid`, and `record` selections are model-only. Render selected-block highlights and drag selection with `NodeSelectionHighlight` and `NodeSelectionDrag` from `platejs/react`, and measure DOM selection geometry with `useSelectionGeometry`.

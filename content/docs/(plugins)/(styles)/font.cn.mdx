@@ -4,50 +4,51 @@ description: 为文档内容提供扩展的格式化选项。
 docs:
   - route: /docs/components/font-color-toolbar-button
     title: 字体颜色工具栏按钮
+  - route: /docs/components/font-family-toolbar-button
+    title: 字体系列工具栏按钮
   - route: /docs/components/font-size-toolbar-button
-    title: 字体大小工具栏按钮
+    title: 字号工具栏按钮
 ---
 
-<ComponentPreview name="font-demo" />
+<ComponentPreview name="font-demo" caption="Select text and change font family, size, text color, or background color from the toolbar." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性 [#features]
 
-- 为选中的文本应用字体样式，包括大小、字体、颜色、背景色和粗细。
-- 支持自定义字体、大小、颜色和粗细。
+- 对选中文本应用字体样式，包括字号、字体系列、颜色和背景色。
+- 支持自定义字体系列、字号和颜色。
 
-## 插件
+### 包含的插件 [#included-plugins]
 
-- `FontBackgroundColorPlugin`: 使用 `background-color` 样式控制背景色
-- `FontColorPlugin`: 使用 `color` 样式控制字体颜色
-- `FontFamilyPlugin`: 使用内联元素和 `font-family` 样式更改字体
-- `FontSizePlugin`: 使用 CSS 类或 `font-size` 样式控制字体大小
-- `FontWeightPlugin`: 使用 `font-weight` 样式控制字体粗细
+- `FontBackgroundColorPlugin`：通过 `background-color` 样式控制背景色
+- `FontColorPlugin`：通过 `color` 样式控制字体颜色
+- `FontFamilyPlugin`：通过 `font-family` 样式控制字体系列
+- `FontSizePlugin`：通过 `font-size` 样式控制字号
 
 </PackageInfo>
 
-## Kit 使用
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 添加字体样式功能最快的方式是使用 `FontKit`，它包含了预配置的字体插件及其 [Plate UI](/docs/installation/plate-ui) 组件。
 
-<ComponentSource name="font-kit" />
+<ComponentSource name="font" />
 
-- 包含所有字体插件（`FontColorPlugin`、`FontBackgroundColorPlugin`、`FontSizePlugin`、`FontFamilyPlugin`），并具有合理的默认值。
+- 包含所有字体插件（`FontColorPlugin`、`FontBackgroundColorPlugin`、`FontSizePlugin`、`FontFamilyPlugin`），并带有合理的默认配置。
 
-### 添加 Kit
+### 添加套件 [#add-kit]
 
-将 kit 添加到你的插件中：
+将该套件添加到你的插件列表中：
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { FontKit } from '@/components/editor/plugins/font-kit';
+import { createEditor } from "platejs";
+import { FontKit } from "@/components/editor/font";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...FontKit,
@@ -57,17 +58,17 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动使用
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
-npm install @platejs/basic-styles
+npm install platejs
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
 在创建编辑器时，将字体插件包含在你的 Plate 插件数组中。
 
@@ -77,10 +78,10 @@ import {
   FontColorPlugin,
   FontFamilyPlugin,
   FontSizePlugin,
-} from '@platejs/basic-styles/react';
-import { createPlateEditor } from 'platejs/react';
+} from "platejs";
+import { createEditor } from "platejs";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     FontColorPlugin,
@@ -91,157 +92,88 @@ const editor = createPlateEditor({
 });
 ```
 
-### 配置插件
+### 字体标记 [#font-marks]
 
-你可以使用自定义选项和目标元素来配置各个字体插件。
+字体插件注册的是字符串值的文本标记（text marks），因此它们跟随选中文本，而不是块目标列表。每个存储的值都会被渲染，因此存储的 `color: black` 会在每种主题下都显示为黑色。HTML 解析器会直接将字体样式读取到文本属性上；块目标注入不会约束文本标记。
 
-```tsx
-import {
-  FontColorPlugin,
-  FontBackgroundColorPlugin,
-  FontSizePlugin,
-  FontFamilyPlugin,
-} from '@platejs/basic-styles/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+当你粘贴或解析从 Google Docs 复制的 HTML 时，字体插件会跳过 Docs 在每个文本片段（run）上写入的默认文本样式：黑色文本、`11pt`、Arial 以及 `transparent` 背景。配合 `HeadingPlugin` 时，标题中的文本片段会跳过对应级别的默认大小（而非 `11pt`）：即 1 到 6 级标题对应的 `20pt`、`16pt`、`14pt`、`12pt`、`11pt` 和 `11pt`。它还会跳过 3 级标题的灰色 `#434343` 以及 4 到 6 级标题的灰色 `#666666`，以便标题采用你编辑器自身的标题大小和颜色。无论标题落在何处这一规则都适用，例如粘贴到列表项中因 `ListPlugin` 的 `targetPlugins` 排除标题而退化为列表段落的情况。若没有 `HeadingPlugin`，标题会粘贴为普通段落，并保留对应级别的字号和灰色（除了 5 级和 6 级标题与正文共用的 `11pt`）。Docs 复制时未带标题标签的文本也会保留该字号和灰色。如果编辑器启用了 `FontBackgroundColorPlugin` 且带有高亮，或启用了 `TablePlugin` 且处于带底纹的表格单元格中，文本颜色将被保留，因为作者是在该背景下阅读文本的。除了这些默认值之外的颜色、字号、字体或高亮都将被保留。
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    FontColorPlugin.configure({
-      inject: {
-        nodeProps: {
-          defaultNodeValue: 'black',
-        },
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontSizePlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontBackgroundColorPlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontFamilyPlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-  ],
-});
-```
+在任何浏览器（包括 Firefox、Chrome 和 Safari）中从剪贴板粘贴 HTML 时，字体、段落底纹和表格单元格的 HTML 解码器都会跳过页面画布的默认颜色：没有保留内联高亮、段落底纹或底纹表格单元格的中性近黑或近白色文本颜色，以及透明或不透明纯白色背景。当 Chromium 或 Safari 还向元素附加计算后的剪贴板样式时，解码器会跳过浏览器 `medium` 默认字号、与其配对的 `Times` / `Times New Roman` 默认字体以及 `text-align: start`。彩色颜色、非白色高亮、带有对应文本颜色的底纹段落和单元格，以及编程式 HTML 解析（`parseHtml`）均会保留其显式样式。
 
-- `inject.nodeProps.defaultNodeValue`: 设置默认字体颜色值。
-- `inject.targetPlugins`: 指定哪些元素类型可以接收字体样式（影响 HTML 解析）。
+字重（font weight）不属于字体标记。它由 [粗体](/docs/basic-marks) 管理，因此粘贴的 `font-weight` 达到 600 或以上时会存储为 `bold`。
 
-### 添加工具栏按钮
+### 添加工具栏按钮 [#add-toolbar-button]
 
-你可以将 [`FontColorToolbarButton`](/docs/components/font-color-toolbar-button) 和 [`FontSizeToolbarButton`](/docs/components/font-size-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar) 中，以控制字体颜色和大小。
+你可以将 [`FontColorToolbarButton`](/docs/components/font-color-toolbar-button)、[`FontFamilyToolbarButton`](/docs/components/font-family-toolbar-button) 和 [`FontSizeToolbarButton`](/docs/components/font-size-toolbar-button) 添加到你的 [Toolbar](/docs/toolbar) 中，以控制字体颜色、字体系列和字号。
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `FontBackgroundColorPlugin`
 
-用于字体背景色格式化的插件。将 `background-color` 样式应用于选中的文本。
+用于字体背景颜色格式化的插件。对选中文本应用 `background-color` 样式。
 
 ### `FontColorPlugin`
 
-用于字体颜色格式化的插件。将 `color` 样式应用于选中的文本。
+用于字体颜色格式化的插件。对选中文本应用 `color` 样式。
 
 ### `FontFamilyPlugin`
 
-用于字体格式化的插件。将 `font-family` 样式应用于选中的文本。
+用于字体系列格式化的插件。对选中文本应用 `font-family` 样式。
 
 ### `FontSizePlugin`
 
-用于字体大小格式化的插件。将 `font-size` 样式应用于选中的文本。
+用于字号格式化的插件。对选中文本应用 `font-size` 样式。
 
-### `FontWeightPlugin`
+## 变换操作 [#transforms]
 
-用于字体粗细格式化的插件。将 `font-weight` 样式应用于选中的文本。
+从 `platejs`（或 `platejs/react`）导入独立的字体辅助函数。每个字体插件都配对有 `Set`、`Clear`、`Value` 和 `IsActive` 辅助函数（例如 `fontColorClear(editor)` 或 `fontColorValue(editor)`）。
 
-## 转换
+### `fontBackgroundColorSet`
 
-### `tf.backgroundColor.addMark`
+在选中文本上设置字体背景色标记。
 
-在选中的文本上设置字体背景色标记。
+**参数**
 
-<API name="tf.backgroundColor.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    要设置的背景色值（例如：`'#ff0000'`、`'red'`）。
-  </APIItem>
-</APIParameters>
-</API>
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `value` | `string` | 要设置的背景色值（例如 `'#ff0000'`、`'red'`）。 |
 
-### `tf.color.addMark`
+### `fontColorSet`
 
-在选中的文本上设置字体颜色标记。
+在选中文本上设置字体颜色标记。
 
-<API name="tf.color.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    要设置的颜色值（例如：`'#0000ff'`、`'blue'`）。
-  </APIItem>
-</APIParameters>
-</API>
+**参数**
 
-### `tf.fontFamily.addMark`
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `value` | `string` | 要设置的颜色值（例如 `'#0000ff'`、`'blue'`）。 |
 
-在选中的文本上设置字体标记。
+### `fontFamilySet`
 
-<API name="tf.fontFamily.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    要设置的字体值（例如：`'Arial'`、`'Times New Roman'`）。
-  </APIItem>
-</APIParameters>
-</API>
+在选中文本上设置字体系列标记。
 
-### `tf.fontSize.addMark`
+**参数**
 
-在选中的文本上设置字体大小标记。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `value` | `string` | 要设置的字体系列值（例如 `'Arial'`、`'Times New Roman'`）。 |
 
-<API name="tf.fontSize.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    要设置的字体大小值（例如：`'16px'`、`'1.2em'`）。
-  </APIItem>
-</APIParameters>
-</API>
+### `fontSizeSet`
 
-### `tf.fontWeight.addMark`
+在选中文本上设置字号标记。
 
-在选中的文本上设置字体粗细标记。
+**参数**
 
-<API name="tf.fontWeight.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    要设置的字体粗细值（例如：`'bold'`、`'400'`、`'600'`）。
-  </APIItem>
-</APIParameters>
-</API>
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `value` | `string` | 要设置的字号值（例如 `'16px'`、`'1.2em'`）。 |
 
-## API
+## Pro 与 Business [#pro-and-business]
 
-### `toUnitLess`
-
-将字体大小值转换为无单位值。
-
-<API name="toUnitLess">
-<APIParameters>
-  <APIItem name="fontSize" type="string">
-    要转换的字体大小值。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="string">
-  无单位的字体大小值。
-</APIReturns>
-</API>
+Plate Pro 提供用于 `@page` 打印样式表、确定性 Typst PDF 导出，以及配合复制的 [Format Blocks](/docs/format-blocks) 组件进行服务端 `StyleBlueprint` 提取和格式迁移的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)。Plate Business 增加了用于零网络环境下带签名证明的脱敏 PDF 渲染的 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，以及用于传输和导出脱敏的 [`@plate-business/security-kernel`](/docs/business/security-kernel)。详见 [Pricing](/pricing)。

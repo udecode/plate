@@ -1,68 +1,43 @@
 'use client';
 
-import * as React from 'react';
+import type { NodeJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { Plate, usePlateEditor } from 'platejs/react';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 
-import { createMultiEditorsValue } from '@/registry/examples/values/multi-editors-value';
-import { Editor, EditorContainer } from '@/registry/ui/editor';
+import { createMultiEditorsValue } from './values/multi-editors-value';
 
-const values = createMultiEditorsValue();
+const editors = createMultiEditorsValue().map((value, index) => ({
+  id: String(index + 1),
+  value,
+}));
 
-function WithPlate({ id, value }: any) {
-  const editor = usePlateEditor({
+function WithPlate({ id, value }: { id: string; value: readonly NodeJSON[] }) {
+  const editor = useCreateEditor({
     id,
-    // components: PlateUI,
-    // plugins: [BasicBlocksPlugin, BasicMarksPlugin],
-    value,
+    plugins: BasicBlocksKit,
+    initialValue: value,
   });
 
   return (
-    <Plate editor={editor}>
+    <EditorRoot editor={editor}>
       <EditorContainer>
         <Editor spellCheck={false} />
       </EditorContainer>
-    </Plate>
+    </EditorRoot>
   );
 }
-
-// function Element({ attributes, children, element }: any) {
-//   switch (element.type) {
-//     case 'h1':
-//       return <h1 {...attributes}>{children}</h1>;
-//     default:
-//       return <p {...attributes}>{children}</p>;
-//   }
-// }
-
-// function WithoutPlate({ initialValue }: any) {
-//   const [value, setValue] = useState(initialValue);
-//   const renderElement = useCallback((p) => <Element {...p} />, []);
-//   const editor = useMemo(() => withReact(createEditor() as ReactEditor), []);
-//
-//   return (
-//     <Slate
-//       editor={editor}
-//       value={value}
-//       onChange={useCallback((v) => setValue(v), [])}
-//     >
-//       <Editable renderElement={renderElement} />
-//     </Slate>
-//   );
-// }
 
 export default function HundredsEditorsDemo() {
   return (
     <div className="flex flex-col">
-      {values.map((value, idx) => {
-        return (
-          <div key={idx} className="p-10">
-            <h3 className="mb-2 font-semibold">#{idx + 1}</h3>
-            <WithPlate id={idx + 1} value={value} />
-            {/* <WithoutPlate initialValue={initialValue} id={idx} /> */}
-          </div>
-        );
-      })}
+      {editors.map(({ id, value }) => (
+        <div key={id} className="p-10">
+          <h3 className="mb-2 font-semibold">#{id}</h3>
+          <WithPlate id={id} value={value} />
+        </div>
+      ))}
     </div>
   );
 }

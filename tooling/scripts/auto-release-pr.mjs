@@ -5,16 +5,15 @@ const checkboxText = 'Auto release';
 const legacyBlockPattern =
   /<!-- plate:auto-release:start -->[\s\S]*?<!-- plate:auto-release:end -->\n*/m;
 const blockPattern = new RegExp(
-  `(?:${escapeRegExp(AUTO_RELEASE_START)}[\\s\\S]*?${escapeRegExp(AUTO_RELEASE_END)}|${legacyBlockPattern.source})\\n*`,
+  `(?:${escapeRegExp(AUTO_RELEASE_START)}[\\s\\S]*?${escapeRegExp(
+    AUTO_RELEASE_END
+  )}|${legacyBlockPattern.source})\\n*`,
   'm'
 );
 const checkedAutoReleasePattern =
   /-\s*\[[xX]\]\s*(?:Auto release|Auto-merge the Version Packages PR after this PR lands\.)/;
 const changesetFrontmatterPattern = /^---\r?\n([\s\S]*?)\r?\n---/;
-const changesetEntryPattern = /^"[^"]+"\s*:\s*(major|minor|patch|none)\s*$/;
 const changesetReleaseTypePattern = /:\s*(major|minor|patch)\b/g;
-const changesetFilenamePattern = /^[a-z][a-z0-9-]*\.md$/;
-const lineBreakPattern = /\r?\n/;
 const versionPackagesTitlePattern = /\bVersion Packages\b/i;
 
 export function hasChangesetFile(files) {
@@ -30,22 +29,20 @@ export function hasChangesetFile(files) {
 }
 
 export function getChangesetReleaseType(files) {
-  const releaseTypes = files
-    .filter(isChangesetFile)
-    .flatMap((file) => parseChangesetReleaseTypes(getChangesetContent(file)));
+  const releaseTypes = new Set(
+    files
+      .filter(isChangesetFile)
+      .flatMap((file) => parseChangesetReleaseTypes(getChangesetContent(file)))
+  );
 
-  if (releaseTypes.includes('major')) return 'major';
-  if (releaseTypes.includes('minor')) return 'minor';
-  if (releaseTypes.includes('patch')) return 'patch';
+  if (releaseTypes.has('major')) return 'major';
+  if (releaseTypes.has('minor')) return 'minor';
+  if (releaseTypes.has('patch')) return 'patch';
 
   return null;
 }
 
-export function getChangesetValidationErrors(files) {
-  return files.filter(isChangesetFile).flatMap(validateChangesetFile);
-}
-
-export function isChangesetFile(file) {
+function isChangesetFile(file) {
   const filename = typeof file === 'string' ? file : file.filename;
 
   return (
@@ -62,7 +59,7 @@ export function isAutoReleaseChecked(body = '') {
   return checkedAutoReleasePattern.test(block);
 }
 
-export function isVersionPackagesTitle(title = '') {
+function isVersionPackagesTitle(title = '') {
   return versionPackagesTitlePattern.test(title);
 }
 
@@ -118,40 +115,6 @@ function parseChangesetReleaseTypes(content) {
   return [...(frontmatter ?? '').matchAll(changesetReleaseTypePattern)].map(
     (match) => match[1]
   );
-}
-
-function validateChangesetFile(file) {
-  const filename = typeof file === 'string' ? file : file.filename;
-  const basename = filename.split('/').pop() ?? '';
-  const errors = [];
-
-  if (!changesetFilenamePattern.test(basename)) {
-    errors.push(
-      `${filename} has an invalid filename. Use lowercase letters, digits, and hyphens.`
-    );
-  }
-
-  const content = getChangesetContent(file);
-  const frontmatter = content.match(changesetFrontmatterPattern)?.[1];
-
-  if (!frontmatter) {
-    errors.push(`${filename} is missing YAML frontmatter.`);
-    return errors;
-  }
-
-  for (const line of frontmatter.split(lineBreakPattern)) {
-    const entry = line.trim();
-
-    if (!entry) continue;
-
-    if (!changesetEntryPattern.test(entry)) {
-      errors.push(
-        `${filename} has invalid entry ${JSON.stringify(entry)}. Expected '"package-name": patch|minor|major|none'.`
-      );
-    }
-  }
-
-  return errors;
 }
 
 function escapeRegExp(value) {

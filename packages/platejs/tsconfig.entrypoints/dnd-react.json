@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/dnd-react",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/dnd-react.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/features/dnd/react/node-selection.*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/features/dnd/react/**/*"],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./dnd.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./lock.json"
+    },
+    {
+      "path": "./react-core.json"
+    }
+  ]
+}

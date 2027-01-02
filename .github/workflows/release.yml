@@ -5,14 +5,22 @@ on:
     branches:
       - main
       - next
-    paths-ignore:
-      - '.agents/**'
-      - '.claude/**'
-      - '.codex/**'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
-      - 'docs/development/agent-skills.md'
-      - 'skills-lock.json'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Beta action on refs/pstack/local-ci-green (next only)'
+        required: false
+        default: 'sync'
+        type: choice
+        options:
+          - sync
+          - auto
+          - manual
+          - sync-tags
+  schedule:
+    # Daily morning check (07:00 UTC) so a due beta ships hands-free even when
+    # Local CI already went green and next has had no new pushes.
+    - cron: '0 7 * * *'
 
 permissions: {}
 
@@ -24,18 +32,22 @@ jobs:
   release:
     name: Release and changelog
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: >-
-      (github.repository == 'udecode/plate' || vars.RELEASE_VERSION_PR_TEST == 'true') &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') &&
-      !contains(github.event.head_commit.message, '[skip release]')
+      (github.repository == 'udecode/plate' || vars.RELEASE_VERSION_PR_TEST == 'true') && (
+        (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && !contains(github.event.head_commit.message, '[skip release]')) ||
+        ((github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/next')
+      )
     permissions:
+      actions: read
       contents: write
+      issues: write
       pull-requests: write
       id-token: write
     outputs:
-      published: ${{ steps.changesets.outputs.published }}
-      publishedPackages: ${{ steps.changesets.outputs.publishedPackages }}
-      versionPullRequestNumber: ${{ steps.changesets.outputs.pullRequestNumber }}
+      published: ${{ steps.changesets.outputs.published || steps.beta_publish.outputs.published || 'false' }}
+      publishedPackages: ${{ steps.changesets.outputs.published == 'true' && steps.changesets.outputs.publishedPackages || steps.beta_publish.outputs.publishedPackages || '[]' }}
+      versionPullRequestNumber: ${{ steps.changesets.outputs.pullRequestNumber || steps.beta_version.outputs.pullRequestNumber || '' }}
 
     steps:
       - name: Generate App Token
@@ -47,7 +59,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
       - name: 📥 Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -55,7 +67,8 @@ jobs:
 
       - name: 🔎 Detect auto-release opt-in
         id: auto_release
-        uses: actions/github-script@v7
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           github-token: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           script: |
@@ -134,9 +147,9 @@ jobs:
             core.setOutput('enabled', 'false');
 
       - name: ♻️ Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: '.nvmrc'
 
       - name: 🛡️ Guard release channel
         id: release_channel
@@ -167,17 +180,85 @@ jobs:
           echo "::error::Unsupported release branch: $GITHUB_REF_NAME"
           exit 1
 
+      - name: 🧭 Plan beta release on green tip
+        id: beta_plan
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && inputs.mode != 'sync-tags' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+
+          # Keep the workflow's own release helpers in RUNNER_TEMP so checking out
+          # an older green commit never loses the current runner script.
+          rm -rf "$RUNNER_TEMP/release-scripts"
+          mkdir -p "$RUNNER_TEMP/release-scripts"
+          cp -R tooling/scripts/. "$RUNNER_TEMP/release-scripts/"
+
+          node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" plan
+
+      - name: 🏷️ Sync fixed npm dist-tags
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && ((github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-tags') || steps.beta_plan.outputs.action == 'finalize-tags') }}
+        env:
+          EXPECTED_VERSION: ${{ steps.beta_plan.outputs.published_version }}
+          HOME: ${{ github.workspace }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PLATE_DISABLE_PUBLISH: ${{ github.repository != 'udecode/plate' }}
+          STUCK: ${{ steps.beta_plan.outputs.stuck }}
+        run: |
+          set -euo pipefail
+          ARGS=(--sync-dist-tags --channel beta)
+          if [[ -n "${EXPECTED_VERSION:-}" ]]; then
+            ARGS+=(--expected-version "$EXPECTED_VERSION")
+            if [[ "${STUCK:-}" == "true" ]]; then
+              ARGS+=(--verify-attempts 3)
+            else
+              ARGS+=(--verify-attempts 12)
+            fi
+          fi
+          node tooling/scripts/release-packages.mjs "${ARGS[@]}"
+
+      - name: 🏷️ Finalize missing beta tags and GitHub release
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && github.repository == 'udecode/plate' && ((github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-tags') || steps.beta_plan.outputs.action == 'finalize-tags') }}
+        env:
+          EXPECTED_VERSION: ${{ steps.beta_plan.outputs.published_version }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ARGS=(finalize-tags)
+          if [[ -n "${EXPECTED_VERSION:-}" ]]; then
+            ARGS+=(--version "$EXPECTED_VERSION")
+          fi
+          node tooling/scripts/beta-release-ci.mjs "${ARGS[@]}"
+
+      - name: 🔀 Checkout beta target commit
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.action != 'noop' && steps.beta_plan.outputs.target_sha != '' }}
+        env:
+          TARGET_SHA: ${{ steps.beta_plan.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$TARGET_SHA"
+          echo "Checked out beta target commit $(git rev-parse HEAD)."
+
       - name: 📦 Monorepo install
+        if: ${{ inputs.mode != 'sync-tags' && (steps.release_channel.outputs.channel != 'beta' || steps.beta_plan.outputs.action == 'version' || steps.beta_plan.outputs.action == 'publish') }}
         uses: ./.github/actions/pnpm-install
         with:
           link-workspace-packages: 'true'
 
       - name: 🧩 Prepare release changesets
-        run: node tooling/scripts/prepare-release-changesets.mjs
+        if: ${{ steps.release_channel.outputs.channel == 'latest' }}
+        run: |
+          git rev-parse --verify --quiet refs/heads/main >/dev/null || git branch main origin/main
+          node tooling/scripts/prepare-release-changesets.mjs
 
       - name: 🦋 Create Release Pull Request or Publish
         id: changesets
-        uses: changesets/action@v1
+        if: ${{ steps.release_channel.outputs.channel == 'latest' }}
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
         with:
           cwd: ${{ github.workspace }}
           title: '[Release] Version packages'
@@ -194,11 +275,33 @@ jobs:
           PLATE_DISABLE_PUBLISH: ${{ github.repository != 'udecode/plate' }}
           PLATE_RELEASE_CHANNEL: ${{ steps.release_channel.outputs.channel }}
 
-      - name: 🏷️ Push package tags
-        if: ${{ github.repository == 'udecode/plate' && steps.changesets.outputs.published == 'true' }}
+      - name: 🦋 Update beta Version Packages PR on green tip
+        id: beta_version
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.action == 'version' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
-          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ steps.beta_plan.outputs.target_sha }}
+          PUBLISHED_VERSION: ${{ steps.beta_plan.outputs.published_version }}
+          ALLOW_SYNTHETIC: ${{ steps.beta_plan.outputs.allow_synthetic }}
+        run: node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" version
+
+      - name: 🚀 Publish beta from green tip
+        id: beta_publish
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.action == 'publish' }}
+        env:
+          HOME: ${{ github.workspace }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PLATE_DISABLE_PUBLISH: ${{ github.repository != 'udecode/plate' }}
+          PLATE_RELEASE_CHANNEL: beta
+        run: node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" publish
+
+      - name: 🏷️ Push package tags
+        if: ${{ github.repository == 'udecode/plate' && (steps.changesets.outputs.published == 'true' || steps.beta_publish.outputs.published == 'true') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published == 'true' && steps.changesets.outputs.publishedPackages || steps.beta_publish.outputs.publishedPackages }}
         run: |
           mapfile -t TAGS < <(node tooling/scripts/published-package-tags.mjs)
 
@@ -212,14 +315,15 @@ jobs:
           done
 
       - name: 📝 Sync release docs from Version Packages PR
-        if: ${{ steps.changesets.outputs.published != 'true' && steps.changesets.outputs.pullRequestNumber != '' }}
+        if: ${{ steps.release_channel.outputs.channel == 'latest' && steps.changesets.outputs.published != 'true' && steps.changesets.outputs.pullRequestNumber != '' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           RELEASE_PR: ${{ steps.changesets.outputs.pullRequestNumber }}
         run: |
-          HEAD_REF="$(gh pr view "$RELEASE_PR" --json headRefName --jq .headRefName)"
+          HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}" --jq .head.ref)"
 
-          gh pr checkout "$RELEASE_PR"
+          git fetch origin "refs/heads/${HEAD_REF}:refs/remotes/origin/${HEAD_REF}"
+          git checkout -B "$HEAD_REF" "origin/${HEAD_REF}"
           node tooling/scripts/sync-version-package-releases.mjs --pr "$RELEASE_PR" --from v49
 
           if [[ -z "$(git status --porcelain --untracked-files=all -- apps/www/src/generated/release-index.json)" ]]; then
@@ -235,20 +339,24 @@ jobs:
 
       - name: 📝 Generate raw release notes
         id: raw-notes
-        if: ${{ github.repository == 'udecode/plate' && steps.changesets.outputs.published == 'true' }}
+        if: ${{ github.repository == 'udecode/plate' && (steps.changesets.outputs.published == 'true' || steps.beta_publish.outputs.published == 'true') }}
         env:
-          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published == 'true' && steps.changesets.outputs.publishedPackages || steps.beta_publish.outputs.publishedPackages }}
         run: node tooling/scripts/release-notes.mjs
 
       - name: 🧠 Build AI prompt from template
         id: ai-prompt
-        if: ${{ steps.raw-notes.outcome == 'success' }}
+        if: ${{ steps.raw-notes.outcome == 'success' && steps.release_channel.outputs.channel == 'latest' }}
         continue-on-error: true
         env:
           RAW_PATH: ${{ steps.raw-notes.outputs.raw_changelog_path }}
         run: |
+          AI_WORKDIR="${RUNNER_TEMP}/ai-release-notes"
+          mkdir -p "$AI_WORKDIR"
+          cp "$RAW_PATH" "${AI_WORKDIR}/raw-changelog.md"
           PROMPT=$(sed \
-            -e "s|__RAW_CHANGELOG_PATH__|${RAW_PATH}|g" \
+            -e "s|__RAW_CHANGELOG_PATH__|${AI_WORKDIR}/raw-changelog.md|g" \
+            -e "s|^Write the final release notes to:.*|Return only the final rewritten release notes markdown in your final response. Do not write files, do not wrap the output in code fences, and do not add commentary.|" \
             .github/prompts/release-notes-rewrite.md)
           EOF_DELIM="PROMPT_EOF_$(openssl rand -hex 8)"
           echo "prompt<<${EOF_DELIM}" >> "$GITHUB_OUTPUT"
@@ -259,21 +367,60 @@ jobs:
         id: ai-notes
         if: ${{ steps.ai-prompt.outcome == 'success' }}
         continue-on-error: true
+        timeout-minutes: 5
         uses: anthropics/claude-code-action/base-action@2ff1acb3ee319fa302837dad6e17c2f36c0d98ea # v1.0.91
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/ai-release-notes
+          GH_TOKEN: ''
+          GITHUB_TOKEN: ''
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: ${{ steps.ai-prompt.outputs.prompt }}
-          claude_args: --max-turns 100 --allowedTools "Read Write Bash(gh pr diff*) Bash(gh pr view*)"
+          claude_args: --max-turns 5 --setting-sources user --allowedTools "Read" --disallowedTools "Write,Edit,MultiEdit,NotebookEdit,Bash,WebFetch,WebSearch"
 
       - name: ✅ Validate AI release notes
-        if: ${{ steps.ai-notes.outcome == 'success' }}
+        if: ${{ steps.ai-notes.outcome == 'success' && steps.ai-notes.outputs.conclusion == 'success' && steps.ai-notes.outputs.execution_file != '' }}
         continue-on-error: true
         env:
+          EXECUTION_FILE: ${{ steps.ai-notes.outputs.execution_file }}
           RAW_PATH: ${{ steps.raw-notes.outputs.raw_changelog_path }}
-          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published == 'true' && steps.changesets.outputs.publishedPackages || steps.beta_publish.outputs.publishedPackages }}
         run: |
+          node --input-type=module <<'EOF'
+          import { readFile, writeFile } from 'node:fs/promises';
+
+          const executionFile = process.env.EXECUTION_FILE;
+          const rawPath = process.env.RAW_PATH;
+          if (!executionFile || !rawPath) {
+            process.exit(1);
+          }
+
+          const messages = JSON.parse(await readFile(executionFile, 'utf-8'));
+          const resultMessage = Array.isArray(messages)
+            ? messages.findLast(
+                (message) =>
+                  message?.type === 'result' &&
+                  message?.subtype === 'success' &&
+                  typeof message?.result === 'string'
+              )
+            : null;
+
+          if (!resultMessage) {
+            process.exit(1);
+          }
+
+          let notes = resultMessage.result.trim();
+          const fenced = /^```(?:markdown|md)?\r?\n([\s\S]*?)\r?\n```$/.exec(notes);
+          if (fenced) {
+            notes = fenced[1].trim();
+          }
+
+          if (!notes) {
+            process.exit(1);
+          }
+
+          await writeFile(`${rawPath}.final`, `${notes}\n`, 'utf-8');
+          EOF
           node tooling/scripts/release-notes.mjs validate "$RAW_PATH" "${RAW_PATH}.final"
           if [[ -f "${RAW_PATH}.final" ]]; then
             node tooling/scripts/release-notes.mjs add-package-changelogs "${RAW_PATH}.final"
@@ -281,11 +428,14 @@ jobs:
           fi
 
       - name: 📝 Create GitHub Release
-        if: ${{ github.repository == 'udecode/plate' && steps.changesets.outputs.published == 'true' }}
+        if: ${{ github.repository == 'udecode/plate' && (steps.changesets.outputs.published == 'true' || steps.beta_publish.outputs.published == 'true') }}
         env:
+          CHANNEL: ${{ steps.release_channel.outputs.channel }}
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.raw-notes.outputs.version }}
           RAW_PATH: ${{ steps.raw-notes.outputs.raw_changelog_path }}
+          RELEASE_SHA: ${{ steps.beta_plan.outputs.target_sha || github.sha }}
+          RELEASE_MODE: ${{ steps.beta_plan.outputs.release_mode || 'manual' }}
         run: |
           if [[ -z "$VERSION" ]]; then
             echo "::error::Could not determine release version."
@@ -293,12 +443,8 @@ jobs:
           fi
 
           TAG="v${VERSION}"
-          PRERELEASE_FLAG=()
-
-          if [[ "$VERSION" == *"-"* || "${{ steps.release_channel.outputs.channel }}" == "beta" ]]; then
-            PRERELEASE_FLAG=(--prerelease)
-          fi
-
+          TITLE="$TAG"
+          PAGE_FLAGS=()
           if [[ -f "${RAW_PATH}.final" && -f "${RAW_PATH}.final.validated" ]]; then
             NOTES_FILE="${RAW_PATH}.final"
             echo "Using AI-rewritten release notes."
@@ -310,20 +456,34 @@ jobs:
             echo "Using raw release notes."
           fi
 
+          if [[ "$CHANNEL" == "beta" ]]; then
+            TITLE="${TAG} ($(date -u +%Y-%m-%d))"
+            PAGE_FLAGS=(--prerelease --latest=false)
+            printf '\n<!-- beta-release:%s -->\n' "${RELEASE_MODE}" >> "$NOTES_FILE"
+          fi
+
           gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
-            -f ref="refs/tags/${TAG}" -f sha="$GITHUB_SHA" 2>/dev/null \
+            -f ref="refs/tags/${TAG}" -f sha="$RELEASE_SHA" 2>/dev/null \
             || echo "Tag $TAG already exists."
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file "$NOTES_FILE" "${PRERELEASE_FLAG[@]}"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES_FILE" "${PAGE_FLAGS[@]}"
             echo "Updated release $TAG."
           else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file "$NOTES_FILE" --target "$GITHUB_SHA" "${PRERELEASE_FLAG[@]}"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES_FILE" --target "$RELEASE_SHA" "${PAGE_FLAGS[@]}"
             echo "Created release $TAG."
           fi
 
+      - name: ✅ Close issues fixed in this release
+        if: ${{ github.repository == 'udecode/plate' && (steps.changesets.outputs.published == 'true' || steps.beta_publish.outputs.published == 'true') && steps.raw-notes.outputs.version != '' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.raw-notes.outputs.version }}
+          RELEASE_SHA: ${{ steps.beta_plan.outputs.target_sha || github.sha }}
+        run: node tooling/scripts/close-released-issues.mjs --version "$VERSION" --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_SHA"
+
       - name: 🤖 Merge Version Packages PR
-        if: ${{ steps.auto_release.outputs.enabled == 'true' && steps.changesets.outputs.pullRequestNumber != '' }}
+        if: ${{ steps.release_channel.outputs.channel == 'latest' && steps.auto_release.outputs.enabled == 'true' && steps.changesets.outputs.pullRequestNumber != '' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB }}
           RELEASE_PR: ${{ steps.changesets.outputs.pullRequestNumber }}
@@ -334,34 +494,67 @@ jobs:
             exit 1
           fi
 
-          gh pr comment "$RELEASE_PR" --body "Merging because PR #${SOURCE_PR} checked auto release."
-          gh pr merge "$RELEASE_PR" --squash --delete-branch --admin
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${RELEASE_PR}/comments" \
+            -f body="Merging because PR #${SOURCE_PR} checked auto release."
+          HEAD_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}" --jq .head.ref)"
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}/merge" \
+            -f merge_method=squash
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" || true
+
+      - name: 🤖 Merge beta Version Packages PR
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_plan.outputs.auto_merge == 'true' && steps.beta_version.outputs.pullRequestNumber != '' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB }}
+          RELEASE_PR: ${{ steps.beta_version.outputs.pullRequestNumber }}
+          HEAD_SHA: ${{ steps.beta_version.outputs.headSha }}
+          TARGET_SHA: ${{ steps.beta_plan.outputs.target_sha }}
+          RELEASE_MODE: ${{ steps.beta_plan.outputs.release_mode }}
+        run: |
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "A GitHub App token or API_TOKEN_GITHUB is required so the merged release PR can trigger publish workflows."
+            exit 1
+          fi
+
+          for attempt in 1 2 3 4; do
+            if gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${RELEASE_PR}/merge" \
+              -f merge_method=merge \
+              -f sha="$HEAD_SHA" \
+              -f commit_title="[Release] Version packages (beta)" \
+              -f commit_message="$(printf 'Beta-Release: %s\nGreen-Tip: %s' "$RELEASE_MODE" "$TARGET_SHA")"; then
+              break
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              exit 1
+            fi
+            sleep 3
+          done
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/changeset-release/next" || true
+
+      - name: 📝 Sync beta release docs on next
+        if: ${{ steps.release_channel.outputs.channel == 'beta' && steps.beta_publish.outputs.published == 'true' && github.repository == 'udecode/plate' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          PUBLISH_COMMIT_SHA: ${{ github.sha }}
+          VERSION: ${{ steps.raw-notes.outputs.version }}
+        run: node "$RUNNER_TEMP/release-scripts/beta-release-ci.mjs" sync-release-index
 
   sync-release-artifacts:
-    name: Sync registry and templates after publish
+    name: Sync registry after publish
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: release
     if: ${{ needs.release.result == 'success' && needs.release.outputs.published == 'true' && github.ref_name == 'main' && github.repository == 'udecode/plate' }}
     permissions:
       contents: write
-      pull-requests: write
 
     steps:
       - name: 📥 Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           token: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
-
-      - uses: oven-sh/setup-bun@v2
-        name: Install bun
-        with:
-          bun-version: 1.3.9
-
-      - name: ♻️ Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
 
       - name: 📦 Monorepo install
         uses: ./.github/actions/pnpm-install
@@ -383,6 +576,8 @@ jobs:
 
       - name: ⬆️ Push registry updates
         id: push-registry
+        env:
+          GH_TOKEN: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
         run: |
           git add .
 
@@ -392,122 +587,5 @@ jobs:
           fi
 
           git commit -m "chore: update registry after release [skip ci] [skip release]"
-          git push origin HEAD:main
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: ⏳ Wait for npm propagation
-        env:
-          PUBLISHED_PACKAGES_JSON: ${{ needs.release.outputs.publishedPackages }}
-        run: node tooling/scripts/await-npm-publish.mjs
-
-      - name: 🏗 Build local dev registry
-        run: pnpm --filter www rd
-
-      - name: 🔄 Update templates
-        id: update-templates
-        continue-on-error: true
-        env:
-          TEMPLATE_SKIP_VERIFY: 'true'
-        run: |
-          set -o pipefail
-          pnpm templates:update --local 2>&1 | tee "$RUNNER_TEMP/update-templates.log"
-
-      - name: 🔍 Detect template changes
-        id: template-changes
-        run: |
-          if [[ -n "$(git status --porcelain --untracked-files=all -- templates)" ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: ✅ Run template CI
-        id: template-ci
-        if: ${{ steps.template-changes.outputs.changed == 'true' && steps.update-templates.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          bash tooling/scripts/check-templates.sh 2>&1 | tee "$RUNNER_TEMP/template-ci.log"
-
-      - name: ⬆️ Push template updates
-        id: push-template-updates
-        if: ${{ steps.template-changes.outputs.changed == 'true' && steps.update-templates.outcome == 'success' && steps.template-ci.outcome == 'success' }}
-        run: |
-          git add templates
-          git commit -m "chore: sync templates after release [skip release]"
-          git push origin HEAD:main
-
-      - name: 🧹 Close stale template fix PR
-        if: ${{ steps.update-templates.outcome == 'success' && ((steps.template-changes.outputs.changed == 'false') || (steps.template-changes.outputs.changed == 'true' && steps.template-ci.outcome == 'success' && steps.push-template-updates.outcome == 'success')) }}
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const head = `${context.repo.owner}:templates/release-sync-failure`;
-            const { data: pullRequests } = await github.rest.pulls.list({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              head,
-              state: 'open',
-            });
-
-            if (pullRequests.length === 0) {
-              core.info('No open template fix PR to close.');
-              return;
-            }
-
-            for (const pullRequest of pullRequests) {
-              await github.rest.issues.createComment({
-                body: 'Closing this stale fallback PR because a later release run synced templates successfully on `main`.',
-                issue_number: pullRequest.number,
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-              });
-
-              await github.rest.pulls.update({
-                owner: context.repo.owner,
-                pull_number: pullRequest.number,
-                repo: context.repo.repo,
-                state: 'closed',
-              });
-
-              core.info(`Closed template fix PR #${pullRequest.number}.`);
-            }
-
-      - name: ◻️ Create template fix PR
-        id: template-fix-pr
-        if: ${{ steps.template-changes.outputs.changed == 'true' && (steps.update-templates.outcome != 'success' || steps.template-ci.outcome != 'success') }}
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
-          title: 'Fix template sync after release'
-          body: |
-            Template sync after release produced changes but did not pass automation.
-
-            - `pnpm templates:update --local`: `${{ steps.update-templates.outcome }}`
-            - template CI: `${{ steps.template-ci.outcome || 'skipped' }}`
-          commit-message: 'chore: fix template sync after release [skip release]'
-          committer: GitHub <noreply@github.com>
-          branch: templates/release-sync-failure
-          delete-branch: true
-          add-paths: |
-            templates/**/*
-
-      - name: ❌ Fail on template sync errors
-        if: ${{ steps.update-templates.outcome != 'success' || (steps.template-changes.outputs.changed == 'true' && steps.template-ci.outcome != 'success') }}
-        run: |
-          echo "Template sync automation failed."
-          echo "- update templates outcome: ${{ steps.update-templates.outcome }}"
-          echo "- template changes detected: ${{ steps.template-changes.outputs.changed || 'unknown' }}"
-          echo "- template CI outcome: ${{ steps.template-ci.outcome || 'skipped' }}"
-          echo "- template fix PR: ${{ steps.template-fix-pr.outputs.pull-request-url || 'not created' }}"
-          if [[ -f "$RUNNER_TEMP/update-templates.log" ]]; then
-            echo
-            echo "---- tail: update-templates.log ----"
-            tail -n 200 "$RUNNER_TEMP/update-templates.log"
-          fi
-          if [[ -f "$RUNNER_TEMP/template-ci.log" ]]; then
-            echo
-            echo "---- tail: template-ci.log ----"
-            tail -n 200 "$RUNNER_TEMP/template-ci.log"
-          fi
-          exit 1

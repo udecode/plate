@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-ai-table-toolbar-button",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-ai-table-toolbar-button.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add Ask AI button to multi-cell table floating toolbar",
+  "targets": [
+    {
+      "name": "ai",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-kit-core.tsx",
+        "apps/www/src/registry/components/editor/ai-lazy-kit.tsx",
+        "apps/www/src/registry/components/editor/ai-lazy-runtime.tsx",
+        "apps/www/src/registry/components/editor/ai.tsx",
+        "apps/www/src/registry/components/editor/lazy-kit-helpers.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-ai-ask-button-multi-cell-28183806",
+      "kind": "fix",
+      "summary": "Add Ask AI button to multi-cell table floating toolbar",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-ai-table-toolbar-button",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

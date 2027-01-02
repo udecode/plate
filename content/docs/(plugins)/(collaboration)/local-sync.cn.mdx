@@ -1,0 +1,132 @@
+---
+title: 本地同步
+description: 通过浏览器存储、重新连接追赶和端到端加密（E2EE）保管库工具在离线状态下持久化文档。
+toc: true
+docs:
+  - route: /docs/sync
+    title: 同步
+  - route: /docs/workspace
+    title: 工作区
+  - route: /docs/collaboration
+    title: 协作
+---
+
+<ComponentPreview name="local-sync-demo" caption="Edit offline on either device, click Sync via E2EE relay to send signed ciphertext envelopes with zero plaintext on the relay, resolve the conflict, and rotate the key epoch." />
+
+使用 `platejs/sync` 可以在页面刷新和离线会话期间将 Plate 文档持久化在本地，在房间重新连接时干净利落地追赶进度，并可配合 `platejs/labs/e2ee-vault` 实现端到端加密保管库备份与设备配对。
+
+使用[同步](/docs/sync)接入权威 WebSocket 房间，或使用[工作区](/docs/workspace)管理多文档图谱与部分同步。
+
+## 特性 [#features]
+
+- **本地持久化存储：** 将 `browserStore`（浏览器中的 IndexedDB）或 `memoryStore`（测试与临时会话）传递给 `SyncPlugin.configure(...)`，使离线编辑在刷新后得以保留，并在重连时自动排队发送。
+- **离线切换与重连追赶：** 调用 `syncSetOnline(editor, false)` 可在继续本地编辑的同时暂停传输，调用 `syncSetOnline(editor, true)` 重新连接，并使用 `await syncWhenSynced(editor)` 等待所有挂起的更改落地。
+- **拒绝时保留编辑：** 当房间拒绝某项离线编辑时，`useSyncKept` 会暴露出被保留的项，`syncDismiss(editor, id)` 可清除已解决的项。
+- **自主主权 E2EE 保管库：** 将 `platejs/labs/e2ee-vault` 与 `@plate/e2ee-room-console` 及 `@plate/recovery-kit-sheet` 配合使用，实现 BIP-39 助记词、SAS/二维码设备配对、Shamir 受托人分片以及 `.platevault.enc` 归档。
+
+## 快速开始 [#quickstart]
+
+安装 `platejs` 并附加带有 `browserStore` 或 `memoryStore` 的 `SyncPlugin.configure(...)`：
+
+```bash
+npm install platejs
+```
+
+添加复制的 `LocalSyncStatusBar` 组件以提供连接、离线和冲突控制：
+
+```bash
+npx shadcn@latest add @plate/local-sync-status
+```
+
+```ts title="offline-editor.ts"
+import { createEditor, insertText, span } from "platejs";
+import {
+  browserStore,
+  loopbackTransport,
+  SyncPlugin,
+  syncSetOnline,
+  syncWhenSynced,
+} from "platejs/sync";
+import { createSyncServer } from "platejs/sync/server";
+
+const room = createSyncServer();
+const store = browserStore();
+
+const editor = createEditor({
+  initialValue: [
+    { children: [{ text: "Offline draft" }], id: "p1", type: "paragraph" },
+  ],
+  plugins: [
+    SyncPlugin.configure({
+      room: "note-1",
+      store,
+      transport: loopbackTransport(room),
+    }),
+  ],
+});
+
+await syncWhenSynced(editor);
+
+syncSetOnline(editor, false);
+
+editor.update((tx) => {
+  insertText(tx, " (saved locally)", span(14, 14));
+});
+
+syncSetOnline(editor, true);
+await syncWhenSynced(editor);
+editor.destroy();
+```
+
+在销毁编辑器之前，若希望挂起的本地编辑完成同步，请务必 await `syncWhenSynced(editor)`。
+
+## 本地存储 (`platejs/sync`) [#local-stores-platejssync]
+
+| 存储 | 环境 | 说明 |
+| --- | --- | --- |
+| `browserStore(options?)` | 浏览器 | 在页面刷新之间将房间状态和未发送的编辑持久化到 IndexedDB 中。 |
+| `memoryStore()` | 测试、临时会话 | 无外部依赖项的内存存储。 |
+
+## 自主主权 E2EE 保管库、配对与恢复 [#sovereign-e2ee-vault-pairing--recovery]
+
+安装复制的控制台与恢复 UI 原语以及 `platejs/labs/e2ee-vault`，即可在不向服务器发送明文密钥的情况下管理多文档 E2EE 房间：
+
+```bash
+npx shadcn@latest add @plate/e2ee-room-console @plate/recovery-kit-sheet @plate/recovery-kit-sheet-static
+```
+
+- **边缘环境安全的保管库引擎 (`platejs/labs/e2ee-vault`)：** 纯 TypeScript 子路径，实现了带有确定性 X25519 密钥对的 BIP-39 12 词助记词、Matrix 风格的先承诺后揭示（commit-then-reveal）临时 X25519 7 表情符号 SAS 验证、ISO/IEC 18004 二维码载荷（版本 1 至 20）、GF(256) Shamir M-of-N 受托人封装以及 Ed25519 签名的 `.platevault.enc` v1 归档。
+- **房间控制台 (`@plate/e2ee-room-console`)：** 渲染 `<E2eeRoomConsole>`，用于多文档 SAS 和二维码设备配对、活跃设备名单检查、跨纪元即时设备吊销以及 `.platevault.enc` 归档导出和恢复。
+- **可打印恢复套件 (`@plate/recovery-kit-sheet`, `@plate/recovery-kit-sheet-static`)：** 渲染 `<RecoveryKitSheet>` 以及零 JS RSC `<RecoveryKitSheetStatic>`，用于可打印的 12 词恢复单和受托人分片移交。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)，支持零 `platejs` 依赖的 Cloudflare D1/R2 盲快照备份 Worker、一次性 SAS/二维码配对汇合邮箱、M-of-N 受托人托管保管槽以及零依赖的离线 `.platevault.enc` 恢复 CLI。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于服务端脱敏、固定修订版本审批、仅追加审计链以及 `plate verify --suite auto` CI。详见[定价](/pricing)。
+
+## API 参考 [#api-reference]
+
+### `SyncPlugin.configure(options)`
+
+| 选项 | 类型 | 说明 |
+| --- | --- | --- |
+| `room` | `string` | 与同步服务器共享的房间标识符。 |
+| `transport` | `Transport` | 连接编辑器与房间的传输层（`webSocketTransport` 或 `loopbackTransport`）。 |
+| `store` | `StoreOpener \| Store` | 可选的本地持久化存储（`browserStore(...)` 或 `memoryStore()`）。 |
+
+### 同步辅助函数 (`platejs/sync`) [#sync-helpers-platejssync]
+
+| 函数 | 说明 |
+| --- | --- |
+| `syncStatus(editor)` | 返回当前的 `SyncState`（`connection`、`peers`、`kept`、`unsent`、`issue`）。 |
+| `syncSetOnline(editor, online)` | 将客户端切换为离线（`false`）或在线（`true`）。 |
+| `syncWhenSynced(editor)` | 当处于实时连接且所有未发送的编辑均已确认时 resolve。 |
+| `syncRestart(editor)` | 重启已停止的同步连接。 |
+| `syncDismiss(editor, id)` | 在审查后解除保留的冲突条目。 |
+| `syncSetPresence(editor, data)` | 向已连接的对等端发布临时状态元数据。 |
+
+## 相关内容 [#related]
+
+- [同步](/docs/sync)
+- [工作区](/docs/workspace)
+- [协作](/docs/collaboration)
+- [Diff 与合并](/docs/diff)

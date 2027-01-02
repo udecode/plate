@@ -1,0 +1,879 @@
+---
+title: 画板
+description: 创建包含便签、任意文本、形状、图片、箭头、画框和手绘线条的白板区块。
+---
+
+<ComponentPreview name="board-demo" caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline." />
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- void 类型的 `board` 区块，拥有自己的形状列表。每个形状都是该列表的顶层区块，因此同步、建议、撤销以及复制粘贴均按形状独立工作。
+- 七种形状类型：可容纳富文本且随内容自适应伸展的便签（sticky note）；宽度和高度随文字伸展、直到被调整大小或绘制为固定折行宽度的任意文本（高度仍随内容伸展）；容纳富文本的几何形状；容纳图片的图片形状；两端可绑定到形状的箭头；容纳多个形状的画框（frame）；以及手绘线条。
+- 每个形状上存储的样式：填充、描边颜色、线条样式、描边宽度、不透明度以及文字大小，每种形状类型都有默认值。单次选择即可将选中形状重新设置样式并记为单步撤销，或在选中绘制工具时为下一个形状预设样式。
+- 用于插入、移动、调整大小、调整层叠顺序和删除形状的命令。撤销操作绝不会拆分单次调用，在建议（Suggesting）模式下每次调用记为一个建议。
+- 复制、粘贴和克隆会生成新的形状 id。复制的箭头会绑定复制后的形状。副本置于顶层，画框仍位于其他形状下方。当指针位于画板上方时，副本会粘贴在指针位置，并相对该位置已有的任何形状向右下方偏移 24px。
+- 粘贴文本或链接时，会作为选中的便签放置在指针位置。
+- 粘贴图片链接或从网页复制的图片时，会按图片比例作为图片形状放置在指针位置。在安装了 [`UploadPlugin`](/docs/upload) 的情况下，粘贴、拖放或从工具栏选择的图片文件也会作为图片形状放置，并且各自在自己的形状内上传。
+- 将画板或其选中的形状导出或复制为 PNG 或 SVG，屏幕外的形状也会一并包含。
+- 为每个挂载的视图维护独立的相机位置、工具、工具锁定和下一个样式，文档本身绝不存储这些状态。
+- Tab 与 Mod+方向键在形状之间切换，Shift+Enter 定位到工具栏，支持快捷键缩放、平移和自适应视口（fit）。Enter 用于放置便签、文本、形状或画框，以及用箭头连接两个形状。使用选择工具双击画板空白处（包括画框内部空白处）会添加自适应大小的任意文本。屏幕阅读器可通过应用传入的提示文案读出选中的形状、当前选取的工具、缩放比例、每次删除以及连接的每一步。
+- 仅挂载相机视口附近的形状，随着画板内容的增多，挂载的 DOM 节点数量始终保持可控，绑定的箭头就地更新且无需 React 重新渲染。
+
+</PackageInfo>
+
+## Kit 用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+`BoardKit` 安装了 `BoardPlugin` 以及六种形状插件，并带有复制的画板 UI：包含工具栏的画板画布界面，以及这六种形状类型的渲染器。
+
+<ComponentSource name="board" />
+
+- `BoardElement`：渲染画板画布及其工具栏。
+- `BoardPageElement`：渲染撑满其容器的画板。`BoardPageKit` 用于替代 `BoardElement` 安装。
+- `BoardNoteElement`、`BoardTextElement`、`BoardGeoElement`、`BoardArrowElement`、`BoardFrameElement` 和 `BoardStrokeElement`：分别渲染各形状类型。
+- `BoardImageElement`：渲染图片形状。`BoardImageKit` 独立于 `BoardKit` 安装，详见[图片](#images)。
+- `BoardToolbar`：用于选取选择、抓手、便签、文本、形状、箭头、画框、画笔或橡皮擦工具，其形状菜单可为下一个形状选取矩形、椭圆、菱形或三角形。其后的锁定按钮用于开启或关闭工具锁定（同快捷键 Q），锁定开启时呈按下状态。锁定按钮后面的图片按钮可打开文件选择器并放置选取的图片，如[图片文件](#picture-files)中所述；在不支持图片文件的画板上该按钮被禁用。图片按钮后面的导出菜单可将画板保存或复制为 PNG 或 SVG，如[导出](#export)中所述。缩小和放大按钮每次调整一个缩放档位，二者之间的缩放数值以百分比显示且点击时重置为 100%，自适应视口按钮可将所有形状展示在视野中。选中画框时，会出现一个图标按钮用于删除画框并保留其中的形状。
+- `BoardStylePanel`：停靠在画板右上角，为选中的形状设置样式，或在选取绘制工具时为下一个形状预设样式，详见[样式面板](#style-panel)。
+
+### 添加 kit [#add-kit]
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardKit } from '@/components/editor/board';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...BoardKit,
+  ],
+});
+```
+
+</Steps>
+
+## 示例 [#examples]
+
+### 画板页面 [#board-page]
+
+在此示例中，画板是页面中的唯一区块，类似于白板应用。它在此处撑满外层框架，而在[专属演示页面](/blocks/board-demo)中则撑满整个窗口。在画板空白处拖拽可绘制选择框。使用滚轮可平移，或使用抓手工具、按住 Space 或按下中键进行拖拽平移。按住 Mod 并滚动滚轮可进行缩放。
+
+<ComponentPreview name="board-demo" defaultMode="page" caption="Pan, zoom, and arrange notes and shapes across a full-page board canvas." />
+
+`BoardPageKit` 使用 `BoardPageElement` 绘制画板，后者向 `BoardSurface` 传递 `height="100%"`。该 `height` 在此视图中替代了画板存储的 `height`，且绝不会修改文档内容，因此画板会自动撑满外层编辑器的可用高度。请为编辑器指定高度，如示例中在固定高度的容器内使用 `<Editor className="h-full" variant="none" />`。请省略那些会包裹每个区块或在末尾追加段落的 kit，例如拖拽把手和 `EditorKit` 的尾部区块。该示例安装了 `ImagePlugin` 和 `BoardImageKit`，因此粘贴的图片链接或网页图片会如[图片](#images)中所述放置在画板上。由于未安装 `UploadPlugin`，因此其画板不支持[图片文件](#picture-files)，图片按钮处于禁用状态。
+
+## 样式面板 [#style-panel]
+
+选中形状或选取绘制工具后，画板右上角的面板会针对它们支持的每种样式展示一行控制项：形状（Shape，可将几何形状转换为矩形、椭圆、菱形或三角形），接着是填充（Fill）、描边（Outline）、线条（Line）、宽度（Width）和文字大小（Text size）。每次点选都会更新所有支持该样式的选中形状以及正在编辑的形状，并记为一次撤销步骤，共享房间内的协作者均可见。选取绘制工具时，点选仅为下一个形状设置样式。当目标形状不支持任何样式时，面板会自动隐藏，在只读视图中也会隐藏。面板没有不透明度（opacity）控制行，形状会保留其存储的 `opacity`。在宽度小于 36rem 的画板上，面板会折叠到“样式”按钮后。点选样式会保留正在键入的形状中的光标，折叠面板除外，点击其“样式”按钮会将焦点移入面板内。
+
+复制的 `board.tsx` 在画布的 `toolbar` 中渲染该面板（位于 `BoardToolbar` 旁边），并使用来自 `board.tsx` 和 `board-styles.tsx` 的类常量（例如 `BOARD_COLORS`）：
+
+```tsx
+import { cn } from 'cn';
+import { BoardPlugin } from 'platejs/board';
+import { BoardSurface } from 'platejs/board/react';
+import type { EditorElementProps } from 'platejs/react';
+
+import {
+  BoardStylePanel,
+  BoardToolbar,
+  boardMessages,
+} from '@/components/editor/board';
+import { BOARD_COLORS } from '@/components/editor/board-styles';
+
+const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
+const BOARD_FOCUS_RING =
+  'has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-[3px] has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-ring/50';
+const BOARD_GRID =
+  'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
+const BOARD_RESIZE_HANDLE =
+  '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background';
+
+const boardToolbar = (
+  <>
+    <BoardToolbar />
+    <BoardStylePanel />
+  </>
+);
+
+export function BoardElement(props: EditorElementProps) {
+  return (
+    <BoardSurface
+      {...props}
+      className={cn(
+        '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
+        BOARD_COLORS,
+        BOARD_ERASING,
+        BOARD_FOCUS_RING,
+        BOARD_GRID,
+        BOARD_RESIZE_HANDLE
+      )}
+      messages={boardMessages}
+      toolbar={boardToolbar}
+    />
+  );
+}
+```
+
+该面板需要这两个类。缺少 `@container`，它在任何宽度下都会保持折叠在“样式”按钮后；缺少 `BOARD_COLORS`，其具名色块将不显示颜色。
+
+`BoardStylePanel` 自身定位在画板右上角，并将其根元素标记为 `data-board-dock="right"`。该标记告知 `fit` 和 Shift+1 该面板覆盖了哪一侧，从而将形状自适应放入其旁边的剩余空间。当该空间在 10% 缩放比例下仍无法容纳所有形状时，它们将使用画板的全部宽度。该标记本身不移动任何元素，因此你可以将自己的面板放置在某一侧，并将其标记为 `"left"` 或 `"right"`。`toolbar` 中的所有其他顶层元素都被视为画板顶部或底部的一行。
+
+要构建自定义样式行，请将其渲染在 `toolbar` 内，从 `styles` 读取样式并使用 `setStyle` 进行写入。若没有任何目标支持该样式，则 `styles` 中不会有对应的条目，该行会自动隐藏。请阻止该行点击事件的默认行为，以便正在编辑的形状保持其光标：
+
+```tsx
+import { useBoardActions, useBoardView } from 'platejs/board/react';
+
+const SIZES = ['s', 'm', 'l', 'xl'] as const;
+
+function TextSizeRow() {
+  const textSize = useBoardView((view) => view.styles.textSize);
+  const { setStyle } = useBoardActions();
+
+  if (!textSize) return null;
+
+  return (
+    <div aria-label="Text size" role="group">
+      {SIZES.map((size) => (
+        <button
+          key={size}
+          aria-pressed={!textSize.mixed && textSize.value === size}
+          type="button"
+          onClick={() => setStyle({ textSize: size })}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {size.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+```
+
+## 粘贴文本 [#pasted-text]
+
+在画板拥有焦点时（例如点击其空白区域后）粘贴文本或链接，会生成一个新便签来容纳它。若光标位于页面的文本中，即使指针悬停在画板上方，页面也会在光标处接收粘贴。
+
+- 便签存储的 200x200 矩形框居中放置在指针位置；若指针不在画板上，则放置在视图中心。以 200 为高度下限，若粘贴的文本需要更多空间，则向下伸展。它应用下一个预设样式放置，记为单步撤销，画板会自动选中它。
+- 便签的文本会像向便签文本内直接粘贴一样接收内容，因此编辑器安装的粘贴插件均会生效。配合 `LinkPlugin`，粘贴的 URL 会转为超链接。
+- 选中某个形状时，粘贴文本仍会作为新便签放置，选中的形状保留其原本的文本。
+- 空白文本或在只读画板上粘贴不会放置任何内容。图片链接会作为图片形状放置，详见[图片](#images)。
+- 正在编辑形状的文本时，粘贴内容会直接进入该文本。
+
+## 图片 [#images]
+
+`BoardImageKit` 添加了图片形状，这是一个容纳单张图片的矩形框。它的唯一子节点是文档自带的 image 元素，因此 `ImagePlugin` 可以保留图片的链接、alt 文本、HTML 和 Markdown。请在安装了 `ImagePlugin` 的编辑器中安装该 kit，例如配置了[媒体 kit](/docs/media) 的编辑器。本页顶部的演示通过 `EditorKit` 获取该插件。
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardImageKit, BoardKit } from '@/components/editor/board';
+import { MediaKit } from '@/components/editor/media';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...MediaKit,
+    ...BoardKit,
+    ...BoardImageKit,
+  ],
+});
+```
+
+在画板拥有焦点时（例如点击其空白区域后），粘贴图片链接或从网页复制的图片。若光标位于页面的文本中，即使指针在画板上方，页面也会在光标处接收粘贴。当 `ImagePlugin` 可以嵌入链接时（例如路径以 `.png` 或 `.jpg` 结尾），该链接即被视为图片链接。粘贴的 HTML 中如果每个非空区块都是图片，也视作图片处理。
+
+- 单次粘贴的多张图片会作为图片形状成行放置，间距 16px，居中位于指针位置；指针不在画板上时则居中于视图中心。它们作为单步撤销放置，画板会自动选中它们。
+- 每个形状保留其图片的宽高比，缩放至最长边不超过 480px，且绝不会被放大。加载失败的图片按 320x240 放置。
+- 粘贴操作会等待每张图片加载。以下任何操作都会放弃等待中的粘贴：按键、点击画板、另一次粘贴、焦点离开画板、编辑或选区变动（例如撤销），或者视图变为只读。
+- 正在编辑形状的文本时，粘贴会进入该文本中，不会生成图片形状。
+
+调整图片形状的大小时无论是否按住 Shift 都会保持其宽高比。当短边缩至 8px 时停止缩小，短边已小于 8px 的形状只能放大。图片形状没有可编辑的文本，因此 Enter 和双击仅保持其选中状态。它不支持样式设置，因此当选取选择工具且仅选中图片形状时，样式面板会自动隐藏。选取绘制工具时，面板会转而针对该工具绘制的下一个形状预设样式，详见[样式面板](#style-panel)。复制的 `BoardImageElement` 会使图片适应形状的边框，且不绘制图注。
+
+要从代码中添加图片，请将 image 元素作为形状的唯一子节点传入。除非 `width` 和 `height` 另有指定，否则形状默认为 320x240。
+
+```ts
+import type { NodeKey } from 'platejs';
+import { boardImageInsert } from 'platejs/board';
+
+export function addBoardImage(board: NodeKey) {
+  editor.update((tx) => {
+    boardImageInsert(
+      tx,
+      {
+        children: [
+          {
+            children: [{ text: '' }],
+            type: 'image',
+            url: 'https://example.com/plan.png',
+          },
+        ],
+        height: 320,
+        width: 480,
+        x: 300,
+        y: 40,
+      },
+      { board }
+    );
+  });
+}
+```
+
+### 图片文件 [#picture-files]
+
+在 `ImagePlugin` 旁安装 `UploadPlugin`，画板即可接收图片文件。每个文件都会放置在自己的图片形状中，该形状会先显示上传草稿，直到文件上传完成，之后显示图片本身。[上传文件](/docs/upload)介绍了该插件的配置、上传处理器和规则。`EditorKit` 包含这两个插件，因此本页顶部的演示支持接收文件。该演示将每次上传保留在浏览器标签页内。
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BoardImageKit, BoardKit } from '@/components/editor/board';
+import { MediaKit } from '@/components/editor/media';
+import { UploadKit } from '@/components/editor/upload';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...MediaKit,
+    ...UploadKit,
+    ...BoardKit,
+    ...BoardImageKit,
+  ],
+});
+```
+
+| 手势 | 图片放置位置 |
+| --- | --- |
+| 画板拥有焦点时粘贴复制的文件 | 居中于指针位置；若指针不在画板上，则居中于视图中心。 |
+| 将文件拖放到画板上 | 居中于释放点。 |
+| 点击工具栏的图片按钮并选择文件 | 居中于视图中心。 |
+
+- 单次粘贴、拖放或选取的文件会按文件顺序作为图片形状成行放置，间距 16px。它们作为单步撤销放置，画板会自动选中它们。
+- 画板在放置前会测量每个文件，并按粘贴链接形状的方式计算其形状大小。未能作为图片加载的文件按 320x240 放置。
+- 放置流程会等待每个文件加载。在以下情况下会取消放置：开始另一次放置、在画板上按下按键或指针、又有新的粘贴进入、焦点离开画板、文档或选区发生改变，或视图变为不可写入。
+- 文件上传期间，形状会渲染你的上传元素。复制的 `UploadElement` 会显示图片、上传进度以及取消按钮。上传失败后，它会保持图片预览可见，附带“上传失败”徽章、可就地重新发送已保留文件的重试按钮，以及打开文件选择器的替换按钮。
+- 取消操作会停止上传并保留形状。此时形状会显示上传元素的“添加图片”按钮。其文件选择器可接收单个文件并在同一形状中上传。Delete 键可删除该形状。
+- 一次撤销即可移除单次粘贴、拖放或选取生成的所有形状并终止其上传。撤销之后完成的上传不会产生任何更改。重做操作会恢复已完成上传的图片。对于其他形状，它会恢复空白草稿，在选择文件之前不会上传任何内容。
+- 非图片文件（如 PDF）不会放置任何形状。`UploadPlugin` 会将其作为 `unsupported-file-type` 传递给 `onError`，复制的 `UploadKit` 会通过 Toast 提示进行显示。同行的图片仍会正常放置。
+- `UploadPlugin` 会将单次粘贴、拖放或选取的图片作为单个批次对照其 `rules` 和 `maxFiles` 进行检查。被拒绝的批次不会放置任何形状，`onError` 会收到具体原因。
+- 从网页复制的图片可能同时携带链接和文件。画板优先放置链接，仅在链接无法加载时才会上传文件。
+- 正在编辑形状的文本时，画板会将粘贴和拖放的文件交由页面处理。粘贴到便签文本中的文件不会放置为形状，`UploadPlugin` 会报告该位置不支持。
+
+仅在可写入视图且同时安装了 `UploadPlugin` 和 `ImagePlugin` 的编辑器中，画板才接收图片文件。在任何其他画板上，图片按钮都会被禁用，且粘贴或拖放的文件不会生成形状。复制的按钮通过 `useBoardView` 中的 `takesPictureFiles` 读取此项检查，并通过 `useBoardActions` 中的 `upload(files)` 放置文件。
+
+## 导出 [#export]
+
+复制的工具栏导出菜单可将画板保存为 `board.png` 或 `board.svg`。其“复制为 PNG”和“复制为 SVG”选项可将相同图片置于剪贴板上。由于 Firefox 和 Safari 不支持直接复制 SVG 图像，SVG 会以文本形式写入剪贴板。
+
+- 导出的图像包含选中的形状以及选中画框中的每个形状；未选中任何内容时包含整个画板。屏幕外的形状也会被包含在内。
+- 导出时会测量每个便签和任意文本形状的折行文本行，因此屏幕外的便签、文本超出存储高度的便签以及自适应大小或折行的任意文本均能完整绘制，且绑定的箭头能精准对齐展开后的轮廓。
+- 会按当前浅色或深色主题绘制画板背景，不包含点阵网格。
+- 文件会将可读取的画板图片内联为 Data URL，使导出文件完全自包含。
+- PNG 分辨率为画板尺寸的两倍。超出浏览器 canvas 限制的超大画板会以较小尺寸绘制，菜单中会提示相应信息。
+- 无法读取的图片在 PNG 中绘制为灰色方块，在 SVG 中保持为网络链接。`BoardPictureKit` 缺失的形状类型绘制为灰色方块。超出段落、标题、列表、行内文本标记、链接和行内标签的便签富文本内容会降级为纯文本，并触发 `content-undrawn` 警告；缺失的自定义字体会触发 `font-missing`。菜单会为每一项显示警告。
+- 形状、便签、画框、箭头、笔迹和文本均渲染为原生 SVG 元素（`rect`、`ellipse`、`polygon`、`path`、`image`、`text` 和 `tspan`），不使用 `foreignObject`，因此在浏览器和外部矢量编辑器中均可完美打开。
+- 在空白画板上，菜单会提示没有可导出或复制的内容。
+- 当浏览器拒绝剪贴板复制时，菜单会提示无法复制画板。此时“导出为 PNG”和“导出为 SVG”仍可正常保存文件。
+
+绘图代码来自 `platejs/board/export` 中的 `BoardExportPlugin`，与画板主体解耦，因此仅在用户执行导出操作时才会加载到页面中。复制的 `BoardPictureKit` 优先列出 `BoardExportPlugin`，随后是可绘制的各形状和内容插件。
+
+导出时，菜单从复制的 `board-shell.tsx` 中加载 `BoardPictureKit` 并将其传给来自 `useBoardActions` 的 `exportPicture`。画布 `toolbar` 内的自定义控件也可以执行相同的操作：
+
+```tsx
+const { exportPicture } = useBoardActions();
+
+const picture = await exportPicture({
+  format: 'svg',
+  kit: import('@/components/editor/board-shell').then(
+    ({ BoardPictureKit }) => BoardPictureKit
+  ),
+});
+```
+
+无内容可绘制时 `picture` 为 `null`。否则它是一个包含文件的 `blob`、以像素为单位的 `width` 和 `height` 以及 `warnings` 的 `BoardPicture` 对象。
+
+`exportPicture` 从编辑器或从 `kit` 中获取 `BoardExportPlugin`，若两者均未提供则抛出异常。如果在图片生成完成前画板已被卸载，它也会抛出异常。
+
+要复制图片，请在 `await` 之前启动剪贴板写入操作。Safari 和 Firefox 会拒绝在点击事件后过久才发起的剪贴板写入，而绘制图片可能耗时较长：
+
+```tsx
+const empty = new Error('There is nothing to copy.');
+const picture = exportPicture({
+  format: 'png',
+  kit: import('@/components/editor/board-shell').then(
+    ({ BoardPictureKit }) => BoardPictureKit
+  ),
+}).then((drawn) => drawn ?? Promise.reject(empty));
+
+await Promise.all([
+  picture,
+  navigator.clipboard.write([
+    new ClipboardItem({ 'image/png': picture.then(({ blob }) => blob) }),
+  ]),
+]);
+```
+
+在空白画板上，`await` 会以 `empty` 为原因被拒绝（reject），剪贴板保留其原有内容。任何其他拒绝均表示浏览器拒绝了复制操作，或图片无法完成绘制。
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装 [#installation-1]
+
+```bash
+npm install platejs
+```
+
+### 添加插件 [#add-plugins]
+
+安装画板插件及其包含的每种形状类型。为每个插件配置用于绘制它的组件。
+
+```tsx
+import {
+  BoardArrowPlugin,
+  BoardFramePlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  BoardStrokePlugin,
+  BoardTextPlugin,
+} from 'platejs/board';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+
+import {
+  BoardArrowElement,
+  BoardElement,
+  BoardFrameElement,
+  BoardGeoElement,
+  BoardNoteElement,
+  BoardStrokeElement,
+  BoardTextElement,
+} from '@/components/editor/board';
+
+const editor = createEditor({
+  plugins: [
+    BoardPlugin,
+    nodeView({ component: BoardElement, type: BoardPlugin.key }),
+    BoardNotePlugin,
+    nodeView({ component: BoardNoteElement, type: BoardNotePlugin.key }),
+    BoardTextPlugin,
+    nodeView({ component: BoardTextElement, type: BoardTextPlugin.key }),
+    BoardGeoPlugin,
+    nodeView({ component: BoardGeoElement, type: BoardGeoPlugin.key }),
+    BoardArrowPlugin,
+    nodeView({ component: BoardArrowElement, type: BoardArrowPlugin.key }),
+    BoardFramePlugin,
+    nodeView({ component: BoardFrameElement, type: BoardFramePlugin.key }),
+    BoardStrokePlugin,
+    nodeView({ component: BoardStrokeElement, type: BoardStrokePlugin.key }),
+  ],
+});
+```
+
+如需图片支持，还需安装 `ImagePlugin` 和 `BoardImagePlugin.configure({ component: BoardImageElement })`。如需[图片文件](#picture-files)支持，还需安装 `UploadPlugin`。
+
+</Steps>
+
+## 键盘与指针操作 [#keyboard-and-pointer]
+
+Mod 键在 Mac 上为 Command，在其他平台上为 Control。画板包含一个 Tab 停靠点（即其焦点目标），在形状之间移动时焦点保持在该目标上。
+
+| 输入 | 结果 |
+| --- | --- |
+| 使用选择工具点击形状 | 选中该形状。按住 Shift 点击可在选中状态之间切换。 |
+| 使用便签、形状或画框工具单击 | 在空白画板或另一形状上方，以默认尺寸将该形状居中放置在点击处。选中新形状并自动切换回选择工具；开启工具锁定时则保持当前工具。 |
+| 使用便签、形状或画框工具拖拽 | 在空白画板或另一形状上方，在拖拽框范围内绘制该形状，拖拽时显示所选的轮廓。Shift 保持正方形，Alt 以拖拽起点为中心对称展开。选中新形状并切换回选择工具；开启工具锁定时则保持当前工具。 |
+| 使用文本工具单击，或使用选择工具双击空白处 | 在点击处放置自适应大小的任意文本（`autoSize: true`）并立即开始编辑，其宽度和高度随键入内容自适应扩展。使用文本工具单击后会自动切换回选择工具，除非开启了工具锁定。在编辑（Editing）模式下，离开未经修改且通过点击创建或 `Enter` 放置的空文本框时会直接丢弃该文本框，不计入撤销历史。在正在编辑的形状内部双击单词、在非画框形状主体、调整手柄或工具栏上双击绝不会添加任意文本；双击画框内部空白处可添加任意文本。 |
+| 使用文本工具拖拽 | 在拖拽框范围内放置固定宽度的任意文本（`autoSize: false`）（位于空白画板上或当前正在编辑的形状主体外部的另一个形状上方），拖拽时显示矩形预览，并立即开始编辑，使文本在拖拽宽度内折行。Shift 保持正方形，Alt 以起点为中心对称展开。完成后切换回选择工具，除非开启了工具锁定。 |
+| 拖拽选中形状的角手柄（仅在选择工具下显示） | 当指针移动超过 8px 后开始调整形状大小，最小可调至单边 8px，对角固定不动。Shift 保持比例，Alt 围绕中心调整大小。无论是否按住 Shift，图片形状始终保持比例。等比缩放在短边达到 8 时停止，短边已小于 8 的形状只能放大。对于便签或任意文本，拖拽从其实际渲染的外框开始，并在保持对边或中心不动的位置存储拖拽后的宽度和高度（作为其高度下限）；调整自适应大小的任意文本还会将 `autoSize` 设置为 `false`，使文本按调整后的宽度折行，同时高度仍跟随文本，撤销该调整会恢复 `autoSize: true`。即使对已伸展的便签或任意文本仅调整宽度，也会将其绘制的高度存为新的下限。当文本高于拖拽高度时，形状保持文本的实际高度，并关闭垂直吸附和水平参考线。拖拽移动的每条边会与视野内 8 个屏幕像素范围内的其他形状或画框的最近边缘或中心对齐，并以参考线显示对齐的边。形状绝不会与箭头或手绘线条对齐。按住 Control 或 Command 可自由缩放而不吸附。 |
+| 在选中的画板上按 Enter，或在未选中任何内容且使用非便签、文本、形状、画框和箭头工具聚焦画板时按 Enter | 选中画板的第一个形状。在选中的空白画板上按 Enter 会使画板获得焦点，从而可以使用工具快捷键。 |
+| Tab 和 Shift+Tab | 按画板存储顺序在形状之间切换，在最后一个形状后离开画板。视野外的形状会自动滚动进入视图。 |
+| Mod + 方向键 | 选中该方向上最近的形状并将其移入视野。未选中任何内容时从视图中心开始查找。若该方向上没有形状，则保持当前选中状态并再次读出提示。 |
+| 使用选择工具双击，或在非便签、文本、形状、画框、箭头工具下对选中的单个便签、文本、形状或箭头按 Enter，或使用箭头工具对选中的单个箭头按 Enter | 编辑其文本。图片形状没有文本，因此这两种操作均仅保持其选中状态。在编辑任何形状时，移动光标或在画板边缘、工具栏或停靠面板（`data-board-dock`）后方键入内容，相机会进行微调平移以保证光标可见，且不向文档写入数据。 |
+| Escape | 取消正在进行的拖拽、连接、调整大小或选取操作并保留当前工具。在其他情况下，它会从文本编辑状态退回至选中其形状。在已聚焦的画板或其选中的形状上按 Escape，若选取了其他工具则切回选择工具；若当前已是选择工具，则将焦点退回至画板本身。 |
+| 在已聚焦的画板或其选中的形状上按 Shift+Enter | 将焦点移至工具栏。按 Escape 或 Shift+Tab 可将焦点移回。 |
+| `V`、`H`、`N`、`T`、`R`、`A`、`F`、`P`、`E` | 分别选取选择、抓手、便签、文本、形状、箭头、画框、画笔和橡皮擦工具。 |
+| 在已聚焦的画板或其选中的形状上按 `Q` | 开启或关闭工具锁定。开启状态下，便签、文本、形状、画框和箭头工具在添加形状后保持选中状态，方便连续添加多个形状。按 Escape 或工具快捷键会切换工具并保留锁定状态。长按 Q 仅触发一次，在形状文本中按 Q 会输入字符 q。 |
+| 使用便签、文本或形状工具时，在已聚焦的画板或其选中的形状上按 Enter | 在当前选区右侧 24px 处放置默认大小的便签、自适应任意文本或形状；未选中任何内容时放置在视图中心。对于任意文本，Enter 会立即进入文本编辑（且在编辑模式下离开未经修改的空文本框会直接丢弃，不计入撤销步骤）；对于便签或形状，它会选中新形状并切回选择工具，以便下一次按 Enter 可以编辑其文本，而在工具锁定时保持当前工具，以便下一次 Enter 在旁边再放置一个。对于任意文本，完成后也会切回选择工具，除非开启了工具锁定。若放置新形状左上角的位置已被非箭头形状占用，则尝试向右下偏移 24px，再占则尝试 48px，以此类推。当尝试的位置均不可用，或待存储的坐标不是有限数字时，Enter 不放置任何内容并再次读出选区提示。 |
+| 使用画框工具时，在已聚焦的画板或其选中的形状上按 Enter | 在选中的形状周围放置画框，四周各留出 24px 内边距。画框会接纳完全位于其内部、尚未被其他画框容纳且未被建议删除的所有形状。画框绝不会接纳箭头或其他画框。未选中任何内容时，Enter 会在视图中心放置默认大小的画框。选中新画框并切回选择工具；开启工具锁定时保持画框工具。当画框待存储的坐标不是有限数字，或围绕选区的画框无法容纳任何形状时，Enter 不放置任何内容并再次读出选区提示。 |
+| 使用箭头工具且选中单个非箭头形状时按 Enter | 开始从该形状发起连接。Tab 和 Shift+Tab 使箭头的终点对齐到其他非箭头形状的中心（在两端循环切换），Mod + 方向键将终点对齐到该方向上最近的形状中心。方向键以 1 为步长移动终点，配合 Shift 步长为 10。终点会自动绑定在其下方最顶层的非箭头且非起点的形状上（画框仅在其边缘判定，手绘线条仅在其笔迹上判定），在脱离所有此类形状时保持自由端状态。按 Enter 会从起点中心向终点绘制箭头，选中该箭头并切回选择工具；工具锁定时保持箭头工具。按 Escape、在画板上按左键或中键、切换工具、撤销或重做、按 Mod+D、删除起点形状、视图变为只读或焦点离开画板均会终止连接且不绘制箭头。 |
+| 使用箭头工具且未选中任何内容时按 Enter | 从视图中心开始绘制箭头。方向键以 1 为步长移动起点，配合 Shift 步长为 10。在中心以及每次移动后，起点会自动绑定在其下方最顶层的非箭头形状上（画框仅边缘判定，笔迹仅笔线上判定），脱离此类形状时保持自由端。Tab、Shift+Tab 和 Mod+方向键使起点对齐到形状中心。按 Enter 确定起点并从该处发起连接（行为同上一行中所述的从选中形状发起连接），终点可绑定到除起点形状之外的任意形状。相同的按键和事件可取消绘制且不生成箭头，删除起点绑定的形状也会终止绘制。 |
+| 使用箭头工具且选中多个形状时按 Enter | 通过 `shapes` 再次读出当前选区，不绘制任何内容。 |
+| 选中单个非箭头形状时按 S | 开始从其右下角调整形状大小，即使选取了其他工具也会显示角手柄，并在形状上标记活动角的 `data-board-resize-corner`。Tab 顺时针移动至下一个角，Shift+Tab 逆时针移动至上一个角。方向键以 1 移动该角，配合 Shift 步长为 10，最小可调至单边 8，对角保持不动。图片形状保持等比缩放，短边达到 8 时停止，短边已小于 8 的形状只能放大。对于便签或任意文本，调整从其实际绘制的外框开始，按 Enter 在保持对边不动的位置存储调整后的宽度和高度（作为其高度下限），同时对任意文本设置 `autoSize: false` 使其按调整后的宽度折行；即使仅对伸展的便签或任意文本调整宽度，也会将其绘制高度存为新的下限，当文本高于该高度时，形状保持文本的实际高度。每次按键都会显示新的矩形框，绑定到该形状的箭头会实时跟随，但不向文档写入任何内容。尺寸改变后按 Enter 将新边框写入为单步撤销。按 Escape、指针点击、视图变只读、删除形状或焦点离开画板会还原边框且不写入内容；按任何其他键也是如此，并随后执行该键的原有操作。 |
+| 在已聚焦的画板上按 Space | 开始按顺序选择形状。光标停留在按存储顺序排列的第一个选中形状上，未选中任何内容时停在第一个形状上，复制的画板会用虚线环绕它。Tab 和 Shift+Tab 按存储顺序在所有形状之间移动光标并循环，Mod + 方向键将光标移至该方向上最近的形状。这些操作均不会改变选中状态。按 Space 可将光标所在的形状加入选区或从选区移除。按 Enter 或 Escape 保持选区并结束选取操作。指针点击、焦点离开画板或删除光标所在形状也会结束选取，按其他任何键亦然，并执行该键原有的功能。画板在 Space 释放（keyup）时响应，且仅针对在已聚焦的画板上按下、无修饰键且在释放前未触发任何其他按键或指针点击的按压生效，因此按住 Space 拖拽仍为平移。在调整大小过程中按 Space 仅会终止调整，效果与其他按键一致。在连接过程中、指针手势进行中或在没有形状的画板上，Space 不执行任何操作。 |
+| 方向键 | 将选中的形状微调 1 个点，配合 Shift 步长为 10；长按方向键会将其连续重复合并为单步撤销，直到按键释放。在连接过程中，方向键转为移动正在定位的端点。对于未选中任何内容时开始绘制的箭头，在按 Enter 确定起点之前移动的是起点，之后移动的是终点。在调整大小时，方向键移动调整角。 |
+| `]` 和 `[` | 将选中的形状向上移一层或向下移一层。 |
+| Mod+Shift+Up 和 Mod+Shift+Down | 将选中的形状置于顶层或置于底层。 |
+| Delete 或 Backspace | 删除选中的形状。画框会连同其内部的形状一并删除。 |
+| 在已聚焦的画板或其选中的形状上按 Mod+A | 选中画板中的所有形状。 |
+| 在已聚焦的画板或其选中的形状上按 Mod+D | 将选中的形状（包括选中画框内的形状）复制为单步撤销，并选中这些副本。与粘贴类似，副本放置在其源形状向右下方偏移 24px 的位置；若该位置已有其他形状，则进一步向外偏移。长按 Mod+D 仅复制一次。在未选中任何内容时，可写画板会再次读出选区提示。只读画板不复制任何内容也不发声，与其它写入操作按键一致。在可写视图中选中形状并按 Mod+D，会先终止进行中的拖拽或连接操作。在形状文本内部，画板会将 Mod+D 交由文本处理。 |
+| Mod+Z，以及 Mod+Shift+Z 或 Control+Y | 撤销与重做。Control+Y 仅在非 Mac 系统上用于重做。焦点会跟随撤销所选中的形状。 |
+| `=` 或 `+`，以及 `-` | 缩放至 10、25、50、100、200、400 和 800 百分比档位中的下一个或上一个。 |
+| Shift+0 | 缩放至 100%。 |
+| Shift+1 | 将所有形状自适应居中呈现在视野中。 |
+| PageDown 和 PageUp | 向上或向下平移视口的 80%，配合 Shift 时向右或向左平移。 |
+| 使用选择工具拖拽形状 | 当指针移动超过 8px 后开始移动选中的形状（包括选中画框内的形状），因此单击不会造成移动。在每个轴向上，选中的形状会自动与视野内 8 个屏幕像素范围内的其他形状或画框的最近边缘或中心对齐，并以参考线显示对齐的边或中心。绝不会与箭头或手绘笔迹对齐。它们还会与最近的相邻形状在相同的 8 屏幕像素范围内进行等距对齐：对齐到两者中点，或保持与相邻形状现有的间距。等距间距会通过两端带有刻度的线段标出。按住 Control 或 Command 可自由移动而不吸附。该移动记为单步撤销。 |
+| 使用选择工具并按住 Alt 拖拽 | 复制被拖拽的形状，其对齐吸附行为与移动一致。若副本放置在已有形状的位置，会向右下偏移 24px，与粘贴行为一致。 |
+| 使用橡皮擦工具单击或拖拽 | 标记其划过的每个便签、形状、箭头和手绘线条，在释放指针时一并删除并记为单步撤销。无填充且无标签的形状仅在其轮廓附近被划过时才会被标记，因此划过空矩形内部的手绘线条会被单独删除。画框绝不会被橡皮擦标记；请选中它并按 Delete 删除。拖拽中途按 Escape 或切换到其他工具不会删除任何内容。 |
+| 使用选择工具在画板空白处拖拽 | 绘制框选框，选中完全位于其内部的所有形状。按住 Shift 可将选中的形状追加到当前选区中。触控拖拽则触发平移。 |
+| 使用抓手工具拖拽 | 从任意位置（包括形状和正在编辑的文本上方）进行平移。不执行选择、移动或编辑。选取抓手工具后，指针呈展开手掌状，带有专属光标的元素除外。 |
+| 滚轮，或按住 Space / 按下鼠标中键拖拽 | 从任意位置（包括形状上方）进行平移。按住 Mod 滚动滚轮可进行缩放。 |
+
+在只读画板上，不改变内容的快捷键仍然可用：Tab 和 Shift+Tab、Mod+方向键、Mod+A、在画板上按 Enter、Space 选择模式、Escape、Shift+Enter、工具快捷键、Q，以及缩放、自适应和视口平移按键。产生写入操作的按键均不执行操作且不提示。在使用便签、文本、形状、画框或箭头工具时按 Enter，其行为与在选择工具下相同。切换过最后一个形状后，Tab 会清除选区并将焦点移出画板。
+
+在画板后面的区块开头按 Backspace，或在前面的区块末尾按 Delete，可选中该画板。再次按 Backspace 或 Delete 会将其连同所有形状一并删除，单次撤销可将其恢复。
+
+## 屏幕阅读器 [#screen-readers]
+
+画板通过编辑器的统一状态提示区域汇报事件进展，使用复制的画板组件中传入的 `messages` 文案。该 prop 是必填项，包本身不内置英文文案。仅持有焦点的视图会读出提示，因此同一画板的第二视图会保持静默。返回空字符串的方法不会读出任何内容。移动、层叠重排和平移操作不会发声。
+
+| 成员 | 用途 |
+| --- | --- |
+| `label` | 画板名称，标注在其焦点目标及其形状容器区域上。 |
+| `instructions` | 焦点目标的描述，画板获得焦点时屏幕阅读器会读出。 |
+| `aim(shape, { anchor, position, side, total })` | 当通过按键移动的箭头端点绑定到 `shape` 时触发：通过 Tab、Shift+Tab 或 Mod+方向键对准形状中心时、方向键将其移入或在形状内部移动时，以及 Mod+方向键在该方向上找不到形状时触发。`anchor` 表示端点在形状中的百分比位置，`across` 表示自左边缘的百分比，`down` 表示自顶边的百分比（因此中心为 50 与 50）。在未选中形状开始放置箭头的起点时 `side` 为 `'start'`，移动其终点时为 `'end'`。`position` 和 `total` 表示该形状在所有形状存储顺序中的当前位置和总数。 |
+| `connecting(from)` | 当使用箭头工具在选中的单个形状 `from` 上按 Enter 开始连接时，以及在未选中形状开始绘制箭头并按 Enter 确定起点（`from` 为该起点绑定的形状，自由起点则为 `null`）时触发。在放置终点且连接尚无有效终点时、在方向键或对准键确定端点之前以及绑定的目标形状被删除后，Enter 和未找到形状的对准键会再次触发该提示。当箭头无长度时（如终点回到了起点位置），Enter 也会再次触发该提示且不绘制箭头。 |
+| `free(place, { side })` | 当方向键将箭头端点移至无法绑定的空白处时触发，附带以整数单位表示的画板坐标；当 Tab、Shift+Tab 或 Mod+方向键未找到形状时也会再次触发。`side` 为对应的端点，与 `aim` 一致。 |
+| `starting(place, { from })` | 当使用箭头工具且未选中任何形状时按 Enter，在视图中心整数坐标 `place` 处开始绘制箭头时触发。起点会像方向键移动一样自动绑定到该点下方的形状，若该处无形状则保持自由端。`from` 是起点绑定的形状，自由端起点为 `null`。 |
+| `resizing(shape, { corner, width, height })` | 当按 S 开始从右下角 `corner` 调整 `shape` 大小时触发，附带整数单位的尺寸。当按 Enter、Escape 或其它未声明专属提示的事件结束调整时，画板会通过 `shape` 再次读出该形状。指针点击结束调整不发声，因此画板只读出点击本身的操作。 |
+| `resize({ corner, width, height })` | 当 Tab 或 Shift+Tab 将调整切换至另一个角，以及方向键移动该角时触发，附带整数单位的矩形框尺寸。 |
+| `picking(shape, { count, position, selected, total })` | 当按 Space 开始选取模式且光标停在 `shape` 上时触发。`selected` 表示该形状是否已被选中，`count` 为当前选中的形状总数，`position` 和 `total` 表示该形状在所有形状存储顺序中的位置及总数。当按 Enter、Escape 或其它未声明专属提示的方式退出选取时，画板通过 `shape` 或 `shapes` 再次读出当前选区。指针点击退出选取时不发声，画板只读出点击操作本身。 |
+| `pick(shape, { count, position, selected, total })` | 当 Tab、Shift+Tab 或 Mod+方向键将光标移动至 `shape` 时触发；Mod+方向键未找到形状时也会触发；按 Space 将光标处的形状加入或移出选区时触发，参数与 `picking` 相同。 |
+| `shape(shape, { position, total })` | 当选区变为单个形状时触发，附带其在存储顺序中的位置，例如 `Ship it, Shape. 3 of 5`。 |
+| `shapes(count)` | 当选区变为多个形状时触发；当未选中任何形状且画板再次读出选区时（例如在没有形状的画板上按 Mod+方向键）参数为 0。 |
+| `tool(tool)` | 当通过快捷键或工具栏选取工具时触发。 |
+| `toolLock(locked)` | 当按 Q 或通过 `setToolLocked` 开启或关闭工具锁定状态时触发，包含当前是否处于锁定状态。 |
+| `zoom(percent)` | 当缩放快捷键、`zoomIn`、`zoomOut`、`resetZoom` 或 `fit` 改变缩放比例时触发。滚轮缩放不发声。 |
+| `removed(count)` | 当执行删除操作后触发，包含从画板上移除的形状总数（包括被删除画框内的形状）。 |
+
+`shape`、`aim`、`connecting`、`starting`、`resizing`、`picking` 和 `pick` 会接收到一个 `BoardShapeDescription` 对象。其 `kind` 为 `note`、`text`、`geo`、`image`、`arrow`、`frame`、`stroke`，或者应用自定义形状的 `shape`；其 `text` 为该形状的文本、画框的名称或图片形状的图注 / `alt` 文本。箭头的 `ends` 描述了其两端连接的形状，自由端为 `null`。调整大小的 `corner` 为 `BoardCorner` 类型，取值为 `topLeft`、`topRight`、`bottomRight` 或 `bottomLeft` 之一；`picking` 和 `pick` 还会接收到 `BoardPickState`。复制的画板组件传递如下内容：
+
+```tsx
+import type {
+  BoardCorner,
+  BoardMessages,
+  BoardPickState,
+  BoardShapeDescription,
+  BoardTool,
+} from 'platejs/board/react';
+
+const KINDS: Readonly<Record<BoardShapeDescription['kind'], string>> = {
+  arrow: 'Arrow',
+  frame: 'Frame',
+  geo: 'Shape',
+  image: 'Image',
+  note: 'Note',
+  shape: 'Shape',
+  stroke: 'Line',
+  text: 'Text',
+};
+
+const TOOL_NAMES: Readonly<Record<BoardTool, string>> = {
+  arrow: 'Arrow tool',
+  eraser: 'Eraser tool',
+  frame: 'Frame tool',
+  geo: 'Shape tool',
+  hand: 'Hand tool',
+  note: 'Note tool',
+  pen: 'Pen tool',
+  select: 'Select tool',
+  text: 'Text tool',
+};
+
+const CORNERS: Readonly<Record<BoardCorner, string>> = {
+  bottomLeft: 'bottom left',
+  bottomRight: 'bottom right',
+  topLeft: 'top left',
+  topRight: 'top right',
+};
+
+const nameOf = (shape: BoardShapeDescription): string => {
+  if (shape.kind === 'arrow') {
+    const end = (side: BoardShapeDescription | null) =>
+      side ? nameOf(side) : 'nothing';
+    const ends = `Arrow from ${end(shape.ends.start)} to ${end(shape.ends.end)}`;
+
+    return shape.text ? `${shape.text}, ${ends}` : ends;
+  }
+
+  return shape.text ? `${shape.text}, ${KINDS[shape.kind]}` : KINDS[shape.kind];
+};
+
+const pickOf = (
+  shape: BoardShapeDescription,
+  { count, position, selected, total }: BoardPickState
+) =>
+  `${nameOf(shape)}, ${selected ? 'selected' : 'not selected'}. ${position} of ${total}. ${count} selected`;
+
+export const customBoardMessages: BoardMessages = {
+  label: 'Board',
+  instructions:
+    'Enter selects the first shape. Tab moves between shapes and leaves them after the last. Command with an arrow on a Mac, or Control with an arrow elsewhere, picks the nearest shape. With the note, text, shape or frame tool, Enter places one, and with the arrow tool and one shape selected that is not an arrow, Enter connects it to another, whose end the arrow keys then move. With the arrow tool and nothing selected, Enter starts an arrow whose start the arrow keys move until a second Enter keeps it. With one shape selected that is not an arrow, S resizes it: Tab picks a corner, the arrow keys move it and Enter keeps the new size. Space starts picking shapes: Tab moves, Space adds or removes the shape and Enter keeps the selection. Q keeps the drawing tool picked after each shape until a second Q, and Command+D on a Mac, or Control+D elsewhere, copies the selected shapes. Shift+Enter reaches the toolbar.',
+  aim: (shape, { anchor, position, side, total }) =>
+    `${side === 'start' ? 'From' : 'To'} ${nameOf(shape)}${anchor.across === 50 && anchor.down === 50 ? '' : `, ${anchor.across}% across, ${anchor.down}% down`}. ${position} of ${total}`,
+  connecting: (from) =>
+    `Connecting ${from ? nameOf(from) : 'a free point'}. Tab picks a shape, arrow keys move the end, Enter draws the arrow and Escape stops.`,
+  free: ({ x, y }, { side }) =>
+    `${side === 'start' ? 'Start' : 'End'} free at ${x}, ${y}`,
+  starting: ({ x, y }, { from }) =>
+    `Drawing an arrow from ${from ? nameOf(from) : `${x}, ${y}`}. Arrow keys move its start, Tab picks a shape, Enter keeps the start and Escape stops.`,
+  resizing: (shape, { corner, height, width }) =>
+    `Resizing ${nameOf(shape)} from its ${CORNERS[corner]} corner, ${width} by ${height}. Tab picks a corner, arrow keys resize, Enter keeps it and Escape stops.`,
+  resize: ({ corner, height, width }) =>
+    `${CORNERS[corner]}, ${width} by ${height}`,
+  picking: (shape, state) =>
+    `Picking shapes. ${pickOf(shape, state)}. Tab moves, Space adds or removes, Enter finishes.`,
+  pick: (shape, state) => pickOf(shape, state),
+  shape: (shape, { position, total }) =>
+    `${nameOf(shape)}. ${position} of ${total}`,
+  shapes: (count) =>
+    count === 0 ? 'No shapes selected' : `${count} shapes selected`,
+  tool: (tool) => TOOL_NAMES[tool],
+  toolLock: (locked) => (locked ? 'Tool lock on' : 'Tool lock off'),
+  zoom: (percent) => `Zoom ${percent}%`,
+  removed: (count) =>
+    count === 1 ? 'Shape deleted' : `${count} shapes deleted`,
+};
+```
+
+## 通过代码插入形状 [#insert-shapes-from-code]
+
+每个画板命令都在无选区的 `editor.update` 内运行，因此连接到同一协同房间的 Node Agent 可以使用与工具栏相同的 API 调用。插入画板操作返回画板的 key，插入形状操作需要指定其所在的画板并返回新形状的 id。形状 id 在整个文档中保持全局唯一，后续命令只需通过其 id 即可操作该形状。
+
+```ts
+import {
+  BoardArrowPlugin,
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  boardArrowInsert,
+  boardGeoInsert,
+  boardInsert,
+  boardNoteInsert,
+} from 'platejs/board';
+
+editor.update((tx) => {
+  const board = boardInsert(tx, { height: 480 }, { at: [1] });
+
+  if (!board) return;
+
+  const note = boardNoteInsert(tx, {
+      children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
+      x: 120,
+      y: 80,
+    }, { board });
+  const rect = boardGeoInsert(tx, { geo: 'rectangle', x: 480, y: 80 }, { board });
+
+  if (note && rect) {
+    boardArrowInsert(tx, { end: rect, start: note });
+  }
+});
+```
+
+通过 id 移动、缩放、重排层叠顺序以及删除形状：
+
+```ts
+import {
+  boardMove,
+  boardRemove,
+  boardResize,
+  boardRestack,
+} from 'platejs/board';
+
+export function arrangeShapes(noteId: string, rectId: string) {
+  editor.update((tx) => {
+    boardMove(tx, [noteId], { x: 40, y: 0 });
+    boardResize(tx, noteId, { height: 240, width: 240, x: 160, y: 80 });
+    boardRestack(tx, [noteId], 'front');
+    boardRemove(tx, [rectId]);
+  });
+}
+```
+
+样式修改是对形状 key 上的纯属性写入，属性值需符合其形状类型支持的样式，详见[数据结构](#value-shape)：
+
+```ts
+import { setProps } from 'platejs';
+import { boardShape } from 'platejs/board';
+
+export function styleShape(rectId: string) {
+  editor.update((tx) => {
+    const shape = boardShape(tx, rectId);
+
+    if (shape) {
+      setProps(tx, shape.key, { fill: 'blue', strokeWidth: 'l' });
+    }
+  });
+}
+```
+
+在工具栏中，`setStyle` 可为选中的形状写入样式，如[样式面板](#style-panel)所示。
+
+## 添加自定义形状 [#add-your-own-shape]
+
+`defineBoardShape` 用于定义包含文本的形状，支持自定义属性和默认尺寸。将其列入画板的 `targetPlugins` 中，与保留的其他形状类型并列。该形状即可从画板获得 id、位置和尺寸管理、层叠排序、画框接纳、箭头端点绑定、复制粘贴、建议和协同同步能力。
+
+```tsx
+import { schemaContribution } from 'platejs';
+import {
+  BoardGeoPlugin,
+  BoardNotePlugin,
+  BoardPlugin,
+  defineBoardShape,
+} from 'platejs/board';
+
+const BaseCardPlugin = defineBoardShape('card', {
+  properties: {
+    status: { default: 'todo', kind: 'enum', values: ['todo', 'doing', 'done'] },
+  },
+  size: { height: 160, width: 240 },
+  styles: { fill: 'blue', opacity: 1, textSize: 'm' },
+});
+
+const plugins = [
+  BoardPlugin.configure({
+    targetPlugins: [BoardNotePlugin, BoardGeoPlugin, BaseCardPlugin],
+  }),
+  BoardNotePlugin,
+  BoardGeoPlugin,
+  BaseCardPlugin,
+];
+```
+
+`boardShapeInsert(tx, { status: 'doing', x: 0, y: 0 }, { board })` 可添加卡片。HTML 序列化不支持包含自定义形状的画板，因此对于包含自定义形状的画板，请持久化存储 Plate JSON 值。
+
+## 数据结构 [#value-shape]
+
+画板区块与文档中的任何其他区块一样存在于文档树中，并包含一个空文本节点。其形状存储在 `childRoots.shapes` 指定的内容根（content root）中，作为该根节点的顶层区块。画板的 `insert` 方法会在单次变更中同时创建区块及其内容根并为其命名，应用代码无需手动命名根节点。
+
+```ts
+const value = {
+  children: [
+    {
+      childRoots: { shapes: 'board:k3f9' },
+      children: [{ text: '' }],
+      height: 480,
+      type: 'board',
+    },
+  ],
+  roots: {
+    'board:k3f9': [
+      {
+        children: [{ children: [{ text: 'Launch' }], type: 'paragraph' }],
+        place: { x: 40, y: 30 },
+        shapeId: 'n1',
+        size: { height: 160, width: 200 },
+        type: 'boardNote',
+        zIndex: 'a1',
+      },
+    ],
+  },
+};
+```
+
+| 属性 | 适用形状 | 说明 |
+| --- | --- | --- |
+| `shapeId` | 全部 | 全文档唯一。每次粘贴、拖放和克隆都会为副本赋予全新的 id。 |
+| `zIndex` | 全部 | 用于确定绘制顺序的分数键（fractional key）。画框始终绘制在其他形状下方。 |
+| `place` | 除箭头外的全部 | `{ x, y }`。在画框内时还包含 `frame` 和 `frameOrigin`，且 `x` 和 `y` 以画框为基准计量。画框自身的 `place` 包含其 `origin`。 |
+| `size` | 除箭头外的全部 | `{ width, height }`。对于便签，`height` 为存储的高度下限；已挂载的视图和图片导出为了容纳超出高度的文本会向下展开，而不更改存储的 `size`。对于任意文本（`boardText`），默认尺寸为 `24`x`32`；当 `autoSize` 为 `true` 时，宽度和高度均从该下限展开且不改变存储的 `size`；当 `autoSize` 为 `false` 后，文本按 `width` 折行，高度根据 `height` 动态伸展。 |
+| `autoSize` | 任意文本 | 布尔值，默认为 `true`。为 `true` 时，任意文本的宽度和高度随内容自动伸展；使用文本工具拖拽创建或调用 `resize` 会将其置为 `false`。 |
+| `start`, `end` | 箭头 | 绑定到形状的端点为 `{ shape, anchor, x, y }`，自由端点为 `{ x, y }`。在绑定端点上，`x` 和 `y` 记录绑定时或目标被删除时写入的备用坐标；移动目标不会重写箭头数据，因此存储的坐标可能滞后于实际绘制的端点。 |
+| `points` | 手绘线条 | 扁平的 `[x, y, pressure]` 三元组数组，每个数值均为线条外框的相对比例。 |
+| `fill` | 便签和几何形状 | `'none'`、颜色名称或任意 CSS 颜色。便签默认为 `'yellow'`，几何形状默认为 `'none'`。 |
+| `strokeColor` | 几何形状、箭头和手绘线条 | 颜色名称或任意 CSS 颜色。默认为 `'currentColor'`（文本颜色）。 |
+| `dash` | 几何形状和箭头 | `'solid'`、`'dashed'` 或 `'dotted'`。默认为 `'solid'`。 |
+| `strokeWidth` | 几何形状和箭头 | `'s'`、`'m'`、`'l'` 或 `'xl'`。默认为 `'m'`。 |
+| `opacity` | 除画框和图片形状外的全部 | 0.1 到 1 之间的数字。默认为 1。 |
+| `textSize` | 便签、任意文本、几何形状和箭头 | `'s'`、`'m'`、`'l'` 或 `'xl'`。默认为 `'m'`，箭头默认为 `'s'`。 |
+| `geo` | 几何形状 | `'rectangle'`、`'ellipse'`、`'diamond'` 或 `'triangle'` 之一。 |
+| `name` | 画框 | 显示在画框上方。 |
+| `children` | 图片形状 | 最多包含一个 `image` 元素（其 `url` 和 `alt` 由 `ImagePlugin` 维护），或者在编辑器安装了 `UploadPlugin` 时显示上传草稿。 |
+
+复制的画板将颜色名称 `blue`、`green`、`grey`、`orange`、`red`、`violet` 和 `yellow` 分别渲染为亮色和暗色值，其他字符串直接作为 CSS 颜色渲染。HTML 将各样式保存在 `data-editor-html-board-` 属性中，例如 `data-editor-html-board-stroke-width`。
+
+相机位置、当前工具、工具锁定状态、下一个预设样式、选区手柄以及进行中的手势绝不会被持久化存储。
+
+## 协同编辑 [#collaboration]
+
+由于每个形状都是文档的一个区块，因此 `SyncPlugin` (`platejs/sync`) 无需额外配置即可直接同步画板。当两人修改同一形状的不同属性（如一人移动、另一人改色）时，两项修改均会保留。拖拽操作在释放时作为单次变更同步给协作者。
+
+### 将画板添加到已有协同房间的应用中 [#add-the-board-to-an-app-with-sync-rooms]
+
+添加画板会新增元素类型，因此会改变应用的 Schema 标识（Schema identity）。协同房间会锁定创建时的 Schema 标识，因此带有画板的编辑器尝试加入在此之前创建的房间时会出现停滞。请将各个房间的文档迁移到新房间：
+
+<Steps>
+
+### 升级 Schema 版本 [#bump-the-schema-version]
+
+为新版本添加迁移步骤。仅新增元素类型的迁移步骤可以直接原样返回文档，详见[文档迁移](/docs/editor#document-migrations)。
+
+```ts title="src/editor.ts"
+import { defineDocumentMigrations } from 'platejs/migrations';
+
+import { BoardKit } from '@/components/editor/board';
+import { EditorKit } from '@/components/editor/plugins';
+
+export const EditorPlugins = [...EditorKit, ...BoardKit];
+
+export const EditorSchema = { id: 'acme-document', version: 4 } as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins: EditorPlugins,
+  schema: EditorSchema,
+  steps: { 4: ({ document }) => ({ document }) },
+});
+```
+
+### 迁移旧房间的文档 [#migrate-the-old-rooms-document]
+
+从连接至旧房间的编辑器（使用旧插件和旧 Schema）中读取文档及其 Schema 标识，然后进行迁移。
+
+```ts
+import { type Editor, valueOf } from 'platejs';
+import { migrateDocument } from 'platejs/migrations';
+
+export function migrateRoomDocument(oldEditor: Editor) {
+  return migrateDocument(
+    {
+      document: valueOf(oldEditor),
+      schema: { id: 'acme-document', version: 3 },
+    },
+    { migrations: EditorMigrations }
+  ).output;
+}
+```
+
+### 启动新房间 [#start-the-new-room]
+
+使用迁移后的文档、新插件和 `EditorSchema` 配置新协同房间的服务端 `editor` 工厂函数，然后使用 `SyncReactPlugin` 连接客户端：
+
+```tsx
+import type { DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { SyncPlugin, webSocketTransport } from 'platejs/sync';
+import { SyncReactPlugin } from 'platejs/sync/react';
+
+export function createSyncedBoardEditor({
+  current,
+  currentUser,
+  fetchSyncToken,
+  newRoomId,
+}: {
+  current: DocumentJSON;
+  currentUser: { id: string };
+  fetchSyncToken: (room: string) => Promise<string>;
+  newRoomId: string;
+}) {
+  return createEditor({
+    initialValue: current,
+    plugins: [
+      ...EditorPlugins,
+      SyncPlugin.configure({
+        room: newRoomId,
+        transport: webSocketTransport(
+          `wss://sync.example.com/rooms/${newRoomId}`,
+          {
+            token: () => fetchSyncToken(newRoomId),
+          }
+        ),
+      }),
+      SyncReactPlugin,
+    ],
+    userId: currentUser.id,
+  });
+}
+```
+
+</Steps>
+
+所有客户端均使用新插件和新 Schema 加入新房间。详见[同步（Sync）](/docs/sync)与[文档迁移](/docs/editor#document-migrations)。
+
+## 限制与注意事项 [#limits]
+
+- Word 导出时会忽略便签文本上的评论，并输出 `comment-range` 警告。
+- 当光标位于便签中时，复制的工具栏和 AI 菜单会作用于该便签，如[工具栏](/docs/toolbar#act-where-the-caret-is)中所述。“插入”和“转换为”选项会禁用便签无法容纳的区块类型，例如表格、引用和代码块。
+- 在空便签段落中键入 `/` 或空格会直接插入该字符，不会呼出斜杠菜单。
+- 撤销移动操作会恢复到你之前的位置，即使协作者在此之后移动过同一形状，也会被覆盖。
+- 超长便签的性能会下降，因为便签的所有行作为一个整体进行同步。
+- 每次击键都会为文档中的每个画板执行计算，因此建议将单个文档中的画板数量控制在 100 个以内。
+- Markdown 导出按存储顺序保留各形状的文本和图片，并报告被丢弃的信息（如坐标和箭头端点）。持久化存储 Plate JSON 值（或者在画板仅包含内置形状类型时使用 HTML）才能完整保留画板内容。
+- 未安装 `UploadPlugin` 时，粘贴或拖放到画板上的图片文件不会生成形状，画板不输出任何提示，复制的工具栏中的图片按钮会被禁用。请粘贴图片链接或通过代码插入。
+- 粘贴、拖放或选取的文件数量若超出 `UploadPlugin` 单批次上限，则整批文件均不会放置，`onError` 会收到带有上限信息的 `too-many-files` 错误。复制的 `UploadKit` 单批次最多支持 3 张图片。
+- 便签和任意文本在屏幕上及导出图片中会随文本内容自适应伸长，并在删除文本后向其存储的 `size` 下限收缩。文本编辑（打字、粘贴、撤销文本输入以及 Suggesting 模式）不记录尺寸变更；仅显式的插入或尺寸调整操作才会写入 `size`。伸长的便签或任意文本可能会超出画框边界，因为画框是以存储的边界计算的；粘贴时的 24px 偏移以及脱离目标复制的箭头同样基于存储边界计算。屏幕外从未挂载过的便签或任意文本在首次挂载前，`fit`、视口剔除（culling）和绑定箭头计算均使用其存储边界（首次挂载时在 observer 更新索引碰撞测试和箭头之前可能先发生伸展）。在 `exportPicture` 之外的静态渲染（例如 `EditorStatic` 或配合 `BoardStaticKit` 的 `renderStaticHtml`）会按存储边界绘制每个便签和任意文本（超出阴影边缘的便签文本会被裁切，而任意文本会可见地溢出）。静态图片同样会继承 `EditorStatic` 在 RTL 段落上缺少自动 `dir="rtl"` 属性的问题。几何形状不会随其标签内容自适应伸展，因此过长的标签在屏幕上会超出其轮廓，在图片中会在其边框处被截断。
+- 在编辑模式下，离开未经修改且通过点击创建或 `Enter` 放置的空文本框会直接将其移除，不产生撤销记录，但初始插入操作会清空当前的重做栈。
+- 对伸长后的便签或任意文本进行吸附、调整大小或删除带有绑定箭头的文本时，写入的坐标基于本地屏幕的字体度量数据，在字体不同的其他设备上可能存在细微差异。在伸长的便签或任意文本内部使用操作系统输入法（IME）进行文本合成的表现尚未充分验证。
+- 若形状属性名称与某种样式标记插件的 key 相同（例如 `color`、`backgroundColor`、`fontSize` 或 `fontFamily`），且安装了对应的标记插件，则该属性也会作用于形状内部的文本样式。请为属性使用其他名称，如便签使用 `fill` 一样。
+- 暂不支持在便签内部嵌套画板、旋转形状以及裁剪图片，复制的画板在图片下方不显示图注。
+- 使用画笔工具绘制手绘线条需要使用指针设备。键盘快捷调整大小仅对图片形状保持比例，且无法像 Shift 和 Alt 拖拽边角那样实现绕中心缩放。
+- 没有快捷键或指针手势可以将绑定的箭头端点直接拖离其形状，也无法同时调整多个形状的大小。移动选中的箭头会移动其自由端，绑定的端点始终保持附着在其形状上。
+- 导出选中的画框仅包含画框内的形状，不包含它们之间的箭头，因为箭头从不隶属于任何画框。如需包含箭头，请同时选中箭头。
+- 在全页面画板中，画板本质上仍是文档中的一个区块。选中画板时按 Delete 或 Backspace 会连同其形状一并删除，撤销操作可将其恢复。安装了 [exit break](/docs/exit-break) 插件后，在画板上放置光标（Mod+A 可能会将光标置于此处）并按 Mod+Enter 会在画板后面添加一个视觉上不可见的段落。
+
+## 插件 [#plugins]
+
+### `BoardPlugin`
+
+画板区块，拥有一个形状内容根的 void 元素。`targetPlugins` 列出该画板所支持的形状类型，默认包含以下七种。
+
+### `BoardNotePlugin`, `BoardTextPlugin`, `BoardGeoPlugin`, `BoardArrowPlugin`, `BoardFramePlugin`, `BoardStrokePlugin`
+
+形状类型插件：`boardNote`、`boardText`、`boardGeo`、`boardArrow`、`boardFrame` 和 `boardStroke`。画框和手绘线条为 void 元素；便签、任意文本、几何形状和箭头可包含子区块。
+
+### `BoardExportPlugin`
+
+负责将画板绘制为 PNG 或 SVG (`platejs/board/export`)，详见[导出](#export)。
+
+### `BoardImagePlugin`
+
+图片形状 `boardImage`：最多包含一个 `image` 元素或上传草稿的对象区块。需配合 `ImagePlugin` 一同安装；如需支持[图片文件](#picture-files)，还需安装 `UploadPlugin`。若编辑器在安装该插件时既未安装 `ImagePlugin` 也未安装 `UploadPlugin`，将抛出明确提示两者的错误。
+
+## API 参考 [#api-reference]
+
+### Headless 导出 (`platejs/board`) [#headless-exports-platejsboard]
+
+<ApiReference entrypoint="platejs/board" runtimeOnly />
+
+### React 导出 (`platejs/board/react`) [#react-exports-platejsboardreact]
+
+<ApiReference entrypoint="platejs/board/react" runtimeOnly />
+
+### 导出 (`platejs/board/export`) [#export-platejsboardexport]
+
+| API | 用途 |
+| --- | --- |
+| `BoardExportPlugin` | 为 `exportPicture` 提供绘图代码。可放入传入的 kit 中，或直接注册到编辑器。 |
+| `drawBoardPicture(source, { format, kit })` | 从 `source.editor` 绘制画板根节点 `source.root` 中指定的形状 `source.ids`，并应用挂载画布 `source.host` 的主题。此处的 `kit` 是插件数组而非 Promise。返回 `BoardPicture` 对象，无内容可绘制时返回 `null`。 |
+| `BoardPicture`, `BoardPictureOptions`, `BoardPictureSource`, `BoardPictureWarning`, `DrawBoardPicture` | 图片对象、其配置选项、数据源和警告信息的类型定义。 |
+
+### 插件方法与 DOM 属性 [#plugin-methods-and-dom-attributes]
+
+在 `editor.update(...)` 内（或直接在 `editor` 上）调用来自 `platejs/board` 的独立变更函数，以及读取函数（`boardShapes(editor, board)`、`boardShape(editor, id)`、`boardArrowEnds(editor, id)`、`boardStrokePath(editor, id)`、`boardSlice(editor, ids)`）：
+
+| 接口 | 用途 |
+| --- | --- |
+| `boardInsert(target, props?, options?)` | 在 `options.at` 位置或选中区块之后添加空画板，并返回其 key。 |
+| `boardNoteInsert(target, props, { board })` | 在 `board` 顶层插入形状（各形状辅助方法如 `boardGeoInsert`、`boardTextInsert`、`boardArrowInsert` 用法一致）并返回其 id。 |
+| `boardMove(target, ids, delta)` / `boardResize(target, id, box)` / `boardRestack(target, ids, dir)` | 移动形状（自动更新画框归属关系）、设置存储的位置 / 尺寸（最小单边为 `8`，并在任意文本上设置 `autoSize: false`），或调整绘制层叠顺序（`'front'`、`'back'`、`'forward'`、`'backward'`）。 |
+| `boardRemove(target, ids)` / `boardRemoveFrame(target, id)` / `boardInsertCopy(target, slice, opts)` | 删除形状（画框会连同子形状删除）、解散画框编组，或以新 id 粘贴复制的形状。 |
+| `useBoardView(selector)` / `useBoardActions()` | 在 `BoardSurface` 的 `toolbar` 内读取 `tool`、`toolLocked`、`camera`、`nextStyle`、`selectedShapes`、`styles`、`writable`、`takesPictureFiles`；调用 `setTool`、`setToolLocked`、`setStyle`、`fit`、`zoomIn`、`zoomOut`、`resetZoom`、`removeFrame`、`focus`、`upload`、`exportPicture`。 |
+| `data-board-text` / `data-board-dock` | `data-board-text` 在 `board-static.tsx` 中标记静态便签 / 任意文本区块；`data-board-dock` 标记停靠在 `"left"` 或 `"right"` 的工具栏元素，便于 `fit` 和光标自动平移避开遮挡。 |
+| `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | 在箭头的 `BoardShape` 内部渲染箭头几何元素（置于带有 `pointer-events: none` 和在命中路径上带有 `pointerEvents="stroke"` 的 1x1 可见溢出 `<svg>` 中）。 |
+
+## 组件 [#components]
+
+安装用于此插件的复制 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/board
+```
+
+<ComponentProps name="board" />
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了 [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace)，这是一个开箱即用的可视化画布工作区，融合了 `BoardPlugin`、全部七种形状插件、`AuthoredPlugin`、受限的 headless 与 `SyncServer` 画板 Agent 工具（包含 `board_read`、支持 `$ref` 批量操作及仅建议模式的 `board_edit`），以及专为配合 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) 实时协同而设计的临时空间画布覆盖层投影（`board-agent-overlay`）。详见[价格方案](/pricing)。

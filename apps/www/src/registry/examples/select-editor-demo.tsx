@@ -1,127 +1,154 @@
 'use client';
 
-import * as React from 'react';
-import { useForm, useWatch } from 'react-hook-form';
-
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckIcon, PlusIcon } from 'lucide-react';
+import { CircleDotIcon } from 'lucide-react';
+import * as React from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import * as z from 'zod';
 
 import { Button } from '@/components/ui/button';
 import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormMessage,
-} from '@/components/ui/form';
-import {
   type SelectItem,
   SelectEditor,
-  SelectEditorCombobox,
-  SelectEditorContent,
-  SelectEditorInput,
-} from '@/registry/ui/select-editor';
+} from '@/registry/components/editor/select-editor';
 
-const LABELS = [
-  { url: '/docs/components/editor', value: 'Editor' },
-  { url: '/docs/components/select-editor', value: 'Select Editor' },
-  { url: '/docs/components/block-selection', value: 'Block Selection' },
-  { url: '/docs/components/button', value: 'Button' },
-  { url: '/docs/components/command', value: 'Command' },
-  { url: '/docs/components/dialog', value: 'Dialog' },
-  { url: '/docs/components/form', value: 'Form' },
-  { url: '/docs/components/input', value: 'Input' },
-  { url: '/docs/components/label', value: 'Label' },
-  { url: '/docs/components/popover', value: 'Popover' },
-  { url: '/docs/components/tag-node', value: 'Tag Element' },
-] satisfies (SelectItem & { url: string })[];
+const MAX_LABELS = 10;
+
+const LABELS: ReadonlyArray<SelectItem & { url: string }> = [
+  { url: '/docs/debugging', value: 'Bug' },
+  { url: '/docs/table', value: 'Tables' },
+  { url: '/docs/clipboard', value: 'Paste' },
+  { url: '/docs/troubleshooting', value: 'Needs repro' },
+  { url: '/docs/markdown', value: 'Markdown' },
+  { url: '/docs/html', value: 'Serialization' },
+  { url: '/docs/link', value: 'Link' },
+  { url: '/docs/list', value: 'List' },
+  { url: '/docs/media', value: 'Media' },
+  { url: '/docs/dom-coverage', value: 'Accessibility' },
+  { url: '/docs/performance', value: 'Performance' },
+  { url: '/docs/collaboration', value: 'Collaboration' },
+];
 
 const formSchema = z.object({
   labels: z
     .array(
       z.object({
+        url: z.string().optional(),
         value: z.string(),
       })
     )
     .min(1, 'Select at least one label')
-    .max(10, 'Select up to 10 labels'),
+    .max(MAX_LABELS, `Select up to ${MAX_LABELS} labels`),
 });
 
 type FormValues = z.infer<typeof formSchema>;
 
 export default function EditorSelectForm() {
-  const [readOnly, setReadOnly] = React.useState(false);
+  const [saved, setSaved] = React.useState(false);
+  const errorId = React.useId();
   const form = useForm<FormValues>({
-    defaultValues: {
-      labels: [LABELS[0]],
-    },
+    defaultValues: { labels: LABELS.slice(0, 3) },
     resolver: zodResolver(formSchema),
+    // Focusing the field opens its menu over the error.
+    shouldFocusError: false,
   });
 
-  const labels = useWatch({ control: form.control, name: 'labels' });
-
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-8 p-11 pt-24 pl-2">
-      <Form {...form}>
-        <div className="space-y-6">
-          <FormField
-            name="labels"
-            control={form.control}
-            render={({ field }) => (
-              <FormItem>
-                <div className="flex items-start gap-2">
-                  <Button
-                    variant="ghost"
-                    className="h-10"
-                    onClick={() => setReadOnly(!readOnly)}
-                    type="button"
-                  >
-                    {readOnly ? (
-                      <PlusIcon className="size-4" />
-                    ) : (
-                      <CheckIcon className="size-4" />
-                    )}
-                  </Button>
+    <div className="flex min-h-full w-full items-start justify-center px-4 py-8 sm:px-6 sm:py-12">
+      <form
+        className="w-full max-w-xl rounded-xl border border-border bg-card text-card-foreground shadow-xs"
+        onSubmit={form.handleSubmit(() => setSaved(true))}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-border/60 px-4 py-3.5 sm:px-5">
+          <div className="flex min-h-8 min-w-0 flex-wrap content-center items-center gap-x-2 gap-y-1">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 py-0.5 pr-2 pl-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <CircleDotIcon className="size-3" />
+              Open
+            </span>
+            <span className="font-mono text-xs text-muted-foreground">
+              #4821
+            </span>
+            <h2 className="text-sm font-medium text-balance">
+              Pasting from Google Docs drops table borders
+            </h2>
+          </div>
 
-                  {readOnly && labels.length === 0 ? (
-                    <Button
-                      size="lg"
-                      variant="ghost"
-                      className="h-10"
-                      onClick={() => {
-                        setReadOnly(false);
-                      }}
-                      type="button"
-                    >
-                      Add labels
-                    </Button>
-                  ) : (
-                    <FormControl>
-                      <SelectEditor
-                        value={field.value}
-                        onValueChange={readOnly ? undefined : field.onChange}
-                        items={LABELS}
-                      >
-                        <SelectEditorContent>
-                          <SelectEditorInput
-                            readOnly={readOnly}
-                            placeholder={
-                              readOnly ? 'Empty' : 'Select labels...'
-                            }
-                          />
-                          {!readOnly && <SelectEditorCombobox />}
-                        </SelectEditorContent>
-                      </SelectEditor>
-                    </FormControl>
-                  )}
-                </div>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          {saved ? (
+            <Button
+              key="edit"
+              autoFocus
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => setSaved(false)}
+            >
+              Edit
+            </Button>
+          ) : (
+            <Button key="save" size="sm" type="submit">
+              Save labels
+            </Button>
+          )}
         </div>
-      </Form>
+
+        <Controller
+          name="labels"
+          control={form.control}
+          render={({ field, fieldState }) => (
+            <div
+              className="space-y-3 px-4 py-4 sm:px-5"
+              data-invalid={fieldState.invalid}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-medium">Labels</span>
+                <span
+                  className="text-xs text-muted-foreground tabular-nums"
+                  role="status"
+                >
+                  {saved
+                    ? `Saved · ${field.value.length} ${field.value.length === 1 ? 'label' : 'labels'}`
+                    : `${field.value.length} / ${MAX_LABELS}`}
+                </span>
+              </div>
+
+              <SelectEditor
+                ref={field.ref}
+                aria-describedby={fieldState.error ? errorId : undefined}
+                aria-invalid={fieldState.invalid}
+                aria-label="Labels"
+                creatable
+                items={LABELS}
+                placeholder={saved ? 'No labels' : 'Add labels…'}
+                readOnly={saved}
+                value={field.value}
+                onBlur={field.onBlur}
+                onValueChange={saved ? undefined : field.onChange}
+              />
+
+              {fieldState.error?.message ? (
+                <p
+                  id={errorId}
+                  className="text-sm text-destructive"
+                  role="alert"
+                >
+                  {fieldState.error.message}
+                </p>
+              ) : (
+                <p className="text-xs/5 text-muted-foreground">
+                  {saved ? (
+                    'Click a linked label to open its docs'
+                  ) : (
+                    <>
+                      Type to filter or create · Drag to reorder
+                      <span className="hidden sm:inline"> · ⌘Z to undo</span>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+        />
+      </form>
     </div>
   );
 }

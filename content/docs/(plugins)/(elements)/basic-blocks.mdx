@@ -2,35 +2,13 @@
 title: Basic Blocks
 description: Paragraphs, headings, blockquotes, and horizontal rules.
 docs:
-  - route: /docs/components/paragraph-node
+  - route: /docs/components/paragraph
     title: Paragraph Element
-  - route: /docs/components/heading-node
-    title: Heading Element
-  - route: /docs/components/blockquote-node
-    title: Blockquote Element
-  - route: /docs/components/hr-node
-    title: Horizontal Rule Element
 ---
 
-Basic Blocks is the registry kit for the common structural blocks in a Plate editor. It wires paragraphs, six heading levels, blockquotes, and horizontal rules to Plate UI components. Use the leaf docs when you need the behavior details for one block type.
+Basic Blocks is the registry kit for the common structural blocks in a Plate editor. It wires paragraphs, six heading levels (H1 through H6), blockquotes, and horizontal rules to Plate UI components.
 
-<Cards>
-
-<Card icon="heading" title="Heading" href="/docs/heading">
-Structure content with H1 through H6 blocks.
-</Card>
-
-<Card icon="blockquote" title="Blockquote" href="/docs/blockquote">
-Wrap quoted or emphasized content in a blockquote.
-</Card>
-
-<Card icon="horizontal-rule" title="Horizontal Rule" href="/docs/horizontal-rule">
-Insert a void divider between sections.
-</Card>
-
-</Cards>
-
-<ComponentPreview name="basic-blocks-demo" />
+<ComponentPreview name="basic-blocks-demo" caption="Switch between paragraphs, headings, blockquotes, and horizontal rules using the toolbar or markdown shortcuts." />
 
 <PackageInfo>
 
@@ -39,52 +17,51 @@ Insert a void divider between sections.
 - Paragraph, H1-H6, blockquote, and horizontal rule components.
 - Markdown shortcuts for headings, blockquotes, and horizontal rules.
 - Keyboard shortcuts for heading toggles and blockquote toggling.
-- Static rendering companion through `basic-blocks-base-kit`.
-- Leaf docs for block-specific setup and API details.
+- Static rendering companion through `basic-blocks-static`.
 
 </PackageInfo>
 
-## Fast Path
+## Kit usage
 
 <Steps>
 
-### Add The Kit
+### Add the kit
 
 `BasicBlocksKit` is the normal app/editor kit. It installs the React plugins and the matching registry UI components.
 
-<ComponentSource name="basic-blocks-kit" />
+<ComponentSource name="basic-blocks" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
-import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
-export const editor = createPlateEditor({
-  plugins: BasicBlocksKit,
+export const editor = createEditor({
+  plugins: [...BasicBlocksKit],
 });
 ```
 
-### Add Static Rendering
+### Add static rendering
 
 Use `BaseBasicBlocksKit` in static or server-safe rendering paths.
 
-<ComponentSource name="basic-blocks-base-kit" />
+<ComponentSource name="basic-blocks-static" />
 
 ```tsx
-import { createStaticEditor } from 'platejs';
+import { createEditor } from 'platejs';
 
-import { BaseBasicBlocksKit } from '@/components/editor/plugins/basic-blocks-base-kit';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 const value = [
   {
     children: [{ text: 'Static content' }],
-    type: 'p',
+    type: 'paragraph',
   },
 ];
 
-export const staticEditor = createStaticEditor({
-  plugins: BaseBasicBlocksKit,
-  value,
+export const editor = createEditor({
+  plugins: [...BaseBasicBlocksKit],
+  initialValue: value,
 });
 ```
 
@@ -95,24 +72,24 @@ export const staticEditor = createStaticEditor({
 | Layer | Owner | What It Does |
 |-------|-------|--------------|
 | `platejs/react` | Package | Exports `ParagraphPlugin`. |
-| `@platejs/basic-nodes` | Package | Exports block rules and base block plugins. |
-| `@platejs/basic-nodes/react` | Package | Exports `BlockquotePlugin`, `HeadingPlugin`, `H1Plugin` through `H6Plugin`, `HorizontalRulePlugin`, and `BasicBlocksPlugin`. |
-| `basic-blocks-kit` | Registry | Adds React UI components, input rules, break rules, and shortcuts. |
-| `basic-blocks-base-kit` | Registry | Adds static UI components for static rendering. |
-| Leaf pages | Docs | Own block-specific behavior: [`Heading`](/docs/heading), [`Blockquote`](/docs/blockquote), and [`Horizontal Rule`](/docs/horizontal-rule). |
+| `platejs` | Package | Exports block rules and individual base block plugins. |
+| `platejs/react` | Package | Exports the individual React block plugins. |
+| `basic-blocks` | Registry | Adds React UI components, input rules, break rules, and shortcuts. |
+| `basic-blocks-static` | Registry | Adds static UI components for static rendering. |
 
-`BasicBlocksPlugin` is a package-level grouping plugin. It does not install the registry UI components; use `BasicBlocksKit` when you want Plate UI rendering.
+The package owns each capability. The registry owns the app preset and keeps its
+plugin selection, rendering, input rules, and shortcuts editable.
 
-## Included Plugins
+## Included plugins
 
 | Block | Plugin | Registry Component | Notes |
 |-------|--------|--------------------|-------|
 | Paragraph | `ParagraphPlugin` | `ParagraphElement` | Comes from `platejs/react`; the registry kit adds the UI component. |
-| Heading 1-6 | `H1Plugin` through `H6Plugin` | `H1Element` through `H6Element` | Each level gets a markdown rule and `mod+alt+<level>` shortcut. |
+| Heading 1-6 | `HeadingPlugin` | `HeadingElement` | Takes `level` 1 to 6; each level has a `mod+alt+<level>` shortcut. |
 | Blockquote | `BlockquotePlugin` | `BlockquoteElement` | Uses a wrapping transform and `mod+shift+period`. |
-| Horizontal rule | `HorizontalRulePlugin` | `HrElement` | Void block; supports dash and underscore markdown rules. |
+| Horizontal rule | `HorizontalRulePlugin` | `HrElement` | Void block; supports dash, underscore, and asterisk markdown rules. |
 
-## Markdown Shortcuts
+## Markdown shortcuts
 
 | Shortcut | Result |
 |----------|--------|
@@ -120,15 +97,16 @@ export const staticEditor = createStaticEditor({
 | `> ` | Wraps the current block in a blockquote. |
 | `---` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
 | `___ ` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
+| `*** ` | Converts the current block into a horizontal rule, then inserts a paragraph after it. |
 
 See [`Plugin Input Rules`](/docs/plugin-input-rules) for the rule engine and trigger model.
 
-## Manual Setup
+## Manual usage
 
 Use manual setup when you want the package plugins without the registry kit.
 
 ```bash
-npm install @platejs/basic-nodes
+npm install platejs
 ```
 
 ```tsx
@@ -136,66 +114,90 @@ import {
   BlockquoteRules,
   HeadingRules,
   HorizontalRuleRules,
-} from '@platejs/basic-nodes';
+  provide,
+  commandFacet,
+  keymap,
+} from 'platejs';
 import {
   BlockquotePlugin,
-  H1Plugin,
-  H2Plugin,
-  H3Plugin,
-  H4Plugin,
-  H5Plugin,
-  H6Plugin,
+  createEditor,
+  HeadingPlugin,
   HorizontalRulePlugin,
-} from '@platejs/basic-nodes/react';
-import { createPlateEditor, ParagraphPlugin } from 'platejs/react';
+  ParagraphPlugin,
+  headingToggle,
+} from 'platejs';
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [
     ParagraphPlugin,
-    H1Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+1' } },
-    }),
-    H2Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+2' } },
-    }),
-    H3Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+3' } },
-    }),
-    H4Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+4' } },
-    }),
-    H5Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+5' } },
-    }),
-    H6Plugin.configure({
-      inputRules: [HeadingRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+alt+6' } },
-    }),
-    BlockquotePlugin.configure({
-      inputRules: [BlockquoteRules.markdown()],
-      shortcuts: { toggle: { keys: 'mod+shift+period' } },
-    }),
-    HorizontalRulePlugin.configure({
-      inputRules: [
-        HorizontalRuleRules.markdown({ variant: '-' }),
-        HorizontalRuleRules.markdown({ variant: '_' }),
-      ],
+    HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
+    keymap(HeadingPlugin.key, {
+                toggleHeading1: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 1 });
+                  },
+                  keys: 'mod+alt+digit1',
+                },
+                toggleHeading2: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 2 });
+                  },
+                  keys: 'mod+alt+digit2',
+                },
+                toggleHeading3: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 3 });
+                  },
+                  keys: 'mod+alt+digit3',
+                },
+                toggleHeading4: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 4 });
+                  },
+                  keys: 'mod+alt+digit4',
+                },
+                toggleHeading5: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 5 });
+                  },
+                  keys: 'mod+alt+digit5',
+                },
+                toggleHeading6: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 6 });
+                  },
+                  keys: 'mod+alt+digit6',
+                },
+              }),
+        BlockquotePlugin.configure({ inputRules: [BlockquoteRules.markdown()] }),
+        keymap(BlockquotePlugin.key, { toggle: { keys: 'mod+shift+period' } }),
+        HorizontalRulePlugin.configure({
+      inputRules: [HorizontalRuleRules.markdown()],
     }),
   ],
 });
 ```
 
+## Components
+
+Install the copied block components:
+
+```bash
+npx shadcn@latest add @plate/blockquote @plate/heading @plate/horizontal-rule
+```
+
+<ComponentProps name="blockquote" />
+
+<ComponentProps name="heading" />
+
+<ComponentProps name="horizontal-rule" />
+
 ## API Reference
 
 | API | Use |
 |-----|-----|
-| `BasicBlocksPlugin` | Package grouping plugin for blockquote, heading, and horizontal rule behavior. |
-| `BaseBasicBlocksPlugin` | Static/headless grouping plugin for blockquote, heading, and horizontal rule behavior. |
-| `HeadingRules.markdown()` | Creates heading input rules based on the configured H1-H6 plugin key. |
+| `BasicBlocksKit` from `@/components/editor/basic-blocks` | App-owned React preset for paragraph, blockquote, H1-H6, and horizontal rule behavior. |
+| `BaseBasicBlocksKit` from `@/components/editor/basic-blocks-spec` | App-owned static/base preset for the same block family. |
+| `HeadingRules.markdown()` | Creates one block-start rule for `# ` through `###### ` that sets the matching heading level. |
 | `BlockquoteRules.markdown()` | Creates the `> ` block-start rule. |
-| `HorizontalRuleRules.markdown({ variant })` | Creates dash or underscore thematic-break rules. |
+| `HorizontalRuleRules.markdown({ variants })` | Creates one thematic-break rule for `---`, `___ `, and `*** ` (filtered by `variants`). |

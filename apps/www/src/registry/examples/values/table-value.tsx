@@ -1,118 +1,146 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const createTable = (spanning?: boolean): any => (
+export const createTable = (spanning?: boolean) => (
   <fragment>
-    <htable colSizes={[100, 100, 100, 100]} marginLeft={20}>
-      {spanning ? (
+    <htable>
+      {spanning && (
         <htr>
           <hth colSpan={4}>
             <hp>
-              <htext bold>Plugin</htext>
-            </hp>
-          </hth>
-        </htr>
-      ) : (
-        <htr>
-          <hth>
-            <hp>
-              <htext bold>Plugin</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>Element</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>Inline</htext>
-            </hp>
-          </hth>
-          <hth>
-            <hp>
-              <htext bold>Void</htext>
+              <htext bold>Q4 Production Service SLAs</htext>
             </hp>
           </hth>
         </htr>
       )}
-
+      <htr>
+        <hth>
+          <hp>
+            <htext bold>Service</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>Owner</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>p95 Latency</htext>
+          </hp>
+        </hth>
+        <hth>
+          <hp>
+            <htext bold>Uptime</htext>
+          </hp>
+        </hth>
+      </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>Heading</htext>
+            <htext bold>Realtime Sync</htext>
           </hp>
         </htd>
         <htd>
-          <hp>
-            <htext />
-          </hp>
+          <hp>Maya Chen</hp>
         </htd>
         <htd>
-          <hp>
-            <htext />
-          </hp>
+          <hp>18 ms</hp>
         </htd>
         <htd>
-          <hp>No</hp>
+          <hp>99.98%</hp>
         </htd>
       </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>Image</htext>
+            <htext bold>Document API</htext>
           </hp>
         </htd>
         <htd>
-          <hp>Yes</hp>
+          <hp>Liam Patel</hp>
         </htd>
         <htd>
-          <hp>No</hp>
+          <hp>42 ms</hp>
         </htd>
         <htd>
-          <hp>Yes</hp>
+          <hp>99.95%</hp>
         </htd>
       </htr>
       <htr>
         <htd>
           <hp>
-            <htext bold>Mention</htext>
+            <htext bold>Search Index</htext>
           </hp>
         </htd>
         <htd>
-          <hp>Yes</hp>
+          <hp>Sofia Lind</hp>
         </htd>
         <htd>
-          <hp>Yes</hp>
+          <hp>95 ms</hp>
         </htd>
         <htd>
-          <hp>Yes</hp>
+          <hp>99.91%</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>
+            <htext bold>Export Worker</htext>
+          </hp>
+        </htd>
+        <htd>
+          <hp>Noah Kim</hp>
+        </htd>
+        <htd>
+          <hp>210 ms</hp>
+        </htd>
+        <htd>
+          <hp>99.84%</hp>
+        </htd>
+      </htr>
+      <htr>
+        <htd>
+          <hp>
+            <htext bold>Auth Gateway</htext>
+          </hp>
+        </htd>
+        <htd>
+          <hp>Elena Rossi</hp>
+        </htd>
+        <htd>
+          <hp>12 ms</hp>
+        </htd>
+        <htd>
+          <hp>99.99%</hp>
         </htd>
       </htr>
     </htable>
   </fragment>
 );
 
-export const tableValue: any = (
+export const tableValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Table</hh2>
+    <hheading level={2}>Table</hheading>
     <hp>
-      Create customizable tables with resizable columns and rows, allowing you
-      to design structured layouts.
+      Hover a border to insert rows or columns, double-click a column edge to
+      auto-fit, sort from the column menu, and pick borders, stripes, or density
+      from table options before copying it as CSV or Markdown.
     </hp>
     {createTable()}
   </fragment>
 );
 
-export const tableMergeValue: any = (
+export const tableMergeValue = (
   <fragment>
-    <hh3>Table Merge</hh3>
+    <hheading level={3}>Table Merge</hheading>
     <hp>
-      You can disable merging using <htext code>disableMerge: true</htext>{' '}
-      option. Try it out:
+      You can disable cell span editing using{' '}
+      <htext code>allowCellSpanEditing: false</htext> option. Try it out:
     </hp>
     {createTable(true)}
   </fragment>

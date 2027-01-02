@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react';
 
-import { AppShell } from '@/components/app-shell';
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  if (process.env.PLATE_WWW_PLITE === '1') {
+    const { EditorShell } = await import('@/components/editor-shell');
 
-export default function AppLayout({ children }: { children: ReactNode }) {
+    return <EditorShell>{children}</EditorShell>;
+  }
+
+  const { AppShell } = await import('@/components/app-shell');
+
   return <AppShell>{children}</AppShell>;
 }

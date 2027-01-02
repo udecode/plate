@@ -1,7 +1,5 @@
 'use client';
 
-import type { ComponentPropsWithoutRef, Ref } from 'react';
-
 import {
   Bot,
   Check,
@@ -9,9 +7,13 @@ import {
   Code2,
   Copy,
   FileText,
-  Github,
-  Sparkles,
+  Link2,
+  MessageSquareText,
+  MessagesSquare,
+  Terminal,
 } from 'lucide-react';
+import * as React from 'react';
+import type { ComponentPropsWithoutRef, Ref } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -28,24 +30,82 @@ import {
 } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { getPlateLLMPromptUrl } from '@/lib/llm';
+import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
-const getMarkdownUrl = (url: string) => `${url}.md`;
+const i18n = {
+  cn: {
+    copiedMarkdownUrl: '已复制 .md 链接',
+    copiedUrl: '已复制链接',
+    copy: '复制',
+    copyMarkdownUrl: '复制 Markdown 链接',
+    copyPageSuffix: '页面',
+    menu: {
+      chatgpt: '在 ChatGPT 中提问',
+      claude: '在 Claude 中提问',
+      cursor: '在 Cursor 中提问',
+      discord: '在 Discord 中提问',
+      markdown: '查看 Markdown',
+      source: '查看源码',
+    },
+    openOptions: '打开页面选项',
+  },
+  en: {
+    copiedMarkdownUrl: 'Copied .md URL',
+    copiedUrl: 'Copied URL',
+    copy: 'Copy',
+    copyMarkdownUrl: 'Copy Markdown URL',
+    copyPageSuffix: ' Page',
+    menu: {
+      chatgpt: 'Ask in ChatGPT',
+      claude: 'Ask in Claude',
+      cursor: 'Ask in Cursor',
+      discord: 'Ask in Discord',
+      markdown: 'View as Markdown',
+      source: 'View Source',
+    },
+    openOptions: 'Open page options',
+  },
+} as const;
+
+const DOCS_GITHUB_BRANCH = process.env.NEXT_PUBLIC_DOCS_BRANCH || 'main';
+
+const TRAILING_SLASH_OR_MD_REGEX = /(?:\.md)?\/?$/;
+
+const getMarkdownUrl = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    const normalizedPath = parsed.pathname.replace(
+      TRAILING_SLASH_OR_MD_REGEX,
+      ''
+    );
+
+    return `${parsed.origin}${normalizedPath}.md`;
+  } catch {
+    const withoutQueryOrHash = url.split(/[?#]/, 1)[0] ?? url;
+
+    return `${withoutQueryOrHash.replace(TRAILING_SLASH_OR_MD_REGEX, '')}.md`;
+  }
+};
 
 const getGitHubSourceUrl = (sourcePath: string | undefined) =>
   sourcePath
-    ? `https://github.com/udecode/plate/blob/main/content/docs/${sourcePath
+    ? `https://github.com/udecode/plate/blob/${DOCS_GITHUB_BRANCH}/content/docs/${sourcePath
         .split('/')
         .map(encodeURIComponent)
         .join('/')}`
     : undefined;
 
-const getGitHubDiscussionUrl = (url: string) =>
-  `https://github.com/udecode/plate/discussions/new?${new URLSearchParams({
-    body: `I have a question about the Plate documentation at ${url}.`,
-    category: 'q-a',
-    title: '',
+const DISCORD_URL = 'https://discord.gg/mAZRuBzGM3';
+
+const getLLMPromptUrl = (
+  baseUrl: string,
+  { product, url }: DocsCopyPageItemContext,
+  queryParam = 'q'
+) =>
+  `${baseUrl}?${new URLSearchParams({
+    [queryParam]: `I'm looking at this ${product} documentation: ${getMarkdownUrl(url)}.
+Help me understand how to use it. Be ready to explain concepts, give examples, or help debug based on it.`,
   })}`;
 
 const menuItems = [
@@ -53,44 +113,40 @@ const menuItems = [
     getHref: ({ url }: DocsCopyPageItemContext) => getMarkdownUrl(url),
     icon: FileText,
     key: 'markdown',
-    label: 'View as Markdown',
   },
   {
     getHref: ({ sourcePath }: DocsCopyPageItemContext) =>
       getGitHubSourceUrl(sourcePath),
     icon: Code2,
     key: 'source',
-    label: 'View Source',
   },
   {
-    getHref: ({ url }: DocsCopyPageItemContext) =>
-      getPlateLLMPromptUrl({
-        baseUrl: 'https://chatgpt.com',
-        docUrl: getMarkdownUrl(url),
-      }),
+    getHref: (context: DocsCopyPageItemContext) =>
+      getLLMPromptUrl('https://cursor.com/link/prompt', context, 'text'),
+    icon: Terminal,
+    key: 'cursor',
+  },
+  {
+    getHref: (context: DocsCopyPageItemContext) =>
+      getLLMPromptUrl('https://chatgpt.com', context),
     icon: Bot,
     key: 'chatgpt',
-    label: 'Ask in ChatGPT',
   },
   {
-    getHref: ({ url }: DocsCopyPageItemContext) =>
-      getPlateLLMPromptUrl({
-        baseUrl: 'https://claude.ai/new',
-        docUrl: getMarkdownUrl(url),
-      }),
-    icon: Sparkles,
+    getHref: (context: DocsCopyPageItemContext) =>
+      getLLMPromptUrl('https://claude.ai/new', context),
+    icon: MessageSquareText,
     key: 'claude',
-    label: 'Ask in Claude',
   },
   {
-    getHref: ({ url }: DocsCopyPageItemContext) => getGitHubDiscussionUrl(url),
-    icon: Github,
-    key: 'github',
-    label: 'Ask in GitHub',
+    getHref: () => DISCORD_URL,
+    icon: MessagesSquare,
+    key: 'discord',
   },
 ] as const;
 
 type DocsCopyPageItemContext = {
+  product: string;
   sourcePath?: string;
   url: string;
 };
@@ -98,11 +154,13 @@ type DocsCopyPageItemContext = {
 function DocsCopyPageItem({
   context,
   item,
+  label,
   ref,
   ...props
 }: ComponentPropsWithoutRef<'a'> & {
   context: DocsCopyPageItemContext;
   item: (typeof menuItems)[number];
+  label: string;
   ref?: Ref<HTMLAnchorElement>;
 }) {
   const Icon = item.icon;
@@ -119,96 +177,162 @@ function DocsCopyPageItem({
       rel="noopener noreferrer"
     >
       <Icon />
-      <span>{item.label}</span>
+      <span>{label}</span>
     </a>
   );
 }
 
 function DocsCopyPageTrigger({
   className,
+  label,
   ...props
-}: ComponentPropsWithoutRef<typeof Button>) {
+}: React.ComponentProps<typeof Button> & { label: string }) {
   return (
     <Button
       {...props}
       size="sm"
       variant="secondary"
       className={cn(
-        'peer -ml-0.5 size-8 shadow-none md:size-7 md:text-[0.8rem]',
+        'extend-touch-target size-8 shadow-none hover:bg-background/20 focus-visible:relative focus-visible:z-10 data-[state=open]:bg-foreground/10 max-sm:size-10 md:size-7 pointer-coarse:after:-left-1',
         className
       )}
     >
-      <ChevronDown className="rotate-180 sm:rotate-0" />
-      <span className="sr-only">Open page options</span>
+      <ChevronDown />
+      <span className="sr-only">{label}</span>
     </Button>
   );
 }
 
 export function DocsCopyPage({
   page,
+  product,
   sourcePath,
   url,
 }: {
   page: string;
+  product: string;
   sourcePath?: string;
   url: string;
 }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const context = { sourcePath, url };
+  const locale = useLocale();
+  const content = i18n[locale];
+  const [popoverOpen, setPopoverOpen] = React.useState(false);
+  const {
+    copyToClipboard,
+    isCopied,
+    reset: resetPageCopied,
+  } = useCopyToClipboard();
+  const {
+    copyToClipboard: copyUrlToClipboard,
+    isCopied: isUrlCopied,
+    reset: resetUrlCopied,
+  } = useCopyToClipboard();
+  const markdownUrl = getMarkdownUrl(url);
+  const context = { product, sourcePath, url };
   const visibleMenuItems = menuItems.filter((item) => item.getHref(context));
 
+  const handleCopyPage = () => {
+    resetUrlCopied();
+    copyToClipboard(page);
+  };
+
+  const handleCopyMarkdownUrl = () => {
+    resetPageCopied();
+    copyUrlToClipboard(markdownUrl);
+    setPopoverOpen(false);
+  };
+
   return (
-    <Popover>
-      <div className="group/buttons relative flex rounded-lg bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
-        <PopoverAnchor />
-        <Button
-          size="sm"
-          variant="secondary"
-          className="h-8 shadow-none md:h-7 md:text-[0.8rem]"
-          onClick={() => copyToClipboard(page)}
-        >
-          {isCopied ? <Check /> : <Copy />}
-          Copy Page
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild className="hidden sm:flex">
-            <DocsCopyPageTrigger />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="animate-none! rounded-lg shadow-none"
+    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+      <PopoverAnchor asChild>
+        <div className="group/buttons relative flex rounded-md bg-secondary *:[[data-slot=button]]:focus-visible:relative *:[[data-slot=button]]:focus-visible:z-10">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="extend-touch-target h-8 shadow-none hover:bg-background/20 max-sm:h-10 md:h-7 md:text-[0.8rem]"
+            onClick={handleCopyPage}
           >
-            {visibleMenuItems.map((item) => (
-              <DropdownMenuItem key={item.key} asChild>
-                <DocsCopyPageItem context={context} item={item} />
+            {isCopied || isUrlCopied ? <Check /> : <Copy />}
+            {isUrlCopied ? (
+              content.copiedUrl
+            ) : (
+              <span>
+                {content.copy}
+                <span className="max-sm:sr-only">{content.copyPageSuffix}</span>
+              </span>
+            )}
+          </Button>
+          <Separator
+            orientation="vertical"
+            className="my-auto h-5! bg-foreground/10 md:h-4!"
+          />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild className="hidden sm:flex">
+              <DocsCopyPageTrigger label={content.openOptions} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="animate-none! rounded-lg"
+            >
+              <DropdownMenuItem onSelect={handleCopyMarkdownUrl}>
+                {isUrlCopied ? <Check /> : <Link2 />}
+                <span>
+                  {isUrlCopied
+                    ? content.copiedMarkdownUrl
+                    : content.copyMarkdownUrl}
+                </span>
               </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Separator
-          orientation="vertical"
-          className="absolute top-1 right-8 z-0 h-6! bg-foreground/5! peer-focus-visible:opacity-0 sm:right-7 sm:h-5!"
-        />
-        <PopoverTrigger asChild className="flex sm:hidden">
-          <DocsCopyPageTrigger />
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="w-52 origin-center! rounded-lg bg-background/70 p-1 shadow-none backdrop-blur-sm dark:bg-background/60"
-        >
-          {visibleMenuItems.map((item) => (
+              {visibleMenuItems.map((item) => (
+                <DropdownMenuItem key={item.key} asChild>
+                  <DocsCopyPageItem
+                    context={context}
+                    item={item}
+                    label={content.menu[item.key]}
+                  />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <PopoverTrigger asChild className="flex sm:hidden">
+            <DocsCopyPageTrigger label={content.openOptions} />
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            collisionPadding={16}
+            className="w-56 animate-none! rounded-lg p-1"
+          >
             <Button
-              key={item.key}
-              asChild
               size="lg"
               variant="ghost"
-              className="w-full justify-start font-normal text-base *:[svg]:text-muted-foreground"
+              className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+              onClick={handleCopyMarkdownUrl}
             >
-              <DocsCopyPageItem context={context} item={item} />
+              {isUrlCopied ? <Check /> : <Link2 />}
+              <span>
+                {isUrlCopied
+                  ? content.copiedMarkdownUrl
+                  : content.copyMarkdownUrl}
+              </span>
             </Button>
-          ))}
-        </PopoverContent>
-      </div>
+            {visibleMenuItems.map((item) => (
+              <Button
+                key={item.key}
+                asChild
+                size="lg"
+                variant="ghost"
+                className="w-full justify-start text-base font-normal *:[svg]:text-muted-foreground"
+                onClick={() => setPopoverOpen(false)}
+              >
+                <DocsCopyPageItem
+                  context={context}
+                  item={item}
+                  label={content.menu[item.key]}
+                />
+              </Button>
+            ))}
+          </PopoverContent>
+        </div>
+      </PopoverAnchor>
     </Popover>
   );
 }

@@ -1,0 +1,58 @@
+---
+title: Board Workspace
+description: 添加协作白板工作区，包含形状插件、受限空间 AI Agent 工具以及实时画布叠加层。
+---
+
+<ComponentPreview
+  name="board-demo"
+  height="560px"
+  caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline."
+/>
+
+<ProSliceInfo name="board-workspace" />
+
+基于 MIT 许可的 [`platejs/board`](/docs/board) 白板块构建。
+
+## 解决的问题 [#what-it-solves]
+
+- 打包开箱即用的白板插件栈，涵盖框架、便签、几何形状、文本、箭头、图片、笔划以及作者追踪。
+- 暴露结构化读取和批量编辑工具，使 AI Agent 能够检查画布边界并提出原子级白板编辑建议，且不绕过人工审核。
+- 将实时 Agent 光标、焦点区域和形状高亮投影到视口坐标中，并将其渲染为指针穿透的 SVG 叠加层。
+- 在统一的目录中将白板工具与文档 Agent 工具结合，并具备工具名称冲突检测功能。
+- 将模型选择、身份验证、同步房间托管和可见性策略保留在您自己的应用程序和服务器内。
+
+## 快速上手 [#quickstart]
+
+```ts
+import { createBoardAgent } from '@/lib/board/board-agent-tools';
+import {
+  createBoardWorkspaceEditor,
+  createInitialBoardValue,
+} from '@/lib/board/board-workspace';
+
+export async function readSprintBoard() {
+  const editor = createBoardWorkspaceEditor(createInitialBoardValue('Sprint map'));
+  const agent = createBoardAgent(editor, {
+    access: 'suggest',
+    authorId: 'agent:planner',
+    lens: 'allow-all',
+  });
+
+  return agent.run('board_read', { boardId: 'board-main' });
+}
+```
+
+## 包含私有参考文档 [#private-reference-included]
+
+运行 `npx shadcn@latest add @plate-pro/board-workspace` 或 `npx @platejs/cli sync @plate-pro/board-workspace` 还会将 `@lib/board/README.md` 复制到您的代码仓库中。该私有参考文档记录了每个导出的辅助函数与类型、同步服务器叠加层接入、工具限制以及编码 Agent 集成说明。
+
+## 部署与 Business 软件包 [#deploy-and-business-pack]
+
+使用 `plate-deploy-cloudflare` 中的 `deploy-board-workspace-worker.mjs` 部署到 Cloudflare Workers。搭配使用 [`@plate-business/security-kernel`](/docs/business/security-kernel) 实现服务端传输脱敏、写入限制以及仅追加审计追踪。
+
+## 相关内容 [#related]
+
+- [Board](/docs/board)
+- [Security Kernel](/docs/business/security-kernel)
+- [Pro 安装](/docs/pro/installation)
+- [定价](/pricing)

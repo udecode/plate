@@ -1,8 +1,8 @@
 'use client';
 
-import * as React from 'react';
-
 import { IconMenu3 } from '@tabler/icons-react';
+import { ArrowUpIcon, ChevronDownIcon } from 'lucide-react';
+import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -11,41 +11,132 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useActiveHeading } from '@/hooks/use-active-heading';
+import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
-function useActiveItem(itemIds: string[]) {
-  const [activeId, setActiveId] = React.useState<string | null>(null);
+const i18n = {
+  cn: {
+    onThisPage: '本页目录',
+    scrollToTop: '回到顶部',
+  },
+  en: {
+    onThisPage: 'On This Page',
+    scrollToTop: 'Scroll to top',
+  },
+} as const;
+
+const SCROLL_TO_TOP_THRESHOLD_PX = 400;
+
+function useScrolledPast(thresholdPx: number) {
+  const [scrolledPast, setScrolledPast] = React.useState(false);
 
   React.useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
-        }
-      },
-      { rootMargin: '0% 0% -80% 0%' }
-    );
+    let frame = 0;
 
-    for (const id of itemIds ?? []) {
-      const element = document.getElementById(id);
-      if (element) {
-        observer.observe(element);
-      }
-    }
+    const update = () => {
+      frame = 0;
+      setScrolledPast(window.scrollY > thresholdPx);
+    };
+
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(update);
+    };
+
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
 
     return () => {
-      for (const id of itemIds ?? []) {
-        const element = document.getElementById(id);
-        if (element) {
-          observer.unobserve(element);
-        }
-      }
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
     };
-  }, [itemIds]);
+  }, [thresholdPx]);
 
-  return activeId;
+  return scrolledPast;
+}
+
+function scrollToTop() {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  window.scrollTo({
+    behavior: prefersReduced ? 'auto' : 'smooth',
+    top: 0,
+  });
+}
+
+function MobileTocScrollList({
+  activeHeading,
+  onSelect,
+  visibleToc,
+}: {
+  activeHeading: string | null;
+  onSelect: (url: string) => void;
+  visibleToc: Array<{
+    depth: number;
+    url: string;
+    title?: React.ReactNode;
+  }>;
+}) {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const [hasMoreBelow, setHasMoreBelow] = React.useState(false);
+
+  const measure = React.useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const next =
+      el.scrollHeight - el.clientHeight > 2 &&
+      el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+
+    setHasMoreBelow((prev) => (prev === next ? prev : next));
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [measure]);
+
+  return (
+    <div className="relative">
+      <div
+        ref={scrollRef}
+        className="max-h-[min(56dvh,calc(var(--radix-dropdown-menu-content-available-height)-0.5rem))] overflow-y-auto overscroll-contain p-1"
+        onScroll={measure}
+      >
+        {visibleToc.map((item) => (
+          <DropdownMenuItem
+            key={item.url}
+            asChild
+            className="min-h-10 px-3 py-2 text-base leading-snug font-normal whitespace-normal data-[active=true]:font-medium data-[depth=3]:pl-6 sm:min-h-8 sm:px-2 sm:py-1.5 sm:text-sm"
+            data-active={item.url === `#${activeHeading}`}
+            data-depth={item.depth}
+            onClick={() => onSelect(item.url)}
+          >
+            <a href={item.url}>{item.title}</a>
+          </DropdownMenuItem>
+        ))}
+      </div>
+      {hasMoreBelow ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-linear-to-t from-popover via-popover/90 to-transparent pb-1.5"
+        >
+          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function DocsTableOfContents({
@@ -53,72 +144,147 @@ export function DocsTableOfContents({
   toc,
   variant = 'list',
 }: {
-  toc: {
+  toc: Array<{
     depth: number;
     url: string;
     title?: React.ReactNode;
-  }[];
+  }>;
   className?: string;
   variant?: 'dropdown' | 'list';
 }) {
   const [open, setOpen] = React.useState(false);
-  const itemIds = toc.map((item) => item.url.replace('#', ''));
-  const activeHeading = useActiveItem(itemIds);
+  const pendingHashRef = React.useRef<string | null>(null);
+  const navRef = React.useRef<HTMLElement>(null);
+  const visibleToc = React.useMemo(
+    () => toc.filter((item) => item.depth <= 3),
+    [toc]
+  );
+  const itemIds = React.useMemo(
+    () => visibleToc.map((item) => item.url.replace('#', '')),
+    [visibleToc]
+  );
+  const activeHeading = useActiveHeading(itemIds);
 
-  if (!toc?.length) {
-    return null;
-  }
+  React.useEffect(() => {
+    if (variant !== 'list' || !activeHeading) return;
+
+    const nav = navRef.current;
+    const container = nav?.closest('aside');
+    const activeLink = nav?.querySelector<HTMLElement>('[data-active="true"]');
+
+    if (!container || !activeLink) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const linkRect = activeLink.getBoundingClientRect();
+    const padding = 48;
+
+    if (linkRect.top < containerRect.top + padding) {
+      container.scrollTop -= containerRect.top + padding - linkRect.top;
+    } else if (linkRect.bottom > containerRect.bottom - padding) {
+      container.scrollTop += linkRect.bottom - (containerRect.bottom - padding);
+    }
+  }, [activeHeading, variant]);
+
+  const locale = useLocale();
+  const content = i18n[locale];
 
   if (variant === 'dropdown') {
+    if (!visibleToc.length) return null;
+
     return (
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
           <Button
             size="sm"
-            variant="outline"
-            className={cn('h-8 md:h-7', className)}
+            variant="secondary"
+            className={cn(
+              'extend-touch-target h-8 shadow-none data-[state=open]:bg-foreground/10 max-sm:h-10 md:h-7 md:text-[0.8rem]',
+              className
+            )}
           >
-            <IconMenu3 /> On This Page
+            <IconMenu3 /> {content.onThisPage}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="no-scrollbar max-h-[70svh]"
           align="start"
+          className="w-56 max-w-[calc(100vw-2rem)] animate-none! overflow-hidden rounded-lg p-0 sm:w-auto sm:min-w-44"
+          collisionPadding={16}
+          onCloseAutoFocus={(event) => {
+            const hash = pendingHashRef.current;
+            if (!hash) return;
+            pendingHashRef.current = null;
+            event.preventDefault();
+            const id = decodeURIComponent(hash.replace(/^#/, ''));
+            requestAnimationFrame(() => {
+              document.getElementById(id)?.scrollIntoView({ block: 'start' });
+            });
+          }}
         >
-          {toc.map((item) => (
-            <DropdownMenuItem
-              key={item.url}
-              asChild
-              className="data-[depth=3]:pl-6 data-[depth=4]:pl-8"
-              onClick={() => {
-                setOpen(false);
-              }}
-              data-depth={item.depth}
-            >
-              <a href={item.url}>{item.title}</a>
-            </DropdownMenuItem>
-          ))}
+          <MobileTocScrollList
+            activeHeading={activeHeading}
+            onSelect={(url) => {
+              pendingHashRef.current = url;
+              setOpen(false);
+            }}
+            visibleToc={visibleToc}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
     );
   }
 
+  if (visibleToc.length === 0) return null;
+
   return (
-    <div className={cn('flex flex-col gap-2 p-4 pt-0 text-sm', className)}>
-      <p className="sticky top-0 h-6 bg-background font-medium text-muted-foreground text-xs">
-        On This Page
-      </p>
-      {toc.map((item) => (
-        <a
-          key={item.url}
-          className="text-[0.8rem] text-muted-foreground no-underline transition-colors hover:text-foreground data-[depth=3]:pl-4 data-[depth=4]:pl-6 data-[active=true]:font-medium data-[active=true]:text-foreground"
-          data-active={item.url === `#${activeHeading}`}
-          data-depth={item.depth}
-          href={item.url}
-        >
-          {item.title}
-        </a>
-      ))}
+    <nav
+      ref={navRef}
+      aria-label={content.onThisPage}
+      className={cn('flex flex-col gap-4 text-sm', className)}
+    >
+      <div className="flex flex-col gap-2">
+        <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          {content.onThisPage}
+        </p>
+        <div className="flex flex-col border-l border-border/60">
+          {visibleToc.map((item) => (
+            <a
+              key={item.url}
+              className="-ml-px rounded-r-sm border-l-2 border-transparent py-1 pl-3 text-[0.8rem] leading-snug [overflow-wrap:anywhere] text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
+              data-active={item.url === `#${activeHeading}`}
+              data-depth={item.depth}
+              href={item.url}
+            >
+              {item.title}
+            </a>
+          ))}
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+export function DocsScrollToTop({ className }: { className?: string }) {
+  const showScrollToTop = useScrolledPast(SCROLL_TO_TOP_THRESHOLD_PX);
+  const locale = useLocale();
+  const content = i18n[locale];
+
+  if (!showScrollToTop) return null;
+
+  return (
+    <div
+      className={cn(
+        'border-t border-border/60 pt-4 text-[13px] text-muted-foreground',
+        className
+      )}
+    >
+      <button
+        className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        type="button"
+        onClick={scrollToTop}
+      >
+        <ArrowUpIcon className="size-3.5" />
+        <span>{content.scrollToTop}</span>
+      </button>
     </div>
   );
 }

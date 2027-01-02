@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+/** Production browser bundles and CPU/work-count checks for platejs. */
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import {
+  measureEntry,
+  measureSplit,
+  verifyWaveABundles,
+  vnextRoot,
+} from './vnext-wavea-bundles.mjs';
+
+export { verifyWaveABundles, vnextRoot };
+
+const CWD = process.cwd();
+
+if (import.meta.main) {
+  const phaseIdx = process.argv.indexOf('--phase');
+  const PHASE = phaseIdx !== -1 ? process.argv[phaseIdx + 1] : 'all';
+  const failures = [];
+  const bundleResults = [];
+  const reactNodePaths = [
+    resolve(CWD, 'apps/www/node_modules'),
+    resolve(CWD, 'node_modules'),
+  ];
+
+  const checks = [
+    {
+      code: `export * from './core/index.ts';`,
+      external: [],
+      maxKbGz: 18,
+      name: 'platejs/core',
+    },
+    {
+      code: `export * from './core/index.ts'; export * from './dom/index.ts';`,
+      external: [],
+      maxKbGz: 35,
+      name: 'platejs/dom',
+    },
+    {
+      code: `export * from './core/index.ts'; export * from './history/index.ts'; export * from './dom/index.ts'; export * from './react/index.ts';`,
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      maxKbGz: 85,
+      name: 'platejs/react (+history, peer react)',
+    },
+    {
+      code: `import React from 'react'; import { createRoot } from 'react-dom/client'; export * from './core/index.ts'; export * from './history/index.ts'; export * from './dom/index.ts'; export * from './react/index.ts'; export { React, createRoot };`,
+      external: [],
+      maxKbGz: 95,
+      name: 'platejs/react (+history + bundled react19)',
+      nodePaths: reactNodePaths,
+    },
+    {
+      code: `export * from './core/index.ts'; export * from './static/index.ts';`,
+      external: [],
+      maxKbGz: 18,
+      name: 'platejs/static',
+    },
+  ];
+
+  if (
+    PHASE !== '1' &&
+    existsSync(resolve(vnextRoot, 'features/table/index.ts')) &&
+    existsSync(resolve(vnextRoot, 'html/index.ts'))
+  ) {
+    checks.push({
+      code: [
+        `export * from './core/index.ts';`,
+        `export * from './history/index.ts';`,
+        `export * from './dom/index.ts';`,
+        `export * from './react/index.ts';`,
+        `export * from './features/table/index.ts';`,
+        `export * from './html/index.ts';`,
+      ].join('\n'),
+      external: ['react', 'react-dom', 'react/jsx-runtime'],
+      maxKbGz: 135,
+      name: 'plate-core (plugins+TableMap+HTML)',
+    });
+  }
+
+  await verifyWaveABundles((message) => failures.push(message));
+
+  for (const c of checks) {
+    const m = await measureEntry(c);
+    bundleResults.push(m);
+    const status = m.ok ? 'PASS' : 'FAIL';
+    console.log(
+      `[vnext-bench] bundle ${m.name}: ${m.kbGz} KB gz (${m.bytes} B raw) <= ${m.maxKbGz} KB gz [${status}]`
+    );
+    if (!m.ok) {
+      failures.push(
+        `Bundle budget exceeded for ${m.name}: ${m.kbGz} KB gz > ${m.maxKbGz} KB gz`
+      );
+    }
+  }
+
+  // Keep the table and Markdown chunks in the boot benchmark's shared graph.
+  const { initialGzBytes } = await measureSplit(
+    {
+      name: 'boot',
+      code: `import { createEditor } from './core/index.ts';
+      import { mountEditor } from './dom/index.ts';
+      export const boot = (host: HTMLElement) => {
+        const ed = createEditor({ initialValue: [{ children: [{ text: 'hi' }], type: 'paragraph' }], plugins: [] });
+        const m = mountEditor(host, ed);
+        return { ed, m };
+      };`,
+    },
+    [
+      resolve(vnextRoot, 'features/table/index.ts'),
+      resolve(vnextRoot, 'markdown/index.ts'),
+    ]
+  );
+  const initialKbGz = (initialGzBytes / 1024).toFixed(2);
+  console.log(`[vnext-bench] code-split static-initial=${initialKbGz} KB gz`);
+  if (initialGzBytes > 40 * 1024) {
+    failures.push(
+      `Code-split static-initial bundle exceeded 40 KB gz: ${initialKbGz} KB gz`
+    );
+  }
+
+  // Run real CPU/DOM micro-workload suite
+  const cpuRes = spawnSync('bun', ['tooling/scripts/vnext-bench-cpu.ts'], {
+    cwd: CWD,
+    encoding: 'utf-8',
+  });
+  if (cpuRes.status !== 0) {
+    failures.push(
+      `CPU benchmark script failed:\n${cpuRes.stderr || cpuRes.stdout}`
+    );
+  } else {
+    const cpu = JSON.parse(cpuRes.stdout.trim());
+    console.log(
+      `[vnext-bench] cpu mount500=${cpu.mount500Ms}ms mount2500Virt=${cpu.mount2500VirtMs}ms type200=${cpu.type200Ms}ms splitJoin100=${cpu.splitJoin100Ms}ms docSwitch2500=${cpu.docSwitch2500Ms}ms multi300=${cpu.multi300Ms}ms workCommits=${cpu.typeWorkCommits} textPreserved=${cpu.typeTextNodePreserved}`
+    );
+    if (cpu.typeWorkCommits !== 200) {
+      failures.push(
+        `type200 work count mismatch: ${cpu.typeWorkCommits} !== 200`
+      );
+    }
+    if (cpu.typeTextNodePreserved !== true) {
+      failures.push('type200 failed to preserve text node identity');
+    }
+    if (cpu.type200Ms > 250) {
+      failures.push(`type200 regression: ${cpu.type200Ms}ms > 250ms`);
+    }
+    if (cpu.docSwitch2500Ms > 500) {
+      failures.push(
+        `docSwitch2500 regression: ${cpu.docSwitch2500Ms}ms > 500ms`
+      );
+    }
+    if (cpu.multi300Ms > 250) {
+      failures.push(`multi300 regression: ${cpu.multi300Ms}ms > 250ms`);
+    }
+
+    mkdirSync(resolve(CWD, '.tmp'), { recursive: true });
+    writeFileSync(
+      resolve(CWD, '.tmp/vnext-benchmarks.json'),
+      `${JSON.stringify(
+        { bundles: bundleResults, cpu, phase: PHASE },
+        null,
+        2
+      )}\n`
+    );
+  }
+
+  if (failures.length > 0) {
+    console.error('=== vNext Benchmark Gate FAILED ===');
+    for (const f of failures) console.error(`- ${f}`);
+    process.exit(1);
+  }
+
+  console.log('[vnext-bench] ALL BUNDLE & CPU BUDGETS GREEN');
+  process.exit(0);
+}

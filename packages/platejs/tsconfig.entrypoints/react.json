@@ -1,0 +1,79 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/react",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/react.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": [
+    "../src/react/index.*",
+    "../src/features/footnote/react/index.*",
+    "../src/features/non-printing/react/index.*",
+    "../src/features/toc/react/index.*",
+    "../src/react/anchors/clip.*",
+    "../src/react/anchors/geometry.*",
+    "../src/react/anchors/hooks.*",
+    "../src/react/anchors/types.*",
+    "../src/features/basic/react/placeholder.*",
+    "../src/features/basic/react/plugins.*",
+    "../src/features/code-block/react/external-text.*",
+    "../src/features/combobox/react/index.*",
+    "../src/features/combobox/react/matcher.internal.*",
+    "../src/features/combobox/react/owner.internal.*",
+    "../src/features/dnd/react/node-selection.*",
+    "../src/features/format-painter/react/index.*",
+    "../src/history/react/hooks.*",
+    "../src/history/react/port.*",
+    "../src/features/list/react/markers.*",
+    "../src/react/navigation/feedback.*",
+    "../src/react/nodes/hooks.*",
+    "../src/features/preview/react/index.*",
+    "../src/react/resizable/index.*",
+    "../src/react/roots/coordinator.*",
+    "../src/react/roots/hooks.*",
+    "../src/react/roots/nested-roots.*",
+    "../src/react/stats/hooks.*",
+    "../src/react/store/hooks.*",
+    "../src/react/tabbable/index.*",
+    "../src/timeline/react/hooks.*"
+  ],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./footnote.json"
+    },
+    {
+      "path": "./non-printing.json"
+    },
+    {
+      "path": "./react-core.json"
+    },
+    {
+      "path": "./root.json"
+    },
+    {
+      "path": "./static.json"
+    },
+    {
+      "path": "./toc.json"
+    }
+  ]
+}

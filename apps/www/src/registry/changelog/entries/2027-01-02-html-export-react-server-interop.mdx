@@ -1,0 +1,17 @@
+---
+id: 2027-01-02-html-export-react-server-interop
+date: 2027-01-02
+status: draft
+kind: fix
+summary: 'Resolve react-dom/server default interop in browser HTML export helpers'
+change: { 'type': 'source', 'date': '2027-01-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-02-html-export-react-server-interop-e4f29a11","kind":"fix","migrationNotes":[]} -->
+
+- **`comment`**: Focus the comment composer after claiming buffered pending-comment input so fast typing immediately after clicking Comment does not drop trailing keystrokes or Enter.
+- **`document-export`**: Resolve `renderToStaticMarkup` from both named and default `react-dom/server` exports so browser HTML export succeeds under Vite CJS interop.
+- **`deck`**: Resolve `renderToStaticMarkup` from both named and default `react-dom/server` exports when printing slides to HTML.
+- **`template`**: Resolve `renderToStaticMarkup` from both named and default `react-dom/server` exports when downloading agreements as HTML.

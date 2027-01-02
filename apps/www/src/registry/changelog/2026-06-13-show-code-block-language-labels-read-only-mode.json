@@ -35,15 +35,27 @@
   "targets": [
     {
       "name": "code-block-node",
-      "files": ["apps/www/src/registry/ui/code-block-node.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for code-block-node."
+        }
+      ]
     },
     {
       "name": "code-block-node-static",
-      "files": ["apps/www/src/registry/ui/code-block-node-static.tsx"],
+      "files": [],
       "definitionFiles": [],
-      "diagnostics": []
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for code-block-node-static."
+        }
+      ]
     }
   ],
   "entries": [
@@ -57,7 +69,7 @@
       ],
       "targets": ["code-block-node", "code-block-node-static"],
       "source": {
-        "line": 13,
+        "line": 46,
         "row": 1,
         "legacyRelease": {
           "date": "2026-06-03",

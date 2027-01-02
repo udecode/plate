@@ -7,30 +7,27 @@ allowBuilds:
   msgpackr-extract: true
   msw: true
   puppeteer: true
+  sharp: true
 
 autoInstallPeers: false
 
 minimumReleaseAge: 1440
-minimumReleaseAgeExclude:
-  - slate
-  - slate-dom
-  - slate-react
-  - slate-hyperscript
 
 packages:
-  - "apps/*"
-  - "packages/*"
-  - "packages/udecode/*"
+  - 'apps/*'
+  - 'packages/*'
+
+patchedDependencies:
+  '@ui-sdk/core@0.1.0-beta.24': patches/@ui-sdk__core@0.1.0-beta.24.patch
+  mdast-util-find-and-replace@3.0.2: patches/mdast-util-find-and-replace@3.0.2.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
+  micromark@4.0.3: patches/micromark@4.0.3.patch
 
 resolvePeersFromWorkspaceRoot: true
 
 trustPolicy: no-downgrade
 trustPolicyExclude:
-  - '@swc/core@1.12.0'
-  - 'chokidar@4.0.3'
   - 'express-rate-limit@8.3.0'
-  - 'mermaid@10.9.3'
   - 'semver@6.3.1'
-  - 'undici-types@6.21.0'
 
 verifyDepsBeforeRun: false

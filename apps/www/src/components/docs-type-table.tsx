@@ -16,10 +16,15 @@ type ParameterNode = {
   name: string;
 };
 
-type TypeNode = {
+export type TypeNode = {
   default?: ReactNode;
   deprecated?: boolean;
   description?: ReactNode;
+  example?: {
+    href: string;
+    label: string;
+  };
+  experimental?: boolean;
   parameters?: ParameterNode[];
   required?: boolean;
   returns?: ReactNode;
@@ -35,13 +40,13 @@ function TypeCell({ item }: { item: TypeNode }) {
       {item.typeDescription ? (
         item.typeDescriptionLink ? (
           <a
-            className="font-mono text-muted-foreground text-xs underline underline-offset-4"
+            className="font-mono text-xs text-muted-foreground underline underline-offset-4"
             href={item.typeDescriptionLink}
           >
             {item.typeDescription}
           </a>
         ) : (
-          <div className="font-mono text-muted-foreground text-xs">
+          <div className="font-mono text-xs text-muted-foreground">
             {item.typeDescription}
           </div>
         )
@@ -55,7 +60,7 @@ function DescriptionCell({ item }: { item: TypeNode }) {
     <div className="space-y-2">
       {item.description ? <div>{item.description}</div> : null}
       {item.default ? (
-        <div className="text-muted-foreground text-xs">
+        <div className="text-xs text-muted-foreground">
           Default: <span className="font-mono">{item.default}</span>
         </div>
       ) : null}
@@ -75,8 +80,19 @@ function DescriptionCell({ item }: { item: TypeNode }) {
         </div>
       ) : null}
       {item.returns ? (
-        <div className="text-muted-foreground text-xs">
+        <div className="text-xs text-muted-foreground">
           Returns: {item.returns}
+        </div>
+      ) : null}
+      {item.example ? (
+        <div className="text-xs text-muted-foreground">
+          Example:{' '}
+          <a
+            className="text-foreground/85 underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground"
+            href={item.example.href}
+          >
+            {item.example.label}
+          </a>
         </div>
       ) : null}
     </div>
@@ -103,7 +119,7 @@ export function TypeTable({
         <TableBody>
           {Object.entries(type).map(([name, item]) => (
             <TableRow key={name}>
-              <TableCell className="align-top">
+              <TableCell className="align-top whitespace-normal">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <code>{name}</code>
                   {item.required ? (
@@ -122,12 +138,20 @@ export function TypeTable({
                       deprecated
                     </Badge>
                   ) : null}
+                  {item.experimental ? (
+                    <Badge
+                      variant="outline"
+                      className="rounded-sm px-1 py-0 text-[0.65rem]"
+                    >
+                      experimental
+                    </Badge>
+                  ) : null}
                 </div>
               </TableCell>
-              <TableCell className="align-top">
+              <TableCell className="max-w-[320px] align-top break-words whitespace-normal">
                 <TypeCell item={item} />
               </TableCell>
-              <TableCell className="align-top">
+              <TableCell className="align-top break-words whitespace-normal">
                 <DescriptionCell item={item} />
               </TableCell>
             </TableRow>

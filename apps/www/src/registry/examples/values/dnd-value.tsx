@@ -1,35 +1,49 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const dndValue: any = (
+export const dndValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Drag and Drop</hh2>
-    <hp>Easily reorganize content within your document using drag and drop.</hp>
-    <hp>How to use:</hp>
-    <hp indent={1} listStyleType="disc">
+    <hheading level={2}>Drag and Drop</hheading>
+    <hp>Reorganize a document by dragging its blocks.</hp>
+    <hp indent={1} listType="bulleted">
       <htext>
-        Hover over the left side of a block to see the drag handle (six dots).
+        Hover over the left side of a block to see its handle, then drag the
+        handle. A line shows where the block will land.
       </htext>
     </hp>
-    <hp indent={1} listStyleType="disc">
+    <hp indent={1} listType="bulleted">
       <htext>
-        Click and hold the handle, then drag the block to a new location.
+        Select several blocks to drag them together. A list item carries its
+        nested items.
       </htext>
     </hp>
-    <hp indent={1} listStyleType="disc">
-      <htext>Release to drop the block in its new position.</htext>
+    <hp indent={1} listType="bulleted">
+      <htext>
+        Hold Option on macOS, or Ctrl elsewhere, when you drop to copy instead
+        of move.
+      </htext>
     </hp>
-    <hp>Try it out! Drag these items to reorder them:</hp>
-    <hp indent={1} listStyleType="decimal">
+    <hp indent={1} listType="bulleted">
+      <htext>
+        Click a handle for Move up, Move down, Cut, Duplicate, and Delete, click
+        + to add a block below, or press Mod+Shift+Up and Mod+Shift+Down.
+      </htext>
+    </hp>
+    <hp>Try it on these items:</hp>
+    <hp indent={1} listType="numbered">
       <htext>First item</htext>
     </hp>
-    <hp indent={1} listStart={2} listStyleType="decimal">
+    <hp indent={2} listType="numbered">
+      <htext>Nested under the first item</htext>
+    </hp>
+    <hp indent={1} listType="numbered">
       <htext>Second item</htext>
     </hp>
-    <hp indent={1} listStart={3} listStyleType="decimal">
+    <hp indent={1} listType="numbered">
       <htext>Third item</htext>
     </hp>
   </fragment>

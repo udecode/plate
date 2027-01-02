@@ -1,459 +1,414 @@
 ---
-title: Suggestion
+title: Suggestions
+description: Propose text, formatting, and block edits, then review them with copied Plate UI.
 docs:
-  - route: https://pro.platejs.org/docs/examples/discussion
-    title: Plus
-  - route: /docs/components/suggestion-node
-    title: Suggestion Leaf
+  - route: /docs/authored-changes
+    title: Authored Changes
+  - route: /docs/discussion
+    title: Discussion
+  - route: /docs/comment
+    title: Comments
   - route: /docs/components/suggestion-toolbar-button
     title: Suggestion Toolbar Button
-  - route: /docs/components/block-suggestion
-    title: Block suggestion
-  - route: /docs/components/block-discussion
-    title: Block discussion
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="suggestion-demo" height="360px" caption="Type in Suggesting mode to propose edits, hover a suggestion for quick Accept/Reject/Comment actions, or open a block card." />
+
+The demo starts in Suggesting mode on a launch brief with insertions, deletions, replacements, bold formatting, and a proposed table row from three reviewers. Accept or reject changes from the right-margin cards on wide screens or the review bar on narrow screens, hover a span for quick actions, filter by author or accept/reject all from the review options menu, and switch between Suggesting, Editing, Viewing, Final preview, and Original preview in the mode menu.
+
+Typing inside struck text, or confirming a word with an input method there, lands at the caret and splits the pending deletion around it. Pasting inside struck text lands after the pending deletion, and typing in a line deleted whole lands at the end of the line before. In Suggestion mode the new text is a proposed insertion of its own; in Editing mode it applies directly. In Editing mode, deleting or typing over a selection that holds another author's whole pending deletion accepts that deletion, as Google Docs does, and one Undo brings both back. A selection that holds only part of the deletion leaves it pending, and so does any edit in a shared sync room. Dragging struck text in Suggestion mode lands it as your insertion and leaves its old place struck, as Google Docs does.
 
 <PackageInfo>
 
 ## Features
 
-- **Text Suggestions:** Add suggestions as text marks with inline annotations
-- **Block Suggestions:** Create suggestions for entire blocks of content
-- **State Tracking:** Track suggestion state and user interactions
-- **Undo/Redo Support:** Full undo/redo support for suggestion changes
-- **Discussion Integration:** Works with discussion plugin for complete collaboration
+- Switch a mounted editor view between editing and suggesting
+- Decorate proposed text, formatting, and structural edits
+- Accept or reject pending spans in one click from a hover quick-action pill (plus Comment when `DiscussionKit` is installed)
+- Keep the active card local to each mounted view
+- Read native authored changes and review cards for custom review UI
+- Rewind individual accept/reject decisions across intervening edits, reload, and synced rooms, and run per-author selective undo
+- Save pending changes with the complete document
+- Add review cards and comment replies through copied registry UI
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add suggestion functionality is with the `SuggestionKit`, which includes pre-configured `SuggestionPlugin` and related components along with their [Plate UI](/docs/installation/plate-ui) components.
+Start with an [Editor](/docs/editor), then install the suggestion and discussion UI:
 
-<ComponentSource name="suggestion-kit" />
-
-- [`SuggestionLeaf`](/docs/components/suggestion-node): Renders suggestion text marks
-- [`BlockSuggestion`](/docs/components/block-suggestion): Renders block-level suggestions
-- [`SuggestionLineBreak`](/docs/components/suggestion-node): Handles line breaks in suggestions
-
-### Add Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { SuggestionKit } from '@/components/editor/plugins/suggestion-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...SuggestionKit,
-  ],
-});
+```bash
+npx shadcn@latest add @plate/basic-blocks @plate/suggestion @plate/discussion @plate/suggestion-toolbar-button @plate/history-toolbar-button
 ```
+
+<ComponentSource name="suggestion" />
+
+`SuggestionKit` configures `AuthoredReactPlugin` with `render.contentAttributes` for its default styles and mounts a hover quick-action pill above suggested spans after a 250ms hover-intent delay. The pill identifies the author (or AI badge), flags competing conflicts, and exposes one-click **Accept** and **Reject** without `DiscussionKit`; installing `CommentsPlugin` or `DiscussionKit` adds a **Comment** button that opens the review card and focuses its reply composer. The pill stays hidden while typing, during non-collapsed selection, in Viewing or preview modes, and while a review card is already open for that change. For click-only apps, opt out with `createSuggestionKit({ hoverActions: false })`. `platejs/authored` supplies semantic attributes, and `platejs/authored/react` supplies active-card behavior and authored-change hooks. Core applies the kit's classes to the existing content root, including when you render `PlateView` directly. `DiscussionKit` adds block buttons, Accept and Reject cards, and comment replies.
+
+### Add the kits
+
+```tsx title="components/editor/suggestion-editor.tsx" showLineNumbers
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import {
+  RedoToolbarButton,
+  UndoToolbarButton,
+} from '@/components/editor/history-toolbar-button';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { SuggestionToolbarButton } from '@/components/editor/suggestion-toolbar-button';
+import { Toolbar } from '@/components/editor/toolbar';
+import { UserDirectoryProvider } from '@/components/editor/user-directory';
+
+export function SuggestionEditor() {
+  const editor = useCreateEditor({
+    plugins: [...BasicBlocksKit, ...SuggestionKit, ...DiscussionKit],
+    initialValue: [
+      { type: 'paragraph', children: [{ text: 'Edit this sentence.' }] },
+    ],
+    userId: 'alice',
+  });
+
+  return (
+    <UserDirectoryProvider initialUsers={{ alice: { id: 'alice', name: 'Alice' } }}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Toolbar>
+            <UndoToolbarButton />
+            <RedoToolbarButton />
+            <SuggestionToolbarButton />
+          </Toolbar>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
+```
+
+Replace `'alice'` with the authenticated user's ID. The editor's `userId` attributes document changes and comments, and `UserDirectoryProvider` supplies names and optional avatars. A solo editor can omit `userId`; it then suggests and comments as the local user, `'local'`. To suggest or comment as another author, such as an AI, write through a view made with `createEditor(editor, { authorId })`, as [Authored Changes](/docs/authored-changes#write-as-another-author) shows.
+
+`AuthoredReactPlugin` extends `AuthoredPlugin`, which reads the author of the writing view, else the editor's `userId`, once per write transaction. Do not install a second authored descriptor alongside the kit.
 
 </Steps>
 
-## Manual Usage
+## Set the mode
 
-<Steps>
+Set the starting view with `EditorRoot authored={{ intent: 'propose' }}` as in the example above. Changing the value updates that view. Rerendering with an equivalent value preserves mode changes made by its controls.
 
-### Installation
-
-```bash
-npm install @platejs/suggestion
-```
-
-### Extend Suggestion Plugin
-
-Create the suggestion plugin with extended configuration for state management:
+For an interactive mode control, set and read the intent of the mounted editor view through `AuthoredPlugin`:
 
 ```tsx
-import {
-  type ExtendConfig,
-  isSlateEditor,
-  isSlateElement,
-  isSlateString,
-} from 'platejs';
-import {
-  type BaseSuggestionConfig,
-  BaseSuggestionPlugin,
-} from '@platejs/suggestion';
-import { createPlatePlugin, toTPlatePlugin } from 'platejs/react';
-import { BlockSuggestion } from '@/components/ui/block-suggestion';
-import { SuggestionLeaf } from '@/components/ui/suggestion-node';
+import { authoredSetView } from 'platejs/authored';
+import { useAuthoredView } from 'platejs/authored/react';
+import { useEditor } from 'platejs/react';
 
-export type SuggestionConfig = ExtendConfig<
-  BaseSuggestionConfig,
-  {
-    activeId: string | null;
-    hoverId: string | null;
-  }
->;
-
-export const suggestionPlugin = toTPlatePlugin<SuggestionConfig>(
-  BaseSuggestionPlugin,
-  ({ editor }) => ({
-    options: {
-      activeId: null,
-      currentUserId: 'alice', // Set your current user ID
-      hoverId: null,
-    },
-    render: {
-      node: SuggestionLeaf,
-      belowRootNodes: ({ api, element }) => {
-        if (!api.suggestion!.isBlockSuggestion(element)) {
-          return null;
-        }
-
-        return <BlockSuggestion element={element} />;
-      },
-    },
-  })
-);
-```
-
-- `options.activeId`: Currently active suggestion ID for visual highlighting
-- `options.currentUserId`: ID of the current user creating suggestions  
-- `options.hoverId`: Currently hovered suggestion ID for hover effects
-- `render.node`: Assigns [`SuggestionLeaf`](/docs/components/suggestion-node) to render suggestion text marks
-- `render.belowRootNodes`: Renders [`BlockSuggestion`](/docs/components/block-suggestion) for block-level suggestions
-
-### Add Click Handler
-
-Add click handling to manage active suggestion state:
-
-```tsx
-export const suggestionPlugin = toTPlatePlugin<SuggestionConfig>(
-  BaseSuggestionPlugin,
-  ({ editor }) => ({
-    handlers: {
-      // Unset active suggestion when clicking outside of suggestion
-      onClick: ({ api, event, setOption, type }) => {
-        let leaf = event.target as HTMLElement;
-        let isSet = false;
-
-        const unsetActiveSuggestion = () => {
-          setOption('activeId', null);
-          isSet = true;
-        };
-
-        if (!isSlateString(leaf)) unsetActiveSuggestion();
-
-        while (
-          leaf.parentElement &&
-          !isSlateElement(leaf.parentElement) &&
-          !isSlateEditor(leaf.parentElement)
-        ) {
-          if (leaf.classList.contains(`slate-${type}`)) {
-            const suggestionEntry = api.suggestion!.node({ isText: true });
-
-            if (!suggestionEntry) {
-              unsetActiveSuggestion();
-              break;
-            }
-
-            const id = api.suggestion!.nodeId(suggestionEntry[0]);
-            setOption('activeId', id ?? null);
-            isSet = true;
-            break;
-          }
-
-          leaf = leaf.parentElement;
-        }
-
-        if (!isSet) unsetActiveSuggestion();
-      },
-    },
-    // ... previous options and render
-  })
-);
-```
-
-The click handler tracks which suggestion is currently active:
-- **Detects suggestion clicks**: Traverses DOM to find suggestion elements
-- **Sets active state**: Updates `activeId` when clicking on suggestions
-- **Clears state**: Unsets `activeId` when clicking outside suggestions
-- **Visual feedback**: Enables hover/active styling in suggestion components
-
-### Add Plugins
-
-```tsx
-import { createPlateEditor, createPlatePlugin } from 'platejs/react';
-import { SuggestionLineBreak } from '@/components/ui/suggestion-node';
-
-const suggestionLineBreakPlugin = createPlatePlugin({
-  key: 'suggestionLineBreak',
-  render: { belowNodes: SuggestionLineBreak as any },
-});
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    suggestionPlugin,
-    suggestionLineBreakPlugin,
-  ],
-});
-```
-
-- `render.belowNodes`: Renders [`SuggestionLineBreak`](/docs/components/suggestion-node) below nodes to handle line break suggestions
-
-### Enable Suggestion Mode
-
-Use the plugin's API to control suggestion mode:
-
-```tsx
-import { useEditorRef, usePluginOption } from 'platejs/react';
-
-function SuggestionToolbar() {
-  const editor = useEditorRef();
-  const isSuggesting = usePluginOption(suggestionPlugin, 'isSuggesting');
-
-  const toggleSuggesting = () => {
-    editor.setOption(suggestionPlugin, 'isSuggesting', !isSuggesting);
-  };
+export function SuggestionModeButton() {
+  const editor = useEditor();
+  const view = useAuthoredView();
+  const isSuggesting = view.intent === 'propose';
 
   return (
-    <button onClick={toggleSuggesting}>
-      {isSuggesting ? 'Stop Suggesting' : 'Start Suggesting'}
+    <button
+      onClick={() =>
+        authoredSetView(editor, { intent: isSuggesting ? 'edit' : 'propose' })
+      }
+    >
+      {isSuggesting ? 'Stop suggesting' : 'Suggest edits'}
     </button>
   );
 }
 ```
 
-### Add Toolbar Button
+`{ intent: 'propose' }` is Suggestion mode and `{ intent: 'edit' }` is Editing mode. Both show the pending insertions and deletions. In Editing mode, ordinary edits apply directly; in Suggestion mode, they become proposals by the current author.
 
-You can add [`SuggestionToolbarButton`](/docs/components/suggestion-toolbar-button) to your [Toolbar](/docs/toolbar) to toggle suggestion mode in the editor.
+Mode belongs to the exact mounted view. Two views over one document can use different modes without changing each other.
 
-### Discussion Integration
+Changing the mode affects only subsequent input. It does not accept, reject, delete, or hide pending changes, and it does not add an undo step.
 
-The suggestion plugin works with the [discussion plugin](/docs/discussion) for complete collaboration:
+To read the document with every pending change accepted or rejected, switch the view to a preview:
 
 ```tsx
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    discussionPlugin,
-    suggestionPlugin.configure({
-      options: {
-        currentUserId: 'alice',
-      },
-    }),
-    suggestionLineBreakPlugin,
-  ],
-});
+import { authoredSetView } from 'platejs/authored';
+authoredSetView(editor, { mode: 'accepted' });
 ```
 
-</Steps>
+A preview throws on a plain edit, but some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. `authoredView(editor)` returns the preview, such as `{ preview: 'proposed' }`, which has no intent. Switching to a preview does not accept or reject changes. Coordinates can differ between views, so read selections and apply edits through the view that produced them. Set an intent with `authoredSetView` to leave the preview.
 
-## Keyboard Shortcuts
+Under a preview, each block reads the cards and changes of the stored content it shows, with what the preview hides inside it, and those of an element around it that the preview takes away, such as a quote whose pending unwrap the preview applies. A preview reads them by a node's key or path only, as `useAuthoredChanges({ at: blockKey })` does; a point or a range throws an error. The cards of a top-level block the preview hides show on no block, so switch to Editing to see and decide them. The exception is a joined line, which shows the cards of a hidden block between its two halves. A top-level block the preview adds to complete the document, such as the empty paragraph it shows when a suggestion deletes the only block, shows no cards. One it adds inside a container, as when a suggestion deletes the only paragraph of a quote, can show the cards of the hidden paragraph it replaces. Under a preview, the copied discussion anchors the popover of a suggestion or a change thread on the paragraph whose trigger was pressed last, and opens it only when that paragraph shows the thread.
 
-<KeyTable>
-  <KeyTableItem hotkey="Cmd + Shift + S">
-    Add a suggestion on the selected text.
-  </KeyTableItem>
-</KeyTable>
+## Read view state
 
-## Plate Plus
+`platejs/authored/react` exposes focused hooks for custom controls and review UI:
 
-<ComponentPreviewPro name="discussion-pro" />
+```tsx
+import type { NodeKey } from 'platejs';
+import { authoredReviewOf, authoredSetView } from 'platejs/authored';
+import {
+  useActiveAuthored,
+  useAuthoredChanges,
+} from 'platejs/authored/react';
+import { useEditor } from 'platejs/react';
 
-## Plugins
+export function ReviewCounters({ blockKey }: { blockKey: NodeKey }) {
+  const editor = useEditor();
+  const allCards = useAuthoredChanges();
+  const blockCards = authoredReviewOf(editor, blockKey);
+  const authorCards = useAuthoredChanges({ author: 'alice' });
+  const active = useActiveAuthored();
 
-### `SuggestionPlugin`
+  return (
+    <button
+      onClick={() =>
+        authoredSetView(editor, { activeId: blockCards[0]?.id ?? null })
+      }
+      type="button"
+    >
+      {allCards.length} total, {authorCards.length} by Alice (
+      {active?.id ?? 'none'})
+    </button>
+  );
+}
+```
 
-Plugin for creating and managing text and block suggestions with state tracking and discussion integration.
+`useAuthoredChanges(query?)` returns pending review cards in document order as `authoredChanges` summaries. Omit `query` for the whole document, pass `{ authorId }` to filter by author, or pass `{ at }` for a block key or location. For a top-level block key (`{ at: blockKey }`), it rereads when the calling component renders, when the view changes, or when a review delta names that block or one of its current cards. A delta names top-level blocks only, so for a nested block key it rereads when that component renders or when one of its current cards changes. Document-wide and location queries also reread after document commits so block reorders and path shifts stay current. Read `authoredChange(editor, card.id)` when a control needs the latest summary for a card ID. Read a card's changes a page at a time with `authoredChanges(editor, { group: card.id })`, or the changes and parts a review card shows with `authoredChange(editor, card.id, { limit })`.
 
-<API name="SuggestionPlugin">
-<APIOptions>
-  <APIItem name="currentUserId" type="string | null">
-    ID of the current user creating suggestions. Required for proper suggestion attribution.
-  </APIItem>
-  <APIItem name="isSuggesting" type="boolean">
-    Whether the editor is currently in suggestion mode. Used internally to track state.
-  </APIItem>
-</APIOptions>
-</API>
+For a keyboard-driven multi-hunk review bar (`F7` / `Shift+F7` to step through pending suggestions, `Mod+Shift+Y` to accept and advance, `Mod+Shift+U` to reject and advance, an author filter with an author-scoped Undo button, a `Markup` / `Final` / `Original` preview switcher, and bulk accept/reject with decision-rewind toast Undo), install `@plate/suggestion-review-bar` and mount `<SuggestionReviewBar />` inside `<EditorRoot>`.
 
-## API
+In the current view, clicking a marked element activates the first card its `data-editor-authored-groups` attribute names. Clicking unmarked editor content clears it. In Safari with an input method such as WeType, a tap gets no click of its own, so its press activates or clears instead. A drag clears the active card when the card under the pointer changes from the one where the drag started, or when the pointer leaves the editor. Unmounting the view, switching it to another intent or preview, or deciding the card also clears stale active state. Use `setActiveId` when a custom card or control needs to activate a card directly.
 
-### `api.suggestion.dataList`
+## Examples
 
-Gets suggestion data from a text node.
+### Formatting and blocks
 
-<API name="dataList">
-<APIParameters>
-  <APIItem name="node" type="TSuggestionText">
-    The suggestion text node.
-  </APIItem>
-</APIParameters>
-<APIReturns type="TInlineSuggestionData[]">
-  Array of suggestion data.
-</APIReturns>
-</API>
+The first proposal makes a sentence bold and the second inserts a paragraph. Open each paragraph's discussion button to accept or reject it. Select text and use **Bold**, or press Enter to propose a new paragraph.
 
-### `api.suggestion.isBlockSuggestion`
+<ComponentPreview name="suggestion-demo" defaultTab="format" height="360px" caption="Apply bold, italic, or mark changes in Suggesting mode to record and review formatting proposals." />
 
-Checks if a node is a block suggestion element.
+Add [Basic Marks](/docs/basic-marks) for supported text formatting. Editor commands record text, mark, and node operations as proposals while the view is in suggesting mode. List edits, code blocks, and cell content record as proposals.
 
-<API name="isBlockSuggestion">
-<APIParameters>
-  <APIItem name="node" type="TElement">
-    The node to check.
-  </APIItem>
-</APIParameters>
-<APIReturns type="node is TSuggestionElement">
-  Whether the node is a block suggestion.
-</APIReturns>
-</API>
+A `propose` view refuses a write it cannot record as a proposal and rolls it back, and both modes refuse some edits beside a paragraph a pending join shows away from where it is saved; see [Authored Changes](/docs/authored-changes#configure-a-view). Formatting in Editing mode over a pending format suggestion applies directly and leaves the suggestion pending, so rejecting it later keeps the direct edit. If a collaborator decides or withdraws that suggestion while the edit syncs, the direct edit can be lost.
 
-### `api.suggestion.node`
+### Tables
 
-Gets a suggestion node entry.
+The demo starts with a proposed table row. Open the table's discussion button to accept or reject it, then place the caret in a cell and use the table menu to suggest another row, column, or table edit.
 
-<API name="node">
-<APIOptions type="EditorNodesOptions & { id?: string; isText?: boolean }" optional>
-  Options for finding the node.
-</APIOptions>
-<APIReturns type="NodeEntry<TSuggestionElement | TSuggestionText> | undefined">
-  The suggestion node entry if found.
-</APIReturns>
-</API>
+<ComponentPreview name="suggestion-demo" defaultTab="table" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
 
-### `api.suggestion.nodeId`
+Whole rows, whole columns, whole tables, row and column moves, whole-band cell merge and unmerge, 1x1 cell subdivision, mixed-range paste over tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Independent row insertions and deletions coexist in one table alongside compatible column or formatting suggestions so every accept or reject order stays rectangular. Suggesting refuses these edits up front:
 
-Gets the ID of a suggestion from a node.
+- a second distinct pending column structural change, or a conflicting column-width change, on a table that already holds one
+- adding or removing a single cell, changing columns in a merged table, or changing rows that cross an active `rowSpan` boundary
+- adding, deleting, wrapping, or unwrapping a block or outer table that holds a table
+- pasting a table into a cell, or pasting a larger table over a smaller multi-cell selection that would expand the table
+- an undo or a redo that crosses another author's waiting row or column change, or that changes a table after another edit or decision while a pending mark waits or the replayed step held one
 
-<API name="nodeId">
-<APIParameters>
-  <APIItem name="node" type="TElement | TSuggestionText">
-    The node to get ID from.
-  </APIItem>
-</APIParameters>
-<APIReturns type="string | undefined">
-  The suggestion ID if found.
-</APIReturns>
-</API>
+### Accepted, proposed, and markup
 
-### `api.suggestion.nodes`
+Switch views to compare accepted content, the proposed result, and the markup view that shows pending insertions and deletions. The proposals stay pending in all three views.
 
-Gets all suggestion node entries matching the options.
+<ComponentPreview name="suggestion-demo" defaultTab="view" height="400px" caption="Switch between Original, Suggesting, and Final preview modes to inspect accepted vs pending states." />
 
-<API name="nodes">
-<APIOptions type="EditorNodesOptions" optional>
-  Options for finding the nodes.
-</APIOptions>
-<APIReturns type="NodeEntry<TElement | TSuggestionText>[]">
-  Array of suggestion node entries.
-</APIReturns>
-</API>
+The Accepted and Proposed controls set a `preview` view; Markup sets `{ intent: 'edit' }`. This example sets `readOnly` on both `EditorRoot` and `Editor`, so no view takes document input. The application still owns authorization for review actions and remote writes.
 
-### `api.suggestion.suggestionData`
+### Save proposals and replies
 
-Gets suggestion data from a node.
+Open a change's discussion button and add a reply, then save a snapshot. Accept or reject that change, or type another proposal, and reload the snapshot.
 
-<API name="suggestionData">
-<APIParameters>
-  <APIItem name="node" type="TElement | TSuggestionText">
-    The node to get suggestion data from.
-  </APIItem>
-</APIParameters>
-<APIReturns type="TInlineSuggestionData | TSuggestionElement['suggestion'] | undefined">
-  The suggestion data if found.
-</APIReturns>
-</API>
+<ComponentPreview name="suggestion-demo" defaultTab="persistence" height="440px" caption="Propose edits and inspect the saved document snapshot preserving pending authored changes." />
 
-### `api.suggestion.withoutSuggestions`
+The snapshot stays in memory and disappears when the page reloads. **Reload snapshot** creates a fresh editor from the saved document, its comment anchors and the thread rows saved beside them, discarding unsaved work and starting an empty local undo stack. Pending changes belong to the document; conversations persist separately from document undo.
 
-Temporarily disables suggestions while executing a function.
+## Create and decide changes
 
-<API name="withoutSuggestions">
-<APIParameters>
-  <APIItem name="fn" type="() => void">
-    The function to execute.
-  </APIItem>
-</APIParameters>
-</API>
+Suggesting mode turns ordinary input and editor commands into native proposals. A headless or explicit transaction can begin a proposal with `authoredPropose(tx)`:
 
-## Types
+```tsx
+import { insertText, span } from 'platejs';
+import { authoredPropose } from 'platejs/authored';
 
-### `TSuggestionText`
+const proposed = authoredPropose(editor, (tx) => {
+  insertText(tx, ' proposed', span(5, 5));
+});
+const changeId = proposed.id;
+```
 
-Text nodes that can contain suggestions.
+Pass `{ id: changeId }` to add the transaction's writes to the pending change with that ID. Use separate proposing transactions when reviewers need to decide the edits independently.
 
-<API name="TSuggestionText">
-<APIAttributes>
-  <APIItem name="suggestion" type="boolean" optional>
-    Whether this is a suggestion.
-  </APIItem>
-  <APIItem name="suggestion_<id>" type="TInlineSuggestionData" optional>
-    Suggestion data. Multiple suggestions can exist in one text node.
-  </APIItem>
-</APIAttributes>
-</API>
+Authored owns review decisions and their structured results. Read the change, then decide the record you read:
 
-### `TSuggestionElement`
+```tsx
+import { authoredAccept, authoredChange } from 'platejs/authored';
 
-Block elements that contain suggestion metadata.
+const change = authoredChange(editor, changeId);
 
-<API name="TSuggestionElement">
-<APIAttributes>
-  <APIItem name="suggestion" type="TSuggestionData">
-    Block-level suggestion data including type, user, and timing information.
-  </APIItem>
-</APIAttributes>
-</API>
+if (change) {
+  const result = authoredAccept(editor, change);
+}
+```
 
-### `TInlineSuggestionData`
+Use `authoredReject(editor, change)` to reject the change. Inspect `result.status`: another edit can make the change `refused` when it has grown since you read it. [Authored Changes](/docs/authored-changes#review-changes) covers paging, cards, previews, and result handling.
 
-Data structure for inline text suggestions.
+### Decide every suggestion
 
-<API name="TInlineSuggestionData">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    Unique identifier for the suggestion.
-  </APIItem>
-  <APIItem name="userId" type="string">
-    ID of the user who created the suggestion.
-  </APIItem>
-  <APIItem name="createdAt" type="number">
-    Timestamp when the suggestion was created.
-  </APIItem>
-  <APIItem name="type" type="'insert' | 'remove' | 'update'">
-    Type of suggestion operation.
-  </APIItem>
-  <APIItem name="newProperties" type="object" optional>
-    For update suggestions, the new mark properties being suggested.
-  </APIItem>
-  <APIItem name="properties" type="object" optional>
-    For update suggestions, the previous mark properties.
-  </APIItem>
-</APIAttributes>
-</API>
+To accept or reject every pending suggestion in one call, pass `authoredChanges(editor)` (optionally narrowed with `{ author }`):
 
-### `TSuggestionData`
+```tsx
+import { authoredAccept, authoredChanges } from 'platejs/authored';
 
-Data structure for block-level suggestions.
+const result = authoredAccept(editor, authoredChanges(editor));
+```
 
-<API name="TSuggestionData">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    Unique identifier for the suggestion.
-  </APIItem>
-  <APIItem name="userId" type="string">
-    ID of the user who created the suggestion.
-  </APIItem>
-  <APIItem name="createdAt" type="number">
-    Timestamp when the suggestion was created.
-  </APIItem>
-  <APIItem name="type" type="'insert' | 'remove'">
-    Type of block suggestion operation.
-  </APIItem>
-  <APIItem name="isLineBreak" type="boolean" optional>
-    Whether this suggestion represents a line break insertion.
-  </APIItem>
-</APIAttributes>
-</API>
+When locked blocks may be present, check `result.status === 'refused'` and `isLockRefusal(result.refusal)` from `platejs/lock`.
+
+One call decides every change together, so it never returns `blocked`. When it applies, it leaves the same document as deciding the changes one at a time in any order, where each `blocked` step adds the changes its `with` names. One case still depends on order. When a suggested Enter cut a link into pieces and other suggestions remove or unwrap a piece or a node between them, rejecting the Enter can rejoin the pieces differently one at a time than in one call. One undo restores every change it decided. When the schema refuses the decided document, the result is `invalid` and nothing changes. The copied `ModeToolbarButton` offers this as **Accept all suggestions** and **Reject all suggestions** in its menu.
+
+### Rewind a decision and per-author undo
+
+Rewind a single recorded accept or reject decision back to pending across intervening edits, reloads, and live sync rooms with `authoredRevert(editor, changeId)`:
+
+```tsx
+import { authoredRevert } from 'platejs/authored';
+
+authoredRevert(editor, changeId);
+```
+
+`authoredRevert` replays the decision step through the editor's history stack and respects read-only and propose-only view guards.
+
+Editor and view commits auto-attribute to the author set on `createEditor({ userId })`, while system, sync, workspace remote, branch, and history replay commits stay unattributed. Use `useEditorHistory` in React controls to wire undo and redo buttons:
+
+```tsx
+import { useEditorHistory } from 'platejs/react';
+
+function UndoButton() {
+  const { canUndo, undo } = useEditorHistory();
+
+  if (!canUndo) return null;
+
+  return (
+    <button onClick={undo} type="button">
+      Undo edit
+    </button>
+  );
+}
+```
+
+`useEditorHistory` also accepts `onMissingParent` and returns `revert` for selective multi-entry rollback, respecting root visibility and read-only gating. Configure `HistoryPlugin` with `initialState: { ignoredOrigins, trackedOrigins }` (`platejs`) to filter origins, and import causal selective history types (`HistoryScopeFilter`, `HistoryRevertTarget`, `HistoryMissingParentPolicy`, `HistoryReplayOptions`, `HistoryRevertOptions`) from `platejs/history`.
+
+### Decide a table
+
+Accepting a struck table, row, or column, or rejecting a suggested one, removes it with every pending change inside it, another author's text included. One undo brings back the table, row, or column with those changes pending when the table has not changed since. A change that lies wholly inside the removed table, row, or column leaves the review with no verdict, so its card disappears and `authoredOutcome(editor, id)` returns `null` for it, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes. The change that struck or added the table, row, or column keeps its verdict.
+
+A pending column deletion keeps each displayed column's width while waiting and preserves those displayed widths on copy. While a table holds a pending row, column, or format suggestion or waits as a pending deletion, resize handles stay hidden and both modes refuse edits inside or across a struck table, row, or column, Backspace or Delete that would join paragraphs across a struck table, and Editing structural or property changes on that table (other than removing whole rows or the whole table). `SuggestionKit` shows a toast when a refusal occurs.
+
+## Save and reload
+
+Save the complete value returned by `valueOf(editor)`. Pending review marks live in each node's `authored` property and review records in the document's `records`; leave both to the editor.
+
+```tsx
+import { valueOf } from 'platejs';
+import { commentsAnchors } from 'platejs/comments';
+
+const savedDocument = valueOf(editor);
+const savedAnchors = commentsAnchors(editor);
+```
+
+Persist the document and its comment anchors atomically for the same application revision, and save `commentsGetThreads(editor)` beside them. Verify that association before loading, and use the same content plugins. Saving only `children` discards the review records.
+
+Create a fresh editor with the saved document as `initialValue` and `CommentsPlugin.configure({ initialComments: { anchors: savedAnchors, threads } })`, with the `threads` you saved. Local undo starts empty. The document preserves each change's author and ID, so replies can locate the same suggestions. Set `userId` to the current author; loading another author's suggestions does not require changing it or replaying their edits. For historical previews and restores, [join current conversations with the selected revision's targets](/docs/comment#document-history-and-versions).
+
+Choose an explicit [export projection](/docs/authored-changes#export-explicit-projections).
+HTML and Markdown carry visible `accepted` or `proposed` content only. Save
+authored JSON when Plate must recover the review, or use DOCX `review` export
+for Word revisions.
+
+## Headless usage
+
+Use `AuthoredPlugin` for semantic decorations without React, Comments, or copied UI, and set Suggestion mode through its API:
+
+```tsx title="suggestion-editor.ts" showLineNumbers
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, AuthoredPlugin],
+  initialValue: [
+    { type: 'paragraph', children: [{ text: 'Edit this sentence.' }] },
+  ],
+  userId: 'alice',
+});
+
+authoredSetView(editor, { intent: 'propose' });
+```
+
+Marked text and elements expose `data-editor-authored-change`, `data-editor-authored-kind`, `data-editor-authored-author`, `data-editor-authored-groups`, and `data-editor-authored-color`. Each holds a space-separated list, except `color`, which holds the palette slot, 0 to 6, of the author whose change the element paints: slot 0 for the current editor user's own changes, and slots 1 to 6 for other authors, so each author paints one color whatever card holds the change. A pending deletion has `delete` in its `kind`. Add application styles against these attributes through the plugin's `render.contentAttributes`. Static presets can configure `AuthoredPlugin` with a server-safe attribute object; `SuggestionKit` supplies the live default styles.
+
+## Discussion review
+
+Add [DiscussionKit](/docs/discussion) for Accept and Reject cards and replies attached to a change. It composes optional Comments data with native authored changes; review presentation remains copied application code.
+
+To attach a conversation programmatically, target the authored change ID:
+
+```tsx
+import { CommentsPlugin } from 'platejs/comments';
+import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
+
+const result = await commentsCreateThread(editor, {
+  body: [
+    { type: 'paragraph', children: [{ text: 'Can we explain this edit?' }] },
+  ],
+  target: { type: 'change', id: changeId },
+});
+
+if (result.status === 'applied') {
+  commentsSetActive(editor, [result.value]);
+}
+```
+
+Preserve input for non-applied results and thrown errors. The comment store decides who may write. Accepting or rejecting a change is a document action that can be undone; it hides the review card without deleting or resolving its discussion. **All comments** then labels the thread with what the review did, such as **Suggestion accepted**; see [Comments](/docs/comment#discover-conversations). Undo restores the pending change with its messages and resolution intact. Undo never resolves or reopens a thread. When connected to [Sync](/docs/sync), kept offline edits can also be submitted as suggestions via `syncDismiss(editor, id, 'suggest')` (returning `{ status: 'suggested', seq }`).
+
+## API Reference
+
+### `AuthoredPlugin`
+
+Import from `platejs/authored`. It owns change records, identity, the view's intent, decision rewind (`authoredRevert`), and CSS-free semantic `data-suggestion-*` attributes.
+
+### `AuthoredReactPlugin`
+
+Import from `platejs/authored/react`. It extends `AuthoredPlugin` with exact-view active state and pointer activation.
+
+### React hooks
+
+| Hook | Result |
+| --- | --- |
+| `useAuthoredChanges(query?)` | Summaries of pending review cards in document order, optionally filtered by `{ at?, authorId? }`. |
+| `useActiveAuthored()` | The view-local active card's `activeId` and the `setActiveId` function. |
+| `useEditorHistory({ filter?, onMissingParent? })` | From `platejs/react`: view-aware `undo`, `redo`, `revert`, `historyOf`, and `historyOf` with optional per-author `HistoryScopeFilter` (`{ authors: [authorId] }`). |
+
+### `SuggestionKit`
+
+The copied registry kit configures `AuthoredReactPlugin` with content-root styles, refusal toasts, and `SuggestionHoverActions`. Use `createSuggestionKit({ hoverActions: false })` to disable the hover quick-action pill in click-only apps, or mount `SuggestionHoverActions` directly with `enabled`. Generic editor components remain independent of suggestions. Review cards, Comments integration, toolbars, and popovers remain in registry code.
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/suggestion
+```
+
+<ComponentProps name="suggestion" />
+## Pro and Business
+
+<TemplateSpotlight id="suggestion" />
+
+Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for guarded Word `.docx` tracked-change import and export with SHA-256 digests, clause playbooks, and multi-author change-request helpers, [`@plate-pro/doc-share`](/docs/pro/slices/doc-share) for role-scoped share links and `Commenter` suggest-only access, and [`@plate-pro/governance`](/docs/pro/slices/governance) for section approval workflows. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) and `plate verify` CI probes for server-enforced suggest-only confinement, revision-pinned approval gates, signed comparison receipts, and immutable audit logs. See [Pricing](/pricing).

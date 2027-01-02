@@ -1,0 +1,11 @@
+{
+  "name": "plate-v53-starter-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@platejs/basic-nodes": "53.3.6",
+    "@platejs/core": "53.3.6",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}

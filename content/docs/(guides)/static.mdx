@@ -1,21 +1,22 @@
 ---
 title: Static Rendering
-description: A minimal, memoized, read-only version of Plate with RSC/SSR support.
+description: Render read-only Plate documents with minimal, memoized RSC and SSR output.
 ---
 
-`<PlateStatic>` is a **fast, read-only** React component for rendering Plate content, optimized for **server-side** or **React Server Component** (RSC) environments. It avoids client-side editing logic and memoizes node renders for better performance compared to using [`<Plate>`](/docs/api/core/plate-components) in read-only mode.
+`<EditorStatic>` is a **fast, read-only** React component for rendering Plate content, optimized for **server-side** or **React Server Component** (RSC) environments. It avoids client-side editing logic and memoizes node renders for better performance compared to using [`<EditorRoot>`](/docs/api/core/plate-components) in read-only mode.
 
-It's a core part of [`serializeHtml`](/docs/api/core/plate-plugin#serializehtml) for HTML export and is ideal for any server or RSC context needing a non-interactive, presentational view of Plate content.
+It is the rendering path behind `renderStaticHtml` and fits server or RSC
+surfaces that need a non-interactive Plate view.
 
-## Key Advantages
+## Key advantages
 
 -   **Server-Safe:** No browser API dependencies; works in SSR/RSC.
 -   **No Plate Editor Overhead:** Excludes interactive features like selections or event handlers.
--   **Memoized Rendering:** Uses `_memo` and structural checks to re-render only changed nodes.
+-   **Memoized Rendering:** Uses structural identity to re-render only changed nodes.
 -   **Partial Re-Renders:** Changes in one part of the document don't force a full re-render.
 -   **Lightweight:** Smaller bundle size as it omits interactive editor code.
 
-## When to Use `<PlateStatic>`
+## When to use `<EditorStatic>`
 
 -   Generating HTML with [HTML Serialization](/docs/html).
 -   Displaying server-rendered previews in Next.js (especially with RSC).
@@ -24,37 +25,37 @@ It's a core part of [`serializeHtml`](/docs/api/core/plate-plugin#serializehtml)
 -   Rendering AI-streaming content.
 
 <Callout type="info" title="Interactive vs. Static">
-  For interactive read-only features (like comment popovers or selections), use the standard `<Plate>` component in the browser. For purely server-rendered, non-interactive content, `<PlateStatic>` is the recommended choice.
+  For interactive read-only features (like comment popovers or selections), use the standard `<EditorRoot>` component in the browser. For purely server-rendered, non-interactive content, `<EditorStatic>` is the recommended choice.
 </Callout>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to enable static rendering is with the `BaseEditorKit`, which includes pre-configured base plugins that work seamlessly with server-side rendering.
+`BaseEditorKit` includes base plugins configured for static rendering.
 
-<ComponentSource name="editor-base-kit" />
+<ComponentSource name="editor-plugins-static" />
 
-### Add Kit
+### Add kit
 
 ```tsx
-import { createSlateEditor } from 'platejs';
-import { PlateStatic } from 'platejs/static';
-import { BaseEditorKit } from '@/components/editor/editor-base-kit';
+import { createEditor } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
 
-const editor = createSlateEditor({
+const editor = createEditor({
   plugins: BaseEditorKit,
-  value: [
-    { type: 'h1', children: [{ text: 'Server-Rendered Title' }] },
-    { type: 'p', children: [{ text: 'This content is rendered statically.' }] },
+  initialValue: [
+    { type: 'heading', level: 1, children: [{ text: 'Server-Rendered Title' }] },
+    { type: 'paragraph', children: [{ text: 'This content is rendered statically.' }] },
   ],
 });
 
 // Render statically
 export default function MyStaticPage() {
-  return <PlateStatic editor={editor} />;
+  return <EditorStatic editor={editor} />;
 }
 ```
 
@@ -62,96 +63,96 @@ export default function MyStaticPage() {
 
 See a complete server-side static rendering example:
 
-<ComponentSource name="slate-to-html" />
+<ComponentSource name="html-export" />
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
-### Create a Slate Editor
+### Create a Plate editor
 
-Initialize a Slate editor instance using `createSlateEditor` with your required plugins and components. This is analogous to using `usePlateEditor` for the interactive `<Plate>` component.
+Initialize a Plate editor instance using `createEditor` with component-bound plugins. This is analogous to using `useCreateEditor` for the interactive `<EditorRoot>` component.
 
-```tsx title="lib/plate-static-editor.ts"
-import { createSlateEditor } from 'platejs';
-// Import your desired base plugins (e.g., BaseHeadingPlugin, MarkdownPlugin)
+```tsx title="lib/editor.ts"
+import { createEditor } from 'platejs';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
+// Import any other desired base plugins, such as MarkdownPlugin.
 // Ensure you are NOT importing from /react subpaths for server environments.
 
-const editor = createSlateEditor({
+const editor = createEditor({
   plugins: [
-    // Add your list of base plugins here
-    // Example: BaseHeadingPlugin, MarkdownPlugin.configure({...})
+    ...BaseBasicBlocksKit,
+    // Add other base plugins here.
   ],
-  value: [ // Example initial value
+  initialValue: [
     {
-      type: 'p',
-      children: [{ text: 'Hello from a static Plate editor!' }],
+      type: 'paragraph',
+      children: [{ text: 'Hello from Plate!' }],
     },
   ],
 });
 ```
 
-### Define Static Node Components
+### Define static node components
 
 If your interactive editor uses client-side components (e.g., with `use client` or event handlers), you **must** create static, server-safe equivalents. These components should render pure HTML without browser-specific logic.
 
-```tsx title="components/ui/paragraph-node-static.tsx"
+```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
-import type { SlateElementProps } from 'platejs/static';
+import { ParagraphPlugin } from 'platejs';
+import { EditorElement, type EditorElementProps } from 'platejs/static';
 
-export function ParagraphElementStatic(props: SlateElementProps) {
-  return (
-    <SlateElement {...props}>
-      {props.children}
-    </SlateElement>
-  );
+export function ParagraphElementStatic(props: EditorElementProps) {
+  return <EditorElement {...props}>{props.children}</EditorElement>;
 }
 ```
 Create similar static components for headings, images, links, etc.
 
-### Map Plugin Keys to Static Components
+### Bind static components
 
-Create an object that maps plugin keys or node types to their corresponding static React components, then pass it to the editor.
+Configure each server-safe component on its owning base plugin.
 
-```ts title="components/static-components.ts"
-import { ParagraphElementStatic } from './ui/paragraph-node-static';
-import { HeadingElementStatic } from './ui/heading-node-static';
-// ... import other static components
+```ts title="components/static-editor-kit.ts"
+import { HeadingPlugin } from 'platejs';
 
-export const staticComponents = {
-  p: ParagraphElementStatic,
-  h1: HeadingElementStatic,
-  // ... add mappings for all your element and leaf types
-};
+export function HeadingElementStatic(props: EditorElementProps) {
+  return (
+    <EditorElement {...props} as="h1">
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export const StaticEditorKit = [
+  ParagraphPlugin.configure({ component: ParagraphElementStatic }),
+  HeadingPlugin.configure({ component: HeadingElementStatic }),
+];
 ```
 
-### Render `<PlateStatic>`
+### Render `<EditorStatic>`
 
-Use the `<PlateStatic>` component, providing the `editor` instance configured with your components.
+Use `<EditorStatic>` with an editor whose plugin descriptors own their static components.
 
 ```tsx title="app/my-static-page/page.tsx (RSC Example)"
-import { createSlateEditor } from 'platejs';
-import { PlateStatic } from 'platejs/static';
-// import { BaseHeadingPlugin, ... } from '@platejs/basic-nodes'; // etc.
-import { staticComponents } from '@/components/static-components';
+import { createEditor } from 'platejs';
+import { EditorStatic } from 'platejs/static';
 
 export default async function MyStaticPage() {
   // Example: Fetch or define editor value
   const initialValue = [
-    { type: 'h1', children: [{ text: 'Server-Rendered Title' }] },
-    { type: 'p', children: [{ text: 'Content rendered statically.' }] },
+    { type: 'heading', level: 1, children: [{ text: 'Server-Rendered Title' }] },
+    { type: 'paragraph', children: [{ text: 'Content rendered statically.' }] },
   ];
 
-  const editor = createSlateEditor({
-    plugins: [/* your base plugins */],
-    components: staticComponents,
-    value: initialValue,
+  const editor = createEditor({
+    plugins: StaticEditorKit,
+    initialValue,
   });
 
   return (
-    <PlateStatic
+    <EditorStatic
       editor={editor}
       style={{ padding: 16 }}
       className="my-plate-static-content"
@@ -160,45 +161,140 @@ export default async function MyStaticPage() {
 }
 ```
 
-<Callout type="note" title="Value Override">
-  If you pass a `value` prop directly to `<PlateStatic>`, it will override `editor.children`.
-  ```tsx
-  <PlateStatic
-    editor={editor}
-    value={[
-      { type: 'p', children: [{ text: 'Overridden content.' }] }
-    ]}
-  />
-  ```
-</Callout>
+### Memoization details
 
-### Memoization Details
-
-`<PlateStatic>` enhances performance through memoization:
--   Each `<ElementStatic>` and `<LeafStatic>` is wrapped in `React.memo`.
--   **Reference Equality:** Unchanged node references prevent re-renders.
--   **`_memo` Field:** Setting `node._memo = true` (or any stable value) on an element or leaf can force Plate to skip re-rendering that specific node, even if its content changes. This is useful for fine-grained control over updates.
+`<EditorStatic>` enhances performance through memoization:
+-   Static element and leaf rendering uses `React.memo`.
+-   **Reference Equality:** A block renders again only when it, a block
+    before it, or a decoration inside it changed, so a renderer may read its
+    own block and earlier ones, such as list numbering.
+-   **Later content:** An element whose rendering reads content after it, such
+    as a table of contents, declares `render: { readsDocument: true }` on its
+    plugin and renders again whenever the document changes.
 
 </Steps>
 
-## Client-Side Alternative: `PlateView`
+## Render a document or fragment
 
-For cases where you need **minimal interactivity** with static content, use `<PlateView>`. This component wraps `<PlateStatic>` and adds client-side event handlers for user interactions while maintaining the performance benefits of static rendering.
+Pass `document` to render a document through the editor's plugins without
+editing the editor: no transaction, history or selection change. One configured
+editor can render a stored revision or preview this way:
 
-### Example: Server Component with Both Static Views
+```tsx
+import type { Editor, NodeJSON } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+
+export function StoredRevisionPreview({
+  blocks,
+  editor,
+}: {
+  blocks: readonly NodeJSON[];
+  editor: Editor;
+}) {
+  return <EditorStatic editor={editor} document={{ children: blocks }} />;
+}
+```
+
+Pass `fragment` instead of `document` to render a block array (such as a
+streamed AI draft) validated against the editor's element, property, and mark
+schema without enforcing root-prefix rules. Passing both `document` and
+`fragment` throws a `TypeError`.
+
+When `editor` is a live interactive editor, pass your app's static plugin kit
+as `presentation` so `<EditorStatic>` draws with static components while the
+live editor keeps the document, schema, and plugin settings. Pass
+`inertRemoteMedia` when rendering untrusted drafts so static media components
+checking `isInertRemoteMedia` keep remote URLs inert:
+
+```tsx
+import type { Editor, NodeJSON } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function StreamedDraftPreview({
+  draftNodes,
+  editor,
+}: {
+  draftNodes: readonly NodeJSON[];
+  editor: Editor;
+}) {
+  return (
+    <EditorStatic
+      editor={editor}
+      fragment={draftNodes}
+      presentation={BaseEditorKit}
+      inertRemoteMedia
+    />
+  );
+}
+```
+
+`EditorPreview` accepts the same `document`, `fragment`, `presentation`, and
+`inertRemoteMedia` props, and copying from it copies the rendered content.
+Pass a stable `presentation` array, because each new array compiles again.
+The editor validates a document from `valueOf(editor)` once and any other
+document or fragment object on first projection per object reference.
+
+Each render reads the decorations of every top-level block, so rendering again
+is also how decorations that depend on other state refresh. A component that
+re-renders for other reasons, such as each streamed chunk, should memoize the
+element on its document:
+
+```tsx
+import { useMemo } from 'react';
+import { EditorStatic } from 'platejs/static';
+
+const preview = useMemo(
+  () => <EditorStatic editor={editor} document={doc} />,
+  [editor, doc]
+);
+```
+
+Everything read through the rendered editor sees the document: standalone reads
+such as `valueOf(editor)`, plugin reads such as `tocHeadings(editor)`, and
+plugin helpers. Plugins get that editor from their render, decorate, or helper
+context. An editor captured outside that render or read context is the editor
+you passed and still holds its own value. Reading it from plugin code that
+reads, decorates or renders the document throws an error that names the fix.
+React runs component bodies after that code returns, so a component reads
+through its `editor` prop.
+
+## Client-side alternative: `EditorPreview`
+
+For cases where you need **minimal interactivity** with static content, use `<EditorPreview>`. This component wraps `<EditorStatic>` and adds client-side event handlers for user interactions while maintaining the performance benefits of static rendering.
+
+### Example: client component with EditorPreview
+
+```tsx title="app/document/interactive-viewer.tsx"
+'use client';
+
+import type { DocumentJSON } from 'platejs';
+import { EditorPreview, useCreateEditor } from 'platejs/react';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+export function InteractiveViewer({ value }: { value: DocumentJSON }) {
+  const editor = useCreateEditor({
+    plugins: BaseEditorKit,
+    initialValue: value,
+  });
+
+  return <EditorPreview editor={editor} />;
+}
+```
+
+### Example: server component with both static views
 
 ```tsx title="app/document/page.tsx"
-import { createStaticEditor, PlateStatic } from 'platejs/static';
-import { BaseEditorKit } from '@/components/editor/editor-base-kit';
-import { InteractiveViewer } from './interactive-viewer';
+import { createEditor } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+
+declare function fetchDocument(): Promise<DocumentJSON>;
 
 export default async function DocumentPage() {
-  const content = await fetchDocument(); // Your document data
-  
-  // Server-side static editor
-  const editor = createStaticEditor({
+  const content = await fetchDocument();
+  const editor = createEditor({
     plugins: BaseEditorKit,
-    value: content,
+    initialValue: content,
   });
 
   return (
@@ -206,7 +302,7 @@ export default async function DocumentPage() {
       {/* Pure static rendering - no interactivity */}
       <div>
         <h2>Static View (Server Rendered)</h2>
-        <PlateStatic editor={editor} />
+        <EditorStatic editor={editor} />
       </div>
 
       {/* Interactive view - rendered on client */}
@@ -219,136 +315,258 @@ export default async function DocumentPage() {
 }
 ```
 
-### Example: Client Component with PlateView
-
-```tsx title="app/document/interactive-viewer.tsx"
-'use client';
-
-import { usePlateViewEditor } from 'platejs/react';
-import { PlateView } from 'platejs/react';
-import { BaseEditorKit } from '@/components/editor/editor-base-kit';
-
-export function InteractiveViewer({ value }) {
-  const editor = usePlateViewEditor({
-    plugins: BaseEditorKit,
-    value,
-  });
-
-  return <PlateView editor={editor} />;
-}
-```
-
-### Key Features of `PlateView`
+### Key features of `EditorPreview`
 
 - **Client-side only**: Requires `'use client'` directive
 - **Adds interactivity**: Enables user interactions with the content (e.g., text selection, copying, future interactions like tooltips, highlights, etc.)
-- **Minimal overhead**: Still uses `PlateStatic` internally for rendering
-- **Use with `usePlateViewEditor`**: Creates a static editor optimized for view-only React components
-- **ViewPlugin included**: The static editor automatically includes `ViewPlugin` which provides event handling capabilities
+- **Minimal overhead**: Still uses `EditorStatic` internally for rendering
+- **Use with `useCreateEditor`**: Creates the editor inside the client component
+- **Exact copy payloads**: `EditorPreview` resolves selection against its own
+  static host and writes the same model slice, HTML, and plain-text payloads as
+  a mounted editor
 
 <Callout type="warning" title="Server Component Compatibility">
-  `PlateView` cannot be used in Server Components. If you're passing an editor from a server component to a client component, you'll encounter serialization errors. Use `PlateStatic` on the server side, or create the editor client-side with `usePlateViewEditor`.
+  `EditorPreview` cannot be used in Server Components. If you're passing an editor from a server component to a client component, you'll encounter serialization errors. Use `EditorStatic` on the server side, or create the editor client-side with `useCreateEditor`.
 </Callout>
 
-## `PlateStatic` vs. `PlateView` vs. `Plate` + `readOnly`
+## `EditorStatic` vs. `EditorPreview` vs. `EditorRoot` + `readOnly`
 
-| Aspect                | `<PlateStatic>`                                       | `<PlateView>`                                          | `<Plate>` + `readOnly`                                 |
+| Aspect                | `<EditorStatic>`                                       | `<EditorPreview>`                                          | `<EditorRoot>` + `readOnly`                                 |
 | --------------------- | ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
 | **Environment**       | Server/Client (SSR/RSC safe)                          | Client-only                                            | Client-only                                            |
 | **Interactivity**     | None                                                  | Minimal (selection, copy, toolbar, etc.)     | Full interactive features (browser-only)               |
 | **Browser APIs**      | Not used                                              | Minimal (event handlers)                               | Full usage                                             |
-| **Performance**       | Best - static HTML only                               | Good - static rendering + event delegation             | Heavier - full editor internals                        |
+| **Performance**       | Best (static HTML only)                               | Good (static rendering + event delegation)             | Heavier (full editor internals)                        |
 | **Bundle Size**       | Smallest                                              | Small                                                  | Largest                                                |
 | **Use Cases**         | Server rendering, HTML export                         | Client-side content with basic interactions            | Full read-only editor with all features                |
 | **Recommendation**    | SSR/RSC without any interactions                      | Client-side content needing light interactivity        | Client-side with complex interactive needs             |
 
-## RSC/SSR Example
+## RSC/SSR example
 
-In a Next.js App Router (or similar RSC environment), `<PlateStatic>` can be used directly in Server Components:
+In a Next.js App Router (or similar RSC environment), `<EditorStatic>` can be used directly in Server Components:
 
 ```tsx title="app/preview/page.tsx (RSC)"
-import { createSlateEditor } from 'platejs';
-import { PlateStatic } from 'platejs/static';
-// Example base plugins (ensure non-/react imports)
-// import { BaseHeadingPlugin } from '@platejs/basic-nodes';
-import { staticComponents } from '@/components/static-components'; // Your static components mapping
+import { createEditor } from 'platejs';
+import { EditorStatic } from 'platejs/static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
 export default async function Page() {
   // Fetch or define content server-side
   const serverContent = [
-    { type: 'h1', children: [{ text: 'Rendered on the Server! 🎉' }] },
-    { type: 'p', children: [{ text: 'This content is static and server-rendered.' }] },
+    { type: 'heading', level: 1, children: [{ text: 'Rendered on the Server! 🎉' }] },
+    { type: 'paragraph', children: [{ text: 'This content is static and server-rendered.' }] },
   ];
 
-  const editor = createSlateEditor({
-    // plugins: [BaseHeadingPlugin, /* ...other base plugins */],
-    plugins: [], // Add your base plugins
-    components: staticComponents,
-    value: serverContent,
+  const editor = createEditor({
+    plugins: [...BaseBasicBlocksKit],
+    initialValue: serverContent,
   });
 
   return (
-    <PlateStatic
+    <EditorStatic
       editor={editor}
       className="my-static-preview-container"
     />
   );
 }
 ```
-This renders the content to HTML on the server without needing a client-side JavaScript bundle for `PlateStatic` itself.
+This renders the content to HTML on the server without needing a client-side JavaScript bundle for `EditorStatic` itself.
 
-## Pairing with `serializeHtml`
+## Pairing with `renderStaticHtml`
 
-For generating a complete HTML string (e.g., for emails, PDFs, or external systems), use `serializeHtml`. It utilizes `<PlateStatic>` internally.
+Use `renderStaticHtml` for component-styled HTML. The default renderer works
+without React. If a static component calls React hooks, import
+`renderToStaticMarkup` from `react-dom/server` and pass it to
+`renderStaticHtml(editor, { renderToStaticMarkup })`.
+
+`EditorStatic` renders configured node components and render attributes. It
+omits editing-surface slots such as `slots.wrapContent`; wrap `result.data` in
+application presentation when the exported document needs an outer shell.
+
+### Render a detached document
+
+Pass a stored `DocumentJSON` with `plugins` (and optional `schema`) to
+render without creating or managing a live editor. Each detached call builds a
+dormant owner without running plugin `activate` hooks and disposes it when
+rendering finishes, keeping renders isolated across requests:
 
 ```ts title="lib/html-serializer.ts"
-import { createSlateEditor } from 'platejs';
-import { serializeHtml } from 'platejs/static';
-import { staticComponents } from '@/components/static-components';
-// import { BaseHeadingPlugin, ... } from '@platejs/basic-nodes';
+import type { DocumentJSON } from 'platejs';
+import { renderStaticHtml } from 'platejs/static';
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
-async function getDocumentAsHtml(value: any[]) {
-  const editor = createSlateEditor({
-    plugins: [/* ...your base plugins... */],
-    components: staticComponents,
-    value,
+async function getDocumentAsHtml(document: DocumentJSON) {
+  const result = await renderStaticHtml(document, {
+    plugins: BaseBasicBlocksKit,
+    projection: 'accepted',
+    props: { className: 'prose max-w-none' },
   });
 
-  const html = await serializeHtml(editor, {
-    // editorComponent: PlateStatic, // Optional: Defaults to PlateStatic
-    props: { className: 'prose max-w-none' }, // Example: Pass props to the root div
-  });
-
-  return html;
+  return result.data;
 }
-
-// Example Usage:
-// const mySlateValue = [ { type: 'h1', children: [{ text: 'My Document' }] } ];
-// getDocumentAsHtml(mySlateValue).then(console.log);
 ```
+
+Passing `document` in options on a detached call throws a `TypeError`. Passing
+`plugins` or `schema` on a live-editor call throws a `TypeError`.
+
+`props` takes appearance props for the root element, such as `className` or
+`style`. It throws a `TypeError` for `editor`, `document`, `fragment`,
+`inertRemoteMedia`, or `presentation`. Pass the editor or detached document as
+the first argument and `document` (live mode only) or `presentation` as
+top-level options.
+
+### Export a live editor
+
+A live editor's components are editing UI that needs a mounted Plate editor.
+Pass the app's static kit as `presentation` to draw the export with its static
+components while the live editor keeps the document and plugin settings:
+
+```ts
+import { renderStaticHtml } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+const result = await renderStaticHtml(editor, {
+  presentation: BaseEditorKit,
+});
+```
+
+When the live editor has pending authored changes, also pass
+`projection: 'accepted'` or `'proposed'`. Omitting `projection` when pending
+changes exist throws a `TypeError`. A document with no pending changes renders
+as-is when `projection` is omitted.
+
+For each element component, mark component, and wrapper slot function an
+installed plugin declares, the plugin of the same name in `presentation`
+supplies the drawing, also on an element that no installed plugin renders.
+Drawings, render attributes, injected props, and slots that an installed plugin
+marks `editOnly` are left out in static rendering, with or without
+`presentation`. Decoration sources marked `decorate: { static: false }` (such as
+find highlights, lint underlines, and remote cursors) never run in static
+rendering; when `presentation` is supplied, only decoration sources whose plugin
+name appears in `presentation` run. A drawing `presentation` lacks is left out
+too, so the content renders without it, and `result.diagnostics` names the
+plugin in a `missing-static-presentation` warning. An installed
+`afterNodeChildren` written as a component, such as `React.memo`, counts as a
+drawing, so `presentation` needs a function for it; without `presentation`,
+static rendering mounts component-object `afterNodeChildren` slots directly.
+An installed tag name, such as `component: 'p'`, stays.
+
+Declare drawings as values and read plugin state through the `editor` prop.
+`presentation` compiles without activating its plugins. Drawings created in a
+`configure((ctx) => ...)` callback are not supported. Such a drawing can throw
+when it draws, which rejects the export, or draw the presentation's own
+configuration. Pass a stable array, because each new array is compiled again.
+
 For more details, see the [HTML Serialization guide](/docs/html).
+
+## Edge and Node workers (zero React)
+
+All server serialization subpaths (`platejs`, `platejs/static`, `platejs/html`,
+`platejs/markdown`, `platejs/docx`, `platejs/migrations`) import zero `react`
+modules and run in Cloudflare Workers, Edge runtimes, and plain Node.js.
+
+Compose base headless plugins from `platejs` instead of `platejs/*/react` or
+copied `BaseEditorKit` / `*-static.tsx` kits (which may import React or CSS
+such as `katex.min.css`):
+
+```ts title="worker/render-document.ts" showLineNumbers
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  type DocumentJSON,
+} from 'platejs';
+import { serializeHtml } from 'platejs/html';
+import { serializeMarkdown } from 'platejs/markdown';
+import { renderStaticHtml } from 'platejs/static';
+
+const WorkerPlugins = [
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+] as const;
+
+export async function serializeDocument(value: DocumentJSON) {
+  const staticResult = await renderStaticHtml(value, { plugins: WorkerPlugins });
+  const semanticHtml = serializeHtml(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+  const markdown = serializeMarkdown(value, {
+    lossPolicy: 'reject',
+    plugins: WorkerPlugins,
+  });
+
+  if (!semanticHtml.ok || !markdown.ok) {
+    throw new Error('Document contains unsupported nodes or marks');
+  }
+
+  return {
+    markdown: markdown.data,
+    semanticHtml: semanticHtml.data,
+    staticHtml: staticResult.data,
+  };
+}
+```
+
+- Use `renderStaticHtml` (`platejs/static`) for DOM-free, sanitized static HTML
+  with optional React static component rendering and overlay hooks.
+- Use `serializeHtml` and `parseHtml` (`platejs/html`) for strict semantic HTML
+  with `lossPolicy` diagnostics (`parseHtml` in Node requires the optional
+  `parse5` peer).
+- Use `serializeMarkdown` and `parseMarkdown` (`platejs/markdown`) for
+  CommonMark/GFM output with zero React imports.
+- For client interactive editors that also SSR, `nodeView` fails closed in dev
+  unless `spec`, `renderStatic`, or `hydrate: 'eager'` is provided (see
+  [Plugin Components](/docs/plugin-components#choose-a-rendering-tier)).
 
 ## API Reference
 
-### `<PlateStatic>` Props
+### `<EditorStatic>` props
 
 ```ts
 import type React from 'react';
-import type { Descendant } from 'slate';
-import type { PlateEditor } from 'platejs/core'; // Adjust imports as per your setup
+import type {
+  Plugin,
+  Editor,
+  DocumentJSON,
+} from 'platejs';
 
-interface PlateStaticProps extends React.HTMLAttributes<HTMLDivElement> {
+interface EditorStaticProps<E = Editor>
+  extends React.HTMLAttributes<HTMLDivElement> {
   /**
-   * The Plate editor instance, created via `createSlateEditor`.
-   * Must include plugins and components relevant to the content being rendered.
+   * A document to render instead of the editor's own. The editor supplies
+   * the plugins and is not edited. Mutually exclusive with `fragment`.
    */
-  editor: PlateEditor;
+  document?: DocumentJSON;
 
   /**
-   * Optional Plate `Value` (array of `Descendant` nodes).
-   * If provided, this will be used for rendering instead of `editor.children`.
+   * The Plate editor instance, created via `createEditor` or `useCreateEditor`.
    */
-  value?: Descendant[];
+  editor: E;
+
+  /**
+   * A block fragment to render instead of the editor's document, validated via
+   * `assertFragment` without enforcing root-prefix rules. Mutually exclusive
+   * with `document`.
+   */
+  fragment?: readonly import('platejs').NodeJSON[];
+
+  /**
+   * Stamps `data-editor-inert-media` onto rendered element attributes so static
+   * media renderers keep remote URLs inert.
+   */
+  inertRemoteMedia?: boolean;
+
+  /**
+   * Static plugins that draw the render when `editor` is a live editor.
+   * Unmatched editing components render plainly. Pass a stable array.
+   */
+  presentation?: readonly Plugin[];
 
   /** Inline CSS styles for the root `div` element. */
   style?: React.CSSProperties;
@@ -357,11 +575,36 @@ interface PlateStaticProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 ```
 
--   **`editor`**: An instance of `PlateEditor` created with `createSlateEditor`, including components configuration.
--   **`value`**: Optional. If provided, this array of `Descendant` nodes will be rendered, overriding the content currently in `editor.children`.
+- **`document`**: A document rendered through the editor's plugins instead of the editor's own value; see [Render a document or fragment](#render-a-document-or-fragment).
+- **`editor`**: An editor created with `createEditor` or `useCreateEditor`, supplying the document, schema, and plugin settings.
+- **`fragment`**: A block array validated via `assertFragment` without enforcing root-prefix rules; mutually exclusive with `document`.
+- **`inertRemoteMedia`**: Marks rendered main and child-root element attributes with `data-editor-inert-media` for inert static media previews.
+- **`presentation`**: Static plugin array supplying element, mark, and function wrapper drawings while the live editor keeps the document, schema, and plugin settings.
 
-## Next Steps
+### `renderStaticHtml(editor, options?)` and `renderStaticHtml(document, options)`
 
+Renders one document snapshot to an HTML string and returns `{ data, diagnostics }`. Pass either a live editor (`RenderStaticHtmlOptions`) or a detached `DocumentJSON` with `plugins` (`RenderStaticHtmlDocumentOptions`).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
+| `renderToStaticMarkup` | `(element: StaticReactElement) => string` | Renders static components through React DOM Server for this call. |
+| `document` | `DocumentJSON` | Live-editor mode only. Document snapshot to render instead of `valueOf(editor)`. Throws `TypeError` in detached mode. |
+| `plugins` | `readonly RuntimePluginReference[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
+| `presentation` | `readonly Plugin[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
+| `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |
+| `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | Appearance props forwarded to `component` (`editor`, `document`, `fragment`, `inertRemoteMedia`, and `presentation` throw a `TypeError`). |
+| `plugins` | `readonly Plugin[]` | Detached mode only. Plugin list supplying static node renderers and schema rules. |
+
+`diagnostics` contains `authored-lossy-projection` warnings (when projecting pending changes) and `missing-static-presentation` warnings naming any `plugin` omitted from `presentation`.
+
+## Next steps
+
+-   Try styled and clean HTML export in the live [Export demo](/blocks/export-demo).
 -   Explore [HTML Serialization](/docs/html) for exporting content.
--   Learn about using Plate in [React Server Components](/docs/installation/rsc).
+-   Learn about using Plate in [React Server Components](/docs/static).
 -   Refer to individual plugin documentation for their base (non-React) imports.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for static `/llms.txt`, `.md`, and self-hosted CSS `@page` or Typst PDF workers built on `renderStaticHtml`, plus [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for single-source web, RSS, and table-based email HTML publishing. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network redacted HTML-to-PDF rendering with forensic watermarks, PDF metadata scrubbing, and signed SHA-256 attestations, plus [`plate verify`](/docs/business/verify) CI suites for print and redaction proofs. See [Pricing](/pricing).

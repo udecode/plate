@@ -45,39 +45,46 @@
   "targets": [
     {
       "name": "media-video-node",
-      "files": ["apps/www/src/registry/ui/media-video-node.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for media-video-node."
+        }
+      ]
     },
     {
       "name": "editor-ai",
-      "files": [],
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
-      "diagnostics": [
-        {
-          "severity": "warning",
-          "code": "registry-file-missing",
-          "message": "No exact registry source file found for editor-ai."
-        }
-      ]
+      "diagnostics": []
     },
     {
       "name": "editor-basic",
-      "files": [],
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "plite-to-html",
+      "files": [],
+      "definitionFiles": [],
       "diagnostics": [
         {
           "severity": "warning",
           "code": "registry-file-missing",
-          "message": "No exact registry source file found for editor-basic."
+          "message": "No exact registry source file found for plite-to-html."
         }
       ]
-    },
-    {
-      "name": "slate-to-html",
-      "files": ["apps/www/src/registry/components/editor/slate-to-html.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
-      "diagnostics": []
     }
   ],
   "entries": [
@@ -89,7 +96,7 @@
       "migrationNotes": [],
       "targets": ["media-video-node"],
       "source": {
-        "line": 13,
+        "line": 50,
         "row": 1,
         "legacyRelease": {
           "date": "2026-03-28",
@@ -104,9 +111,9 @@
       "summary": "Sync registry blocks with the URL video rendering path.",
       "details": [],
       "migrationNotes": [],
-      "targets": ["editor-ai", "editor-basic", "slate-to-html"],
+      "targets": ["editor-ai", "editor-basic", "plite-to-html"],
       "source": {
-        "line": 15,
+        "line": 52,
         "row": 2,
         "legacyRelease": {
           "date": "2026-03-28",

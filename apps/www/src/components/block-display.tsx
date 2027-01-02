@@ -1,5 +1,4 @@
 import * as React from 'react';
-
 import type { RegistryItem } from 'shadcn/schema';
 
 import { BlockViewer } from '@/components/block-viewer';
@@ -10,7 +9,23 @@ import {
   getCachedRegistryItem,
 } from '@/lib/registry-cache';
 
-export async function BlockDisplay({
+export function BlockDisplay(props: {
+  item: RegistryItem & {
+    meta?: {
+      descriptionSrc?: string;
+      isPro?: boolean;
+      src?: string;
+    };
+  };
+}) {
+  return (
+    <React.Suspense fallback={null}>
+      <BlockDisplayContent {...props} />
+    </React.Suspense>
+  );
+}
+
+async function BlockDisplayContent({
   item: block,
 }: {
   item: RegistryItem & {
@@ -32,17 +47,15 @@ export async function BlockDisplay({
     );
   }
 
-  const item = await getCachedRegistryItem(block.name);
+  const item = await getCachedRegistryItem(block.name, true);
 
   if (!item?.files) {
     return null;
   }
 
-  const [tree, highlightedFiles, dependencies] = await Promise.all([
-    getCachedFileTree(item.files),
-    getCachedHighlightedFiles(item.files),
-    getCachedDependencies(block.name),
-  ]);
+  const tree = getCachedFileTree(item.files);
+  const dependencies = getCachedDependencies(block.name);
+  const highlightedFiles = await getCachedHighlightedFiles(item.files);
 
   return (
     <BlockViewer

@@ -1,0 +1,46 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/markdown",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/markdown.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/markdown/grammar/entities.browser.*",
+    "../src/markdown/grammar/**/*",
+    "../src/markdown/live/**/*",
+    "../src/markdown/react/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/markdown/**/*"],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./edge-crypto.json"
+    },
+    {
+      "path": "./html-engine.json"
+    },
+    {
+      "path": "./interchange.json"
+    },
+    {
+      "path": "./markdown-grammar.json"
+    },
+    {
+      "path": "./markdown-live.json"
+    }
+  ]
+}

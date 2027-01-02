@@ -1,116 +1,519 @@
 ---
-title: DOCX Paste
-description: Paste content from Microsoft Word with automatic formatting.
+title: DOCX
+description: Paste Word content, import bounded DOCX files, and export an explicit document projection.
 ---
 
-<ComponentPreview name="docx-demo" />
+Use `WordPastePlugin` for clipboard content. Use `importDocx` and `exportDocx` for files. The three operations have separate entrypoints and dependencies.
+
+<ComponentPreview name="docx-demo" caption="Paste from Word, drop or open a .docx redline, review tracked changes and threaded comments, and export back to Word." />
 
 <PackageInfo>
 
 ## Features
 
-- Convert pasted DOCX content to Plate format
-- Clean and normalize DOCX HTML content for Plate compatibility
-- Support for list styles and nested indentation from Word documents
+- Normalize HTML and RTF pasted from Microsoft Word
+- Import a bounded DOCX package into one complete editor document
+- Preserve supported Word revisions and comment ranges as structured data
+- Export one captured editor snapshot as an accepted, proposed, or review DOCX
 
 </PackageInfo>
 
-<Callout type="info">
-  Looking for DOCX file import/export? See [DOCX Import/Export](/docs/docx-io).
+<Callout type="info" title="Client boundary">
+  Clipboard paste (`WordPastePlugin`) and browser file downloads use browser
+  APIs. Keep those operations in client code. Both `importDocx` and `exportDocx`
+  read and write OOXML directly without React or a browser DOM, so both run on
+  the server as well as in the browser.
 </Callout>
 
-## Kit Usage
+## Kit usage
 
-<Steps>
-
-### Installation
-
-The fastest way to add DOCX import functionality is with the `DocxKit`, which includes pre-configured `DocxPlugin` and `JuicePlugin` for handling DOCX content and CSS processing.
-
-<ComponentSource name="docx-kit" />
-
-### Add Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { DocxKit } from '@/components/editor/plugins/docx-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...DocxKit,
-  ],
-});
-```
-
-</Steps>
-
-## Manual Usage
+The app-local `DocxKit` installs `WordPastePlugin`. File import and export are standalone functions.
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/docx @platejs/juice
+npm install platejs
 ```
 
-### Add Plugins
+### Add kit
 
-```tsx
-import { DocxPlugin } from '@platejs/docx';
-import { JuicePlugin } from '@platejs/juice';
-import { createPlateEditor } from 'platejs/react';
+<ComponentSource name="docx" />
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    DocxPlugin,
-    JuicePlugin,
-  ],
+```tsx title="components/editor/editor.tsx"
+import { createEditor } from "platejs";
+import { DocxKit } from "@/components/editor/docx";
+
+const editor = createEditor({
+  plugins: [...DocxKit],
 });
 ```
-
-### Configure Plugins
-
-```tsx
-import { DocxPlugin } from '@platejs/docx';
-import { JuicePlugin } from '@platejs/juice';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    DocxPlugin, // Handles DOCX content transformation
-    JuicePlugin, // Inlines CSS properties into style attributes
-  ],
-});
-```
-
-- `DocxPlugin`: Processes pasted DOCX content and converts it to Plate format
-- `JuicePlugin`: Inlines CSS properties into the `style` attribute for better compatibility
 
 </Steps>
 
-## Usage
+## Paste from Word
 
-### DOCX to Plate
+`WordPastePlugin` inlines pasted CSS and normalizes Word HTML and RTF before the installed Plate format mappings decode the content.
 
-When users paste content from Microsoft Word, the DOCX plugin automatically:
+```tsx title="components/editor/editor.tsx"
+import { WordPastePlugin } from "platejs/docx/paste";
+import { createEditor } from "platejs";
 
-1. Detects DOCX content in the clipboard
-2. Cleans and normalizes the HTML structure
-3. Preserves indentation and list formatting
-4. Converts DOCX-specific elements to Plate format
+const editor = createEditor({
+  plugins: [WordPastePlugin],
+});
+```
 
-The plugin works seamlessly with the paste functionality - no additional code is needed once installed.
+A pasted Word picture lands as an image when its address is `http`, `https`, `blob` or a raster `data` address. In Chrome, a picture copied from Word has a local file address, and its bytes are in the RTF copy, so `WordPastePlugin` rebuilds the picture from the RTF copy as a `data` address up to 5 MiB per image and 20 MiB total per paste. A local picture that the RTF copy lacks or that exceeds the byte limit lands as its alt text (or is omitted when it has none), and the paste reports it. In Safari, a picture copied from Word has a `blob` address, which works only in the tab that pasted it.
 
-## Plugins
+Word paste leaves out hidden text (`display: none` and `mso-hide: all`), rows hidden in a table copied from Excel, comment markers and the comment list. It accepts tracked changes, so inserted text lands as plain text and deleted text is left out. It reads each Word equation into an equation node as DOCX import does, or into TeX text without the equation plugins or inside containers whose schema disallows equation nodes (such as code blocks), and leaves out an equation it cannot read. Each paste records hidden text, comments, tracked changes and unread equations once each as a `lossy` diagnostic (see [Clipboard](/docs/clipboard#paste-results)). When nothing else remains, the paste inserts nothing. When Word left something out and the cleaned HTML has more elements or deeper nesting than the HTML parser allows, the paste also inserts nothing and reports that the content is too large or too deeply nested. A Word or Excel payload over 5 MiB, the HTML byte limit, skips Word paste and pastes as plain text.
 
-### DocxPlugin
+With an `upload` handler configured, as [Pasted pictures](/docs/upload#pasted-pictures) shows, each Word picture that lands as a `data` address uploads like a dropped file, and so does one with a `blob` address once the paste reads its bytes. A picture with an `http` or `https` address keeps that address. Word and Excel table paste normalizes unit lengths (`pt`, `in`, `cm`, `mm`), `windowtext`, and cell border shorthands so `TablePlugin` keeps column widths, row heights, positive table indentation, cell shading, and explicit cell borders while dropping Word's negative left-margin offsets and non-positive lengths.
 
-Plugin for processing DOCX content during paste operations.
+## Import a DOCX file
 
-### JuicePlugin
+`importDocx` reads a `Blob` or `ArrayBuffer` without modifying the editor. On success, replace the complete editor value so document metadata, named roots, and authored review state stay coherent.
 
-Plugin for inlining CSS properties into HTML elements. Converts external CSS styles to inline `style` attributes. This is essential for DOCX processing as it ensures styling information is preserved when content is pasted from Word documents.
+Inside a mounted React control, get that complete editor with
+`useEditor()`. `useEditor()` returns the provider-selected mounted command
+view, whose root and authored view belong to that view.
+
+```bash
+npm install platejs
+```
+
+```tsx title="components/editor/import-docx.tsx"
+import { importDocx } from "platejs/docx";
+import { createEditor } from "platejs";
+import { BaseEditorKit } from "@/components/editor/plugins-static";
+import { rootsReplace } from 'platejs';
+
+const editor = createEditor({
+  plugins: BaseEditorKit,
+});
+
+export async function importFile(file: File) {
+  const result = await importDocx(file, {
+    plugins: BaseEditorKit,
+  });
+
+  if (!result.ok) {
+    return { diagnostics: result.diagnostics };
+  }
+
+  editor.update((tx) => {
+    rootsReplace(tx, undefined, result.document.children);
+  });
+
+  return {
+    comments: result.comments,
+    diagnostics: result.diagnostics,
+  };
+}
+```
+
+An expected file, package, limit, or decode failure returns `{ ok: false, diagnostics }` and no document. An aborted import rejects with the signal reason. Invalid options and internal invariant failures throw.
+
+### Lossy files
+
+`importDocx` rejects content loss by default. Import resolves package parts through Open Packaging Conventions relationships (regardless of part filename) and decodes WordprocessingML directly through installed `formats.docx` plugin mappings.
+
+Import decodes embedded raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, and `AVIF`) through `ImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`, and decodes `HTML Preformatted` paragraphs through `CodeBlockPlugin`. External image links, non-raster or spoofed image parts, images inside comments, oversized images, and images without `ImagePlugin` report `resource-omitted` (`impact: "lossy"`). Import also omits endnotes, headers and footers that hold content, hidden text (`w:vanish` and `w:webHidden`), footnotes when footnote plugins are not installed or a footnote reference cannot be resolved, and checkboxes or block elements (`heading`, `link`, `table`, `blockquote`, `codeBlock`, `horizontalRule`) whose plugins are not installed (unwrapping `table`, `blockquote`, and `toc` children into fallback blocks when their plugins are absent). A text box keeps its visible text when DrawingML or VML exposes it and still reports an `unsupported-content` diagnostic. Each of these losses fails strict import (`ok: false`), as do comments without a complete range, unsupported math constructs, or tracked revisions that installed plugins cannot keep. Set `lossPolicy: "allow"` to import the rest of the file and receive the same losses as warnings:
+
+```tsx
+export async function importLossyFile(file: File) {
+  return importDocx(file, {
+    lossPolicy: "allow",
+    plugins: BaseEditorKit,
+  });
+}
+```
+
+An attribute or formatting property that import cannot represent warns under both policies and never fails the import. It returns a `property-dropped` warning whose `feature` names what was lost, such as `font-size`, `font-family`, `background-color`, or `listType`, and whose `count` is the number of runs, paragraphs, or cells affected. When a link destination is refused by the navigation URL policy, the link keeps its label text and reports `impact: "lossless"` if the destination could run script, or a warning otherwise. When schema fitting drops one property between two exclusive marks (`resolve-exclusive-property`), import returns a warning-only `schema-repair` diagnostic without failing strict import.
+
+```tsx
+import type { DocxDiagnostic } from "platejs/docx";
+
+export function warnDroppedProperties(diagnostics: readonly DocxDiagnostic[]) {
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.code === "property-dropped") {
+      console.warn(diagnostic.feature, diagnostic.count);
+    }
+  }
+}
+```
+
+Import evaluates Word style inheritance (`docDefaults`, `styles.xml` `basedOn` chains, and direct `pPr`/`rPr`) and keeps supported marks and block properties: bold, italic, underline, strikethrough, code, kbd, subscript, superscript, yellow highlight, text color, background color, paragraph center, right, end, or justified alignment, proportional line spacing (`w:lineRule="auto"` or omitted), paragraph before/after spacing (`w:spacing` `before`/`after`), non-list paragraph start/left, end/right, and first-line/hanging indentation (`w:ind`), and direct left, center, and right paragraph tab stops (`w:tabs`) when their plugins are installed. Word's other named highlight colors import as a background color in the color Word draws. When a run has both highlight and shading, the highlight wins and the shading counts as dropped. A color or shading of `auto` reads as unset. A theme color or patterned shading counts as dropped. Unsupported properties inherited from a custom Word style or set directly on a run or paragraph (such as font size, font family, caps, small caps, double strike, character spacing, exact/at-least line spacing, unsupported `w:jc` alignment values, or a mark or property whose plugin is not installed) return one `property-dropped` warning per feature with a count.
+
+Table import preserves matching `w:tblGrid` column widths, positive `w:tblInd` left margin, `w:trHeight` row height (warning `row-height` when Word sets `hRule="exact"`), cell vertical alignment (`w:vAlign`), direct cell/row/table shading (`w:shd`), and explicit cell or table borders (`w:tcBorders` / `w:tblBorders`, including hidden `nil` edges; unsupported Word border styles fall back to `solid` and report `border-style`). Table-style fills (`styles.xml`), paragraph shading, filled text boxes, and page backgrounds still count as dropped `background-color`. A run color whose contrast ratio against white (or its cell's preserved background) is below 1.5:1 imports only when the run carries its own background or yellow highlight; otherwise it counts as a dropped `text-color` so light text on a dropped dark fill never becomes white on white.
+
+Word tables of contents (`w:sdt` content controls tagged `editor:toc`, Word `Table of Contents` gallery controls wrapping a `TOC` field while preserving any leading title paragraph, and `w:fldSimple` or multi-paragraph `TOC` fields) decode into a `toc` block when `TocPlugin` is installed, and unwrap their cached paragraphs with a lossy `unsupported-content` (`feature: "toc"`) diagnostic when it is absent. Caption tables (`TOC \c "<Category>"`, Word `Table of Figures` gallery SDTs, and `<w:tag w:val="editor:toc:<Category>"/>` tags with valid category names matching `/^[A-Za-z][A-Za-z0-9 _-]{0,39}$/`) decode through installed caption-table plugins such as `BaseTableOfCaptionsPlugin` from `@plate/page-chrome` (while `TOC` fields using `\a`, `\f`, or multiple `\c` switches remain excluded and unwrap with a lossy diagnostic). Exported heading `toc` blocks write static cached heading links inside a `<w:sdt>` (`editor:toc` and `Table of Contents` gallery), while caption-table encoders emit `TOC \h \z \c "<Category>"` with `<w:tag w:val="editor:toc:<Category>"/>`.
+
+Named user bookmarks (`CT_Bookmark` slugs matching `/^[A-Za-z][A-Za-z0-9_]{0,39}$/`, excluding `_`-prefixed Word internal bookmarks and synthetic `bookmark_<id>` anchors) round-trip through `DocxBlockProps.bookmark` with case-insensitive deduplication on export. Allowlisted `REF` and `PAGEREF` cross-reference fields resolve their target slugs against the document's registered bookmark map during export and decode back through `FieldPlugin` or ordered fallback element decoders such as `BaseCrossRefPlugin` from `@plate/page-chrome`. Paragraph-flow properties (`pageBreakBefore`, `keepNext`, `keepLines`, and `widowControl` in `DocxBlockProps` and `DocxImportBlockProps`) round-trip Word's `w:pageBreakBefore`, `w:keepNext`, `w:keepLines`, and `w:widowControl` flags.
+
+Every `unsupported-content` diagnostic declares `impact`. A `lossless` diagnostic never fails import; it reports markup that import unwrapped while keeping visible text, such as `w:customXml`, smart tags, content controls, or script-capable link destinations.
+
+Word footnotes resolved through the document's `footnotes` relationship import as `footnoteReference` and `footnoteDefinition` nodes when both footnote plugins are installed, and report a lossy `unsupported-content` diagnostic (`feature: "footnote"`) when they are absent or when unreferenced footnote content remains. Endnotes (including dangling `<w:endnoteReference>` elements) always report as dropped content unless the endnotes part holds only empty Word separator notes. Empty header or footer paragraphs count as content when they set a border, shading, or numbering.
+
+### Retain the source for later export
+
+Set `retainSource: true` when the same editor imports, edits, and exports a Word file. A successful import then includes `source`. It is a `DocxSource` when the package passes passive admission for exact reuse or source-aware envelope patching. Otherwise it is `null`, with a `source-unavailable` warning that names the first part admission refused. Keep the source in application state, pass it to `exportDocx`, and dispose it when the document closes or another file replaces it.
+
+```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
+import { rootsReplace } from "platejs";
+import {
+  exportDocx,
+  importDocx,
+} from "platejs/docx";
+
+export async function roundtripDocx(
+  file: File,
+  users: Readonly<Record<string, { name: string; initials?: string }>>
+) {
+  const imported = await importDocx(file, {
+    getAuthor: (userId) => users[userId],
+    plugins: BaseEditorKit,
+    retainSource: true,
+  });
+
+  if (!imported.ok) return imported.diagnostics;
+
+  editor.update((tx) => {
+    rootsReplace(tx, undefined, imported.document.children);
+  });
+
+  const exported = await exportDocx(editor, {
+    getAuthor: (userId) => users[userId],
+    projection: "review",
+    source: imported.source ?? undefined,
+  });
+
+  imported.source?.dispose();
+  return exported;
+}
+```
+
+Source admission accepts a closed set of passive Transitional and Strict Open XML package content, including Word for Mac `0xa220` zero-padded ZIP growth hints and Central-Directory-verified bit-3 data descriptors:
+
+- the OPC-resolved main document part, styles, `stylesWithEffects`, settings, `webSettings`, numbering, fonts, and theme;
+- headers, footers, footnotes, endnotes, comments, and `people.xml`;
+- core, extended, and custom document properties and a thumbnail;
+- passive XML-only charts, SmartArt diagrams, and DrawingML shapes without embedded workbooks;
+- AVIF, BMP, GIF, JPEG, PNG, and WebP images reached through internal relationships;
+- hyperlinks whose destination is absolute and meets the navigation floor, plus internal `\l` bookmark anchors;
+- allowlisted passive field instructions (`PAGE`, `NUMPAGES`, `SECTIONPAGES`, `REF`, `PAGEREF`, `TOC`, `DATE`, `TIME`, `CREATEDATE`, `SAVEDATE`, `PRINTDATE`, `SEQ`, `STYLEREF`, `MERGEFIELD`, `AUTHOR`, `TITLE`, `SUBJECT`, `KEYWORDS`, `FILENAME`, `DOCPROPERTY`, and safe `HYPERLINK`).
+
+Any other part, relationship, duplicate root metadata part, active or unknown namespace, non-allowlisted field instruction, XML processing instruction, or uninspected ZIP metadata (archive or entry comments, non-standard extra fields, forged data descriptors, digital signatures, or unreferenced byte gaps) leaves `source` null. That includes unsafe or relative hyperlinks, other external relationships, macros, ActiveX controls, OLE objects, `word/embeddings/*` chart workbooks, imported HTML chunks, external templates, custom XML data other than Plate's review part, and SVG or EMF images. A null source does not mean the import lost content; exporting without a source generates the document from editor content.
+
+`DocxSource` retains the admitted compressed package plus immutable atomic body-unit provenance, comment, schema, and limit correspondence outside the editor JSON model. It does not retain expanded ZIP entries or an editor reference. `dispose()` is idempotent. An export that already acquired the source can finish after disposal; later exports report `source-unavailable` and generate a fresh DOCX.
+
+### Import comments
+
+The importer returns comment format facts without writing app comment storage. Each `DocxComment` can include a rich Plate `body` (including inline `@mention` nodes when `MentionPlugin` is installed), an exact `target.range` that addresses the returned document, Word author and date metadata, a durable ID, a parent ID, resolved state, and `w16cex` `reactions`. Import reads all five modern Word comment parts (`word/comments.xml`, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml`, and `word/people.xml`), prefers real UTC `w16cex:dateUtc` over Word's local-time `w:date`, resolves multi-paragraph `w14:paraId` reply chains, decodes native Word `mailto:` comment `@mentions`, and snaps point-anchored or reference-only comments inside non-empty text blocks to the enclosing word or character span.
+
+Use `fromDocxComments(editor, result.comments)` from `platejs/docx` to turn imported Word comments into threads, with their reactions on `message.reactions`. It returns `{ anchors, threads, users, originals, imported, skipped }`. Pass it as `initialComments` of a new editor, `users` to `UserDirectoryProvider`, and `originals` to `toDocxComments`:
+
+```ts
+import { createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
+import { fromDocxComments, importDocx } from "platejs/docx";
+
+export async function openDocxWithComments(file: File) {
+  const imported = await importDocx(file, { plugins: BaseEditorKit });
+  if (!imported.ok) return null;
+
+  return createEditor({
+    initialValue: imported.document,
+    plugins: [
+      ...BaseEditorKit,
+      CommentsPlugin.configure({
+        initialComments: (editor) =>
+          fromDocxComments(editor, imported.comments),
+      }),
+    ],
+  });
+}
+```
+
+### Import tracked revisions
+
+Include `AuthoredPlugin` from `platejs/authored` in `plugins` to keep Word revisions. Supported insertions, deletions, paired moves (`w:moveFromRangeStart`/`w:moveToRangeStart` grouped under one atomic `docx-move-<name>` change ID), table row insertions and deletions (`w:trPr/w:ins` and `w:trPr/w:del`, including multiple row revisions in one table and non-crossing rows in merged tables), whole-column insertions and deletions (`w:cellIns`, `w:cellDel`, and `w:tblGridChange`), table, row, and cell property revisions (`w:tblPrChange`, `w:trPrChange`, `w:tcPrChange`, and standalone `w:tblGridChange` for cell shading, borders, vertical alignment, row height, table left margin, and column widths), paragraph-mark split/join redlines, and non-hidden `w:rPrChange` or compatible `w:pPrChange` formatting changes become native pending authored changes (`insert`, `delete`, `format`, `split`, `join`). Each standalone change takes its Word revision's ID, as `docx-<id>`, and its author and date. A missing author or an invalid date reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`), and an invalid date imports as time 0.
+
+Without `AuthoredPlugin`, or when the revisions cannot map to the installed schema, the importer flattens them into the proposed document and reports `lossy-content` (failing under the default `lossPolicy: "reject"`, or warning under `lossPolicy: "allow"`).
+
+A file that Plate exported for review also holds Plate's review part. The importer restores only `AuthoredPlugin`-owned record sets and each reviewed block whose Word paragraphs are unchanged since export, verifying that both proposed and accepted visible text match the Word document and rejecting DOCX-dropped properties (such as `locked`) or disallowed link/image URLs. Pass `getAuthor` on `importDocx` when `exportDocx` resolved user IDs to display names: verification checks that `(getAuthor(claimedUserId)?.name.trim() || claimedUserId)` matches the visible Word `w:author` name without trusting `word/people.xml`, so Word Desktop `Windows Live` saves keep canonical user IDs while spoofed review claims fail closed. A block whose paragraphs were edited in Word, a package with multiple review parts, or a review part that fails verification falls back to native Word revisions and reports a warning.
+
+### Import list numbering
+
+Numbered and bulleted Word paragraphs become list items, and each item joins the list of its Word numbering definition. Word counts every instance of a definition in one sequence per level. A list therefore continues past other paragraphs and across instances, and lists of different definitions that interleave keep their own numbers. A level restarts after a paragraph at the level its `lvlRestart` names or a shallower one, which by default is the level just above it. An instance's start override resets its level once, at the instance's first paragraph at that level. That item imports with the override as `listRestart`, and the items after it count on from it, so an inserted item renumbers the rest the way Word does. Each item's `listLevels` hold its definition's level starts, `lvlRestart` rules and level text, with its instance's format and level text overrides applied. Word ignores a start or `lvlRestart` inside a level override, and so does the import. A paragraph whose instance shows its level as bullets imports as a bulleted item and does not count.
+
+## Export a DOCX file
+
+`exportDocx` runs directly against either a live editor or a stored `DocumentJSON` with `plugins`. It captures the document and options synchronously before asynchronous serialization. Pass the visible projection explicitly.
+
+```bash
+npm install platejs
+```
+
+For editable Word equations, install `katex`, import `katex` from `'katex'`, and pass `renderMathML: katex.renderToString` to `exportDocx`. Without a converter, Word equations contain the original TeX.
+
+```tsx title="components/editor/export-docx.tsx"
+import { exportDocx } from "platejs/docx";
+import { createEditor } from "platejs";
+import { BaseEditorKit } from "@/components/editor/plugins-static";
+import { DOCX_EXPORT_STYLES } from "@/components/editor/docx-export";
+
+const editor = createEditor({ plugins: BaseEditorKit });
+
+export async function downloadEditorDocx() {
+  const result = await exportDocx(editor, {
+    orientation: "portrait",
+    projection: "proposed",
+    styles: DOCX_EXPORT_STYLES,
+    title: "Document",
+  });
+
+  if (!result.ok) return result.diagnostics;
+
+  const url = URL.createObjectURL(result.blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "document.docx";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+
+  return result.diagnostics;
+}
+```
+
+On the server or in a worker, pass a stored `DocumentJSON` with `plugins` (and optional `schema`) to compile DOCX output without activating an editor runtime or plugins:
+
+```ts title="app/api/export-docx/route.ts"
+import type { DocumentJSON } from "platejs";
+import { exportDocx } from "platejs/docx";
+import { BaseEditorKit } from "@/components/editor/plugins-static";
+
+export async function exportStoredDocx(document: DocumentJSON) {
+  return exportDocx(document, {
+    plugins: BaseEditorKit,
+    projection: "accepted",
+  });
+}
+```
+
+In detached mode, `formats.docx.encode` receives `readPlugin()` returning `undefined` and skips live editor decoration sources (such as code-block syntax highlight decorations).
+
+Choose `accepted` to omit pending changes, `proposed` to apply them, or `review` to write Word tracked-change markup. Accepted and proposed exports warn about the pending changes they decided.
+
+To produce a clean external copy without comments, pending suggestions, review XML parts, or retained source packages, pass `projection: 'accepted'` and omit both `comments` and `source`. In the copied `ExportToolbarButton`, turn off **Include comments & changes** to export this copy.
+
+A review file contains what Word displays: text, comments, and tracked revisions with their authors. It also stores each main-root top-level block that holds a pending change, with the document's review records, in a custom XML part, and binds each block to its Word paragraphs with a bookmark when that block compiles once on its own without sharing an enclosing table or container with a foreign root or another main block (blocks that cannot bind safely fall back to Word tracked revisions). Importing the file restores the bound blocks Word left unchanged, as [Import tracked revisions](#import-tracked-revisions) describes. Named roots emitted by a plugin's `formats.docx` encoder (using `contentRoot(slot)` and `encodeBlocks`) export their text, comments, and tracked revisions to Word, while unrendered named roots and document metadata are omitted. To keep named roots and document metadata intact for round-trip, save `valueOf(editor)` as JSON beside the file, as [Serializing](/docs/serializing) describes.
+
+### Define DOCX mappings
+
+Plugins own their Word export and import through `docxRule(key, codec)` from `platejs` inside `definePlugin({ build })`. Declare `{ encode }` to emit typed OOXML blocks, inlines, run marks, or block properties, `{ decode }` (with `node` for elements or `mark` for marks) to read WordprocessingML IR back into Plate nodes, or `{ dropped }` when a plugin has no native Word form:
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const BadgePlugin = definePlugin({
+  key: 'badge',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: { label: { kind: 'string', required: true } },
+          void: true,
+        },
+      },
+      'badge'
+    ),
+  ],
+});
+
+const LockPlugin = definePlugin({
+  key: 'lock',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          locked: { kind: 'boolean' },
+        },
+      },
+      'lock'
+    ),
+  ],
+});
+```
+
+- Element plugins declare `{ encode }` returning block or inline OOXML fragments (`encodeBlocks`/`encodeInlines`), or `{ dropped, text }` to write `text({ node })` as fallback text with a warning.
+- Mark plugins declare `{ encode }` returning `DocxRunMarks | null`, or `{ dropped }`.
+- Element-property plugins declare `{ encode, property? }` returning `DocxBlockProps | null`, or `{ dropped, property? }`. Pass `property` when a plugin owns multiple element properties without a primary key, or pass a non-empty tuple of mappings.
+- Duplicate DOCX declarations for the same element, mark, or `(plugin, property)` throw.
+- `exportDocx` emits one `property-dropped` warning per dropped mapping, counting matches across the main body, emitted named roots, and anchored comment bodies.
+
+### Content loss
+
+`exportDocx` rejects lossy content drops by default. Every policy-judged diagnostic (`lossy-content`, `resource-omitted`, `unsupported-content`, and `schema-repair`) declares `impact: "lossy" | "lossless"`. When an image cannot be embedded with `impact: "lossy"`, a supplied comment has no representable range, or an element or mark plugin has no `formats.docx` mapping, the result is `ok: false` with the loss as an error diagnostic. Set `lossPolicy: "allow"` to download the file and receive the same loss as warnings:
+
+```tsx
+import type { DocxComment } from "platejs/docx";
+
+export async function exportAllowingLoss(comments: readonly DocxComment[]) {
+  return exportDocx(editor, {
+    comments,
+    lossPolicy: "allow",
+    projection: "review",
+  });
+}
+```
+
+Unrendered named roots (stored roots not emitted by any `formats.docx` encoder), document metadata, removed link destinations, and other properties DOCX cannot represent are warnings under both policies. Named roots emitted through `contentRoot(slot)` export without a `named-root` warning. An `accepted` export omits a comment whose annotated content that projection excludes, and reports a warning, as Word does when the annotated suggestion is rejected.
+
+A `review` export writes clean table row insertions and deletions as native `<w:trPr><w:ins/>` and `<w:trPr><w:del/>` revisions (including multiple row changes in one table and non-crossing rows in merged tables), contiguous whole-column insertions and deletions as `<w:tcPr><w:cellIns/>` or `<w:cellDel/>` with `<w:tblGridChange>`, and supported table, row, and cell property changes (`columnWidths`, `marginLeft`, `height`, `backgroundColor`, `borders`, and `verticalAlign`) as `<w:tblPrChange>`, `<w:tblGridChange>`, `<w:trPrChange>`, and `<w:tcPrChange>`. A table holding an irregular single-cell change, a row change crossing a vertical merge boundary, a `w:cellMerge` revision, nested table-insertion rows, two distinct changes competing for one node's property-change element, or an unsupported table format property reports a `lossy-content` diagnostic with the table's path, including when `source` would otherwise return the retained file unchanged. Default `lossPolicy: "reject"` refuses the export (`ok: false`), and `lossPolicy: "allow"` exports with the warning.
+
+A heading, list, table or other block inside a blockquote exports in its place but outside the quote. A blockquote inside a blockquote merges into the outer quote. Two blockquotes in a row come back from Word as one quote when the first ends and the second starts with a paragraph that is not a list item. Each case reports a `quote-structure` warning under both policies.
+
+### Lists
+
+Each Plate list becomes one Word list. Its `listLevels` give the list's level starts, `lvlRestart` rules and level text. An item with `listRestart`, or one whose number Word would not reach, gets a numbering instance of its own that overrides that level's start, as Word's Restart Numbering writes it. The items after it count on from it in the list's own instance. Word and a re-import then show the numbers the editor shows, and the restart stays on that item. Past 9,007,199,254,740,991, the largest whole number JavaScript counts exactly, an item can continue its Word list where it should restart, so Word can show a number one higher than the editor shows. Word draws one marker style per list level, so an item whose `listStyle` differs from the first item at its level keeps that first style and reports a `list-marker` warning under both policies. A Word list level is numbered or unordered, as its first item is, and the exporter writes one set of level rules per list. Bullets and to-dos share unordered levels, and every to-do takes the document's shared to-do numbering. A numbered item at an unordered level, or the reverse, is therefore not part of its list in Word, and an item whose `listLevels` differ from its list's first item takes that item's rules. A kind split reports a `list-structure` warning, and so does a numbered or task item whose `listLevels` differ from its list's first numbered or task item; `lossPolicy: 'reject'` fails the export. A bullet without `listId`, as Markdown and AI output write it, stays out of the kind check, because a Markdown bullet list never shares a list with a numbered one. Word has no start that applies only when an item opens its level, and it takes each level's start from the list's first item, 1 by default. A numbered or task item whose `listStart` differs from the start its list's first numbered or task item gives that level exports its shown number and reports a `list-start` warning under both policies. Bullets take no part in the level-rule and start checks, so a bullet that leads its list gives Word its level rules and starts without a warning.
+
+A block the list plugin targets, such as a heading, blockquote, image, toggle or code block, can be a list item, and export reads its item from the document. The block's first Word paragraph carries the item's marker and counts once in its list. Each later paragraph the block writes, such as an image caption, a toggle body or the second paragraph of a blockquote, sits at the item's text indent with no marker. A heading keeps its heading style and bookmark, and a blockquote or toggle keeps its own style on every paragraph. A listed blockquote that starts with a table writes its number on an empty paragraph above the table, and a listed block that writes no paragraph keeps its number on an empty paragraph. A listed blockquote gets the same `quote-structure` warnings as a plain one. An image in a list item fits the item's text width. A table cell exports its blocks as the body does, and a nested table and its images fit the cell that holds them, less the cell's padding.
+
+### Links and images
+
+Export writes a link destination only when it is absolute and meets the navigation floor, such as `https:` or `mailto:`. It writes bookmark links such as `#introduction` as Word anchors. An unsafe destination, or a relative link that has no document base in a Word file, keeps its text without the destination and warns under both policies; removing a script-capable destination such as `javascript:` reports `impact: "lossless"`, while a relative or non-script disallowed destination reports `impact: "lossy"`.
+
+Images are embedded as PNG, JPEG, GIF, or BMP. Set `allowRemoteImages: true` to fetch public HTTP(S) images on standard ports (80/443) during export, with per-hop redirect validation, DNS IP pinning in Node runtimes, a 15 s total timeout, and a 5 MiB per-image cap. Private, loopback, link-local, single-label, userinfo, and non-standard-port destinations are omitted; browser exports also omit redirecting image URLs because `redirect: 'manual'` hides cross-origin `Location` targets, and non-Node server runtimes cannot perform in-process DNS pinning. These images are omitted with `resource-omitted` and leave their alt text:
+
+- an image with an unsafe, relative, or blob source (a script URL such as `javascript:` or `vbscript:` whose alt text or `<figcaption>` survives reports `impact: "lossless"` and warns under both policies; a script URL with no surviving alt text or caption, or any relative, blob, or other disallowed scheme, reports `impact: "lossy"`);
+- a remote image when `allowRemoteImages` is off (`impact: "lossy"`);
+- an image that cannot be fetched (`impact: "lossy"`);
+- an image in any other format (`impact: "lossy"`).
+
+Before returning a generated file, export checks the written package against the same passive vocabulary that retained sources use. Output outside it is withheld with an `invalid-package` error. An unchanged source-aware export returns the retained file, which passed the same check when it was imported.
+
+### Source-aware export
+
+With a valid `source`, an unchanged `review` export returns the admitted file byte for byte. Exact reuse requires the same compiled schema, an unchanged review document, unchanged resolved `getAuthor` display names, unchanged or omitted comments, no `title`, `margins`, `orientation`, `pageSize`, `styles`, `fontFamily`, enabled `lineNumbers`, or active `watermark` option, and no `pageNumber: true`.
+
+When the document, comments, projection, or layout options change on a Transitional `source` without an explicit `styles` or `fontFamily` override, `exportDocx` runs atomic OOXML envelope patching instead of discarding untouched Word markup:
+
+- unchanged body units matched by imported element ID splice verbatim into the preserved `<w:document>` root, keeping custom XML namespaces, `mc:Ignorable`, untouched fields, content controls, and XML-only charts/diagrams intact;
+- modified single-paragraph clauses whose paragraph-level Plate properties did not change patch in place inside the source `<w:p>`, preserving custom `w:pStyle`, legal `w:numPr`, shading, borders, and inline `<w:sectPr>` breaks;
+- untouched `styles.xml`, `theme1.xml`, `numbering.xml`, `settings.xml`, `fontTable.xml`, `webSettings.xml`, and `stylesWithEffects.xml` stay intact, with new styles, numbering definitions, and fonts merged additively and all generated IDs seeded above the source maximum;
+- section-scoped headers and footers across multiple sections, per-ID filtered `word/endnotes.xml` (keeping only notes referenced by surviving blocks), and `docProps/custom.xml` entries whose linked bookmarks survived are retained via transitive `.rels` reachability GC;
+- explicit `pageSize`, `margins`, `orientation`, and `pageNumber: true` patch cleanly onto preserved `<w:sectPr>` elements and footers;
+- `docProps/core.xml` always regenerates on edit so source author metadata never leaks, and non-review (`accepted` / `proposed`) exports strip revisions and hidden text (`w:vanish`) from preserved stories and refuse to splice raw hidden-text or revision-bearing units;
+- `customXml/item1.xml` review fingerprints compute last over the final merged package.
+
+Strict Open XML sources support exact byte reuse when unchanged and regenerate Transitional OOXML when edited. Passing explicit `styles` or `fontFamily` overrides source styling and falls back to generated styling with safe single-section header/footer and custom-property preservation. Diagnostics report why the source was rewritten and identify each omitted source part.
+
+When regeneration or patching runs, omitted `comments` means that no comments are generated. Pass the current app-owned comment set explicitly to retain comments after an edit. Imported comment ranges are not relocated automatically.
+
+### Export comments
+
+Pass comments whose ranges address the editor's stored document, the value `valueOf(editor)` returns. Export maps those ranges into accepted or proposed output before compiling. Use `toDocxComments(editor, { getAuthor, originals, projection })` from `platejs/docx` to convert live `CommentsPlugin` threads into `DocxComment[]` in stored coordinates:
+
+```tsx
+import {
+  type DocxComment,
+  type DocxSource,
+  exportDocx,
+  toDocxComments,
+} from "platejs/docx";
+
+export async function exportReviewDocx(
+  users: Readonly<Record<string, { name: string; initials?: string }>>,
+  importedOriginals: ReadonlyMap<string, DocxComment>,
+  importedSource: DocxSource | null
+) {
+  const { comments, omittedCount } = toDocxComments(editor, {
+    getAuthor: (userId) => ({ name: users[userId]?.name ?? userId }),
+    originals: importedOriginals,
+    projection: "review",
+  });
+
+  const result = await exportDocx(editor, {
+    comments,
+    getAuthor: (userId) => users[userId],
+    projection: "review",
+    source: importedSource ?? undefined,
+  });
+
+  return { omittedCount, result };
+}
+```
+
+Pass the same `getAuthor` callback to `toDocxComments`, `exportDocx`, and `importDocx` returning `{ name: string; initials?: string }`. `exportDocx` resolves each tracked-change author ID synchronously once before async serialization, writes human display names to `w:author` and deduplicated MS-DOCX `word/people.xml`, falls back to the raw user ID when `getAuthor` returns null or a blank name, and emits a `revision-author` warning when two distinct user IDs resolve to the same display name.
+
+`toDocxComments` exports attached range threads and, for the `review` projection, pending suggestion threads (`type: 'change'`). Passing `originals` preserves original Word IDs, authors, timestamps, unresolved `resolved: null` state, and array order so unchanged exports keep exact `source` reuse, while a reopened Word comment exports with `resolved: false`.
+
+The same `formats.docx` compiler handles the main document, editable `header:*`/`footer:*` story roots, and rich comment bodies. When comments are present, export writes all five modern Word comment parts (`word/comments.xml` with `CommentText`, `CommentReference`, `<w:annotationRef/>`, and native `mailto:` hyperlinks for comment `@mention` nodes, `word/commentsExtended.xml`, `word/commentsIds.xml`, `word/commentsExtensible.xml` with UTC `w16cex:dateUtc` and `w16cex` comment reactions, and `word/people.xml` for comment and revision authors) using official MS-DOCX relationship URIs and content types. Comments may target ranges in the main document or in any emitted named root (including `header:*` and `footer:*` stories), and multiple comments sharing one text host preserve their exact ranges. Under the default `lossPolicy`, a comment without a complete range in a single emitted occurrence fails the export; with `lossPolicy: "allow"` the export omits it with a warning.
+
+### Styling
+
+First-party plugins compile directly to OOXML through their `formats.docx` mappings. When `styles` is omitted, `exportDocx` writes neutral Word defaults with no app-specific colors or fonts beyond each node's own values, such as a callout's color.
+
+Pass a typed `DocxExportStyles` object through `styles` to control Word typography, spacing, borders, and fills for `body`, `headings` (`1` through `6`), `blockquote`, `callout`, `code`, `codeBlock` (including `syntax` token styles matching `CodeHighlightPlugin` highlight classes), `highlight`, `hr`, `keyboard`, `link`, `placeholder` (`equation` and `toc`), `script`, `table` (`borderColor`, `cell`, `cellPaddingPt`, and `header`), and `taskChecked`. `DOCX_EXPORT_STYLES` is the copied registry preset.
+
+`styles.body.run.fontFamily` sets the body font when provided; otherwise `options.fontFamily` applies, falling back to `Times New Roman`.
+
+What `styles` adds to a run, such as a heading's size or a header cell's bold, exports as a Word character style named `Plate Look`. Runs that need a different look get `Plate Look 2`, `Plate Look 3` and so on. Each style leaves out what the paragraph's Word style already sets, because Word turns bold off when two style levels both turn it on. Direct run formatting in the file holds only a node's own marks and style. Paragraph alignment, spacing and line height export as direct paragraph formatting.
+
+Each paragraph of a blockquote takes Word's `Quote` paragraph style, and each code block takes Word's `HTML Preformatted` (`HTMLPreformatted`) paragraph style. Inline code and keyboard text take the `HTML Code`, `HTML Keyboard` and `HTML Code Keyboard` character styles. These styles carry the `blockquote`, `codeBlock`, `code` and `kbd` settings from `styles`. A code or keyboard run gets a numbered copy of its style, such as `HTML Code 2`, when it also sits in a link, when `styles` gives it a look its style lacks, or when both its style and its paragraph style are bold. Import reads these styles and their numbered copies back as blockquotes, code blocks (when the paragraph holds plain code text without links or math), and code and kbd marks. A numbered copy whose name element also declares a namespace prefix named `val` imports as plain text with a warning. A `Plate Look` style adds no mark, so a heading or header cell comes back without a bold mark.
+
+`exportDocx` calls `renderMathML` only for equations and converts the returned MathML to Word math. An equation that uses notation the converter does not cover, such as a matrix, exports its TeX as text inside a Word equation. A to-do list item exports with a ☑ or ☐ list marker from its `checked` value, and import reads a bullet level drawn as ☐, ☑ or ☒ as a task item with its checked state.
+
+<ComponentSource name="docx-export" />
+
+## Format support
+
+| Content                                                            | Behavior                                                                                                    |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Paragraphs, headings, supported marks and properties               | Decode and export directly to OOXML through installed `formats.docx` mappings                               |
+| Lists, links, bookmarks, rows, cells, and spans                    | Preserve supported semantic structure, user `CT_Bookmark` slugs, `TOC \c` caption tables, and paragraph-flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `widowControl`); omit unsupported Word layout details with diagnostics |
+| Footnotes                                                          | Export `footnoteReference` and `footnoteDefinition` nodes to `word/footnotes.xml` and import relationship-resolved footnotes back when footnote plugins are installed; report dropped footnotes when absent |
+| Tracked revisions                                                  | Preserve supported insert, delete, paired move, multi-row (`w:trPr/w:ins`, `w:trPr/w:del`), whole-column (`w:cellIns`, `w:cellDel`, `w:tblGridChange`), table/row/cell property (`w:tblPrChange`, `w:trPrChange`, `w:tcPrChange`), native `format` run/paragraph property, and split/join changes when `plugins` include `AuthoredPlugin`; otherwise flatten with a `lossy-content` warning |
+| Main-body and story comments                                       | Round-trip all five modern Word comment parts (`comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, `people.xml`), preserving rich bodies, `@mentions` (`MentionPlugin`), `w16cex` reactions, ranges (including comments on a place without text and header/footer targets), UTC timestamps, durable IDs, threaded replies, and resolved state |
+| Embedded images during import                                      | Decode bounded internal raster body images (`PNG`, `JPEG`, `GIF`, `BMP`, `WebP`, `AVIF`) through `ImagePlugin` within `maxImageBytes` and `maxTotalImageBytes`; omit external, non-raster, comment, oversized, or unmapped images with `resource-omitted` |
+| Code blocks                                                        | Export with Word's `HTML Preformatted` style and import back into `CodeBlockPlugin` while preserving spaces, line breaks, comments, and tracked revisions |
+| Links and images during export                                     | Write absolute navigation-safe links and PNG, JPEG, GIF, or BMP images; report removed destinations and omitted images |
+| Multi-section layout, headers, footers, and endnotes               | When `PaginationPlugin` (`platejs/pagination`) or `PaginationPlugin` (`platejs/pagination/react`) is installed, `importDocx` and `exportDocx` round-trip multi-section `w:sectPr` page settings (`orientation`, `customSize`, `margins`, `w:cols`, `w:titlePg`, `w:evenAndOddHeaders`) through `layout.page` and decode/compile editable `header:*` and `footer:*` named roots with full tracked changes, comments, and dynamic fields. Without a pagination plugin, non-empty headers, footers, and endnotes report as dropped on import and remain preserved through envelope-patched export |
+| Dynamic Word fields, content controls, XML charts, SmartArt, and drawings | Round-trip allowlisted dynamic Word fields (`PAGE`, `NUMPAGES`, `REF`, `PAGEREF`, `MERGEFIELD`, `DATE`, `SEQ`) and `TOC \c` caption tables as editable nodes when `FieldPlugin` or `@plate/page-chrome` plugins are installed; preserve untouched content controls and passive XML-only charts/diagrams/drawings verbatim during source-aware export. Refuse unsafe instructions (`DDEAUTO`, `INCLUDETEXT`, etc.), embedded `.xlsx` chart workbooks, and active objects under source admission |
+| Plate named roots and metadata                                     | Emitted named roots export text, comments, and tracked revisions without a `named-root` warning (without review-part bookmark round-trip); unrendered named roots and document metadata are omitted with a `lossy-content` warning and kept in authored JSON |
+| Equations                                                          | Export as Word math with `renderMathML`. Keep TeX inside a Word equation if the converter is missing or the notation is unsupported. Import reads Word math into `equation` and `inlineEquation` nodes, with TeX rebuilt from the equation's structure, or into TeX text when those plugins are not installed. A display equation that shares its paragraph with a comment, tracked change or text, or sits in a list item or an indented paragraph, imports inline |
+| Task lists                                                         | Give a to-do item a ☑ or ☐ list marker from its `checked` value; import a bullet level drawn as ☐, ☑ or ☒ as a task item with its checked state |
+| Custom Plate, emoji, and media nodes                               | Export through installed `formats.docx` mappings (`encode` or `{ dropped, text }`); unmapped elements and marks produce `unsupported-content` diagnostics |
+
+## API Reference
+
+### Entrypoints
+
+<ApiReference entrypoint="platejs/docx/paste" runtimeOnly />
+
+<ApiReference entrypoint="platejs/docx" runtimeOnly />
+
+<ApiReference entrypoint="platejs/docx" runtimeOnly />
+
+### Import defaults and `DocxSource`
+
+`importDocx(source, options)` requires `plugins` and accepts `getAuthor`, `blobs` (`DocxBlobSink`), `blobInlineThresholdBytes`, `signal`, `lossPolicy`, partial `limits`, and `retainSource`. Default limits: `maxInputBytes: 32 MiB`, `maxEntries: 1,024`, `maxEntryBytes: 32 MiB`, `maxExpandedBytes: 128 MiB`, `maxImageBytes: 5 MiB`, `maxTotalImageBytes: 20 MiB`, `maxRelationships: 4,096`, `maxRevisions: 2,000`, `maxComments: 5,000`, `maxXmlDepth: 128`, `maxXmlNodes: 500,000`.
+
+Only `importDocx` with literal `retainSource: true` returns a process-local `DocxSource` (call `source.dispose()` when finished). Keep the original file to re-import after reload.
+
+### Export options
+
+`exportDocx(editorOrDocument, options)` requires `projection: 'accepted' | 'proposed' | 'review'` (plus `plugins` when passing a detached `DocumentJSON`). Key optional fields: `schema`, `comments`, `getAuthor`, `allowRemoteImages` (default `false`), `blobs` (`DocxBlobSource`), `fontFamily`, `lineNumbers`, `lossPolicy` (default `'reject'`), `margins`, `orientation`, `pageNumber`, `pageSize`, `signal`, `source`, `styles`, `title`, and `watermark`.
+
+A successful result (`ok: true`) returns `{ blob, diagnostics }` (warnings only); a failed result (`ok: false`) returns error-first `diagnostics` and no `blob`. To put the blocks in another order before the export, such as all document tabs in one file, take the `document` and `comments` of `projectDocxDocument(editor, { comments, projection })`, move them, and pass them to `exportDocx`. See [Authored Changes](/docs/authored-changes) for accepted, proposed, and review projections.
+
+## Pro and Business
+
+<TemplateSpotlight id="docx" />
+
+Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake (`propose` and `direct` redline modes with `lossy-content` diagnostics) and clean audience DOCX exports. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for policy-enforced clean document export and [`plate verify`](/docs/business/verify) CI suites for DOCX redline and leak proofs. See [Pricing](/pricing).

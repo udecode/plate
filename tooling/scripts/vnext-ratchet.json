@@ -1,0 +1,44 @@
+{
+  "maxDynamicImports": {
+    "core": 0,
+    "dom": 0,
+    "react": 0
+  },
+  "maxGzipKiB": {
+    "coreMin": 34.5,
+    "historyLinear": 4,
+    "domMin": 62.5,
+    "reactMinPeer": 65.5,
+    "publicDom": 62.5,
+    "publicReactPeer": 65.5,
+    "editorRootPeer": 67,
+    "platejsReactCreateEditorPeer": 65.5,
+    "platejsReactEditorRootPeer": 67,
+    "platejsReactCustomComponentPeer": 66,
+    "platejsReactListPluginPeer": 84,
+    "platejsReactCommentsPluginPeer": 82,
+    "sync": 77.5,
+    "syncE2ee": 19.5,
+    "e2eeVault": 37.2
+  },
+  "maxLazyChunks": {
+    "coreMin": 0,
+    "historyLinear": 0,
+    "domMin": 0,
+    "reactMinPeer": 0,
+    "publicDom": 0,
+    "publicReactPeer": 0,
+    "editorRootPeer": 0,
+    "platejsReactCreateEditorPeer": 0,
+    "platejsReactEditorRootPeer": 0,
+    "platejsReactCustomComponentPeer": 0,
+    "platejsReactListPluginPeer": 0,
+    "platejsReactCommentsPluginPeer": 0,
+    "sync": 0,
+    "syncE2ee": 0,
+    "e2eeVault": 0
+  },
+  "substrateLoc": 78000,
+  "fullSubstrateLoc": 78000,
+  "totalSrcLoc": 356354
+}

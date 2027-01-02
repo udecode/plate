@@ -1,66 +1,61 @@
 ---
 title: Copilot
-description: AI-powered text completion suggestions.
-docs:
-  - route: https://pro.platejs.org/docs/examples/copilot
-    title: Plus
-  - route: /docs/components/ghost-text
-    title: Ghost Text
+description: Streaming inline AI text completions with rich ghost text.
 ---
 
-<ComponentPreview name="copilot-demo" />
+<ComponentPreview name="copilot-demo" caption="Press Ctrl+Space or type a trailing space to stream inline ghost text, then press Tab to accept." />
+
+Copilot ghost text runs on a session-scoped speculative lane (`SpeculativeLane`), so streaming completions stay out of document updates, undo history, and CRDT sync traffic. Accepting a completion writes the parsed inline nodes the way typing does, landing as plain content in Editing and as a suggested insertion in Suggesting.
 
 <PackageInfo>
 
 ## Features
 
-- Renders ghost text suggestions as you type
+- Streams inline Markdown completions and renders rich ghost text (marks, links, inline math, dates, and mentions)
 - Two trigger modes:
-  - Shortcut (e.g. `Ctrl+Space`). Press again for alternative suggestions.
-  - Debounce mode: automatically triggers after a space at paragraph ends
-- Accept suggestions with Tab or word-by-word with `Cmd+→`
-- Built-in support for Vercel AI SDK completion API
+  - Shortcut (`Ctrl+Space`). Press again to request a fresh completion.
+  - Debounce mode: triggers automatically after a trailing space at the end of a block
+- Accept the full completion with `Tab`, accept word by word (keeping inline voids and links atomic) with `Cmd+→`, or type ahead with matching marks
+- Visibility-filtered Fill-In-the-Middle (`<prefix>` and `<suffix>`) prompt context that skips hidden blocks, locked blocks, and code blocks
+- Streaming AI SDK route where an empty 200 stream means no completion
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add Copilot functionality is with the `CopilotKit`, which includes pre-configured `CopilotPlugin` along with `MarkdownKit` and their [Plate UI](/docs/installation/plate-ui) components.
+The fastest way to add Copilot is with `CopilotKit`, which includes a configured `CopilotPlugin`, visibility filtering via `aiVisibilityLens`, its Markdown dependency, and the [Plate UI](/docs/installation/plate-ui) `GhostText` component.
 
-<ComponentSource name="copilot-kit" />
+<ComponentSource name="copilot" />
 
-- [`GhostText`](/docs/components/ghost-text): Renders the ghost text suggestions.
+- [`GhostText`](#components): Renders parsed inline ghost nodes after the caret without interfering with editable DOM nodes.
 
-### Add Kit
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { CopilotKit } from '@/components/editor/plugins/copilot-kit';
+import { createEditor } from 'platejs';
+import { CopilotKit } from '@/components/editor/copilot';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...CopilotKit,
-    // Place tab-using plugins after CopilotKit to avoid conflicts
-    // IndentPlugin,
-    // TabbablePlugin,
   ],
 });
 ```
 
-**Tab Key Handling**: The Copilot plugin uses the Tab key to accept suggestions. To avoid conflicts with other plugins that use Tab (like `IndentPlugin` or `TabbablePlugin`), ensure `CopilotKit` is placed before them in your plugin configuration.
+`Tab` accepts a visible completion before indentation or table navigation. Without a completion, `Tab` keeps its normal editor behavior.
 
-### Add API Route
+### Add API route
 
-Copilot requires a server-side API endpoint to communicate with the AI model. Add the pre-configured Copilot API route:
+Copilot requires a server-side streaming endpoint to call the AI model. Add the pre-configured Copilot API route:
 
 <ComponentSource name="copilot-api" />
 
-### Configure Credentials
+### Configure credentials
 
 For bring-your-own-key (BYOK) usage, enter your AI Gateway key in the editor settings or pass it as `apiKey` in `completeOptions.body`. The browser sends the caller's own key to the API route, which uses it for that request.
 
@@ -68,426 +63,496 @@ For a shared application credential, authenticate and authorize each request, en
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/ai @platejs/markdown
+npm install platejs entities
 ```
 
-### Add Plugins
+Install `ai` and `@ai-sdk/gateway` when copying the server completion route.
+
+### Add plugins
 
 ```tsx
-import { CopilotPlugin } from '@platejs/ai/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import { createPlateEditor } from 'platejs/react';
+import { CopilotPlugin } from 'platejs/ai/react';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    MarkdownPlugin,
-    CopilotPlugin,
-    // Place tab-using plugins after CopilotPlugin to avoid conflicts
-    // IndentPlugin,
-    // TabbablePlugin,
+    CopilotPlugin.configure({
+      completeOptions: { api: '/api/ai/copilot' },
+      lens: 'allow-all',
+    }),
   ],
 });
 ```
 
-- `MarkdownPlugin`: Required for serializing editor content to send as a prompt.
-- `CopilotPlugin`: Enables AI-powered text completion.
+- `CopilotPlugin`: Manages inline ghost-text state, streaming inline Markdown parsing, word-by-word acceptance, type-ahead, and cancellation.
 
-**Tab Key Handling**: The Copilot plugin uses the Tab key to accept suggestions. To avoid conflicts with other plugins that use Tab (like `IndentPlugin` or `TabbablePlugin`), ensure `CopilotPlugin` is placed before them in your plugin configuration.
+`Tab` accepts a visible completion before indentation or table navigation. Without a completion, `Tab` keeps its normal editor behavior.
 
-### Configure Plugins
+### Configure plugins
 
 ```tsx
-import { CopilotPlugin } from '@platejs/ai/react';
-import { serializeMd, stripMarkdown } from '@platejs/markdown';
-import { GhostText } from '@/components/ui/ghost-text';
+import { CopilotPlugin } from 'platejs/ai/react';
+import { aiVisibilityLens } from '@/components/editor/ai-models';
+import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
   // ...otherPlugins,
-  MarkdownPlugin.configure({
-    options: {
-      remarkPlugins: [remarkMath, remarkGfm, remarkMdx],
+  CopilotPlugin.configure({
+    completeOptions: {
+      api: '/api/ai/copilot',
     },
+    debounceDelay: 500,
+    lens: aiVisibilityLens,
+    renderGhostText: GhostText,
   }),
-  CopilotPlugin.configure(({ api }) => ({
-    options: {
-      completeOptions: {
-        api: '/api/ai/copilot',
-        onError: () => {
-          // Mock the API response. Remove when you implement the route /api/ai/copilot
-          api.copilot.setBlockSuggestion({
-            text: stripMarkdown('This is a mock suggestion.'),
-          });
-        },
-        onFinish: (_, completion) => {
-          if (completion === '0') return;
-
-          api.copilot.setBlockSuggestion({
-            text: stripMarkdown(completion),
-          });
-        },
-      },
-      debounceDelay: 500,
-      renderGhostText: GhostText,
-    },
-    shortcuts: {
-      accept: { keys: 'tab' },
-      acceptNextWord: { keys: 'mod+right' },
-      reject: { keys: 'escape' },
-      triggerSuggestion: { keys: 'ctrl+space' },
-    },
-  })),
 ];
 ```
 
-- `completeOptions`: Configures the Vercel AI SDK `useCompletion` hook.
-  - `api`: The endpoint for your AI completion route.
-  - `onError`: A callback for handling errors (used for mocking during development).
-  - `onFinish`: A callback to handle the completed suggestion. Here, it sets the suggestion in the editor.
-- `debounceDelay`: The delay in milliseconds for auto-triggering suggestions after the user stops typing.
-- `renderGhostText`: The React component used to display the suggestion inline.
-- `shortcuts`: Defines keyboard shortcuts for interacting with Copilot suggestions.
+- `completeOptions`: Configures the completion transport, either an HTTP endpoint (`api`) or an in-process callback (`complete`).
+  - `api`: Endpoint for your HTTP AI completion route. Mutually exclusive with `complete`.
+  - `body`: Static extra JSON fields or a `() => Record<string, unknown>` callback evaluated on each HTTP request (such as reading `getAIConfig()`).
+  - `complete`: Direct in-process completion callback `({ editor, prompt, signal }) => string | AsyncIterable<string> | Promise<...> | null | undefined` for local models, browser AI APIs, or custom providers without a synthetic `fetch` shim. Mutually exclusive with `api`.
+  - `onError`: Handles a current request failure.
+  - `onFinish`: Runs after a completion finishes. An empty HTTP 200 stream or a `null`/`undefined`/`''` callback return ends cleanly with no completion and no error.
+- `debounceDelay`: Delay in milliseconds for auto-triggering suggestions after typing stops.
+- `lens`: Required visibility lens (`AIVisibilityLens`) applied to every block read by the default FIM `getPrompt`.
+- `renderGhostText`: React component that renders `suggestionNodes` inline after the caret.
 
-### Add API Route
+The plugin cancels pending requests on full `accept`, `reject`, `stop`, cursor movement, blur, readonly transitions, and view teardown. Calling `acceptNextWord` accepts the next confirmed word or atomic inline element while keeping an in-flight stream alive for the remainder. Triggers are suppressed inside code blocks, locked blocks, active IME composition, and while `AIPlugin` is installed with `isOpen === true` or `status` set to `'streaming'` or `'review'`.
 
-Create an API route handler at `app/api/ai/copilot/route.ts` to process AI requests. This endpoint will receive the prompt from the editor and call the AI model.
+### Add API route
+
+Create an API route handler at `app/api/ai/copilot/route.ts` that streams UTF-8 text chunks from `streamText` and returns non-2xx JSON errors when the provider fails before the first chunk:
+
+<ComponentSource name="copilot-api" />
+
+Pass the caller's key as `apiKey` in `completeOptions.body`.
+
+### System prompt
+
+The system prompt defines the model's continuation rules. Configure `body.system` in `completeOptions`:
+
+```tsx
+CopilotPlugin.configure({
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      system: `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
+
+The prompt wraps text before the cursor in <prefix>...</prefix> and optional following text in <suffix>...</suffix>.
+
+Rules:
+- Continue immediately after the end of <prefix> up to the next punctuation mark (., ,, ;, :, ?, or !).
+- Maintain style, tone, and inline Markdown formatting (bold, italic, inline code, links, inline math) when appropriate.
+- Do not repeat <prefix> or <suffix>, and never output <prefix> or <suffix> tags.
+- CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
+- If no context is provided or no continuation makes sense, return an empty response without explanation.`,
+    },
+  },
+  lens: 'allow-all',
+});
+```
+
+### User prompt
+
+By default, `getPrompt` builds a bounded Fill-In-the-Middle prompt (`<prefix>...</prefix>` plus optional `<suffix>...</suffix>`) from up to 3 preceding and 3 following visible, unlocked, non-code-block sibling blocks in the active root. Override `getPrompt` to customize the serialized context:
+
+```tsx
+import { AuthoredPlugin } from 'platejs/authored';
+import { CopilotPlugin } from 'platejs/ai/react';
+import { serializeMarkdown } from 'platejs/markdown';
+import { type Editor, hasPlugin, blockOf } from 'platejs';
+
+CopilotPlugin.configure({
+  completeOptions: { api: '/api/ai/copilot' },
+  getPrompt: ({ editor }: { editor: Editor }) => {
+    const contextEntry = blockOf(editor);
+
+    if (!contextEntry) return '';
+
+    const result = serializeMarkdown(editor, {
+      document: { children: [contextEntry.node] },
+      lossPolicy: 'allow',
+      ...(hasPlugin(editor, AuthoredPlugin)
+        ? { projection: 'proposed' as const }
+        : {}),
+    });
+
+    if (!result.ok) return '';
+
+    return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
+  },
+  lens: 'allow-all',
+});
+```
+
+</Steps>
+
+## Customization
+
+### Switching AI models
+
+Configure different AI models and providers in your streaming API route:
 
 ```tsx title="app/api/ai/copilot/route.ts"
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createOpenAI } from '@ai-sdk/openai';
+import { streamText } from 'ai';
 import type { NextRequest } from 'next/server';
-
-import { createGateway, generateText } from 'ai';
 import { NextResponse } from 'next/server';
 
 export async function POST(req: NextRequest) {
   const {
     apiKey: key,
-    instructions,
     model = 'gpt-4o-mini',
+    provider = 'openai',
     prompt,
+    system,
   } = await req.json();
-
   const apiKey = typeof key === 'string' ? key.trim() : '';
 
   if (!apiKey) {
-    return NextResponse.json(
-      { error: 'Missing AI Gateway API key.' },
-      { status: 401 }
-    );
+    return NextResponse.json({ error: 'Missing API key.' }, { status: 401 });
   }
 
-  const gateway = createGateway({ apiKey });
+  const aiProvider =
+    provider === 'google'
+      ? createGoogleGenerativeAI({ apiKey })
+      : createOpenAI({ apiKey });
 
-  try {
-    const result = await generateText({
-      abortSignal: req.signal,
-      instructions,
-      maxOutputTokens: 50,
-      model: gateway(`openai/${model}`),
-      prompt,
-      temperature: 0.7,
-    });
-
-    return NextResponse.json(result);
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return NextResponse.json(null, { status: 408 });
-    }
-
-    return NextResponse.json(
-      { error: 'Failed to process AI request' },
-      { status: 500 }
-    );
-  }
-}
-```
-
-Pass the caller's key as `apiKey` in `completeOptions.body`.
-
-### Instructions
-
-Instructions define the AI's role and behavior. Modify the `body.instructions` property in `completeOptions`:
-
-```tsx
-CopilotPlugin.configure(({ api }) => ({
-  options: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        instructions: `You are an advanced AI writing assistant, similar to VSCode Copilot but for general text. Your task is to predict and generate the next part of the text based on the given context.
-
-Rules:
-- Continue the text naturally up to the next punctuation mark (., ,, ;, :, ?, or !).
-- Maintain style and tone. Don't repeat given text.
-- For unclear context, provide the most likely continuation.
-- Handle code snippets, lists, or structured text if needed.
-- Don't include """ in your response.
-- CRITICAL: Always end with a punctuation mark.
-- CRITICAL: Avoid starting a new block. Do not use block formatting like >, #, 1., 2., -, etc. The suggestion should continue in the same block as the context.
-- If no context is provided or you can't generate a continuation, return "0" without explanation.`,
-      },
-      // ... other options
-    },
-    // ... other plugin options
-  },
-})),
-```
-
-### User Prompt
-
-The user prompt (via `getPrompt`) determines what context is sent to the AI. You can customize it to include more context or format it differently:
-
-```tsx
-CopilotPlugin.configure(({ api }) => ({
-  options: {
-    getPrompt: ({ editor }) => {
-        const contextEntry = editor.api.block({ highest: true });
-
-        if (!contextEntry) return '';
-
-        const prompt = serializeMd(editor, {
-          value: [contextEntry[0] as TElement],
-        });
-
-        return `Continue the text up to the next punctuation mark:
-"""
-${prompt}
-"""`;
-      },
-    // ... other options
-  },
-})),
-```
-
-</Steps>
-
-
-
-## Plate Plus
-
-<ComponentPreviewPro name="copilot-pro" />
-
-## Customization
-
-### Switching AI Models
-
-Configure different AI models and providers in your API route:
-
-```tsx title="app/api/ai/copilot/route.ts"
-import { createGateway, generateText } from 'ai';
-import { type NextRequest, NextResponse } from 'next/server';
-
-export async function POST(req: NextRequest) {
-  const {
-    apiKey: key,
-    instructions,
-    model = 'openai/gpt-4o-mini',
-    prompt,
-  } = await req.json();
-
-  const apiKey = typeof key === 'string' ? key.trim() : '';
-
-  if (!apiKey) {
-    return NextResponse.json({ error: 'Missing AI Gateway API key.' }, { status: 401 });
-  }
-
-  const gateway = createGateway({ apiKey });
-
-  const result = await generateText({
-    instructions,
+  const result = streamText({
+    abortSignal: req.signal,
+    instructions: system,
     maxOutputTokens: 50,
-    model: gateway(model),
+    model: aiProvider(model),
+    onError: () => {},
     prompt,
     temperature: 0.7,
   });
 
-  return NextResponse.json(result);
+  const reader = result.stream.getReader();
+  let firstDelta: string | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+    if (value.type === 'error') {
+      await reader.cancel().catch(() => {});
+
+      return NextResponse.json(
+        { error: 'Failed to process AI request' },
+        { status: req.signal.aborted ? 408 : 500 }
+      );
+    }
+    if (value.type === 'text-delta' && value.text.length > 0) {
+      firstDelta = value.text;
+      break;
+    }
+  }
+
+  if (firstDelta === null) {
+    return new Response('', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    });
+  }
+
+  const encoder = new TextEncoder();
+  const initialDelta = firstDelta;
+
+  return new Response(
+    new ReadableStream({
+      cancel: () => reader.cancel(),
+      async pull(controller) {
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            controller.close();
+            return;
+          }
+          if (value.type === 'error') {
+            controller.error(value.error);
+            return;
+          }
+          if (value.type === 'text-delta' && value.text.length > 0) {
+            controller.enqueue(encoder.encode(value.text));
+            return;
+          }
+        }
+      },
+      start(controller) {
+        controller.enqueue(encoder.encode(initialDelta));
+      },
+    }),
+    {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    }
+  );
 }
 ```
 
 Configure the model in your `CopilotPlugin`:
 
 ```tsx
-CopilotPlugin.configure(({ api }) => ({
-  options: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        instructions: 'Continue the current paragraph in the same tone.',
-        model: 'anthropic/claude-3-haiku-20240307',
-      },
+CopilotPlugin.configure({
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      model: 'claude-haiku-4-5',
+      provider: 'anthropic',
+      system: 'Your system prompt here...',
     },
-    // ... other options
   },
-})),
+  lens: 'allow-all',
+});
 ```
 
 For more AI providers and models, see the [Vercel AI SDK documentation](https://sdk.vercel.ai/providers/ai-sdk-providers).
 
-### Custom Trigger Conditions
+### In-process completion callback
+
+For local completion engines, browser-native models, or custom providers that do not call an HTTP route, pass `completeOptions.complete` instead of `api`:
+
+```tsx
+import { CopilotPlugin } from 'platejs/ai/react';
+
+export function createLocalCopilotPlugin(
+  streamLocalModel: (
+    prompt: string,
+    options: { signal: AbortSignal }
+  ) => AsyncIterable<string>
+) {
+  return CopilotPlugin.configure({
+    completeOptions: {
+      complete: async function* ({
+        prompt,
+        signal,
+      }: {
+        prompt: string;
+        signal: AbortSignal;
+      }) {
+        for await (const delta of streamLocalModel(prompt, { signal })) {
+          if (signal.aborted) return;
+          yield delta;
+        }
+      },
+    },
+    lens: 'allow-all',
+  });
+}
+```
+
+`complete` receives `{ editor, prompt, signal }` and accepts a `string`, `AsyncIterable<string>`, `null`, `undefined`, or a `Promise` resolving to any of those. Aborting, rejecting, or hitting a newline cutoff closes an active `AsyncIterable` cleanly via `iterator.return()`.
+
+### Custom trigger conditions
 
 Control when suggestions are automatically triggered:
 
 ```tsx
-CopilotPlugin.configure(({ api }) => ({
-  options: {
-    triggerQuery: ({ editor }) => {
-      // Only trigger in paragraph blocks
-      const block = editor.api.block();
-      if (!block || block[0].type !== 'p') return false;
-      
-      // Standard checks
-      return editor.selection && 
-             !editor.api.isExpanded() && 
-             editor.api.isAtEnd();
-    },
-    autoTriggerQuery: ({ editor }) => {
-      // Custom conditions for auto-triggering
-      const block = editor.api.block();
-      if (!block) return false;
-      
-      const text = editor.api.string(block[0]);
-      
-      // Trigger after question words
-      return /\b(what|how|why|when|where)\s*$/i.test(text);
-    },
-    // ... other options
+import {
+  ParagraphPlugin,
+  type Editor,
+  blockOf,
+  pluginElementType,
+  isCollapsed,
+  rangeOf,
+  selectionOf,
+  textOf,
+} from 'platejs';
+import { CopilotPlugin } from 'platejs/ai/react';
+
+CopilotPlugin.configure({
+  autoTriggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
+
+    if (!block) return false;
+
+    const text = textOf(editor, block.key);
+
+    return /\b(what|how|why|when|where)\s*$/i.test(text);
   },
-})),
+  completeOptions: { api: '/api/ai/copilot' },
+  lens: 'allow-all',
+  triggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
+    const range = rangeOf(selectionOf(editor));
+    if (!block || !range || block.node.type !== pluginElementType(editor, ParagraphPlugin)) return false;
+
+    return isCollapsed(range) && range.focus.pos === block.end;
+  },
+});
 ```
 
-### Security Considerations
+### Security considerations
 
-Implement security best practices for Copilot API:
+Validate prompts and enforce limits in your Copilot API route:
 
 ```tsx title="app/api/ai/copilot/route.ts"
 export async function POST(req: NextRequest) {
-  const { instructions, prompt } = await req.json();
+  const { prompt, system } = await req.json();
 
-  // Validate prompt length
-  if (!prompt || prompt.length > 1000) {
+  if (!prompt || prompt.length > 4000) {
     return NextResponse.json({ error: 'Invalid prompt' }, { status: 400 });
   }
 
-  // Rate limiting (implement with your preferred solution)
-  // await rateLimit(req);
-
-  // Content filtering for sensitive content
-  if (containsSensitiveContent(prompt)) {
-    return NextResponse.json({ error: 'Content filtered' }, { status: 400 });
-  }
-
-  // Process AI request...
+  // Apply per-user authentication and rate limiting before calling your model.
 }
 ```
 
-**Security Guidelines:**
-- **Input Validation**: Limit prompt length and validate content
-- **Rate Limiting**: Prevent abuse with request limits
-- **Content Filtering**: Filter sensitive or inappropriate content
-- **API Key Security**: Never expose API keys client-side
-- **Timeout Handling**: Handle request timeouts gracefully
+- **Input validation**: Bound prompt length and validate request fields.
+- **Visibility filtering**: Configure `lens` on `CopilotPlugin` so sensitive blocks never leave the client.
+- **Rate limiting**: Throttle per-user completion requests on the server.
+- **API key security**: Keep shared provider credentials out of client bundles and request bodies.
+
+## Speculative lanes
+
+`CopilotPlugin` renders streaming completions on a session-scoped speculative lane, so in-flight tokens stay out of document commits, undo history, and sync traffic until accepted. Read active lanes in React with `useSpeculativeLanes` and `useSpeculativeLane` from `platejs/react`:
+
+```tsx title="speculative-overlay.tsx" showLineNumbers
+import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
+
+export function SpeculativeStatus() {
+  const lanes = useSpeculativeLanes();
+  const copilotLane = useSpeculativeLane('copilot');
+
+  return (
+    <span data-lane-count={lanes.length}>
+      {copilotLane ? 'Streaming suggestion' : 'Idle'}
+    </span>
+  );
+}
+```
+
+Key lifecycle contracts:
+
+- **Session-scoped state:** Active lanes stay out of undo history, persisted document records, and CRDT sync oplogs until `lane.promote()` commits. Frozen document views do not expose active lanes.
+- **Logical versus paint snapshots:** `lane.snapshot()` and `lane.subscribe()` reflect revisions immediately, while decoration paint snapshots coalesce through `scheduler` (`'raf'` by default) and pause during IME composition when `deferDuringComposition` is `true`.
+- **Terminal states:** `'aborted'`, `'promoted'`, and `'stale'` are final. Undo does not reopen a stale lane.
+- **Transaction staging:** Pass `{ tx }` to `openSpeculativeLane`, `lane.revise`, `lane.abort`, or `lane.promote` to stage lane transitions onto an active transaction so dry runs (`editor.can`) and refused commits discard them cleanly.
 
 ## Plugins
 
 ### `CopilotPlugin`
 
-Plugin for AI-powered text completion suggestions.
+Plugin for streaming inline AI text completions.
 
-<API name="CopilotPlugin">
-<APIOptions>
-  <APIItem name="autoTriggerQuery" type="(options: { editor: PlateEditor }) => boolean" optional>
-    Additional conditions to auto trigger copilot.
-    - **Default:** Checks:
-      - Block above is not empty
-      - Block above ends with a space
-      - No existing suggestion
-  </APIItem>
-  <APIItem name="completeOptions" type="Partial<CompleteOptions>">
-    AI completion configuration options. See [AI SDK useCompletion Parameters](https://sdk.vercel.ai/docs/reference/ai-sdk-ui/use-completion#parameters).
-  </APIItem>
-  <APIItem name="debounceDelay" type="number" optional>
-    Delay for debouncing auto-triggered suggestions.
-    - **Default:** `0`
-  </APIItem>
-  <APIItem name="getNextWord" type="(options: { text: string }) => { firstWord: string; remainingText: string }" optional>
-    Function to extract the next word from suggestion text.
-  </APIItem>
-  <APIItem name="getPrompt" type="(options: { editor: PlateEditor }) => string" optional>
-    Function to generate the prompt for AI completion.
-    - **Default:** Uses markdown serialization of ancestor node
-  </APIItem>
-  <APIItem name="renderGhostText" type="(() => React.ReactNode) | null" optional>
-    Component to render ghost text suggestions.
-  </APIItem>
-  <APIItem name="triggerQuery" type="(options: { editor: PlateEditor }) => boolean" optional>
-    Conditions to trigger copilot.
-    - **Default:** Checks:
-      - Selection is not expanded
-      - Selection is at block end
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
 
-## Transforms
+- `autoTriggerQuery` (`(options: { editor: Editor }) => boolean` *(optional)*):
 
-### `tf.copilot.accept()`
+  Additional conditions to auto-trigger Copilot on selection change.
+  - **Default:** Checks that no suggestion is active, the current block is not a code block, is non-empty, and ends with a space.
+- `completeOptions` (`CopilotCompleteOptions | null`): Completion transport configuration. Set either an HTTP `api` endpoint or an in-process `complete` callback before triggering a completion.
+- `debounceDelay` (`number` *(optional)*):
 
-Accepts the current suggestion and applies it to the editor content.
+  Delay in milliseconds before debounced triggers run.
+  - **Default:** `0`
+- `lens` (`AIVisibilityLens`):
 
-Default Shortcut: `Tab`
+  Required visibility lens applied to every block read by the default FIM `getPrompt`. Pass `'allow-all'` when nothing in the document is hidden.
+- `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *(optional)*): Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
+- `getPrompt` (`(options: { editor: Editor }) => string` *(optional)*):
 
-### `tf.copilot.acceptNextWord()`
+  Builds the prompt sent to `completeOptions.api` or passed to `completeOptions.complete`.
+  - **Default:** Bounded `<prefix>` and optional `<suffix>` FIM Markdown context over visible, unlocked, non-code-block siblings in the active root.
+- `renderGhostText` (`(() => React.ReactNode) | null` *(optional)*): React component rendered inline after block children when the block holds a suggestion.
+- `suggestionNodes` (`readonly NodeJSON[]`): Parsed inline nodes for the active ghost completion.
+- `suggestionText` (`string | null`): Plain-text summary derived from `suggestionNodes`, or `null` when no suggestion is active.
+- `triggerQuery` (`(options: { editor: Editor }) => boolean` *(optional)*):
 
-Accepts only the next word of the current suggestion, allowing for granular acceptance of suggestions.
+  Conditions required before requesting a completion.
+  - **Default:** Selection is collapsed, at block end, writable, and not inside a code block.
 
-Example Shortcut: `Cmd + →`
+## Updates
 
-## API
+Import standalone Copilot update helpers from `platejs/ai/react`.
 
-### `api.copilot.reject()`
+### `copilotAccept(editor)`
 
-Resets the plugin state to its initial condition:
-Default Shortcut: `Escape`
+Inserts all active `suggestionNodes` in one undoable transaction and aborts any in-flight completion request.
 
-### `api.copilot.triggerSuggestion()`
+Default shortcut: `Tab`
 
-Triggers a new suggestion request. The request may be debounced based on the plugin configuration.
+### `copilotAcceptNextWord(editor)`
 
-Example Shortcut: `Ctrl + Space`
+Inserts the next confirmed word or atomic inline element (`inlineEquation`, `date`, `mention`, `link`) with marks preserved in one undoable transaction while keeping any in-flight stream alive for the remainder.
 
-### `api.copilot.setBlockSuggestion()`
+Example shortcut: `Cmd+→`
 
-Sets suggestion text for a block.
+### `copilotReject(editor)`
 
-<API name="setBlockSuggestion">
-<APIParameters>
-  <APIItem name="options" type="SetBlockSuggestionOptions">
-    Options for setting the block suggestion.
-  </APIItem>
-</APIParameters>
+Clears the active ghost suggestion without writing to undo history and aborts any in-flight completion request.
 
-<APIOptions type="SetBlockSuggestionOptions">
-  <APIItem name="text" type="string">
-    The suggestion text to set.
-  </APIItem>
-  <APIItem name="id" type="string" optional>
-    Target block ID.
-    - **Default:** Current block
-  </APIItem>
-</APIOptions>
-</API>
+Default shortcut: `Escape`
 
-### `api.copilot.stop()`
+### `copilotSetBlockSuggestion(editor, options)`
 
-Stops ongoing suggestion requests and cleans up:
+Parses inline Markdown and sets the ghost suggestion for a writable block without writing to undo history.
 
-- Cancels debounced trigger calls
-- Aborts current API request
-- Resets abort controller
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `options` | `{ key?: NodeKey \| null; text: string }` | Target block key (defaults to the current block) and inline Markdown text to parse into `suggestionNodes`. |
+
+## API Reference
+
+Import standalone Copilot helpers from `platejs/ai/react`.
+
+### `copilotTriggerSuggestion(editor)`
+
+Requests a completion via `completeOptions.api` or `completeOptions.complete` using `getPrompt`, debounced by `debounceDelay`.
+
+Example shortcut: `Ctrl+Space`
+
+### `copilotStop(editor)`
+
+Cancels any debounced trigger, aborts the active completion request, and clears loading state.
+
+### `openSpeculativeLane(editor, options)`
+
+Imported from `platejs`. Opens an anchored ephemeral lane and returns a `SpeculativeLane<T, M>` handle (`snapshot`, `revise`, `promote`, `abort`, `subscribe`).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `at` | `Span \| Point` | Target anchor span or point. Moves with surrounding edits when `onEdit` is `'move'`. |
+| `tail` | `T` | Streaming or speculative payload held in the lane snapshot (`LaneSnapshot<T, M>`). |
+| `id` | `string` | Optional lane ID. Opening a second lane with the same `id` aborts the first. |
+| `meta` | `M` | Caller-owned metadata attached to every snapshot. |
+| `onEdit` | `'move' \| 'abort'` | Behavior when another edit touches the document. Defaults to `'move'`. |
+
+`lane.revise({ tail?, at?, meta? })` updates the proposed payload, anchor span, or metadata. `lane.promote((tx, lane) => result)` commits the lane through a single editor transaction and ends it (leaving it open if the edit is refused). `lane.abort()` closes the lane without mutating the document.
+
+### `useSpeculativeLanes(editor?)`
+
+Imported from `platejs/react`. React hook backed by `useSyncExternalStore` that returns all visible speculative lanes for the active context editor or an explicit `editor`.
+
+### `useSpeculativeLane(id, editor?)`
+
+Imported from `platejs/react`. React hook that returns the speculative lane for `id` on the active context editor or an explicit `editor`, or `null` when absent.
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/copilot
+```
+
+<ComponentProps name="copilot" />
+## Pro and Business
+
+Plate Pro ships the `Plate Space` and `Paper` flagship templates with Copilot wired alongside inline AI editing, real-time sync, and self-host deploy skills (`plate-deploy-cloudflare`, `plate-deploy-vercel`). See [Pricing](/pricing).

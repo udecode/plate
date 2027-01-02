@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-fix-table-section-nesting",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-fix-table-section-nesting.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Move ledger totals into a table footer and accept footer rows in TableElement",
+  "targets": [
+    {
+      "name": "table",
+      "files": [
+        "apps/www/src/registry/components/editor/table-menus.tsx",
+        "apps/www/src/registry/components/editor/table-spec.ts",
+        "apps/www/src/registry/components/editor/table.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-shell.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-fix-table-section-nesting-1",
+      "kind": "behavior",
+      "summary": "Add a `footer` prop to `TableElement` for rows below the document rows.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-fix-table-section-nesting",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-fix-table-section-nesting-2",
+      "kind": "behavior",
+      "summary": "Render ledger totals in `<tfoot>`, below the document rows.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records"],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-fix-table-section-nesting",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

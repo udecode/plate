@@ -1,24 +1,27 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const pluginRulesValue: any = (
+export const pluginRulesValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Plugin Rules</hh2>
+    <hheading level={2}>Plugin Rules</hheading>
     <hp>
       Plugin rules control how blocks respond to Enter, Backspace, selection,
       and normalization.
     </hp>
 
-    <hh3>Break Rules</hh3>
+    <hheading level={3}>Break Rules</hheading>
 
     <hp>
       <htext bold>Heading splitReset:</htext> Press Enter in middle of heading
       to split and reset new block to paragraph.
     </hp>
-    <hh3>Press Enter after "Press" to see splitReset behavior</hh3>
+    <hheading level={3}>
+      Press Enter after "Press" to see splitReset behavior
+    </hheading>
 
     <hp>
       <htext bold>Blockquote containers:</htext> Blockquotes wrap nested blocks
@@ -29,7 +32,7 @@ export const pluginRulesValue: any = (
         Blockquotes are containers now. Split this paragraph or add nested
         blocks inside the quote.
       </hp>
-      <hp indent={1} listStyleType="disc">
+      <hp indent={1} listType="bulleted">
         Quoted list items stay inside the same blockquote container.
       </hp>
       <hblockquote>
@@ -37,28 +40,25 @@ export const pluginRulesValue: any = (
       </hblockquote>
     </hblockquote>
 
-    <hh3>Delete Rules</hh3>
+    <hheading level={3}>Delete Rules</hheading>
 
     <hp>
       <htext bold>Code block reset:</htext> Backspace in empty code block resets
       to paragraph.
     </hp>
-    <hcodeblock lang="javascript">
-      <hcodeline>console.info('Hello world');</hcodeline>
-      <hcodeline>
-        <text />
-      </hcodeline>
+    <hcodeblock language="javascript">
+      console.info('Hello world');{'\n'}
     </hcodeblock>
 
     <hp>
       <htext bold>List items:</htext> Backspace at start removes list
       formatting.
     </hp>
-    <hp indent={1} listStyleType="disc">
+    <hp indent={1} listType="bulleted">
       Press Backspace at start to remove list formatting
     </hp>
 
-    <hh3>Selection Rules</hh3>
+    <hheading level={3}>Selection Rules</hheading>
 
     <hp>
       <htext bold>Hard affinity (code):</htext> Use arrow keys around{' '}
@@ -68,7 +68,7 @@ export const pluginRulesValue: any = (
 
     <hp>
       <htext bold>Directional affinity:</htext> Use arrow keys around{' '}
-      <htext superscript>superscript</htext> text - cursor affinity depends on
+      <htext script="sup">superscript</htext> text - cursor affinity depends on
       movement direction.
     </hp>
 
@@ -77,7 +77,7 @@ export const pluginRulesValue: any = (
       <ha url="https://example.com">this link</ha> to test directional behavior.
     </hp>
 
-    <hh3>Normalize Rules</hh3>
+    <hheading level={3}>Normalize Rules</hheading>
 
     <hp>
       <htext bold>Empty link removal:</htext> Delete all text from{' '}
@@ -85,12 +85,12 @@ export const pluginRulesValue: any = (
       automatically removed.
     </hp>
 
-    <hh3>Merge Rules</hh3>
+    <hheading level={3}>Merge Rules</hheading>
 
     <hp>
       <htext bold>Void elements:</htext>
     </hp>
-    <element type="hr">
+    <element type="horizontalRule">
       <htext />
     </element>
     <hp>
@@ -98,8 +98,14 @@ export const pluginRulesValue: any = (
     </hp>
 
     <hp>
-      <text />
+      <htext bold>Empty heading removal:</htext>
     </hp>
-    <hh2>Backspace at start removes empty paragraph above</hh2>
+    <hheading level={2}>
+      <text />
+    </hheading>
+    <hp>
+      Backspace at start removes the empty heading above and keeps this
+      paragraph.
+    </hp>
   </fragment>
 );

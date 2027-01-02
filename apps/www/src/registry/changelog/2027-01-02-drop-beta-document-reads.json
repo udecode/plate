@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-drop-beta-document-reads",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-drop-beta-document-reads.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "remove",
+  "summary": "Remove support for model ids and agent artifacts that earlier betas stored",
+  "targets": [
+    {
+      "name": "ai-models",
+      "files": ["apps/www/src/registry/components/editor/ai-models.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-io.ts",
+        "apps/www/src/registry/components/editor/agent-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-types.ts",
+        "apps/www/src/registry/components/editor/artifact-chrome-menus.tsx",
+        "apps/www/src/registry/components/editor/artifact-doc-pane.tsx",
+        "apps/www/src/registry/components/editor/artifact-hydration.ts",
+        "apps/www/src/registry/components/editor/artifact-turn-controller.ts",
+        "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-drop-beta-document-reads-models",
+      "kind": "remove",
+      "summary": "Remove the short model ids `claude-sonnet`, `gpt-5` and `gemini-2.5-flash`. They now resolve to the default model.",
+      "details": [],
+      "migrationNotes": [
+        "Replace a stored `claude-sonnet`, `gpt-5` or `gemini-2.5-flash` with its full gateway id, such as `anthropic/claude-sonnet-5.5`."
+      ],
+      "targets": ["ai-models"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-beta-document-reads",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-02-drop-beta-document-reads-artifacts",
+      "kind": "remove",
+      "summary": "Remove support for artifacts with suggestions stored as `authored` marks in the document. `AgentArtifactWorkspaceStatic` no longer takes the `projection` prop, and it renders the document as it is stored.",
+      "details": [],
+      "migrationNotes": [
+        "Delete the `projection` prop wherever you render `AgentArtifactWorkspaceStatic`."
+      ],
+      "targets": ["agent-artifact-workspace"],
+      "source": {
+        "line": 16,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-drop-beta-document-reads",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

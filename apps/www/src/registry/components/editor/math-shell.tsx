@@ -1,0 +1,117 @@
+'use no memo';
+
+import { cn } from 'cn';
+import katex, { type KatexOptions } from 'katex';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+
+export const BLOCK_KATEX_OPTIONS: KatexOptions = {
+  displayMode: true,
+  errorColor: '#cc0000',
+  fleqn: false,
+  leqno: false,
+  output: 'htmlAndMathml',
+  strict: 'warn',
+  throwOnError: false,
+  trust: false,
+};
+
+export const INLINE_KATEX_OPTIONS: KatexOptions = {
+  ...BLOCK_KATEX_OPTIONS,
+  displayMode: false,
+};
+
+export function EquationElementStatic(props: EditorElementProps) {
+  const { element } = props;
+  const latex = typeof element.latex === 'string' ? element.latex : '';
+
+  const html = katex.renderToString(latex, BLOCK_KATEX_OPTIONS);
+
+  return (
+    <EditorElement
+      className="my-1"
+      {...props}
+      data-editor-html-equation="block"
+      data-editor-html-equation-latex={latex}
+    >
+      <div
+        className={cn(
+          'group flex select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 data-[selected=true]:bg-editor-primary/10',
+          latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
+        )}
+      >
+        {latex.length > 0 ? (
+          <span
+            dir="ltr"
+            // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] KaTeX generates this HTML with trust disabled from the adjacent equation source.
+            dangerouslySetInnerHTML={{
+              __html: html,
+            }}
+          />
+        ) : (
+          <div className="flex h-7 w-full items-center gap-2 text-sm whitespace-nowrap text-muted-foreground">
+            <svg
+              aria-hidden="true"
+              className="size-6 text-muted-foreground/80"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              viewBox="0 0 24 24"
+            >
+              <path d="M3 12h3.28a1 1 0 0 1 .948.684l2.298 7.934a.5.5 0 0 0 .96-.044L13.82 4.771A1 1 0 0 1 14.792 4H21" />
+            </svg>
+            <div>Add a TeX equation</div>
+          </div>
+        )}
+      </div>
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export function InlineEquationElementStatic(props: EditorElementProps) {
+  const latex =
+    typeof props.element.latex === 'string' ? props.element.latex : '';
+  const html = katex.renderToString(latex, INLINE_KATEX_OPTIONS);
+
+  return (
+    <EditorElement
+      {...props}
+      as="span"
+      data-editor-html-equation=""
+      data-editor-html-equation-latex={latex}
+      className="inline-block rounded-sm select-none"
+    >
+      <span
+        className={cn(
+          'relative inline-block after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
+          'h-6',
+          latex.length === 0 &&
+            'text-muted-foreground after:bg-muted-foreground/10'
+        )}
+      >
+        <span
+          className={cn(
+            latex.length === 0 && 'hidden',
+            'font-mono leading-none'
+          )}
+          dir="ltr"
+          // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] KaTeX generates this HTML with trust disabled from the adjacent equation source.
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      </span>
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export const BaseMathKit = [
+  InlineEquationPlugin.configure({
+    component: InlineEquationElementStatic,
+  }),
+  EquationPlugin.configure({
+    component: EquationElementStatic,
+  }),
+] as const;

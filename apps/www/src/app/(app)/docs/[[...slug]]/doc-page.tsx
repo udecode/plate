@@ -1,42 +1,52 @@
 import type { PackageInfoType } from '@/hooks/use-package-info';
-import type { RegistryItem } from 'shadcn/schema';
 
-import type { Metadata } from 'next';
 import type { ComponentType } from 'react';
 
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
+import { cacheLife } from 'next/cache';
 import { notFound } from 'next/navigation';
 
 import { DocContent } from '@/app/(app)/docs/[[...slug]]/doc-content';
+import { ComponentProps } from '@/components/api-reference';
+import { Callout } from '@/components/callout';
 import { ComponentInstallation } from '@/components/component-installation';
-import { ComponentPreview } from '@/components/component-preview';
 import { mdxComponents } from '@/components/mdx-components';
 import { MdxProvider } from '@/components/mdx-provider';
-import { siteConfig } from '@/config/site';
-import { absoluteUrl } from '@/lib/absoluteUrl';
-import { getPagerForDoc } from '@/lib/docs-page-tree';
+import { getDocsSidebar, getPagerForDoc } from '@/lib/docs-page-tree';
+import { selectDocsSidebar } from '@/lib/docs-sidebar';
 import { getDocsNavMeta, slugToCategory } from '@/lib/docs-nav-metadata';
-import { getPlateLLMPageMarkdownFromPage } from '@/lib/llm';
 import {
-  getCachedDependencies,
+  getAbsoluteUrl,
+  getPlateLLMPageMarkdownFromPage,
+  getRegistryDocLLMPageMarkdown,
+} from '@/lib/llm';
+import {
   getCachedFileTree,
   getCachedHighlightedFiles,
   getCachedRegistryItem,
 } from '@/lib/registry-cache';
-import { getDocTitle, getRegistryTitle } from '@/lib/registry-utils';
 import { getAllDependencies, getAllFiles } from '@/lib/rehype-utils';
 import { source } from '@/lib/source';
 import { getTableOfContents } from '@/lib/toc';
-import { hrefWithLocale } from '@/lib/withLocale';
-import { registry } from '@/registry/registry';
-import { registryExamples } from '@/registry/registry-examples';
-import { proExamples } from '@/registry/registry-pro';
-import { registryUI } from '@/registry/registry-ui';
 
-export type DocsLocale = 'cn' | 'en';
+import { type DocPageProps, getRegistryFile } from './doc-metadata';
+import {
+  type DocsLocale,
+  getDocsPath,
+  getExampleCode,
+  getRegistryDocs,
+  localizeDocsUrl,
+} from './doc-registry-data';
+
+export {
+  createDocsIndexMetadata,
+  type DocPageProps,
+  generateDocMetadata,
+  generateDocStaticParams,
+} from './doc-metadata';
 
 type PlateDocFrontmatter = {
-  docs?: { route?: string; title?: string }[];
+  docs?: Array<{ route?: string; title?: string }>;
   links?: {
     api?: string;
     doc?: string;
@@ -49,174 +59,47 @@ type LoadableDocData = {
   load?: () => Promise<{ body: ComponentType<any> }>;
 };
 
-export type DocPageProps = {
-  params: Promise<{
-    slug?: string[];
-  }>;
+const packageInfo: PackageInfoType = {
+  gzip: '',
+  name: '',
+  npm: '',
+  source: '',
 };
 
-const registryNames = new Set(registry.items.map((item) => item.name));
-const DEMO_SUFFIX_REGEX = /-demo$/;
+export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
+  const { slug } = await props.params;
+  const doc = source.getPage(slug ?? [], locale) ?? null;
 
-async function getDocFromParams({ params }: DocPageProps, locale: DocsLocale) {
-  const slugParam = (await params).slug;
-
-  return (
-    source.getPage(slugParam ?? [], locale) ??
-    (locale === 'cn' ? source.getPage(slugParam ?? [], 'en') : null) ??
-    null
-  );
-}
-
-function getDocsPath(slug: string[] | undefined, locale: DocsLocale) {
-  const path = slug?.join('/') || '';
-  const base = locale === 'cn' ? '/cn/docs' : '/docs';
-
-  return `${base}${path ? `/${path}` : ''}`;
-}
-
-function localizeDocsUrl(url: string, locale: DocsLocale) {
-  return locale === 'cn' ? hrefWithLocale(url, locale) : url;
-}
-
-function getRegistryStaticParams() {
-  return [
-    ...registryUI.map((item) => ({
-      slug: ['components', item.name],
-    })),
-    ...registryExamples.map((item) => ({
-      slug: ['examples', item.name.replace(DEMO_SUFFIX_REGEX, '')],
-    })),
-  ];
-}
-
-function getRegistryFile({
-  category,
-  slug,
-}: {
-  category: ReturnType<typeof slugToCategory>;
-  slug?: string[];
-}) {
-  const name = slug?.at(-1);
-
-  if (category === 'component') {
-    return {
-      docName: name,
-      file: registryUI.find((item) => item.name === name),
-    };
-  }
-
-  if (category === 'example' && name) {
-    const docName = `${name}-demo`;
-
-    return {
-      docName,
-      file: registryExamples.find((item) => item.name === docName),
-    };
-  }
-
-  return {
-    docName: name,
-    file: undefined,
-  };
-}
-
-export async function generateDocMetadata(
-  props: DocPageProps,
-  locale: DocsLocale
-): Promise<Metadata> {
-  const doc = await getDocFromParams(props, locale);
-  let title: string;
-  let description: string | undefined;
-  let slug: string;
-
-  if (doc) {
-    slug = localizeDocsUrl(doc.url, locale);
-    title = doc.data.title;
-    description = doc.data.description ?? getDocsNavMeta(slug)?.description;
-  } else {
-    const slugParam = (await props.params).slug;
-    const category = slugToCategory(slugParam);
-    const { docName, file } = getRegistryFile({ category, slug: slugParam });
+  if (!doc) {
+    const { docName, file } = getRegistryFile({ slug });
 
     if (!docName || !file) {
-      return {};
+      notFound();
     }
-
-    slug = getDocsPath(slugParam, locale);
-    title = file.title || docName;
-    description = file.description;
   }
 
-  return {
-    description,
-    openGraph: {
-      description,
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(
-            description ?? ''
-          )}`,
-        },
-      ],
-      title,
-      type: 'article',
-      url: absoluteUrl(slug),
-    },
-    title,
-    twitter: {
-      card: 'summary_large_image',
-      creator: '@udecode',
-      description,
-      images: [
-        {
-          url: `/og?title=${encodeURIComponent(title)}&description=${encodeURIComponent(
-            description ?? ''
-          )}`,
-        },
-      ],
-      title,
-    },
-  };
+  return <DocPageContent locale={locale} slug={slug} />;
 }
 
-export function generateDocStaticParams(locale: DocsLocale) {
-  const pages =
-    locale === 'cn'
-      ? [...source.getPages('cn'), ...source.getPages('en')]
-      : source.getPages(locale);
+async function DocPageContent({
+  locale,
+  slug: slugParam,
+}: {
+  locale: DocsLocale;
+  slug?: string[];
+}) {
+  'use cache';
+  cacheLife('max');
 
-  return [
-    ...pages.map((doc) => ({
-      slug: doc.slugs,
-    })),
-    ...getRegistryStaticParams(),
-  ].filter(
-    (value, index, array) =>
-      index ===
-      array.findIndex(
-        (candidate) => candidate.slug.join('/') === value.slug.join('/')
-      )
-  );
-}
-
-export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
-  const params = await props.params;
-  const category = slugToCategory(params.slug);
-
-  const doc = await getDocFromParams(props, locale);
-
-  const packageInfo: PackageInfoType = {
-    gzip: '',
-    name: '',
-    npm: '',
-    source: '',
-  };
+  // Navigation files component pages under Plugins; the page layout needs to
+  // know they hold wide demos.
+  const category =
+    slugParam?.[0] === 'components' ? 'component' : slugToCategory(slugParam);
+  const doc = source.getPage(slugParam ?? [], locale) ?? null;
 
   if (!doc) {
     const { docName, file } = getRegistryFile({
-      category,
-      slug: params.slug,
+      slug: slugParam,
     });
 
     if (!docName || !file) {
@@ -225,71 +108,73 @@ export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
 
     const dependencies = getAllDependencies(docName);
     const files = getAllFiles(docName);
-    const slug = getDocsPath(params.slug, locale);
+    const slug = getDocsPath(slugParam, locale);
     const neighbours = getPagerForDoc({ slug }, locale);
-    const docs = getRegistryDocs({
-      docName,
-      file,
-      files,
-      locale,
-      registryNames,
-    });
+    const docs = getRegistryDocs({ docName, file, files, locale });
     const item = await getCachedRegistryItem(docName, true);
 
     if (!item?.files) {
       notFound();
     }
 
-    const [tree, highlightedFiles, componentExamples] = await Promise.all([
-      getCachedFileTree(item.files),
+    const tree = getCachedFileTree(item.files);
+    const [highlightedFiles, componentExamples] = await Promise.all([
       getCachedHighlightedFiles(item.files as any),
       file.meta?.examples
         ? Promise.all(
-            file.meta.examples.map(
-              async (ex: string) => await getExampleCode(ex)
-            )
+            file.meta.examples.map((name: string) => getExampleCode(name))
           )
         : undefined,
     ]);
 
+    const docUrl = getAbsoluteUrl(slug);
+    const markdown = getRegistryDocLLMPageMarkdown({
+      docUrl,
+      locale,
+      slug: slugParam,
+    });
+
+    const description =
+      file.meta?.description ??
+      file.description ??
+      getDocsNavMeta(slug)?.description;
+
     return (
       <DocContent
-        category={category as any}
+        category={category}
         {...file}
         doc={{
           ...file.meta,
-          docs: docs as any,
+          copyPage: markdown
+            ? { markdown, product: 'plate', url: docUrl }
+            : undefined,
+          description,
+          docs,
+          experimental: getDocsNavMeta(slug)?.experimental,
           slug,
         }}
         neighbours={neighbours}
       >
-        {category === 'component' ? (
-          <ComponentInstallation
-            name={file.name}
-            dependencies={dependencies}
-            examples={componentExamples?.filter(Boolean) as any}
-            highlightedFiles={highlightedFiles}
-            item={item}
-            tree={tree}
-            usage={file.meta?.usage}
-          />
-        ) : (
-          <ComponentPreview
-            name={file.name}
-            dependencies={dependencies}
-            highlightedFiles={highlightedFiles}
-            item={item}
-            tree={tree}
-          />
-        )}
+        <ComponentInstallation
+          name={file.name}
+          dependencies={dependencies}
+          examples={componentExamples}
+          highlightedFiles={highlightedFiles}
+          item={item}
+          tree={tree}
+          usage={file.meta?.usage}
+        />
+        <ComponentProps heading name={file.name} />
       </DocContent>
     );
   }
 
   const raw = await doc.data.getText('raw');
-  const { data: frontmatterData } = frontmatter(raw) as {
-    data: PlateDocFrontmatter;
+  const parsedFrontmatter = frontmatter(raw) as {
+    content: string;
+    data: PlateDocFrontmatter & { title?: string };
   };
+  const frontmatterData = parsedFrontmatter.data;
   const localizedDocUrl = localizeDocsUrl(doc.url, locale);
   const description =
     doc.data.description ?? getDocsNavMeta(localizedDocUrl)?.description;
@@ -304,21 +189,36 @@ export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
     notFound();
   }
 
-  const toc = await getTableOfContents(raw);
+  const toc = await getTableOfContents(parsedFrontmatter.content, {
+    stripped: true,
+  });
   const neighbours = getPagerForDoc({ slug: doc.url }, locale);
-  const docUrl = `https://platejs.org${localizedDocUrl}`;
+  const docUrl = getAbsoluteUrl(localizedDocUrl);
+  const sidebar = getDocsSidebar(locale);
 
   return (
     <DocContent
-      category={category as any}
+      category={category}
       doc={{
         description,
-        copyMarkdown: await getPlateLLMPageMarkdownFromPage({
-          docUrl,
-          page: doc,
-          textKind: 'raw',
-        }),
-        docs: frontmatterData.docs,
+        copyPage: {
+          markdown: await getPlateLLMPageMarkdownFromPage({
+            docUrl,
+            page: doc,
+            rawContent: parsedFrontmatter.content,
+            rawTitle: frontmatterData.title ?? '',
+            textKind: 'raw',
+          }),
+          product:
+            selectDocsSidebar(sidebar, doc.url).nested?.title ??
+            sidebar.main.title,
+          url: docUrl,
+        },
+        docs: frontmatterData.docs?.map((item) => ({
+          ...item,
+          route: item.route && localizeDocsUrl(item.route, locale),
+        })),
+        experimental: getDocsNavMeta(localizedDocUrl)?.experimental,
         links: frontmatterData.links,
         slug: localizedDocUrl,
         sourcePath: doc.path,
@@ -328,150 +228,14 @@ export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
       neighbours={neighbours}
       toc={toc}
     >
+      {locale === 'cn' && !doc.absolutePath?.endsWith('.cn.mdx') && (
+        <Callout className="mt-0 mb-6" data-docs-untranslated="">
+          此页面暂无中文翻译，以下为英文原文。
+        </Callout>
+      )}
       <MdxProvider packageInfo={packageInfo}>
         <MDX components={mdxComponents as any} />
       </MdxProvider>
     </DocContent>
   );
-}
-
-function getRegistryDocs({
-  docName,
-  file,
-  files,
-  locale,
-  registryNames,
-}: {
-  docName: string;
-  file: RegistryItem;
-  files: { name: string }[];
-  locale: DocsLocale;
-  registryNames: Set<string>;
-}) {
-  const usedBy = registryUI.filter(
-    (item) =>
-      item.meta &&
-      Array.isArray(item.meta.examples) &&
-      item.meta.examples.includes(docName)
-  );
-
-  const relatedDocs = [
-    ...files
-      .map((f) => f.name.split('/').pop()?.replace('.tsx', ''))
-      .filter(
-        (fileName): fileName is string =>
-          !!fileName && registryNames.has(fileName) && fileName !== docName
-      )
-      .map((fileName) => {
-        const uiItem = registryUI.find((item) => item.name === fileName);
-
-        if (!uiItem) return null;
-
-        return {
-          route: getDocsPath(
-            [
-              uiItem.type.includes('example') ? 'examples' : 'components',
-              fileName,
-            ],
-            locale
-          ),
-          title: getRegistryTitle(uiItem),
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null),
-    ...usedBy.map((item) => ({
-      route: getDocsPath(
-        [item.type.includes('example') ? 'examples' : 'components', item.name],
-        locale
-      ),
-      title: getRegistryTitle(item),
-    })),
-  ]
-    .filter(Boolean)
-    .filter(
-      (doc, index, self) =>
-        index === self.findIndex((d) => d.route === doc.route)
-    );
-
-  const groups = [...(file.meta?.docs || []), ...relatedDocs].reduce(
-    (acc, doc) => {
-      if (!doc.route) return acc;
-
-      const titledDoc = {
-        ...doc,
-        route: localizeDocsUrl(doc.route, locale),
-        title: getDocTitle(doc),
-      };
-
-      if (doc.route.startsWith(siteConfig.links.platePro)) {
-        acc.external.push(titledDoc as any);
-      } else if (
-        titledDoc.route.startsWith(getDocsPath(['components'], locale))
-      ) {
-        acc.components.push(titledDoc as any);
-      } else if (titledDoc.route.startsWith(getDocsPath(['api'], locale))) {
-        acc.docs.push({
-          ...titledDoc,
-          title: `${titledDoc.title} API`,
-        } as any);
-      } else if (titledDoc.route.startsWith(getDocsPath([], locale))) {
-        acc.docs.push({
-          ...titledDoc,
-          title: `${titledDoc.title} Plugin`,
-        } as any);
-      } else {
-        acc.docs.push(titledDoc as any);
-      }
-
-      return acc;
-    },
-    { components: [], docs: [], external: [] } as Record<
-      string,
-      typeof relatedDocs
-    >
-  );
-
-  const sortDocs = (docs: typeof relatedDocs) =>
-    docs.sort((a: any, b: any) => getDocTitle(a).localeCompare(getDocTitle(b)));
-
-  return [
-    ...sortDocs(groups.docs),
-    ...sortDocs(groups.components),
-    ...sortDocs(groups.external),
-  ];
-}
-
-async function getExampleCode(name?: string) {
-  if (!name) return null;
-  if (name.endsWith('-pro')) {
-    return proExamples.find((ex) => ex.name === name);
-  }
-
-  const example = registryExamples.find((ex) => ex.name === name);
-
-  if (!example) {
-    throw new Error(`Component ${name} not found`);
-  }
-
-  const item = await getCachedRegistryItem(name, true);
-  let highlightedFiles: any = [];
-  let tree: any = null;
-  let dependencies: string[] = [];
-
-  if (item?.files) {
-    [tree, highlightedFiles, dependencies] = await Promise.all([
-      getCachedFileTree(item.files),
-      getCachedHighlightedFiles(item.files),
-      getCachedDependencies(name),
-    ]);
-  }
-
-  return {
-    dependencies,
-    doc: { title: example.title },
-    highlightedFiles,
-    item,
-    name: example.name,
-    tree,
-  };
 }

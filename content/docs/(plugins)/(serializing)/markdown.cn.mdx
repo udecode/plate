@@ -1,1087 +1,746 @@
 ---
 title: Markdown
-description: 将 Plate 内容转换为 Markdown，反之亦然。
-toc: true
+description: 解析和序列化 Markdown 文档、切片（slice）以及行内内容。
 ---
 
----
-title: Markdown
-description: 将 Plate 内容转换为 Markdown 及其逆过程。
-toc: true
----
+Markdown 转换有两个入口：
 
-`@platejs/markdown` 提供了强大的 Plate 内容结构与 Markdown 之间的双向转换能力。
+- 将完整的 Markdown 文件、封闭的插入切片或行内内容解析为 Plate（`parseMarkdown`）。
+- 将符合 schema 的有效 Plate 文档序列化为 Markdown（`serializeMarkdown`）。
 
-<ComponentPreview name="markdown-to-slate-demo" />
+在绑定编辑器的场景下，使用 `MarkdownPlugin` 转换为丰富的 Plate AST。在独立的浏览器、服务器、Worker 和 CLI 工作环境中，使用来自 `platejs/markdown` 的独立函数。若需像 Bear 2 或 Obsidian 那样使用光标显示分隔符的纯文本 Markdown 编辑模式，请使用 [Live Markdown](/docs/live-markdown)（`LiveMarkdownPlugin`）。
 
-<ComponentPreview name="markdown-demo" />
+## 解析 Markdown [#parse-markdown]
 
-<PackageInfo>
-
-## 特性
-
-- **Markdown 转 Plate JSON：** 将 Markdown 字符串转换为 Plate 可编辑格式（`deserialize` 方法）。
-- **Plate JSON 转 Markdown：** 将 Plate 内容重新序列化为 Markdown 字符串（`serialize` 方法）。
-- **默认安全：** 转换过程不使用 `dangerouslySetInnerHTML`，安全可靠。
-- **自定义规则：** 可通过 `rules` 配置自定义特定 Markdown 语法或 Plate 元素的转换方式，支持 MDX。
-- **高度可扩展：** 可通过 `remarkPlugins` 选项集成 [remark 插件](https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins)。
-- **标准兼容：** 支持 CommonMark，支持通过 [`remark-gfm`](https://github.com/remarkjs/remark-gfm) 启用 GFM（GitHub 风格 Markdown 扩展）。
-- **循环序列化：** 通过 MDX 语法保证自定义元素可逆转换。
-
-</PackageInfo>
-
-## 为什么选择 Plate Markdown？
-
-与 `react-markdown` 等库仅将 Markdown 渲染成 React 元素不同，`@platejs/markdown` 深度集成 Plate 体系，带来如下优势：
-
-- **富文本编辑能力：** 支持将 Markdown 转为结构化 Plate 内容，实现高级编辑能力。
-- **所见即所得（WYSIWYG）：** 支持富文本视图编辑，一键回转为 Markdown。
-- **自定义元素与数据支持：** 复杂自定义元素（如提及、嵌入等）可通过 MDX 双向转换。
-- **可扩展性：** 充分利用 Plate 插件系统与 unified/remark 生态的能力。
-
-<Callout type="note">
-  如果你只需将 Markdown 显示为 HTML，无需自定义元素和富编辑，`react-markdown` 可能已足够。但如需 Markdown 导入/导出、富文本及自定义内容，`@platejs/markdown` 则是最佳集成方案。
-</Callout>
-
-## 套件方式使用
-
-<Steps>
-
-### 安装
-
-最快速增加 Markdown 支持的方法是使用 `MarkdownKit`，它已预配置好带必要 remark 插件的 `MarkdownPlugin`，兼容 [Plate UI](/docs/installation/plate-ui)。
-
-<ComponentSource name="markdown-kit" />
-
-### 挂载套件
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownKit } from '@/components/editor/plugins/markdown-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其它插件,
-    ...MarkdownKit,
-  ],
-});
-```
-
-</Steps>
-
-## 手动集成用法
-
-<Steps>
-
-### 安装
-
-```bash
-npm install platejs @platejs/markdown
-```
-
-### 引用插件
-
-```tsx
-import { MarkdownPlugin } from '@platejs/markdown';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其它插件,
-    MarkdownPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-推荐通过 `MarkdownPlugin` 的 configure 方法配置粘贴支持与自定义转换规则。
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin, remarkMention, remarkMdx } from '@platejs/markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其它 Plate 插件
-    MarkdownPlugin.configure({
-      options: {
-        // 通过 remarkPlugins 添加语法扩展（如 GFM、数学、MDX）
-        remarkPlugins: [remarkMath, remarkGfm, remarkMdx, remarkMention],
-        // 如需自定义转换规则可配置 rules
-        rules: {
-          // date: { /* ... 规则对象 ... */ },
-        },
-      },
-    }),
-  ],
-});
-
-// 如需禁用 Markdown 粘贴处理：
-const editorWithoutPaste = createPlateEditor({
-  plugins: [
-    // ...其它 Plate 插件
-    MarkdownPlugin.configure(() => ({ parser: null })),
-  ],
-});
-```
-
-<Callout type="info">
-  如果未用 `configure` 配置 `MarkdownPlugin`，可直接用 `editor.api.markdown.deserialize` 和 `serialize`，但无法享受默认规则和粘贴功能。
-</Callout>
-
-### Markdown 转 Plate（反序列化）
-
-用 `editor.api.markdown.deserialize` 方法将 Markdown 字符串转换为 Plate `Value`（节点数组），常用于设置编辑器初始内容。
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-// ...还需引入其它用于渲染的 Plate 插件
-
-const markdownString = '# Hello, *Plate*!';
-
-const editor = createPlateEditor({
-  plugins: [
-    // 必须包含 MarkdownPlugin
-    MarkdownPlugin,
-    // ...渲染反序列化元素所需的其它插件（如 HeadingPlugin、ItalicPlugin）
-  ],
-  // 初始内容通过反序列化生成
-  value: (editor) =>
-    editor.getApi(MarkdownPlugin).markdown.deserialize(markdownString),
-});
-```
-
-<Callout type="warning" title="插件依赖提醒">
-  你需要在 `plugins` 中包含渲染 Markdown 反序列化结果所需的所有 Plate 插件（例如渲染 `#` 需 `HeadingPlugin`，渲染表格需 `TablePlugin`）。
-</Callout>
-
-### Plate 转 Markdown（序列化）
-
-用 `editor.api.markdown.serialize` 将当前编辑器内容或指定节点数组转回 Markdown 字符串。
-
-**序列化当前编辑器内容：**
-
-```tsx
-// 假设 editor 已有内容
-const markdownOutput = editor.api.markdown.serialize();
-console.info(markdownOutput);
-```
-
-**序列化指定节点数组：**
-
-```tsx
-const specificNodes = [
-  { type: 'p', children: [{ text: '仅序列化这一段。' }] },
-  { type: 'h1', children: [{ text: '以及这个标题。' }] },
-];
-
-// 假设 editor 是你的 Plate 实例
-const partialMarkdownOutput = editor.api.markdown.serialize({
-  value: specificNodes,
-});
-console.info(partialMarkdownOutput);
-```
-
-### 循环序列化：自定义元素（MDX）
-
-核心特性之一是支持无标准 Markdown 语法的自定义 Plate 元素（如下划线、提及等），`@platejs/markdown` 会在序列化时转为 [MDX][github-mdx] 元素，并可无损还原。
-
-**示例：处理自定义 `date` 元素**
-
-**Plate 节点结构：**
+### 已安装的编辑器 [#installed-editor]
 
 ```ts
-{
-  type: 'p',
-  children: [
-    { text: 'Today is ' },
-    { type: 'date', date: '2025-03-31', children: [{ text: '' }] } // 叶节点需有 text
-  ],
-}
-```
-
-**通过 `rules` 配置插件：**
-
-```tsx title="lib/plate-editor.ts"
-import type { MdMdxJsxTextElement } from '@platejs/markdown';
-import { MarkdownPlugin, remarkMdx } from '@platejs/markdown';
-// ... 其它导入
-
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // 键名匹配规则：
-      // 1. Plate 插件的 key 或 type
-      // 2. mdast 节点类型
-      // 3. MDX tag 名
-      date: {
-        // Markdown -> Plate
-        deserialize(mdastNode: MdMdxJsxTextElement, deco, options) {
-          const dateValue = (mdastNode.children?.[0] as any)?.value || '';
-          return {
-            type: 'date', // 你的 Plate 节点类型
-            date: dateValue,
-            children: [{ text: '' }], // 合法 Plate 结构
-          };
-        },
-        // Plate -> Markdown（MDX）
-        serialize: (slateNode): MdMdxJsxTextElement => {
-          return {
-            type: 'mdxJsxTextElement',
-            name: 'date', // MDX 标签名
-            attributes: [], // 可选，如 [{ type: 'mdxJsxAttribute', name: 'date', value: slateNode.date }]
-            children: [{ type: 'text', value: slateNode.date || '1999-01-01' }],
-          };
-        },
-      },
-      // ...其它自定义元素规则
-    },
-    remarkPlugins: [remarkMdx /*, 其它如 remarkGfm 的插件 */],
-  },
-});
-```
-
-**转换流程说明：**
-
-1.  **序列化（Plate → Markdown）：** Plate 的 `date` 节点会转为 `<date>2025-03-31</date>`。
-2.  **反序列化（Markdown → Plate）：** MDX 标签 `<date>2025-03-31</date>` 可还原对应 Plate `date` 节点。
-
-</Steps>
-
-## API 参考
-
-### `MarkdownPlugin`
-
-核心插件配置对象。使用 `MarkdownPlugin.configure({ options: {} })` 可以设置全局的 Markdown 处理选项。
-
-<API name="MarkdownPlugin">
-  <APIOptions>
-    <APIItem name="allowedNodes" type="PlateType | null">
-      白名单方式，指定允许哪些节点类型（包括 Plate 元素类型及 Markdown AST 类型，如 `strong`）。不能与 `disallowedNodes` 一起使用。如果设置，仅处理列表内的类型。默认值：`null`（全部允许）。
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType | null">
-      黑名单方式，指定过滤掉哪些节点类型。不能和 `allowedNodes` 一起使用。默认值：`null`。
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig">
-      使用自定义函数进行更细粒度的节点过滤，该函数会在 `allowedNodes`/`disallowedNodes` 之后应用。- `deserialize?: (mdastNode: any) => boolean`：Markdown → Plate 的过滤，返回 `true` 保留节点。- `serialize?: (slateNode: any) => boolean`：Plate → Markdown 的过滤，返回 `true` 保留节点。默认值：`null`。
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null">
-      自定义 Markdown AST 与 Plate 元素之间的转换规则。详见 [轮转序列化](#round-trip-serialization-with-custom-elements-mdx) 与 [自定义转换规则](#appendix-b-customizing-conversion-rules)。对于 mark/leaf 类型，rule 对象需带上 `mark: true`。默认值：`null`（使用内部 `defaultRules`）。
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]">
-      [remark 插件](https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins)数组
-      （如 `remark-gfm`、`remark-math`、`remark-mdx` 等）。对 Markdown AST (`mdast`) 生效。默认值：`[]`。
-    </APIItem>
-  </APIOptions>
-  <APIAttributes>
-    <APIItem name="parser" type="Parser | null">
-      粘贴内容处理相关配置。设置为 `null` 可禁止 Markdown 粘贴。默认情况下会启用将 `text/plain` 视为 Markdown 粘贴。详见 [PlatePlugin API > parser](/docs/api/core/plate-plugin#parser)。
-    </APIItem>
-  </APIAttributes>
-</API>
-
----
-
-### `api.markdown.deserialize`
-
-将 Markdown 字符串转换为 Plate `Value`（`Descendant[]`）。
-
-<API name="deserialize">
-  <APIParameters>
-    <APIItem name="markdown" type="string">
-      要反序列化的 Markdown 字符串。
-    </APIItem>
-    <APIItem name="options" type="DeserializeMdOptions" optional>
-      本次调用的配置选项，将覆盖插件默认值。
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="DeserializeMdOptions">
-    <APIItem name="allowedNodes" type="PlateType" optional>
-      覆盖插件的 `allowedNodes` 配置。
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType" optional>
-      覆盖插件的 `disallowedNodes` 配置。
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig" optional>
-      覆盖插件的 `allowNode` 配置。
-    </APIItem>
-    <APIItem name="memoize" type="boolean" optional>
-      为顶级 Block 节点添加 `_memo` 属性，记录原始 Markdown，用于如 `PlateStatic` 之类的记忆场景。默认值：`false`。
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null" optional>
-      覆盖插件的 `rules` 配置。
-    </APIItem>
-    <APIItem name="parser" type="ParseMarkdownBlocksOptions" optional>
-      Markdown 块级解析器 (`parseMarkdownBlocks`) 的相关选项，详见下文。
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]" optional>
-      覆盖插件的 `remarkPlugins`。
-    </APIItem>
-    <APIItem name="splitLineBreaks" type="boolean" optional>
-      若设置为 `true`，段落中的单个换行符（`\n`）会被视为段落分隔。默认值：`false`。
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="Descendant[]">返回 Plate 节点数组。</APIReturns>
-</API>
-
----
-
-### `api.markdown.serialize`
-
-将 Plate `Value`（`Descendant[]`）序列化为 Markdown 字符串。
-
-<API name="serialize">
-  <APIParameters>
-    <APIItem name="options" type="SerializeMdOptions" optional>
-      本次调用的序列化选项，覆盖插件默认值。
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="SerializeMdOptions">
-    <APIItem name="value" type="Descendant[]" optional>
-      需要序列化为 Markdown 的 Plate 节点，默认为 `editor.children`。
-    </APIItem>
-    <APIItem name="allowedNodes" type="PlateType" optional>
-      覆盖插件的 `allowedNodes` 配置。
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType" optional>
-      覆盖插件的 `disallowedNodes` 配置。
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig" optional>
-      覆盖插件的 `allowNode` 配置。
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null" optional>
-      覆盖插件的 `rules` 配置。
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]" optional>
-      覆盖插件的 `remarkPlugins`（影响 Markdown 字符串化过程）。
-    </APIItem>
-    <APIItem name="withBlockId" type="boolean" optional>
-      若为 true，序列化时会保留区块 ID，用于如 AI 评论跟踪。会以 `<block id="...">内容</block>` 语法包裹。**默认值**：`false`
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="string">返回 Markdown 字符串。</APIReturns>
-</API>
-
----
-
-### `parseMarkdownBlocks`
-
-工具函数：将 Markdown 字符串切分为块级 token（`deserialize` 内部使用，`memoize` 时也有用）。
-
-<API name="parseMarkdownBlocks">
-  <APIParameters>
-    <APIItem name="markdown" type="string">
-      输入的 Markdown 字符串。
-    </APIItem>
-    <APIItem name="options" type="ParseMarkdownBlocksOptions" optional>
-      解析选项。
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="ParseMarkdownBlocksOptions">
-    <APIItem name="exclude" type="string[]" optional>
-      需要排除的标记类型（如 `'space'`）。默认值：`['space']`。
-    </APIItem>
-    <APIItem name="trim" type="boolean" optional>
-      是否移除输入末尾的空白字符。默认值：`true`。
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="Token[]">
-    返回带原始 Markdown 的标记（Token）对象数组。
-  </APIReturns>
-</API>
-
-## 示例
-
-<Steps>
-
-### 使用 Remark 插件（GFM）
-
-为编辑器增加 GitHub Flavored Markdown（GFM）支持，包括表格、删除线、任务列表和自动链接。
-
-**插件配置：**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import remarkGfm from 'remark-gfm';
-// 导入 GFM 相关 Plate 插件
-import { TablePlugin } from '@platejs/table/react';
-import { TodoListPlugin } from '@platejs/list-classic/react'; // 对应任务列表的 List 插件
-import { StrikethroughPlugin } from '@platejs/basic-nodes/react';
-import { LinkPlugin } from '@platejs/link/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    TablePlugin,
-    TodoListPlugin, // 或你当前使用的任务列表插件
-    StrikethroughPlugin,
-    LinkPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkGfm],
-      },
-    }),
-  ],
-});
-```
-
-**用法示例：**
-
-```tsx
-const markdown = `
-A table:
-
-| a | b |
-| - | - |
-
-~~Strikethrough~~
-
-- [x] Task list item
-
-Visit https://platejs.org
-`;
-
-// 假设 `editor` 是已配置好的 Plate 编辑器实例
-const slateValue = editor.api.markdown.deserialize(markdown);
-// editor.tf.setValue(slateValue); // 可以设置编辑器内容
-
-const markdownOutput = editor.api.markdown.serialize();
-// markdownOutput 将包含 GFM 语法
-```
-
-### 自定义渲染（语法高亮）
-
-本例展示两种方式：一种是自定义渲染组件（适合仅 UI 层变更），另一种是自定义转换规则（适合改变 Plate 数据结构）。
-
-**背景说明：**
-
-- `@platejs/markdown` 会将 Markdown 的代码块（如 \`\`\`js ... \`\`\`）转换为 Plate 的 `code_block` 元素，子元素为 `code_line`。
-- Plate 的 `CodeBlockElement`（通常来自 `@platejs/code-block/react`）负责渲染这一结构。
-- 语法高亮通常在 `CodeBlockElement` 渲染中通过 `lowlight`（由 `CodeBlockPlugin` 提供）实现。详见 [代码块插件文档](/docs/plugins/code-block)。
-
-**方式一：自定义渲染组件（推荐 UI 层改动时使用）**
-
-自定义 `code_block` 插件的渲染组件即可更改代码块的外观。
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor } from 'platejs/react';
 import {
-  CodeBlockPlugin,
-  CodeLinePlugin,
-  CodeSyntaxPlugin,
-} from '@platejs/code-block/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import { MyCustomCodeBlockElement } from './my-custom-code-block'; // 你的自定义组件
+  BoldPlugin,
+  createEditor,
+  HeadingPlugin,
+  ParagraphPlugin,
+  rootsReplace,
+} from 'platejs';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 
-const editor = createPlateEditor({
-  plugins: [
-    CodeBlockPlugin.withComponent(MyCustomCodeBlockElement), // 基础插件 + 自定义渲染
-    CodeLinePlugin.withComponent(MyCustomCodeLineElement),
-    CodeSyntaxPlugin.withComponent(MyCustomCodeSyntaxElement),
-    MarkdownPlugin, // 用于 Markdown 转换
-    // ... 其他插件
-  ],
+const editor = createEditor({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
-// MyCustomCodeBlockElement.tsx 内实现自定义渲染（如用 react-syntax-highlighter），并消费 PlateElement 的 props。
-```
-
-完整用法详见 [代码块插件文档](/docs/plugins/code-block)。
-
-**方式二：自定义转换规则（高级用法 - Plate 数据结构变更）**
-
-如果希望代码块以单独字符串属性存储（非 `code_line` 拆分），可重写 `deserialize` 规则。
-
-```tsx title="lib/plate-editor.ts"
-import { MarkdownPlugin } from '@platejs/markdown';
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // 自定义 mdast 的 'code' 类型反序列化方式
-      code: {
-        deserialize: (mdastNode, deco, options) => {
-          return {
-            type: KEYS.codeBlock, // Plate 的 type
-            lang: mdastNode.lang ?? undefined,
-            rawCode: mdastNode.value || '', // 直接存原始 code 文本
-            children: [{ text: '' }], // Plate 元素必须要有子文本节点
-          };
-        },
-      },
-      // 还需要为 `code_block` 自定义 serialize 规则，将 `rawCode` 转回 mdast 'code' 节点
-      [KEYS.codeBlock]: {
-        serialize: (slateNode, options) => {
-          return {
-            // mdast 'code' 节点
-            type: 'code',
-            lang: slateNode.lang,
-            value: slateNode.rawCode,
-          };
-        },
-      },
-    },
-    // remarkPlugins: [...]
-  },
-});
-
-// 你的自定义渲染组件（MyCustomCodeBlockElement）应读取 `rawCode` 属性
-```
-
-可根据需求选择 UI 层调整（方式一）或底层数据结构调整（方式二）。
-
-### 支持数学（`remark-math`）
-
-支持 TeX 数学语法（如 `$行内$`、`$$块级$$`）。
-
-**插件配置：**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import remarkMath from 'remark-math';
-// Plate 数学渲染相关插件
-import { MathPlugin } from '@platejs/math/react'; // 主 Math 插件
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    MathPlugin, // 渲染块级与行内公式
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMath],
-        // 内置规则已支持 remark-math 产生的 'math' / 'inlineMath' mdast 节点到 Plate 的 'equation' 和 'inline_equation'
-      },
-    }),
-  ],
-});
-```
-
-**用法示例：**
-
-```tsx
-const markdown = `
-Inline math: $E=mc^2$
-
-Block math:
-$$
-\\int_a^b f(x) dx = F(b) - F(a)
-$$
-`;
-
-// 假设 `editor` 为已配置 Plate 编辑器实例
-const slateValue = editor.api.markdown.deserialize(markdown);
-// slateValue 包含 'inline_equation' 及 'equation' 节点
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// 输出 Markdown 字符串包含 $...$ 和 $$...$$ 语法
-```
-
-### Mentions 支持（`remarkMention`）
-
-使用链接语法风格的 mention，兼容多语言和特殊字符，序列化时格式始终如 `[显示文本](mention:id)`。
-
-**插件配置：**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin, remarkMention } from '@platejs/markdown';
-import { MentionPlugin } from '@platejs/mention/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    MentionPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMention],
-      },
-    }),
-  ],
-});
-```
-
-**支持的 Markdown 格式：**
-
-```tsx
-const markdown = `
-Mention: [Alice](mention:alice)
-Mention with spaces: [John Doe](mention:john_doe)
-Full name with ID: [Jane Smith](mention:user_123)
-`;
-
-// 假设 `editor` 是已配置好的 Plate 编辑器
-const slateValue = editor.api.markdown.deserialize(markdown);
-// 自动生成合适值与显示文本的 mention 节点
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// mention 序列化后始终用链接格式: [Alice](mention:alice), [John Doe](mention:john_doe) 等
-```
-
-`remarkMention` 插件采用 **[显示文本](mention:id)** 的链接语法，支持带空格与自定义显示文本。
-
-序列化时所有 mention 都用同一链接风格，以充分支持特殊字符与一致性。
-
-### 使用多列布局（Columns）
-
-支持多列文档，可通过 MDX 语法定义多列结构。
-
-**插件配置：**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin, remarkMdx } from '@platejs/markdown';
-import { ColumnPlugin, ColumnItemPlugin } from '@platejs/layout/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    ColumnPlugin,
-    ColumnItemPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMdx], // 多列 MDX 语法需要
-      },
-    }),
-  ],
-});
-```
-
-**支持的 Markdown 格式：**
-
-```tsx
-const markdown = `
-<column_group>
-  <column width="50%">
-    左侧内容，宽度 50%
-  </column>
-  <column width="50%">
-    右侧内容，宽度 50%
-  </column>
-</column_group>
-
-<column_group>
-  <column width="33%">第一列</column>
-  <column width="33%">第二列</column>
-  <column width="34%">第三列</column>
-</column_group>
-`;
-
-// 假设 `editor` 为已配置好的 Plate 编辑器
-const slateValue = editor.api.markdown.deserialize(markdown);
-// 生成包含嵌套 column 元素的 column_group 节点
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// 输出的 Markdown 保持列结构和宽度属性
-```
-
-**多列特性：**
-
-- 支持任意数量的列
-- 宽度属性可省略（默认为等分）
-- 列内可嵌套任意内容
-- 自动归一化各列宽度，总和为 100%
-
-</Steps>
-
-## Remark 插件生态（Remark Plugins）
-
-`@platejs/markdown` 基于 [unified][github-unified] 与 [remark][github-remark] 生态。通过在 `MarkdownPlugin.configure` 的 `remarkPlugins` 选项中添加 remark 插件可扩展能力。这些插件对 [mdast（Markdown 抽象语法树）][github-mdast] 进行操作。
-
-**插件查找指南：**
-
-- [remark 官方插件列表][github-remark-plugins]
-- [GitHub 上的 `remark-plugin` 主题][github-topic-remark-plugin]
-- [Awesome Remark][github-awesome-remark]
-
-**常见用途：**
-
-- **语法扩展：** 如 `remark-gfm`（表格等）、`remark-math`（TeX）、`remark-frontmatter`、`remark-mdx`
-- **Lint/格式化：** 如 `remark-lint`（通常作为独立工具链）
-- **自定义转换：** 编写自定义插件以变更 mdast
-
-<Callout type="info" title="Remark 与 Rehype 对比">
-  Plate 组件（如 `TableElement`、`CodeBlockElement`）渲染 Plate JSON。
-  `remarkPlugins` 作用于 Markdown AST。与部分渲染器不同，
-  Plate 一般不需要 `rehypePlugins`（HTML AST 处理），除非需要更复杂的 HTML 处理（如 `rehype-raw`）。
-</Callout>
-
-## 语法支持
-
-`@platejs/markdown` 使用 [`remark-parse`][github-remark-parse]，遵循 [CommonMark][commonmark-spec] 标准。可通过 `remarkPlugins` 开启 GFM 或其它语法扩展。
-
-- **Markdown 教程：** [CommonMark 入门][commonmark-help]
-- **GFM 规范：** [GitHub Flavored Markdown 规范][gfm-spec]
-
-## 架构概览
-
-`@platejs/markdown` 基于 unified/remark，将 Markdown 字符串与 Plate 编辑器格式进行互转。
-
-```
-                                             @platejs/markdown
-          +--------------------------------------------------------------------------------------------+
-          |                                                                                            |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |  |           |        |                |        |               |      |           |       |
- markdown-+->+ remark    +-mdast->+ remark plugins +-mdast->+ mdast-to-slate+----->+   nodes   +-plate-+->react elements
-          |  |           |        |                |        |               |      |           |       |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |       ^                                                                      |             |
-          |       |                                                                      v             |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |  |           |        |                |        |               |      |           |       |
-          |  | stringify |<-mdast-+ remark plugins |<-mdast-+ slate-to-mdast+<-----+ serialize |       |
-          |  |           |        |                |        |               |      |           |       |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |                                                                                            |
-          +--------------------------------------------------------------------------------------------+
-```
-
-**关键流程：**
-
-1.  **解析（反序列化）：**
-    - Markdown 字符串 → `remark-parse` → mdast
-    - `remarkPlugins` 变换 mdast（如 `remark-gfm`）
-    - `mdast-to-slate` 利用 `rules` 转化为 Plate 节点
-    - Plate 组件系统渲染节点
-2.  **序列化：**
-    - Plate 节点 → `slate-to-mdast`（用 `rules`）→ mdast
-    - `remarkPlugins` 变换 mdast
-    - `remark-stringify` 输出为 Markdown 字符串
-
-<Callout type="note" title="与 react-markdown 对比">
-  - **节点直出渲染：** Plate 直接渲染自己的节点组件，而 `react-markdown` 往往转为 HTML AST 后再生成 React 元素
-  - **双向处理：** Plate 的 Markdown 处理是完整双向的
-  - **富文本集成：** 节点与 Plate 编辑功能紧密集成
-  - **插件系统：** 节点组件受插件管理
-</Callout>
-
-## 从 `react-markdown` 迁移
-
-迁移时需将 `react-markdown` 的概念映射到 Plate 体系。
-
-**主要区别：**
-
-1.  **渲染流程：** `react-markdown`（MD → mdast → hast → React） VS `@platejs/markdown`（MD ↔ mdast ↔ Plate JSON，Plate 组件直接渲染 Plate 节点）
-2.  **组件定制方式：**
-    - `react-markdown`：`components` 属性替换 HTML 节点渲染
-    - Plate：
-      - `MarkdownPlugin` 提供 `rules` 定制 mdast↔Plate JSON 互转
-      - `createPlateEditor` 的 `components` 配置 Plate 节点的渲染组件（详见[附录C](#appendix-c-components)）
-3.  **插件生态系统：** `@platejs/markdown` 主要以 `remarkPlugins` 为核心，`rehypePlugins` 使用较少
-
-**对照表：**
-
-| `react-markdown` 属性           | `@platejs/markdown` 等价项/概念                                                                       | 备注                                                                |
-| :------------------------------ | :---------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| `children` (字符串)             | 传递给 `editor.api.markdown.deserialize(string)`                                                      | 通常在 `createPlateEditor` 的 `value` 配置                          |
-| `remarkPlugins`                 | `MarkdownPlugin.configure({ options: { remarkPlugins: [...] }})`                                     | 直接映射；在 mdast 层操作                                            |
-| `rehypePlugins`                 | 通常**不需要**，如有需求通过 `remarkPlugins` 完成语法扩展                                             | Plate 组件自行渲染。原生 HTML 需求通过 `rehype-raw` 加入             |
-| `components={{ h1: MyH1 }}`     | `createPlateEditor({ components: { h1: MyH1 } })`                                                    | 设置对应渲染组件，`h1` 等键依赖 HeadingPlugin 配置                   |
-| `components={{ code: MyCode }}` | ① 转换规则：`MarkdownPlugin > rules > code` ② 渲染：`components: { [KEYS.codeBlock]: MyCode }`       | `rules` 处理 mdast（`code`）到 Plate（`code_block`）；自定义渲染组件 |
-| `allowedElements`               | `MarkdownPlugin.configure({ options: { allowedNodes: [...] }})`                                      | 转换时过滤 mdast/Plate 节点                                          |
-| `disallowedElements`            | `MarkdownPlugin.configure({ options: { disallowedNodes: [...] }})`                                   | 转换时过滤不支持节点                                                |
-| `unwrapDisallowed`              | 无直接等价项，默认过滤节点                                      | 可通过自定义 `rules` 实现展开逻辑                                   |
-| `skipHtml`                      | 默认会移除大部分 HTML                                           | 如需保留，使用 `remarkPlugins` 引入 `rehype-raw`                     |
-| `urlTransform`                  | 在 `rules` 对 `link` 处理，或按插件类型序列化处理                | 在转换规则中自定义实现                                               |
-| `allowElement`                  | `MarkdownPlugin.configure({ options: { allowNode: { ... } } })`                                     | 转换时自定义函数过滤节点                                            |
-
-## 附录A：Markdown中的HTML
-
-默认情况下，`@platejs/markdown` 出于安全考虑**不会**处理原始的 HTML 标签。标准 Markdown 生成的 HTML（如 `*emphasis*` → `<em>`）会被正常转换。
-
-默认回退行为是保守的：
-
-- 未知的内联 MDX / 类 HTML 节点会按源码文本原样保留。
-- 未知的块级 MDX / 原始 HTML 块会保留为可编辑的源码文本段落，而不是被丢弃或静默转换成其它块类型。
-- 这让源码保持原样，也更适合流式 / AI 生成的 Markdown，这类 HTML 往往会分片到达，或者没有对应的 Plate 规则。
-
-如果需要比“保留源码”更丰富的 HTML 行为，可为目标标签显式添加 `rules`。
-
-如需在**受信任环境**下处理原始 HTML：
-
-1.  **引入 `remark-mdx`：** 添加到 `remarkPlugins`。
-2.  **使用 `rehype-raw`：** 将[`rehype-raw`][github-rehype-raw]添加进`remarkPlugins`。
-3.  **配置Rules：** 可能需要针对解析后的 HTML `hast` 节点自定义`rules`，将其映射到 Plate 结构。
-
-```tsx title="lib/plate-editor.ts"
-import { MarkdownPlugin, remarkMdx } from '@platejs/markdown';
-import rehypeRaw from 'rehype-raw'; // 可能需要 VFile，确保兼容性
-// import { VFile } from 'vfile'; // 如果 rehype-raw 需要 VFile
-
-MarkdownPlugin.configure({
-  options: {
-    remarkPlugins: [
-      remarkMdx,
-      // 在 remark 流水线中使用 rehype 插件会比较复杂
-      [
-        rehypeRaw,
-        {
-          /* 配置项，如传递 vfile */
-        },
-      ],
-    ],
-    rules: {
-      // 示例：对 rehype-raw 解析出来的 HTML 标签设置规则
-      // mdastNode 结构取决于 rehype-raw 的输出
-      element: {
-        // 针对 rehype-raw 产出的“element”节点的通用处理
-        deserialize: (mdastNode, deco, options) => {
-          // 简化示例：请根据 mdastNode.tagName 及其属性做完整处理
-          // 实际上常需要针对每一种 HTML 标签做独立规则
-          if (mdastNode.tagName === 'div') {
-            return {
-              type: 'html_div', // 例如：映射到 Plate 的自定义元素 'html_div'
-              children: convertChildrenDeserialize(
-                mdastNode.children,
-                deco,
-                options
-              ),
-            };
-          }
-          // 其他标签回退处理
-          return convertChildrenDeserialize(mdastNode.children, deco, options);
-        },
-      },
-      // 如需要将Plate结构重新序列化为原始HTML，请补充相应规则
-    },
-  },
-});
-```
-
-<Callout type="destructive" title="安全警告">
-  启用原始 HTML 渲染后，如果 Markdown 来源不受信任，会显著增加 XSS 风险。应在 `rehype-raw` 后使用 [`rehype-sanitize`][github-rehype-sanitize]，白名单允许的 HTML 元素/属性。
-</Callout>
-
-## 附录B：自定义转换规则（`rules`）
-
-在 `MarkdownPlugin.configure` 中设置的 `rules` 选项，提供了 mdast ↔ Plate JSON 转换的精细控制。`rules` 对象中的字段需与各节点类型对应。
-
-- **反序列化（Markdown → Plate）：** 键为 `mdast` 节点类型（如 `paragraph`、`heading`、`strong`、`link`，以及 MDX 节点如 `mdxJsxTextElement`）。`deserialize` 函数接收 `(mdastNode, deco, options)`，返回 Plate 的 `Descendant` 或 `Descendant[]`。
-- **序列化（Plate → Markdown）：** 键为 Plate 的元素/文本类型（如 `p`、`h1`、`a`、`code_block`、`bold`）。`serialize` 函数接收 `(slateNode, options)`，返回 `mdast` 节点。
-
-**示例：自定义链接反序列化规则**
-
-```tsx title="lib/plate-editor.ts"
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // 针对 mdast 的 'link' 类型的规则
-      link: {
-        deserialize: (mdastNode, deco, options) => {
-          // 默认会生成 { type: 'a', url: ..., children: [...] }
-          // 这里添加一个自定义属性
-          return {
-            type: 'a', // Plate 链接节点类型
-            url: mdastNode.url,
-            title: mdastNode.title,
-            customProp: 'added-during-deserialize',
-            children: convertChildrenDeserialize(
-              mdastNode.children,
-              deco,
-              options
-            ),
-          };
-        },
-      },
-      // 如序列化时需处理 customProp，可对 Plate 的 'a' 类型覆写规则
-      a: {
-        // 假定 'a' 就是 Plate 链接类型
-        serialize: (slateNode, options) => {
-          // 默认输出 mdast 的 'link'
-          // 如需将 customProp 输出为 MDX 属性等，可自定义处理
-          return {
-            type: 'link', // mdast 类型
-            url: slateNode.url,
-            title: slateNode.title,
-            // customProp: slateNode.customProp, // MDX 属性占位？
-            children: convertNodesSerialize(slateNode.children, options),
-          };
-        },
-      },
-    },
-    // ... 其他 remarkPlugins 配置 ...
-  },
-});
-```
-
-**默认规则概览**
-
-完整内容可查看 [`defaultRules.ts`](https://github.com/udecode/plate/blob/main/packages/markdown/src/lib/rules/defaultRules.ts)。主要规则概览如下：
-
-| Markdown（mdast）  | Plate 类型           | 备注                                        |
-| :----------------- | :------------------- | :------------------------------------------- |
-| `paragraph`        | `p`                  |                                             |
-| `heading` (depth)  | `h1` - `h6`          | 根据 depth 自动映射                         |
-| `blockquote`       | `blockquote`         |                                             |
-| 有序 `list`        | `ol` / `p`\*         | `ol`/`li`/`lic`；或通过 `p`+列表缩进属性    |
-| 无序 `list`        | `ul` / `p`\*         | `ul`/`li`/`lic`；或通过 `p`+列表缩进属性    |
-| `code` (fenced)    | `code_block`         | 包裹 `code_line` 子节点                     |
-| `inlineCode`       | `code` (mark)        | 应用于文本                                  |
-| `strong`           | `bold` (mark)        | 应用于文本                                  |
-| `emphasis`         | `italic` (mark)      | 应用于文本                                  |
-| `delete`           | `strikethrough`(mark)| 应用于文本                                  |
-| `link`             | `a`                  |                                             |
-| `image`            | `img`                | 序列化时会包裹在段落                        |
-| `thematicBreak`    | `hr`                 |                                             |
-| `table`            | `table`              | 子节点为 `tr`                               |
-| `math` (block)     | `equation`           | 需配合 `remark-math` 使用                   |
-| `inlineMath`       | `inline_equation`    | 需配合 `remark-math` 使用                   |
-| `mdxJsxFlowElement`| _自定义_             | 需配合 `remark-mdx`，并补充自定义规则       |
-| `mdxJsxTextElement`| _自定义_             | 需配合 `remark-mdx`，并补充自定义规则       |
-
-\* 列表类型的转换依赖于是否启用 `ListPlugin`
-
----
-
-**默认 MDX 转换（配合 `remark-mdx`）:**
-
-| MDX（mdast）                         | Plate 类型                | 备注                               |
-| :----------------------------------- | :------------------------ | :---------------------------------- |
-| `<del>...</del>`                     | `strikethrough` (mark)    | 另一种写法 `~~strikethrough~~`      |
-| `<sub>...</sub>`                     | `subscript` (mark)        | H<sub>2</sub>O                      |
-| `<sup>...</sup>`                     | `superscript` (mark)      | E=mc<sup>2</sup>                    |
-| `<u>...</u>`                         | `underline` (mark)        | <u>下划线文本</u>                    |
-| `<mark>...</mark>`                   | `highlight` (mark)        | <mark>高亮文本</mark>                |
-| `<span style="font-family: ...">`    | `fontFamily` (mark)       |                                     |
-| `<span style="font-size: ...">`      | `fontSize` (mark)         |                                     |
-| `<span style="font-weight: ...">`    | `fontWeight` (mark)       |                                     |
-| `<span style="color: ...">`          | `color` (mark)            |                                     |
-| `<span style="background-color: ...">`| `backgroundColor` (mark) |                                     |
-| `<date>...</date>`                   | `date`                    | 自定义日期元素                      |
-| `[text](mention:id)`                 | `mention`                 | 自定义提及元素                      |
-| `<file name="..." />`                | `file`                    | 自定义文件元素                      |
-| `<audio src="..." />`                | `audio`                   | 自定义音频元素                      |
-| `<video src="..." />`                | `video`                   | 自定义视频元素                      |
-| `<toc />`                            | `toc`                     | 目录                                |
-| `<callout>...</callout>`             | `callout`                 | 提示块                              |
-| `<column_group>...</column_group>`   | `column_group`            | 多列布局容器                        |
-| `<column width="50%">...</column>`   | `column`                  | 单列，可指定宽度属性                 |
-
-## 附录C：渲染 Plate 节点的组件配置
-
-`rules` 主要负责 MD ↔ Plate 的数据转换，而 Plate 实际渲染节点时，使用 React 组件。可以通过 `createPlateEditor` 的 `components` 选项或插件的 `withComponent` 方法配置。
-
-**示例：**
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor, ParagraphPlugin, PlateLeaf } from 'platejs/react';
-import { BoldPlugin } from '@platejs/basic-nodes/react';
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-import { ParagraphElement } from '@/components/ui/paragraph-node'; // UI组件示例
-import { CodeBlockElement } from '@/components/ui/code-block-node'; // UI组件示例
-
-const editor = createPlateEditor({
-  plugins: [
-    ParagraphPlugin.withComponent(ParagraphElement),
-    CodeBlockPlugin.withComponent(CodeBlockElement),
-    BoldPlugin,
-    /* ... 其他插件 ... */
-  ],
-});
-```
-
-更多自定义与注册方式请参考 [插件组件相关文档](/docs/plugin-components)。
-
-## 附录D：`PlateMarkdown` 只读展示组件
-
-如果需要类似 `react-markdown` 的只读渲染组件，可以参考下方示例：
-
-```tsx title="components/plate-markdown.tsx"
-import React, { useEffect } from 'react';
-import { Plate, PlateContent, usePlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-// 导入各类常用的 Plate 插件
-import { HeadingPlugin } from '@platejs/basic-nodes/react';
-// ... 还可以按需引入 BlockquotePlugin、CodeBlockPlugin、ListPlugin等
-// ... 以及粗体、斜体等标记插件
-
-export interface PlateMarkdownProps {
-  children: string; // Markdown 内容
-  remarkPlugins?: any[];
-  components?: Record<string, React.ComponentType<any>>; // Plate 渲染组件（可选）
-  className?: string;
-}
-
-export function PlateMarkdown({
-  children,
-  remarkPlugins = [],
-  components = {},
-  className,
-}: PlateMarkdownProps) {
-  const editor = usePlateEditor({
-    plugins: [
-      // 加入渲染 Markdown 所需的所有插件
-      HeadingPlugin /* ... 其他插件 ... */,
-      MarkdownPlugin.configure({ options: { remarkPlugins } }),
-    ],
-    components, // 传递自定义渲染组件
-  });
-
-  useEffect(() => {
-    editor.tf.reset(); // 清空先前内容
-    editor.tf.setValue(
-      editor.getApi(MarkdownPlugin).markdown.deserialize(children)
-    );
-  }, [children, editor, remarkPlugins]); // 当 Markdown 内容或插件更改时重新反序列化
-
-  return (
-    <Plate editor={editor}>
-      <PlateContent readOnly className={className} />
-    </Plate>
+const result = parseMarkdown('# Hello\n\n**Plate** document', editor);
+
+if (result.ok) {
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, result.document.children)
   );
 }
-
-// 使用示例：
-// const markdownString = "# Hello\nThis is *Markdown*.";
-// <PlateMarkdown className="prose dark:prose-invert">
-//   {markdownString}
-// </PlateMarkdown>
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
-<Callout type="info" title="初始值">
-  该 `PlateMarkdown` 组件用于**只读**展示。如果需要完整的编辑体验，请参阅[安装指南](/docs/installation)。
-</Callout>
+`parseMarkdown` 返回一个完整的 `DocumentJSON`，包含映射读取的 root 以及 `meta` 中开头的 [front matter](#front-matter) 块。传入 `mode: 'slice'` 用于块级插入，传入 `mode: 'inline'` 用于行内插入。两者都返回一个封闭的、无根的 `Slice`。
 
-## 安全性注意事项
+```ts
+import { insertSlice, sliceOf } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
 
-`@platejs/markdown` 优先保证渲染安全，会把 Markdown 转换成结构化的 Plate 格式，避免直接渲染 HTML。但安全性依赖于：
+const blocks = parseMarkdown('- One\n- Two', editor, { mode: 'slice' });
+const inline = parseMarkdown('Hello **world**', editor, { mode: 'inline' });
 
-- **自定义 `rules`：** 保证自定义的 `deserialize` 规则不会引入不安全数据。
-- **`remarkPlugins`：** 谨慎甄别使用的第三方 remark 插件，注意其安全性隐患。
-- **原始 HTML 处理：** 如使用 `rehype-raw`，必须在来源不可信时联合 [`rehype-sanitize`][github-rehype-sanitize] 进行清洗。
-- **插件安全责任：** 如链接元素需进行有效性验证，可参见 LinkPlugin 的 [`isUrl`](/docs/plugins/link#linkplugin) 说明，或媒体插件的 [`parseMediaUrl`](/docs/plugins/media#parsemediaurl)。
+if (blocks.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        blocks.slice.content,
+        blocks.slice.openStart,
+        blocks.slice.openEnd
+      )
+    )
+  );
+}
+if (inline.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        inline.slice.content,
+        inline.slice.openStart,
+        inline.slice.openEnd
+      )
+    )
+  );
+}
+```
 
-**建议：** 对于不可信的 Markdown 输入务必格外谨慎。如果开放复杂扩展或原始 HTML 功能，请做好输入清洗。
+`mode: 'inline'` 仅接受一个段落的内容；若包含块级内容则会失败并报错 `markdown-inline-blocks`。直接语法解析不会保留任意未闭合边缘或游离的 root。这些是归属于 `DataTransferFormat` 的原生传输属性。
 
-## 相关链接
+### 独立转换 [#detached-conversion]
 
-- **[remark][github-remark]：** Markdown 处理器
-- **[unified][github-unified]：** 统一处理流程引擎
-- **[MDX][github-mdx]：** Markdown 文件中支持 JSX
-- **[react-markdown][github-react-markdown]：** 另一种 React Markdown 组件
-- **[remark-slate-transformer][github-remark-slate-transformer]：** [inokawa](https://github.com/inokawa) 起初开发的 mdast ↔ Plate 转换方案
+```ts
+import { BoldPlugin, HeadingPlugin } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
 
-[commonmark-help]: https://commonmark.org/help/
-[commonmark-spec]: https://spec.commonmark.org/
-[gfm-spec]: https://github.github.com/gfm/
-[github-awesome-remark]: https://github.com/remarkjs/awesome-remark
-[github-mdast]: https://github.com/syntax-tree/mdast
-[github-mdx]: https://mdxjs.com/
-[github-react-markdown]: https://github.com/remarkjs/react-markdown
-[github-remark-slate-transformer]: https://github.com/inokawa/remark-slate-transformer
-[github-rehype-raw]: https://github.com/rehypejs/rehype-raw
-[github-rehype-sanitize]: https://github.com/rehypejs/rehype-sanitize
-[github-remark]: https://github.com/remarkjs/remark
-[github-remark-gfm]: https://github.com/remarkjs/remark-gfm
-[github-remark-parse]: https://github.com/remarkjs/remark/tree/main/packages/remark-parse
-[github-remark-plugins]: https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins
-[github-remark-stringify]: https://github.com/remarkjs/remark/tree/main/packages/remark-stringify
-[github-topic-remark-plugin]: https://github.com/topics/remark-plugin
-[github-unified]: https://github.com/unifiedjs/unified
+const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '# Hello\n\n**Plate** document';
+
+const result = parseMarkdown(source, { plugins });
+```
+
+独立调用会为单次操作编译传入的插件声明。它们不会激活编辑器运行时、处理程序、副作用或 React hooks。
+
+## 序列化 Markdown [#serialize-markdown]
+
+### 已安装的编辑器 [#installed-editor-1]
+
+```ts
+import { serializeMarkdown } from 'platejs/markdown';
+
+const result = serializeMarkdown(editor, {
+  projection: 'proposed',
+});
+
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
+```
+
+当操作不应读取当前值时，传入一个捕获的文档：
+
+```ts
+import { valueOf } from 'platejs';
+import { serializeMarkdown } from 'platejs/markdown';
+
+const result = serializeMarkdown(editor, {
+  document: valueOf(editor),
+  projection: 'accepted',
+});
+```
+
+### 独立转换 [#detached-conversion-1]
+
+```ts
+import { serializeMarkdown } from 'platejs/markdown';
+
+const result = serializeMarkdown(doc, {
+  plugins,
+  projection: 'accepted',
+});
+```
+
+在纯 Node 环境中，请传入基础插件，而不是像 `BaseEditorKit` 这样的静态套件。其 `math-static` 组件会导入 KaTeX 样式表，而 Node 在导入 CSS 时会抛出异常。
+
+序列化会校验文档以及所选的审阅投影（authored projection）。无效的模型数据和映射错误会抛出异常。预期的格式损失会返回包含诊断信息的结果。
+
+`lossPolicy` 默认为 `'reject'`。不受支持的可见内容会返回 `{ ok: false, diagnostics }` 且不包含 `data`。`lossPolicy: 'allow'` 仅允许发布格式报告为警告的丢弃、替换或拆解（unwrap）。保留内容但产生结构损失（例如在[表格单元格](#table-cells)中折叠为 `<br/>` 的段落边界）在所有策略下都会发出警告。
+
+## 语法 [#syntax]
+
+Plate 支持读写 CommonMark 语法，以及在开头的 [front matter](#front-matter) 块之后、由已安装功能插件注册的标签。`MarkdownPlugin` 的 [`syntax` 选项](#syntax-options) 可添加 GFM、数学公式、emoji、[CJK 强调强调符](#cjk-emphasis) 和 [MDX](#mdx)。已注册标签的外观类似 HTML，但只有已注册的名称才会被当作标签处理，且不会执行任何代码求值。其他 HTML 仍保留为纯文本。
+
+### 语法选项 [#syntax-options]
+
+在 `MarkdownPlugin` 上统一设置 `syntax` 一次，该编辑器的所有解析、流式传输和序列化操作都将使用它。`MarkdownKit` 默认启用了 GFM、数学公式、emoji 和 CJK 强调符：
+
+<ComponentSource name="markdown" />
+
+在自定义插件列表中，仅开启所需的部分：
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+const plugins = [
+  ...BasicBlocksKit,
+  MarkdownPlugin.configure({ syntax: { gfm: true, math: true } }),
+];
+```
+
+| 选项 | 取值 | 添加功能 |
+| --- | --- | --- |
+| `gfm` | `true`，或包含 `autolinks`、`footnotes`、`strikethrough`、`tables` 和 `tasks` 的对象 | GitHub Flavored Markdown。在对象中，设为 `false` 的部分会被关闭，其余部分保持开启。 |
+| `math` | `true`，或 `{ singleDollarTextMath: false }` | 夹在 `$` 或 `$$` 之间的数学公式。像 `$5` 这样的价格仍保留为文本。若设置 `singleDollarTextMath: false`，则只有 `$$` 能开启数学公式。 |
+| `emoji` | `(name) => string \| undefined` | 将 `:name:` 转换为函数返回的 emoji。没有对应 emoji 的名称仍保留为文本。 |
+| `cjk` | `true` | [CJK 强调符](#cjk-emphasis)。 |
+| `mdx` | `true` | [JSX 标签和表达式](#mdx)。 |
+
+所有选项默认为关闭，设置未知选项会抛出异常。独立函数会从 `plugins` 中读取配置的 `MarkdownPlugin`。
+
+### 已注册标签 [#registered-tags]
+
+| 标签 | 功能 |
+| --- | --- |
+| `<callout icon="💡">…</callout>` | [Callout](/docs/callout) |
+| `<columnGroup>`, `<column width="2">` | [Column](/docs/column) |
+| `<details>`, `<summary>` | [Details](/docs/details) |
+| `<toc />` | [Table of Contents](/docs/toc) |
+| `<date value="2025-01-01" />` | [Date](/docs/date) |
+| `<img>`, 包含 `<figcaption>` 的 `<figure>` | [Image](/docs/media) |
+| `<video src="…" />`, `<audio>`, `<file>`, `<mediaEmbed>` | [Media](/docs/media) |
+| `<u>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<del>` | [基础标记](/docs/basic-marks) |
+| `<span style="color: red;">` | [字体](/docs/font) 颜色、字族、字号和字重 |
+
+仅当对应的功能插件已安装时，标签才会被注册。元素标签使用 schema 类型命名，因此重命名类型的应用程序也会同步重命名其标签。
+
+### 写入器输出 [#writer-output]
+
+```md
+<callout icon="💡">Remember to save.</callout>
+
+<details>
+
+<summary>Title</summary>
+
+Body text.
+
+</details>
+
+Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
+```
+
+- 块级标签与其内容之间用空行隔开，无缩进。
+- 包含单个单行段落的块保持在单行中。
+- 属性值用双引号包裹。`&` 写入为 `&amp;`，`"` 写入为 `&quot;`，换行符写入为 `&#10;`，`|` 写入为 `&#124;`。
+- CommonMark 可能会合并的脚注标签（例如 `A` 和 `a`）会被写入为不同的标签。
+- 对于没有 front matter 且开头几行可能被误读为块（例如使用 `rule: '-'` 写入的两条 `---` 分割线）的文件，会在开头写入换行符，以确保读取回的内容与写入一致。
+
+### 读取规则 [#reading-rules]
+
+- 任何字符串均可解析。没有映射接受的原始 HTML 将保留为字面文本，并在所有策略下报告无损的 `markdown-unsupported-node` 警告。
+- 仅包含闭合注释的 HTML 块会被丢弃并附带无损警告。
+- `<br>`、`<br/>` 和 `<br />` 会被解析为换行符。
+- 仅包含已注册块标签的单行会被解析为块，即便与段落文本相邻也是如此。段落或标题内其他位置的块标签仍保留为文本。表格单元格也接受无子节点的已注册块标签（例如带尺寸的图片）。
+- 标签在单个容器（如段落、列表项或块引用）内成对匹配。未闭合的标签会在容器末尾闭合，未匹配的闭合标签仍保留为文本。每次修复都会报告 `markdown-tag-repair` 警告，附带 `reason: 'unclosed' | 'unmatched' | 'misplaced'`。
+- 在 Plate 块标签内，只有围栏代码块会被视为代码。缩进的行仍按 Markdown 读取，因此带缩进的标签体与无缩进标签体解析方式相同。属性值支持双引号、单引号或无引号的 HTML 文本。
+- 引用式链接和图片（带有 `[ref]: url` 定义的 `[text][ref]`）会解析为普通的链接和图片。
+- 图片会保留其 title。链接 title 在文档中无处存放，因此会被丢弃并在所有策略下报告有损的 `markdown-unsupported-node` 警告。
+- 孤立的代理对（surrogate pair）半区会变为 `U+FFFD`。会产生一条 `markdown-malformed-text` 诊断指出首处位置。在 `'reject'` 下为错误，在 `'allow'` 下为警告。
+- 任何阅读器或页面均不可执行的目标链接会在映射读取之前被移除。链接保留其文本标签，并在所有策略下报告 `markdown-unsafe-content` 警告：当目标可能执行脚本（如 `javascript:` 或 `data:`）时为无损警告，其他情况（如协议相对 URL 或畸形 URL）为有损警告。源地址无法加载的图片会保留其 alt 文本并报告有损警告；脚本源从未被渲染，因此其移除是无损的。Link 的 `allowedSchemes` 设定了链接可打开的协议白名单，默认包括：`http`、`https`、`mailto` 和 `tel`。被其拒绝的链接会保留文本标签并报告有损的 `markdown-unsupported-node` 警告。
+
+### MDX
+
+`syntax: { mdx: true }` 可读取 JSX 标签和 `{}` 表达式，适用于在 Markdown 中包含组件的文件。通过插件为每个组件建立映射，该插件的 Markdown `tag` 即为组件名称。参见[定义 Markdown 映射](#define-markdown-mappings)。
+
+```mdx
+<Tip type="info">
+  Save your work first.
+</Tip>
+```
+
+- 当属性为带引号的字符串、JSON（如 `{3}` 或 `{["a", "b"]}`）或不含 `${…}` 的模板字符串时，会保留其值。
+- 文档本身不包含可执行代码。因此，严格解析会拒绝任何其他表达式、展开属性（spread attributes）、`import` 或 `export` 行、缺少映射的组件以及没有闭合标签的标签。在 `lossPolicy: 'allow'` 下，未知组件和孤立标签会保留为文本，其余部分被丢弃并附带警告。
+- 注释会被丢弃并附带无损警告。若需在文件中保留它们，请使用[保留 Span 的往返处理](#span-preserving-round-trip)进行保存。
+- 标签必须位于文档能够容纳的位置。文本行内的块级组件会切断该行文本，这在 `'reject'` 策略下会报错。
+- 序列化时会将组件内容缩进两格空格，并对文本中的 `<` 和 `{` 进行转义。
+
+### 表格单元格 [#table-cells]
+
+GFM 表格的行为单行展示，因此 Plate 会将表格单元格内的块内联写在该行中：
+
+```md
+| Plan |
+| ---- |
+| Intro<ul><li><input type="checkbox" checked disabled /> ship</li></ul><ol start="3"><li>step</li></ol> |
+```
+
+- Plate 会将列表段落写入为 `<ul>`、`<ol start="n">` 和 `<li>` HTML，且每个任务项前带有禁用的复选框。在安装了 [List](/docs/list) 的情况下，解析时会将这些 HTML 读回为列表段落；未安装时，HTML 仍保留为字面文本。
+- Plate 使用 `<br/>` 连接其他段落。解析时会将它们读回为一个带有换行符的段落，因此序列化会将折叠的边界报告为有损警告。
+- 标题或引用会保留其行内内容，代码块或公式块会保留其文本，各自附带一条有损警告。无子节点的已注册块标签（如 `<img src="…" width="200" />`）保留其属性并读回为块。序列化时会丢弃其他不受支持的块（如水平分割线或带题注的图片），并根据 `lossPolicy` 进行报告。
+- Plate 将合并单元格写入其第一个位置，并在其跨越的其他位置写入空单元格。每个跨度均会报告 `markdown-property-omitted`。
+- 换行符或 `|` 不会提前终止单元格。在行内公式中，序列化将 `|` 写入为 `\vert`，将 `\|` 写入为 `\Vert`，将文本模式分组（如 `\text{…}`）中的 `|` 写入为 `\textbar{}`，并为 `\verb` 指定除 `|` 以外的分隔符。无法正确定位的包含 `|` 或 `\|` 的行内公式（如位于另一命令的参数、数组列规范或 `\verb` 文本中）将降级为普通文本。包含 `|` 的链接会写入带转义管道符的显式资源链接语法；序列化在原始 HTML 中将 `|` 写入为 `&#124;`，将行内公式或原始 HTML 中的换行符转为空格，并将包含 `\|` 的行内代码写入为普通文本。每种重写方式每个单元格最多报告一条有损警告。
+
+### Mention [#mentions]
+
+Mention 是包含 `mention:` URL 的链接。裸露的 `@jane` 文本仍保留为文本。
+
+```md
+Hello [Jane Smith](mention:user_123).
+```
+
+参见 [Mention](/docs/mention#markdown)。
+
+### 双链（Wikilink）与嵌入（Embed） [#wikilinks-and-embeds]
+
+当安装了来自 `platejs/labs/reference` 的 `ReferencePlugin` 时，Markdown 会同时解析 `ref:` 链接和 Obsidian 原生双链及嵌入语法：
+
+```md
+See [[Architecture]], [[Architecture|Spec]], [[Architecture#Storage]], and [[Architecture#^blk-1]].
+
+Embed a target with ![[Architecture]] or ![[Architecture#Storage|Summary]].
+```
+
+- 无论 `markdownFormat` 配置为何，解析阶段始终同时支持 `ref:` 链接和 `[[wikilink]]`/`![[embed]]` 语法。
+- `![[...]]` 会设置 `embed: true`，`#Heading` 设置 `heading`，`#^blockId` 设置 `blockId`，`|Alias` 设置 `alias`。在 GFM 表格单元格内，管道别名支持解析和序列化 `\|`。
+- `markdownFormat` 控制 `ReferencePlugin` 的序列化输出：`'ref'`（默认）写入 `[display](ref:...)`，`'wikilink'` 写入 `[[...]]` 或 `![[...]]`。
+
+```ts
+import { ReferencePlugin } from 'platejs/labs/reference';
+
+const WikilinkReferencePlugin = ReferencePlugin.configure({
+  initialState: { markdownFormat: 'wikilink' },
+});
+```
+
+即便设置了 `markdownFormat: 'wikilink'`，当引用携带叶子标记（leaf mark）、`quote`、`revision`、`root`、`label`、同时存在 `blockId` 和 `heading`，或包含在双链中不安全的字符（如换行符、制表符、反斜杠、方括号、竖线或目标/锚点中的 `#`）时，序列化仍会回退为 `[display](ref:...)`。
+
+双链解析仅在插件注册了解码器时激活。它不会破坏 CommonMark 语法：`[[label]](url)` 和 `![[alt]](url)` 仍保留为普通链接和图片，CommonMark 链接或图片 alt 文本中的 `[[Note]]` 保持为字面文本，且 CommonMark 快捷引用定义（`[x]: url`）优先于裸双链解析。
+
+参见 [Reference](/docs/reference)。
+
+### 块 ID [#block-ids]
+
+Markdown 本身不携带元素 ID，序列化也不会写入 ID。解析时会读取单个块外部包裹的 `<block id="…">`，并将该非空 `id` 保留在块上；包裹其他内容或带有空 `id` 的包装标签会被移除，并报告 `markdown-unsupported-node` 警告。自定义映射不能占用 `block` 标签。
+
+### Front matter
+
+`parse` 会将开头的 YAML 或 TOML 块（如 Obsidian、Jekyll 和 Hugo 笔记开头的元数据）读取到文档的元数据中，而不是解析为分割线和标题：
+
+```md
+---
+title: Hello
+tags: [a, b]
+---
+
+# Body
+```
+
+```ts
+import { getMarkdownFrontmatter, parseMarkdown } from 'platejs/markdown';
+
+const result = parseMarkdown(source, editor);
+
+if (result.ok) {
+  getMarkdownFrontmatter(result.document);
+  // { format: 'yaml', value: 'title: Hello\ntags: [a, b]' }
+}
+```
+
+该块存储在 `meta['markdown.frontmatter']` 中，结构为 `{ format: 'yaml' | 'toml', value: string }`，其中 `value` 为围栏标记之间的文本（使用 LF 换行符）。`serialize` 会优先输出该块，并在闭合行紧接着输出正文。不包含其他内容的笔记将仅导出该元数据块。
+
+- 文件以围栏标记开头，最多允许前面存在一个字节顺序标记（BOM）：YAML 为 `---`，TOML 为 `+++`，后面可跟可选的尾随空格或制表符。YAML 块在 `---` 或 `...` 行闭合，TOML 块在 `+++` 行闭合。
+- 内部首个非空且非 `#` 注释的行必须是配置项设置，例如 YAML 中的 `title: Hello`，或 TOML 中的 `title = 'Hello'` 或 `[params]`。以分割线和普通文本开头的笔记会保留原样。
+- 两条中间无内容的围栏标记行会被解析为空块。
+- 未闭合的块和 JSON 块会按 CommonMark 规则读取。
+- 仅文档模式下的 `parseMarkdown` 会读取 front matter。切片模式（`mode: 'slice'`）、行内模式（`mode: 'inline'`）、粘贴以及 AI 流式传输会将相同的行按 CommonMark 规则读取。
+
+使用对应格式的解析器解析 `value`。对于非空值，请先追加换行符，因为 YAML 块标量（block scalar）的最后一行仅在有后续内容时才保留换行符：
+
+```ts
+import type { DocumentJSON } from 'platejs';
+import { getMarkdownFrontmatter } from 'platejs/markdown';
+
+export function parseFrontmatter(
+  parsedDoc: DocumentJSON,
+  parsers: {
+    toml: (input: string) => unknown;
+    yaml: (input: string) => unknown;
+  }
+) {
+  const frontmatter = getMarkdownFrontmatter(parsedDoc);
+  const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
+  return frontmatter?.format === 'toml'
+    ? parsers.toml(text)
+    : parsers.yaml(text);
+}
+```
+
+若要修改该块，请在传给 `serializeMarkdown` 的文档副本上进行修改。将活动编辑器的值替换为包含新 `meta` 的值会重置光标位置、撤销历史记录和本地字段。使用保留引号格式的往返 YAML 解析器进行编辑，并将结果存储为去除严格末尾换行符的字符串。切勿对其进行 trim 操作，因为 `|+` 块标量会保留其尾随换行符：
+
+```ts
+import { valueOf } from 'platejs';
+import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
+
+export function serializeWithUpdatedFrontmatter(
+  updateYaml: (text: string) => string
+) {
+  const currentDoc = valueOf(editor);
+  const frontmatter = getMarkdownFrontmatter(currentDoc);
+
+  if (frontmatter?.format !== 'yaml') return;
+
+  const text = updateYaml(frontmatter.value ? `${frontmatter.value}\n` : '');
+  const value = text.endsWith('\n') ? text.slice(0, -1) : text;
+
+  return serializeMarkdown(editor, {
+    document: {
+      ...currentDoc,
+      meta: {
+        ...currentDoc.meta,
+        'markdown.frontmatter': { format: 'yaml', value },
+      },
+    },
+  });
+}
+```
+
+仅用 `children` 替换内容的文档缺少 `meta`，因此会丢失该块。在协同编辑器中，同步不会同步 `meta`，因此未导入该文件的对等端在导出笔记时将不含 front matter。
+
+包裹文本的两条分割线，如果它们之间首个非空非注释行可被解析为 YAML 设置，则会被读取为 front matter。这包括包含 `: ` 的文本行（如 `_Note_: read this`）以及以 `{` 开头的行。导出时会将这些行原样写回。仅包含空行或注释的块会按 CommonMark 解析。
+
+## 流式预览 [#streaming-previews]
+
+使用 `markdownStream(editor)` 创建有状态流，使用 `append()` 提供到达的分块（或使用 `set()` 传入完整前缀），并在流结束或用户停止时调用 `finish()`：
+
+```ts
+import type { NodeJSON } from 'platejs';
+import { markdownStream } from 'platejs/markdown';
+
+const stream = markdownStream(editor);
+const snapshot = stream.append('# Streaming');
+
+export function handleStreamChunk(
+  chunk: string,
+  renderPreview: (nodes: readonly NodeJSON[]) => void
+) {
+  const next = stream.append(chunk);
+  if (next.ok) {
+    renderPreview(next.nodes);
+  }
+}
+
+export function finishStream() {
+  const final = stream.finish();
+  if (final.ok) {
+    editor.update((tx) =>
+      insertSlice(
+        tx,
+        sliceOf(
+          final.slice.content,
+          final.slice.openStart,
+          final.slice.openEnd
+        )
+      )
+    );
+  }
+}
+```
+
+`append()` 和 `set()` 返回一个 `MarkdownStreamSnapshot` 可辨识联合：成功时为 `{ ok: true, nodes, diagnostics }`（诊断信息仅含警告），失败时为 `{ ok: false, diagnostics }`（诊断元组以错误排在首位）。`finish()` 返回与 `parseMarkdown(..., { mode: 'slice' })`（行内模式下为 `mode: 'inline'`）一致的 `MarkdownSliceParseResult`，当 `final.ok` 为 `true` 时即可访问 `final.slice`。
+
+在流式传输期间，预览在 `lossPolicy: 'allow'` 下运行，因此未完成的结构会保持可见，而不是导致预览失败。尚未闭合的强调符、代码、数学公式、表格和已注册标签会显示当前已有内容。不含内容的标记、半输入的标签（如 `Before <callo`）以及半个 emoji 会保持隐藏，直到下一个 chunk 到达。未完成的链接会以安全目标展示其文本标签预览，直到 URL 闭合。传入 `incompleteLinks: 'text'` 可将其预览为纯文本，替代默认的 `'placeholder'`。
+
+在插件和 limits 保持不变的前提下，已稳定的块和 GFM 表格行在快照之间保持 `===` 对象引用一致性以及列表 ID。每个 chunk 仅读取仍可能发生变化的块。当链接或脚注定义到达时，流式转换器会重新转换使用了该标签的块。变宽的表格行会导致整个表格重新转换。
+
+`finish()` 会按照流配置的 `lossPolicy`（默认严格为 `'reject'`）进行解析。其结果在排除列表 ID 差异后与 `parseMarkdown(source, editor, { mode: 'slice' })` 一致，且未报告任何诊断的稳定块在 `final.slice.content` 中保留原对象引用。传入 `mode: 'inline'` 可流式传输行内内容，其 `finish()` 结果与 `parseMarkdown(source, editor, { mode: 'inline' })` 一致。
+
+将只读预览渲染为 `snapshot.nodes` 的 Fragment（这能安全渲染不完整的标签或注释等空预览）；由编辑器提供插件支持，且编辑器不可编辑：
+
+```tsx
+import { EditorStatic } from '@/components/editor/editor-shell';
+
+export function StreamPreview() {
+  return snapshot.ok ? (
+    <EditorStatic editor={editor} fragment={snapshot.nodes} />
+  ) : null;
+}
+```
+
+若要在撤销历史之外将流发布到可编辑的编辑器中，请通过 `===` 引用比较连续的冻结快照，并在仅拼接变更的块或尾随表格行之前，验证每个锚定块和表格行的 `NodeKey` 是否依然匹配。如果用户编辑移动或删除了流式锚点，请回退到全量文档替换。启用了审阅变更（authored changes）的编辑器会将每次节点写入都记录为一条审阅变更，因此带有审阅变更的可编辑预览总是进行全量值替换。
+
+使用者负责掌控传输层、终止信号（abort signal）、流生命周期以及渲染节奏：
+
+- 立即发布第一个 chunk，随后以至多每 32 毫秒一次的频率批量刷新到达的 chunk。
+- 每个活动响应保持一个 `MarkdownStream`。当响应完成、取消、被替换或组件卸载时，调用 `reset()` 或销毁它。
+- 当响应完成或用户停止时调用一次 `finish()`。失败的最终结果将清空预览。
+- 取消、替换和组件卸载应当中止传输层并直接丢弃流，而无需调用 `finish()`。
+
+AI 对话预览遵循相同规则；参见 [AI 流式传输](/docs/ai#streaming)。
+
+<ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
+
+## 列表标识（List identity） [#list-identity]
+
+Markdown 没有列表标识的概念，因此每次解析都会为每个 Markdown 列表赋予一个新的 `listId`。同一源内容的两次解析结果除了列表 ID 外完全相同。`MarkdownStream` 在跨 chunk 和调用 `finish()` 时会复用已提交块的列表 ID，并为任何重新转换的列表生成新 ID。若要对比两次解析结果，请按首次出现的顺序重命名各个 `listId`。关于 Plate 读写列表的机制，请参阅 [List](/docs/list#html-and-markdown)。
+
+## 审阅内容（Authored content） [#authored-content]
+
+Markdown 仅能表示可见的 `accepted`（已接受）或 `proposed`（建议中）内容。它不会追加隐藏的 Plate 文档，也无法还原精确的审阅状态。
+
+```ts
+const proposed = serializeMarkdown(editor, { projection: 'proposed' });
+const accepted = serializeMarkdown(editor, { projection: 'accepted' });
+```
+
+若需保留精确的建议、决策、root 和元数据，请使用审阅 JSON。若需 Word 修订，请使用 DOCX 审阅导出。参见 [Authored Changes](/docs/authored-changes#export-explicit-projections)。
+
+## 保留 Span 的往返处理 [#span-preserving-round-trip]
+
+在编辑现有的 `.md` 文件，且必须在磁盘上原样保留未修改块、YAML/TOML front matter 注释、HTML 注释、链接引用定义、脚注、CRLF 换行符以及 UTF-8 BOM 字节时，请使用 `parseMarkdownWithSpans` 和 `serializeMarkdownPreservingSpans`。
+
+<ComponentPreview name="vault-bridge-workbench-demo" caption="Type in Plate and watch the raw .md file on the right: only the edited block changes, wikilinks stay plain, and no block IDs reach the file." />
+
+```ts
+import { HeadingPlugin, type DocumentJSON } from 'platejs';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
+import { ReferencePlugin } from 'platejs/labs/reference';
+
+const plugins = [
+  HeadingPlugin,
+  ReferencePlugin.configure({
+    initialState: { markdownFormat: 'wikilink' },
+  }),
+] as const;
+
+export function roundtripMarkdownFile(
+  baseText: string,
+  nextDoc: DocumentJSON
+) {
+  const parsed = parseMarkdownWithSpans(baseText, { plugins });
+
+  if (!parsed.ok) return null;
+
+  const baseDoc: DocumentJSON = {
+    children: parsed.document.children.map((block, index) => ({
+      ...block,
+      id: `blk-${index}`,
+    })),
+    ...(parsed.document.roots && { roots: parsed.document.roots }),
+  };
+  const baseSpans = Object.fromEntries(
+    parsed.blockSpans.map((span, index) => [
+      `blk-${index}`,
+      { ...span, blockId: `blk-${index}` },
+    ])
+  );
+
+  return serializeMarkdownPreservingSpans({
+    baseDoc,
+    baseSpans,
+    baseText,
+    nextDoc,
+    options: { plugins },
+  });
+}
+```
+
+- `parseMarkdownWithSpans` 返回 `blockSpans`（一次性 UTF-16 源文本跨度，带有 `fidelity: 'exact' | 'lossy'` 以及可选的 Obsidian 尾随 `^block-id` 提示）、`frontmatterSpan` 和 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
+- `serializeMarkdownPreservingSpans` 仅修改被编辑触及的行，并沿用文件原有的风格：项目符号类型、强调符号、代码围栏样式、标题形式以及表格内边距填充。其他所有内容（包括注释、链接定义和 front matter）均保持原有字节。
+- 在返回之前，它会将修改部分与相邻块一起读回，并将结果与 `nextDoc` 进行比较（仅要求列表 ID 保持一致）。当定义或未闭合标签可能影响更广范围时，它会读取完整输出。如果修改处在原位读回结果不一致，它会连同重写相邻块，最终若仍不匹配则重写整个文档（`fellBackToFresh: true`, `preservedSpanCount: 0`），同时未改动的 front matter 仍按字面保留。
+
+## 定义 Markdown 映射 [#define-markdown-mappings]
+
+在持有该节点或标记的插件上声明映射。大多数映射属于声明式：Plate 会根据插件的 schema 构建节点、转换其属性并读写其子节点。
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const CalloutPlugin = definePlugin({
+  key: 'callout',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          properties: { tone: { kind: 'string' } },
+        },
+      },
+      'callout'
+    ),
+  ],
+});
+```
+
+该映射用于读写 `<callout tone="info">Text</callout>`。
+
+- `tag` 注册一个 Plate 标签。对于元素，请使用其 schema `type`，这样当应用程序重命名该类型时也会同步重命名标签。
+- 元素的内容模型决定了其子节点结构。void 元素没有子节点；文本块持有一段行内内容，仅在非空时写入；任何其他块均持有块级节点。
+- 属性承载元素的非元数据属性：首先按 schema 顺序承载插件自身的属性，然后按 key 承载其他插件的属性（如 `textAlign`）。列表属性绝不会变为属性，因为包裹该元素的 Markdown 列表会承载它们。未省略且带有默认值的属性在缺失对应标签属性时会自动填充。
+- `attributes` 可重命名插件自身在线路上输出的属性名称：
+
+```ts
+const imageFormat = {
+  markdown: { tag: 'img', attributes: { url: 'src' } },
+};
+```
+
+- 每个元素自身均使用 `type` 和 `children` 名称。对于本身具有 `type` 属性的组件，请声明另一个名称的属性并通过属性重命名进行转换：`attributes: { tone: 'type' }`。
+
+- 属性值会根据其属性类型进行解码，并由其 schema 校验器进行检查。无效值会被剔除，并发出 `markdown-property-omitted` 警告。当必需属性值无效时（例如不安全的 `src`），该元素会被移除并保留其内容。脚本 URL 则会报告无损的 `markdown-unsafe-content` 警告。
+
+### 标记（Mark） [#marks]
+
+schema 中声明了 `mark` 的插件负责映射一个标记。其声明指定了标记的来源以及写入方式：
+
+```ts
+// A standard Markdown container.
+const strongMark = { markdown: { node: 'strong' } };
+
+// A tag: `<kbd>` reads as `true` and a `true` mark writes `<kbd>`.
+const kbdMark = { markdown: { tag: 'kbd' } };
+
+// One tag per value of an enum mark.
+const scriptMarks = {
+  markdown: [
+    { tag: 'sub', value: 'sub' },
+    { tag: 'sup', value: 'sup' },
+  ],
+};
+
+// A CSS-valued mark: `<span style="color: red;">` reads as `'red'`.
+const colorMark = { markdown: { tag: 'span', style: 'color' } };
+```
+
+- `node` 接受 `'strong'`、`'emphasis'`、`'delete'` 和 `'inlineCode'`。
+- 标记由首个 `value` 匹配的声明进行写入，因此同一取值的后续声明仅用于读取，就像位于 `{ node: 'delete' }` 旁的 `<del>` 一样。
+- 同一标签上的每个标记映射都会生效，因此 `<span style="color: red; background-color: yellow;">` 会同时设置两个标记。没有标记映射能读取的标签会保留其源码文本。
+- 没有映射负责写入的文本属性会保留其文本，并报告一条 `markdown-property-omitted` 警告。
+
+### 自定义回调 [#custom-callbacks]
+
+针对实质性的格式差异，请使用 `decode` 和 `encode`。例如 Image 在 `![alt](src)`、`<img>` 和 `<figure>` 之间抉择；Date 将无法规范化的值写为纯文本。
+
+```ts
+const headingFormat = {
+  markdown: {
+    node: 'heading',
+    decode: ({
+      decode,
+      marks,
+      node,
+    }: {
+      decode: (children: unknown, marks: unknown) => unknown;
+      marks: unknown;
+      node: { children: unknown; depth: number };
+    }) => ({
+      children: decode(node.children, marks),
+      level: node.depth,
+      type: 'heading',
+    }),
+    encode: ({
+      encodePhrasing,
+      node,
+      preserve,
+    }: {
+      encodePhrasing: (children: unknown) => unknown;
+      node: { children: unknown; level: number };
+      preserve: (...keys: string[]) => void;
+    }) => {
+      preserve('level');
+
+      return {
+        children: encodePhrasing(node.children),
+        depth: node.level,
+        type: 'heading',
+      };
+    },
+  },
+};
+```
+
+- `node` 选择标准的 Markdown 节点种类，如 `'blockquote'`、`'link'` 或 `'image'`。在 `node` 或 `tag` 中选择其一。`nestedTags` 指定仅在此标签内部读取的标签，如 Image 的 `figcaption`。
+- 从 `decode` 返回 `undefined` 表示拒绝处理该节点；将按 `priority` 降序运行同一源内容的下一个映射。Mention 在 Link 之前就是以此方式解码 `mention:` 链接的。
+- `marks` 包含继承的持久化文本标记。当嵌套内容必须保留这些标记时，将其传递给 `decode`。
+- 在标记映射上，当标记需要超出 `node`、`tag`、`value` 或 `style` 之外的自定义输出时，`wrap` 返回一个无子节点的行内包装器（`strong`、`emphasis`、`delete` 或 `mdxJsxTextElement`）、`refuse(message)` 或 `undefined`；Markdown 会提供编码后的子节点。从元素 `encode` 或标记 `wrap` 返回 `undefined` 会放弃该节点，以便运行下一个低优先级的映射（若均不接受，则回退到默认段落/未映射回退逻辑）。
+- `readTagAttributes(tag?)` 返回 `{ attributes, properties }`：包含按书写形式提取的所有属性，以及按已声明标签解码方式解析出的节点属性。
+- `refuse(message)` 将该功能无法表示的内容报告为 `markdown-unsupported-node`。被拒绝的标签会保留其源码文本。
+- `report({ action, kind, message, nodeType })` 用于报告映射自行处理的损失。`kind: 'property'` 表示保留内容的损失（例如编辑器不允许的链接目标）；在所有策略下均发出警告。默认的 `kind: 'element'` 遵循损失策略。
+- 在 `decode` 中，`report({ key, message })` 报告映射在其构建的节点上遗漏的属性，例如在 schema 不支持缩进的块上出现的 `indent`。报告代码为带有该 `key` 的 `markdown-property-omitted`，且在所有策略下均发出警告。编码器不需要报告其省略的属性，因为序列化会自动报告编码器未认领的所有属性。
+- 当 `children` 为单个段落时，`caption(children)` 返回行内内容，否则返回 `null`。
+- `preserve(...keys)` 声明返回的输出承载了插件的这些属性。节点上未声明的任何其他内容属性都会被报告为 `markdown-property-omitted`。认领仅在 `encode` 返回输出时生效。
+- `encodeNodeAttributes()` 像已声明标签那样写入节点的属性并认领它们。`encodeAttributes(properties)` 写入给定的属性值，并认领返回输出中所保留对应属性的字段。
+- `encodeLine(children)` 将块级子节点写入为单行，就像 Plate 写入[表格单元格](#table-cells)一样。`encodePhrasing(children)` 写入行内子节点。`decodeLine(children, marks?)` 将该行重新读回为块。
+
+在 `definePlugin({ build })` 中使用来自 `platejs` 的 `markdownRule(key, codec, isMark?)` 注册 Markdown 编解码规则（传入规则条目数组可为一个插件声明多个映射）。设置 `priority` 可以覆盖内置的元素编码器、标记解码器或标记 `wrap` 写入器：数值越高优先级越高，返回 `undefined` 会将控制权交给下一个较低优先级的映射，返回 `refuse(message)` 会直接终止而不继续向下传递；若同一元素编码器或跨所有者重叠标记写入器存在相同优先级，则会抛出异常。格式编解码器使用 `htmlRule`、`markdownRule`、`plainTextRule` 和 `docxRule`；MIME 载荷归属于 `dataTransferFormatFacet`。
+
+### 内容根（Content roots） [#content-roots]
+
+拥有[内容根](/docs/roots#content-roots)的元素会通过 `contentRoot(slot)` 写入该根的块。它按存储顺序返回节点上名为 `slot` 的根中的块。`encode` 可以返回一组 Markdown 节点，这些节点会作为兄弟节点写入该元素的位置。
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
+        },
+      },
+      'aside'
+    ),
+  ],
+});
+```
+
+Markdown 没有用于表示独立根的语法，因此解析此输出时会将这些块读为文档的普通块。序列化会将未通过 `contentRoot` 读取的每个具名根报告为 `markdown-unsupported-root`。读取节点不拥有的插槽会抛出异常。
+
+### CJK 强调符 [#cjk-emphasis]
+
+CommonMark 在标点符号紧接粗体文本末尾且其后紧跟字母时，会将 `**` 视为字面字符，因此 `这是**重点。**然后继续` 会保持为纯文本。启用 `syntax: { cjk: true }` 后，中日韩文本旁的粗体、删除线和 `*` 斜体都会被正确识别为标记。不含 CJK 字符的源码则按 CommonMark 原生规则读取。`MarkdownKit` 默认启用了该选项：
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
+```
+
+序列化遵循相同规则，因此在 CJK 文本旁的粗体、斜体和删除线会使用纯 `**`、`*` 和 `~~` 写入，无需使用 HTML 字符实体。在 CJK 标点位于闭合分隔符之前时，其他 CommonMark 阅读器可能会将 `*` 和 `**` 保留为字面文本。若希望改用下划线写入斜体，请传入 `format: { emphasis: '_' }`。
+
+## 结果与诊断 [#results-and-diagnostics]
+
+解析成功会包含警告信息以及且仅包含一个有效载荷（carrier）。解析失败会包含以错误排在首位的非空诊断元组，且不包含载荷。序列化在 `data` 上遵循同样的规则。
+
+```ts
+import type { MarkdownDocumentParseResult } from 'platejs/markdown';
+
+export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
+  if (!parsedResult.ok) {
+    console.error(parsedResult.diagnostics);
+    return;
+  }
+
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, parsedResult.document.children)
+  );
+  if (parsedResult.diagnostics.length > 0) {
+    console.warn(parsedResult.diagnostics);
+  }
+}
+```
+
+| 诊断代码 | 严重等级 | 报告内容 |
+| --- | --- | --- |
+| `markdown-unsupported-node` | `lossless` 时或保留内容时为 Warning；其他 `lossy` 情况下遵循 `lossPolicy` | 无映射接受的内容、被拒绝的内容，或在导出时丢弃的节点（`lossy`），例如未启用 `syntax: { gfm: true }` 时的表格。保留为文本的原始 HTML、HTML 注释以及被移除的 `<block>` 包装器属于 `lossless`。[表格单元格](#table-cells)折叠的段落边界或合并的块由于保留了内容，因此仅报告警告。 |
+| `markdown-unsafe-content` | `lossless` 时为 Warning；lossy 情况下遵循 `lossPolicy` | 被移除的链接或图片目标地址。 |
+| `markdown-tag-repair` | Warning（`impact: 'lossless'`）；在启用 [MDX](#mdx) 时为 lossy 并遵循 `lossPolicy` | 发生 `unclosed`（未闭合）、`unmatched`（未匹配）或 `misplaced`（错位）的已注册标签。 |
+| `markdown-malformed-text` | Lossy：在 `'reject'` 下为 Error，在 `'allow'` 下为 Warning | 源码或文档中存在孤立的代理对半区，已被 `U+FFFD` 替换。 |
+| `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法承载的属性或标记（例如段落的 `textAlign`），或导入时遇到的无效标签属性值。 |
+| `markdown-limit-exceeded` | Error | 源字节大小、字符数、节点数或嵌套深度超过了 `limits` 限制。 |
+| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` 的输入生成了块级内容。 |
+| `markdown-schema-repair` | Warning；在 `'reject'` 且属于 lossy 时为 Error | 对解析后的文档或切片应用的 schema 修复。 |
+| `markdown-schema-invalid` | Error | 解析出的内容被 schema 拒绝。 |
+| `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning（`impact: 'lossy'`） | 未通过 [`contentRoot`](#content-roots) 读取的具名根，或除 [front matter](#front-matter) 之外的其他文档元数据在导出时被忽略。 |
+| `markdown-frontmatter-omitted` | Lossy：在 `'reject'` 下为 Error，在 `'allow'` 下为 Warning | 导出时无法写回已存储的 [front matter](#front-matter)。其 `reason` 在值不是 `{ format, value }` 字符串时为 `shape`，在格式不为 `yaml` 或 `toml` 时为 `format`，在值包含 CR、不是合法的 Unicode 或无法还原读取时为 `unreadable`。在默认策略下导出失败；`lossPolicy: 'allow'` 会在导出文件时排除该块。 |
+
+审阅投影诊断使用相同的结果结构。配置失败和映射协议违规会抛出异常。
+
+默认限制为 5 MiB UTF-8 源码大小、100,000 个解析节点以及 256 级深度。`limits` 中的每个覆盖项都必须是正安全整数；无效值会抛出 `TypeError`。Markdown 在解析前校验字节数，在解析过程中校验深度，在转换 AST 前校验节点数量。
+
+## API 参考 [#api-reference]
+
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+### 编辑器方法与共享选项 [#editor-methods-and-shared-options]
+
+当安装了 `MarkdownPlugin` 后，来自 `platejs/markdown` 的 `parseMarkdown`、`serializeMarkdown` 和 `markdownStream` 接受一个编辑器实例，并基于其安装的 `plugins` 和 `schema` 运行。独立调用时传入 `{ plugins, schema? }` 代替编辑器。
+
+- **Parse：** `mode`（默认为 `'document'`，可选 `'slice'` 或 `'inline'`）、`limits`（`maxBytes`、`maxNodes`、`maxDepth`）以及 `lossPolicy`（默认为 `'reject'`，可选 `'allow'`）。
+- **Stream：** `mode`（默认为 `'blocks'`，可选 `'inline'`）、`incompleteLinks`（默认为 `'placeholder'`，可选 `'text'`）、`limits`，以及用于 `finish()` 的 `lossPolicy`。
+- **Serialize：** `document`（仅编辑器调用时）、`lossPolicy`、`projection`（`'accepted'` 或 `'proposed'`，存在未决修改建议时必填）、`plainMarks`、`preserveEmptyParagraphs`（默认为 `true`）、`format` 以及 `spread`（默认为 `false`）。
+- **Plugin state：** `MarkdownPlugin` 存储 `syntax`、`format` 和 `plainMarks`。`format` 用于配置分隔符和表格格式（`tablePipeAlign: false` 会输出不带填充对齐的新表格）。
+
+## Git/MDX 同步工作台 [#gitmdx-sync-workbench]
+
+若要在 Git `.md` 和 `.mdx` 仓库上进行可视化编辑，同时不重新格式化未触及的块、YAML/TOML 注释、引用定义或 MDX 孤岛（islands），可安装以 MIT 许可复制的工作台（`npx shadcn@latest add @plate/gitsync`），或在 [Git/MDX Sync & Living RFCs](/blocks/gitsync-demo) 体验在线演示。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) 用于支持 `llmstxt.org` v2.1 `/llms.txt`、单页 `.md` 和 `Accept: text/markdown` 内容协商；提供了 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) 用于导出清晰的受众 Markdown；以及 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) 用于生成差异极小的 GitHub 和 GitLab `.md`/`.mdx` PR、保留 front matter 以及配合 `plate-deploy-cloudflare` 部署动态 RFC 检查清单。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)，用于脱敏 `/llms.txt` 订阅源、合并前机密扫描、内部章节脱敏、离线链接/锚点校验、`pgs1.` 签名印章以及 `plate verify` CI 探测。详情请参阅[定价](/pricing)。

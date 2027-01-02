@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/code-block-codemirror",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/code-block-codemirror.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/features/code-block/react/codemirror/external-text-host.*",
+    "../src/features/code-block/react/codemirror/external-text-stage.*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/features/code-block/react/codemirror/**/*"],
+  "references": [
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./external-text-host.json"
+    }
+  ]
+}

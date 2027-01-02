@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/board-react",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/board-react.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/board/react/**/*"],
+  "references": [
+    {
+      "path": "./board.json"
+    },
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./react.json"
+    },
+    {
+      "path": "./spatial.json"
+    }
+  ]
+}

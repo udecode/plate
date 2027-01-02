@@ -1,7 +1,8 @@
 import cloneDeep from 'lodash/cloneDeep.js';
+import type { EditorOptions } from 'platejs';
 
-import { calloutValue } from '@/registry/examples/values/callout-value';
-import { playgroundValue } from '@/registry/examples/values/playground-value';
+import { calloutValue } from './callout-value';
+import { playgroundValue } from './playground-value';
 
 import { aiValue } from './ai-value';
 import { alignValue } from './align-value';
@@ -10,24 +11,22 @@ import { basicBlocksValue } from './basic-blocks-value';
 import { basicMarksValue } from './basic-marks-value';
 import { basicNodesValue } from './basic-nodes-value';
 import { blockMenuValue } from './block-menu-value';
-import { blockSelectionValue } from './block-selection-value';
+import { clearFormattingValue } from './clear-formatting-value';
+import { formatPainterValue } from './format-painter-value';
+import { nodeSelectionValue } from './node-selection-value';
 import { codeBlockValue } from './code-block-value';
 import { columnValue } from './column-value';
 import { copilotValue } from './copilot-value';
-import { cursorOverlayValue } from './cursor-overlay-value';
 import { dateValue } from './date-value';
-import { deserializeCsvValue } from './deserialize-csv-value';
 import { deserializeDocxValue } from './deserialize-docx-value';
 import { deserializeHtmlValue } from './deserialize-html-value';
 import { deserializeMdValue } from './deserialize-md-value';
-import { discussionValue } from './discussion-value';
 import { dndValue } from './dnd-value';
 import { editableVoidsValue } from './editable-voids-value';
 import { emojiValue } from './emoji-value';
 import { equationValue } from './equation-value';
-import { excalidrawValue } from './excalidraw-value';
 import { exitBreakValue } from './exit-break-value';
-import { findReplaceValue } from './find-replace-value';
+import { findValue } from './find-value';
 import { floatingToolbarValue } from './floating-toolbar-value';
 import { fontValue } from './font-value';
 import { footnoteValue } from './footnote-value';
@@ -35,7 +34,6 @@ import { iframeValue } from './iframe-value';
 import { indentValue } from './indent-value';
 import { lineHeightValue } from './line-height-value';
 import { linkValue } from './link-value';
-import { listValue as listClassicValue } from './list-classic-value';
 import { listValue } from './list-value';
 import { mediaValue } from './media-value';
 import { mentionValue } from './mention-value';
@@ -44,9 +42,13 @@ import { pluginRulesValue } from './plugin-rules-value';
 import { previewMdValue } from './preview-md-value';
 import { slashCommandValue } from './slash-command-value';
 import { tabbableValue } from './tabbable-value';
-import { tableValue } from './table-value';
+import { tableMergeValue, tableValue } from './table-value';
 import { tocValue } from './toc-value';
-import { toggleValue } from './toggle-value';
+import { detailsValue } from './details-value';
+import {
+  codeBlockPreviewValue,
+  hugeCodeBlockValue,
+} from './huge-code-block-value';
 
 const values = {
   ai: aiValue,
@@ -57,15 +59,16 @@ const values = {
   'block-menu': blockMenuValue,
   // 'multi-editors': multiEditorsValue,
   'block-placeholder': blockPlaceholderValue,
-  'block-selection': blockSelectionValue,
+  'node-selection': nodeSelectionValue,
   callout: calloutValue,
   'code-block': codeBlockValue,
+  'code-block-codemirror': hugeCodeBlockValue,
+  'code-block-huge': hugeCodeBlockValue,
+  'code-block-preview': codeBlockPreviewValue,
   column: columnValue,
   copilot: copilotValue,
-  csv: deserializeCsvValue,
-  'cursor-overlay': cursorOverlayValue,
   date: dateValue,
-  discussion: discussionValue,
+  demo: playgroundValue,
   dnd: dndValue,
   docx: deserializeDocxValue,
   'editable-voids': editableVoidsValue,
@@ -73,9 +76,8 @@ const values = {
   // upload: uploadValue,
   equation: equationValue,
   // equation: equationValue,
-  excalidraw: excalidrawValue,
   'exit-break': exitBreakValue,
-  'find-replace': findReplaceValue,
+  find: findValue,
   'floating-toolbar': floatingToolbarValue,
   font: fontValue,
   footnote: footnoteValue,
@@ -83,10 +85,11 @@ const values = {
   // 'huge-document': hugeDocumentValue,
   iframe: iframeValue,
   indent: indentValue,
+  'clear-formatting': clearFormattingValue,
+  'format-painter': formatPainterValue,
   'line-height': lineHeightValue,
   link: linkValue,
   list: listValue,
-  'list-classic': listClassicValue,
   markdown: deserializeMdValue,
   media: mediaValue,
   // 'media-toolbar': mediaToolbarValue,
@@ -97,19 +100,18 @@ const values = {
   'slash-command': slashCommandValue,
   tabbable: tabbableValue,
   table: tableValue,
-  'text-align': alignValue,
+  'table-merge': tableMergeValue,
+  align: alignValue,
   toc: tocValue,
-  toggle: toggleValue,
+  details: detailsValue,
 };
 
-export const DEMO_VALUES = Object.entries(values).reduce(
-  (acc, [key, value]) => {
-    const demoKey = key.replace('Value', '');
-    acc[demoKey] = value;
+export const DEMO_VALUES = values;
 
-    return acc;
-  },
-  {} as Record<string, any>
-);
-
-export const createValue = (id: string) => cloneDeep(DEMO_VALUES[id]);
+export function createValue<const TId extends keyof typeof DEMO_VALUES>(
+  id: TId
+): (typeof DEMO_VALUES)[TId];
+export function createValue(id: string): EditorOptions['initialValue'];
+export function createValue(id: string): EditorOptions['initialValue'] {
+  return cloneDeep(DEMO_VALUES[id as keyof typeof DEMO_VALUES]);
+}

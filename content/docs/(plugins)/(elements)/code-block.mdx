@@ -1,13 +1,9 @@
 ---
 title: Code Block
-docs:
-  - route: https://pro.platejs.org/docs/components/code-block-node
-    title: Plus
-  - route: /docs/components/code-block-node
-    title: Code Block Element
+description: Render syntax-highlighted code blocks with language selection and line wrapping.
 ---
 
-<ComponentPreview name="code-block-demo" />
+<ComponentPreview name="code-block-demo" caption="Type inside the code block, change the language selector, or toggle line wrapping from its toolbar." />
 
 <PackageInfo>
 
@@ -16,34 +12,35 @@ docs:
 - Syntax highlighting for code blocks
 - Support for multiple programming languages
 - Customizable language selection
+- Per-block line wrap toggle in the toolbar
+- Editable filename header from a fence's `title="..."` meta
 - Proper indentation handling
 - Markdown code fence shortcuts through `CodeBlockRules.markdown({ on })`
+- Typed shortcuts stay literal inside code blocks, and Markdown does not convert pasted plain text
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add code block functionality is with the `CodeBlockKit`, which includes pre-configured `CodeBlockPlugin`, `CodeLinePlugin`, and `CodeSyntaxPlugin` with syntax highlighting, the shipped triple-backtick input rule, and [Plate UI](/docs/installation/plate-ui) components.
+The fastest way to add code blocks is with `CodeBlockKit`. It composes `CodeBlockPlugin` and the removable `CodeHighlightPlugin` with the shipped triple-backtick input rule and [Plate UI](/docs/installation/plate-ui) component.
 
-<ComponentSource name="code-block-kit" />
+<ComponentSource name="code-block" />
 
-- [`CodeBlockElement`](/docs/components/code-block-node): Renders code block containers.
-- [`CodeLineElement`](/docs/components/code-block-node): Renders individual code lines.
-- [`CodeSyntaxLeaf`](/docs/components/code-block-node): Renders syntax highlighted text.
+- [`CodeBlockElement`](#components): Renders code block containers. Its toolbar wraps long lines for that block only; pass `defaultLineWrap` to start wrapped. The wrap state lives in the view and is not stored in the document. `CodeBlockElementStatic` takes `lineWrap` instead.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { CodeBlockKit } from '@/components/editor/plugins/code-block-kit';
+import { createEditor } from 'platejs';
+import { CodeBlockKit } from '@/components/editor/code-block';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...CodeBlockKit,
@@ -53,61 +50,369 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Syntax colors
+
+The code block components color highlighted tokens through CSS variables, so
+one set of values styles the editor, the CodeMirror view and static output.
+Installing `code-block` or `code-block-static` adds their light and dark values
+to your stylesheet. Change them there:
+
+```css
+:root {
+  --syntax-keyword: #d73a49;
+  --syntax-string: #032f62;
+}
+
+.dark {
+  --syntax-keyword: #ee6960;
+  --syntax-string: #3593ff;
+}
+```
+
+| Variable | Tokens |
+| --- | --- |
+| `--syntax-keyword` | Keywords, types, language names such as `this`, doc tags and template tags |
+| `--syntax-constant` | Numbers, literals, attributes, operators, meta and variables |
+| `--syntax-built-in` | Built-ins and symbols |
+| `--syntax-string` | Strings and regular expressions |
+| `--syntax-title` | Function and class names |
+| `--syntax-tag` | Tag names, selectors and quotes |
+| `--syntax-comment` | Comments and formulas |
+| `--syntax-section` | Section headings |
+| `--syntax-bullet` | List bullets |
+| `--syntax-addition`, `--syntax-addition-background` | Added lines in a diff |
+| `--syntax-deletion`, `--syntax-deletion-background` | Removed lines in a diff |
+
+The Word export styles code with its own typed style preset in `docx-export.tsx` (`DOCX_EXPORT_STYLES.codeBlock.syntax`), which
+never sees your app's CSS variables, so it holds the light values as fixed colors.
+Change those too when you change the light values.
+
+## High-scale code blocks
+
+`CodeBlockKit` keeps code in native editor DOM. Use
+`CodeBlockCodeMirrorElement` explicitly when one code block can contain enough
+text or syntax tokens to make that DOM expensive. Plate still owns the
+canonical text, selection, history, decorations, and collaboration state;
+CodeMirror owns the block's mounted DOM, input surface, and incremental syntax parser. `slots.externalText` switches automatically to the `fallback` native renderer while the view is in Suggesting mode or the block holds pending suggestions, keeps CodeMirror mounted read-only in authored previews, and renders the `fallback` code block in `EditorStatic`.
+
+### Native Plate DOM
+
+This preview contains 1,000 lines. [Open the 10,000-line stress test](/blocks/code-block-demo).
+
+<ComponentPreview name="code-block-demo" defaultTab="huge" id="code-block-preview" caption="Scroll and edit inside a large multi-thousand-line code block to test responsiveness." />
+
+### CodeMirror
+
+Import `externalText` from `platejs/react/external-text` and pass `features={[externalText()]}` to the `PlateView` or `Editor` that hosts the adapter.
+
+<ComponentPreview name="code-block-demo" defaultTab="codemirror" caption="Edit inside the CodeMirror code block to test syntax highlighting, indentation, and language switching." />
+
+<ComponentSource name="code-block-codemirror" />
+
+`code-block-codemirror` depends on `code-block-container` and `code-block-languages` instead of `code-block`, so installing it does not add `lowlight`. For an editor whose code blocks all use CodeMirror without Lowlight, compose the plugin directly with `createCodeBlockPlugin`:
+
+```tsx
+import { TrailingBlockPlugin } from 'platejs';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import {
+  CodeBlockCodeMirrorElement,
+  resolveCodeMirrorLanguage,
+} from '@/components/editor/code-block-codemirror';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { ExitBreakKit } from '@/components/editor/exit-break';
+
+export const LargeCodeEditorKit = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  createCodeBlockPlugin(CodeBlockCodeMirrorElement, {
+    normalizeLanguage: resolveCodeMirrorLanguage,
+  }),
+  ...ExitBreakKit,
+  TrailingBlockPlugin,
+];
+```
+
+If your app already installs `EditorKit`, swap the code-block plugin and drop `CodeHighlightPlugin`:
+
+```tsx
+import { CodeBlockPlugin, CodeHighlightPlugin } from 'platejs';
+import {
+  CodeBlockCodeMirrorElement,
+  resolveCodeMirrorLanguage,
+} from '@/components/editor/code-block-codemirror';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { EditorKit } from '@/components/editor/plugins';
+
+const codeBlockCodeMirrorPlugin = createCodeBlockPlugin(
+  CodeBlockCodeMirrorElement,
+  { normalizeLanguage: resolveCodeMirrorLanguage }
+);
+
+const pluginKey = (plugin: unknown) =>
+  typeof plugin === 'object' && plugin && 'key' in plugin
+    ? (plugin as { readonly key?: string }).key
+    : undefined;
+
+export const LargeCodeEditorKit = EditorKit.filter(
+  (plugin) => pluginKey(plugin) !== CodeHighlightPlugin.key
+).map((plugin) =>
+  pluginKey(plugin) === CodeBlockPlugin.key ? codeBlockCodeMirrorPlugin : plugin
+);
+```
+
+Choose an explicit language from the CodeMirror picker. Parsers load on demand;
+plain text and unrecognized language values stay unhighlighted. CodeMirror
+keeps neutral range decorations, including overlapping annotations.
+
+For native and CodeMirror views of the same editor, retain `CodeHighlightPlugin`
+for the native view. Its syntax decorations carry `data-code-block-syntax`;
+CodeMirror excludes those decorations and paints its own syntax. Native views
+retain the full code DOM.
+
+<ComponentPreview name="code-block-demo" defaultTab="views" caption="Switch between code, preview, and split views on a code block without losing edits." />
+
+This choice is never automatic. Do not switch renderers at a character
+threshold, and do not combine a block adapter with whole-document
+virtualization.
+
+`FindKit` (`FindBar`) and `scrollEditorIntoView` scroll matches inside
+scrollable and tall CodeMirror blocks below sticky headers. CodeMirror search
+(`Mod+F`) also searches inside the active block. Browser page Find can inspect
+only the mounted viewport DOM. The copy button and print layout use the full
+canonical code; printing temporarily renders every line.
+
+The component binds CodeMirror's code keys. `Tab` and `Shift+Tab` indent the
+selected lines. `Alt+Up` and `Alt+Down` move the current line, and
+`Shift+Alt+Up` and `Shift+Alt+Down` copy it. `Mod+/` toggles a line comment in
+the block's language. `Shift+Mod+\` moves the caret to the matching bracket,
+and CodeMirror highlights the bracket pair beside the caret. A typed bracket or
+quote inserts its closer, and `Backspace` between an empty pair deletes both.
+The editor's history records each of these edits, so `Mod+Z` undoes it.
+
+### Adapter customization
+
+`createCodeMirrorAdapter` from `platejs/code-block/codemirror` owns the
+ExternalText projection. Create it once outside the component and pass it to
+`props.slots.externalText` with `config: { language, extensions }`.
+Per-block `config.extensions` reconfigures in place through a CodeMirror
+`Compartment` without remounting the view (keep its reference stable across
+renders); static shared `extensions` belong on `createCodeMirrorAdapter`.
+
+```tsx
+import { EditorView } from '@codemirror/view';
+import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+
+const adapter = createCodeMirrorAdapter({
+  extensions: [EditorView.lineWrapping],
+});
+```
+
+The optional entrypoint requires `@codemirror/language`, `@codemirror/state`
+and `@codemirror/view`. `extensions` configures presentation, line wrapping
+(CodeMirror's line-wrapping extension, including visual-row vertical navigation and column
+entry), search and native editing commands. `loadLanguage(language)` returns a
+CodeMirror extension or a promise for one; obsolete loads are ignored after
+configuration changes or disposal. Omit it for plain text. Keep CodeMirror
+history extensions disabled: undo and redo use the editor's shared history.
+
+Plate-authored text, selection, configuration, and decoration transactions
+bypass CodeMirror transaction filters so local extensions cannot veto canonical
+state. Update listeners observe a local prediction before any synchronous
+canonical correction. They must not synchronously dispatch another CodeMirror
+transaction or mutate Plate; use a transaction filter to shape the current
+transaction, and run later edits from an input handler or command after the
+listener returns.
+
+The copied component uses two-space line indentation for Tab and syntax-aware
+indentation for Enter. Its language picker, search panel and theme stay in the
+component.
+
+## Diagrams
+
+A code block in a diagram language can draw its picture below the source.
+
+<ComponentPreview name="code-block-demo" defaultTab="diagram" caption="Edit the diagram source code to watch the Mermaid, Graphviz, or flowchart preview update live." />
+
+Add the diagram wrapper and one renderer item for each engine you draw:
+
+```bash
+npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermaid @plate/code-block-diagram-graphviz
+```
+
+<ComponentSource name="code-block-diagram" />
+
+| Item | Renderer | Languages | Packages |
+| --- | --- | --- | --- |
+| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid`, `mmd` | `pele` |
+| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`, `dot` | `@viz-js/viz` |
+| `code-block-diagram-flowchart` | `flowchartRenderer` | `flowchart` | `flowchart.js` |
+| `code-block-diagram-plantuml` | `createPlantUmlRenderer({ server })` | `plantuml`, `puml` | `plantuml-encoder`, `@types/plantuml-encoder` |
+
+Wrap the code block component and replace the kit's code-block plugin:
+
+```tsx title="components/editor/diagram-editor-kit.tsx"
+import { CodeBlockPlugin } from 'platejs';
+
+import { CodeBlockElement } from '@/components/editor/code-block';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { withDiagrams } from '@/components/editor/code-block-diagram';
+import { graphvizRenderer } from '@/components/editor/code-block-diagram-graphviz';
+import { mermaidRenderer } from '@/components/editor/code-block-diagram-mermaid';
+import { EditorKit } from '@/components/editor/plugins';
+
+const diagramCodeBlockPlugin = createCodeBlockPlugin(
+  withDiagrams(CodeBlockElement, {
+    renderers: [mermaidRenderer, graphvizRenderer],
+  })
+);
+
+export const DiagramEditorKit = EditorKit.map((plugin) =>
+  typeof plugin === 'object' &&
+  plugin &&
+  'key' in plugin &&
+  plugin.key === CodeBlockPlugin.key
+    ? diagramCodeBlockPlugin
+    : plugin
+);
+```
+
+`withDiagrams` wraps `CodeBlockCodeMirrorElement` the same way. Each renderer
+adds its label to the language picker, and `withDiagrams` throws when two
+renderers claim one language. The Mermaid renderer draws with
+[Pele](https://pele.run/), which reads Mermaid syntax and lays out and colors
+each diagram its own way. It draws the diagram types built into Mermaid, not
+ZenUML or other external types. Mermaid themes do not apply, whether set through
+`mermaid.initialize` or a `%%{init}%%` directive.
+
+### PlantUML server
+
+PlantUML draws through a server your app runs. The renderer sends each block's
+source only to that server, as `<server>/svg/<encoded source>`, and fails
+instead of following a redirect.
+
+```tsx
+import { createPlantUmlRenderer } from '@/components/editor/code-block-diagram-plantuml';
+
+const plantUmlRenderer = createPlantUmlRenderer({
+  server: 'https://plantuml.example.com',
+});
+```
+
+### Views
+
+A diagram block's toolbar switches between Code (source only), Preview (picture
+only), and Both (picture below the source). Editable editors default to Both,
+and read-only editors default to Preview. Clicking the picture in Preview mode
+when editable switches to Both so you can edit the source. The view lives in the
+component; the document stores only the code block's text and language. Export
+PNG saves the drawn picture on a white background as `diagram.png`.
+
+A block draws once it is near the viewport and the browser is idle. Each block
+runs one render at a time, and only its latest source waits for the next one.
+
+- The picture renders as an image of the renderer's SVG inside a white backdrop,
+  so dark-mode pages keep every engine legible without injecting untrusted SVG
+  into the page. Export PNG draws it at the size the SVG states, or at the
+  browser's default size for an SVG that states none.
+- In Preview mode, hidden source stays inside a content boundary so select-all
+  and copy still include the diagram source.
+- While suggesting edits with `AuthoredPlugin`, struck deletions are excluded
+  from the rendered diagram source.
+- A failed render shows its error below the source, and output that is not SVG
+  shows as an error too.
+- A language that no renderer claims stays an ordinary code block.
+- A diagram block deletes like any other block.
+
+### Insert menu
+
+The shared insert and slash menus have no Diagram entry, because the default
+editor kit installs no renderer. An app that draws diagrams adds one to its copy
+of the insert menu:
+
+```tsx
+import { WorkflowIcon } from 'lucide-react';
+import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
+
+const insertItem = {
+  icon: <WorkflowIcon />,
+  label: 'Diagram',
+  value: 'diagram',
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
+  },
+};
+```
+
+### Static and export output
+
+Static rendering and Markdown export draw no picture. A diagram block keeps its
+source as an ordinary code block, and Markdown writes it as a code fence with
+its language, such as `mermaid`.
+
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/code-block lowlight
+npm install platejs lowlight highlight.js
 ```
 
-### Add Plugins
+### Add plugins
 
-Include the code block plugins in your Plate plugins array when creating the editor.
+Add `CodeBlockPlugin` for code-block editing. Add `CodeHighlightPlugin` separately when you want Lowlight syntax highlighting.
 
 ```tsx
-import { CodeBlockPlugin, CodeLinePlugin, CodeSyntaxPlugin } from '@platejs/code-block/react';
-import { createPlateEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     CodeBlockPlugin,
-    CodeLinePlugin,
-    CodeSyntaxPlugin,
   ],
 });
 ```
 
-### Configure Plugins
+### Configure plugins
 
-Configure the plugins with syntax highlighting and custom components.
+Configure each capability where it is owned. `CodeBlockPlugin` owns the multiline text and editing behavior. `CodeHighlightPlugin` owns highlighting.
 
-**Basic Setup with All Languages:**
+**Basic Setup (Common + On-Demand Languages):**
 
 ```tsx
-import { CodeBlockRules } from '@platejs/code-block';
-import { CodeBlockPlugin, CodeLinePlugin, CodeSyntaxPlugin } from '@platejs/code-block/react';
-import { all, createLowlight } from 'lowlight';
-import { createPlateEditor } from 'platejs/react';
-import { CodeBlockElement, CodeLineElement, CodeSyntaxLeaf } from '@/components/ui/code-block-node';
+import { CodeBlockRules, keymap } from 'platejs';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { CodeBlockElement } from '@/components/editor/code-block';
+import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
+import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
 
-// Create a lowlight instance with all languages
-const lowlight = createLowlight(all);
+const lowlight = createCodeBlockLowlight();
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CodeBlockPlugin.configure({
-      inputRules: [CodeBlockRules.markdown({ on: 'match' })],
-      node: { component: CodeBlockElement },
-      options: { lowlight },
-      shortcuts: { toggle: { keys: 'mod+alt+8' } },
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'space',
+              }),
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'break',
+              }),
+            ] }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
+      initialState: { lowlight },
     }),
-    CodeLinePlugin.withComponent(CodeLineElement),
-    CodeSyntaxPlugin.withComponent(CodeSyntaxLeaf),
   ],
 });
 ```
@@ -122,6 +427,8 @@ import css from 'highlight.js/lib/languages/css';
 import js from 'highlight.js/lib/languages/javascript';
 import ts from 'highlight.js/lib/languages/typescript';
 import html from 'highlight.js/lib/languages/xml';
+import { nodeView } from 'platejs/react';
+import { keymap } from 'platejs';
 
 // Create a lowlight instance
 const lowlight = createLowlight();
@@ -132,55 +439,102 @@ lowlight.register('css', css);
 lowlight.register('js', js);
 lowlight.register('ts', ts);
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    CodeBlockPlugin.configure({
-      inputRules: [CodeBlockRules.markdown({ on: 'match' })],
-      node: { component: CodeBlockElement },
-      options: {
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({ on: 'space' }),
+              CodeBlockRules.markdown({ on: 'break' }),
+            ] }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
+      initialState: {
         lowlight,
         defaultLanguage: 'js', // Set default language (optional)
       },
-      shortcuts: { toggle: { keys: 'mod+alt+8' } },
     }),
-    CodeLinePlugin.withComponent(CodeLineElement),
-    CodeSyntaxPlugin.withComponent(CodeSyntaxLeaf),
   ],
 });
 ```
 
-- `node.component`: Assigns [`CodeBlockElement`](/docs/components/code-block-node) to render code block containers.
-- `inputRules`: Registers the triple-backtick fence rule. Use `on: 'match'` to commit when the fence becomes complete or `on: 'break'` to commit on `Enter`.
-- `options.lowlight`: Lowlight instance for syntax highlighting.
-- `options.defaultLanguage`: Default language when no language is specified.
+- `CodeBlockPlugin.configure({ component })`: Assigns
+  [`CodeBlockElement`](#components) to render code block
+  containers.
+- `inputRules`: Registers triple-backtick fence rules. `on: 'space'` commits ```` ```ts ```` on Space (revertible with Backspace), `on: 'break'` commits ```` ```ts ```` on Enter (revertible with undo), and `on: 'match'` commits a bare fence on the closing backtick. Pass `normalizeLanguage` to map fence aliases such as `ts` to `typescript`.
+- `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource preloads the 37 common Highlight.js grammars and the browser-safe Python grammar (`py`, `gyp`, `ipython`), and `CodeBlockElement` dynamically loads the 37 remaining picker grammars on demand via `loadCodeBlockLanguage()`. Static rendering (`BaseCodeBlockKit` and `renderStaticHtml`) has no client effect, and non-picker Highlight.js languages (such as `nginx`, `cmake`, `http`, or `properties`) are not lazy-loaded; for synchronous SSR or non-picker languages, pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) to `CodeHighlightPlugin`, or call `await loadCodeBlockLanguage(lowlight, language)` on your own `lowlight` instance before `renderStaticHtml`.
+- `CodeHighlightPlugin.initialState.defaultLanguage`: Default language when no language is specified.
 - `shortcuts.toggle`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to toggle code blocks.
-- `withComponent`: Assigns components for code lines and syntax highlighting.
+
+Plain code blocks store one newline-bearing text child; multiple text leaves carry review metadata in Suggesting mode. Code blocks set `contentMarks: false`, so formatting marks (`bold`, `italic`, and other content text properties) do not apply inside code blocks while metadata marks (`authored`) remain allowed. Newline characters define physical lines; editing and highlighting derive their line behavior from text offsets.
+
+A code block stores a Markdown fence's language as `language` and the rest of its info string, such as `title="a.ts" {3-5}`, as `meta`. Markdown and HTML keep both. A fence writes `meta` only after a language, so Markdown export reports a `meta` without a `language` as `markdown-property-omitted`.
+
+When `meta` holds `title="..."` or `title='...'`, `CodeBlockElement`, `CodeBlockCodeMirrorElement` and `CodeBlockElementStatic` show that title as a filename header above the code, with the block's controls on the right. The fence ```` ```ts title="a.ts" ```` renders an `a.ts` header. In editable views, click the filename to rename or clear it, or click the add-filename button on an untitled block to add one while preserving other `meta` attributes such as `{3-5}`. Adding a filename to a block without a `language` sets `language` to `plaintext` so Markdown export keeps `meta`. A block without a title keeps the same header, with the add-filename button in place of the filename.
+
+Inside a code block no [input rule](/docs/plugin-input-rules#where-rules-run) runs, so `# `, `**x**`, `->` and URLs stay as typed. Neither Markdown nor an input rule converts pasted plain text.
+
+For plain code blocks, omit `CodeHighlightPlugin`:
+
+```tsx
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
+
+const editor = createEditor({
+  plugins: [CodeBlockPlugin],
+});
+```
 
 For the runtime model, see [Plugin Input Rules](/docs/plugin-input-rules).
 
-### Turn Into Toolbar Button
+### Turn into toolbar button
 
-You can add this item to the [Turn Into Toolbar Button](/docs/toolbar#turn-into-toolbar-button) to convert blocks into code blocks:
+Add a structural action that calls `CodeBlockPlugin` directly. Enable it only for a contiguous sibling selection with one homogeneous active state.
 
 ```tsx
-{
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockToggle,
+  hasPlugin,
+} from 'platejs';
+
+const turnIntoItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
-  value: KEYS.codeBlock,
-}
+  value: PLUGINS.codeBlock,
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockToggle(editor);
+  },
+};
 ```
 
-### Insert Toolbar Button
+### Insert toolbar button
 
-You can add this item to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert code block elements:
+Add an item whose callback calls the installed code-block feature:
 
 ```tsx
-{
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockInsert,
+  hasPlugin,
+} from 'platejs';
+
+const insertItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
-  value: KEYS.codeBlock,
-}
+  value: PLUGINS.codeBlock,
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockInsert(editor, {}, { select: true });
+  },
+};
 ```
 
 </Steps>
@@ -189,95 +543,64 @@ You can add this item to the [Insert Toolbar Button](/docs/toolbar#insert-toolba
 
 ### `CodeBlockPlugin`
 
-<API name="CodeBlockPlugin">
-<APIOptions>
-  <APIItem name="defaultLanguage" type="string | null" optional>
-    Default language to use when no language is specified. Set to null to disable syntax highlighting by default.
-  </APIItem>
-  <APIItem name="lowlight" type="ReturnType<typeof createLowlight> | null" optional>
-    Lowlight instance to use for highlighting. If not provided, syntax highlighting will be disabled.
-  </APIItem>
-</APIOptions>
-</API>
+Owns the code-block schema, multiline editing behavior, input rules, shortcuts, and commands.
 
-## API
+### `CodeHighlightPlugin`
 
-### `isCodeBlockEmpty`
+Produces transient syntax decorations with Lowlight. Syntax tokens are not stored as text marks. Include or omit this descriptor as one ordinary plugin-array entry.
 
-<API name="isCodeBlockEmpty">
-<APIReturns type="boolean">
-  Whether the selection is in an empty code block.
-</APIReturns>
-</API>
+**Options**
 
-### `isSelectionAtCodeBlockStart`
+| Name | Type | Description |
+| --- | --- | --- |
+| `defaultLanguage` | `string \| null` *(optional)* | Default language to use when no language is specified. Set to null to disable syntax highlighting by default. |
+| `lowlight` | `ReturnType<typeof createLowlight> \| null` *(optional)* | Lowlight instance to use for highlighting. If not provided, syntax highlighting will be disabled. |
 
-<API name="isSelectionAtCodeBlockStart">
-<APIReturns type="boolean">
-  Whether the selection is at the start of the first code line in a code block.
-</APIReturns>
-</API>
+## Commands
 
-### `indentCodeLine`
+Install `CodeBlockPlugin`, then mutate code blocks through its command group.
 
-Indents the code line if the selection is expanded or there are no non-whitespace characters at left of the cursor. The indentation is 2 spaces by default.
+```tsx
+import {
+  codeBlockInsert,
+  codeBlockSelectAll,
+  codeBlockTab,
+  codeBlockToggle,
+  codeBlockUntab,
+} from 'platejs';
 
-<API name="indentCodeLine">
-<APIOptions type="IndentCodeLineOptions">
-  <APIItem name="codeLine" type="ElementEntry">
-    The code line to be indented.
-  </APIItem>
-  <APIItem name="indentDepth" type="number">
-    The size of indentation for the code line.
-    - **Default:** `2`
-  </APIItem>
-</APIOptions>
-</API>
+codeBlockInsert(editor);
+codeBlockToggle(editor);
+codeBlockTab(editor);
+codeBlockUntab(editor);
+codeBlockSelectAll(editor);
+```
 
-### `insertCodeBlock`
+- `insert()` converts an empty selected block in place. For non-empty or
+  expanded selections, it inserts and selects a paragraph after the range-end
+  block, then converts that paragraph. It is a no-op without a selection.
+- `toggle()` converts selected blocks to or from code blocks and returns
+  whether it changed the document. On a Details title it converts the title
+  alone and leaves the body after the code block. It returns `false` when the
+  selection holds the title and more blocks, and when the selection is in a
+  named root that the editor or view running it does not edit.
+- `tab()` and `untab()` indent or outdent selected physical lines by two spaces.
+- `selectAll()` selects the containing code block.
 
-Inserts a code block by setting the node to code line and wrapping it with a code block. If the cursor is not at the block start, it inserts a break before the code block.
 
-<API name="insertCodeBlock">
-<APIParameters>
-  <APIItem name="insertNodesOptions" type="Omit<InsertNodesOptions, 'match'>" optional>
-    Options for inserting nodes.
-  </APIItem>
-</APIParameters>
-</API>
+## Components
 
-### `insertCodeLine`
+Install the copied UI components for this plugin:
 
-Inserts a code line starting with the specified indentation depth.
+```bash
+npx shadcn@latest add @plate/code-block
+```
 
-<API name="insertCodeLine">
-<APIParameters>
-  <APIItem name="indentDepth" type="number" optional>
-    The depth of indentation for the code line.
-    - **Default:** `0`
-  </APIItem>
-</APIParameters>
-</API>
+<ComponentProps name="code-block" />
+## Pro and Business
 
-### `outdentCodeLine`
+Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for atomic Git and MDX pull-request sync that preserves code fences, languages, and `meta` strings, [`@plate-pro/mcp-apps`](/docs/pro/slices/mcp-apps) for a cross-origin sandbox proxy over HTML, SVG, and SEP-1865 MCP Apps widgets, and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, `.md`, and Typst or CSS `@page` PDF publishing of technical docs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for pre-merge Git/MDX security gates, MCP Apps CSP allowlists and tool-call firewalls, and wire-level redaction, verified in CI by [`plate verify`](/docs/business/verify). See [Pricing](/pricing).
 
-Outdents a code line, removing two whitespace characters if present.
+## Verified behavior
 
-<API name="outdentCodeLine">
-<APIOptions type="OutdentCodeLineOptions">
-  <APIItem name="codeLine" type="ElementEntry">
-    The code line to be outdented.
-  </APIItem>
-  <APIItem name="codeBlock" type="ElementEntry">
-    The code block containing the code line to be outdented.
-  </APIItem>
-</APIOptions>
-</API>
-
-### `toggleCodeBlock`
-
-Toggles the code block in the editor.
-
-### `unwrapCodeBlock`
-
-Unwraps the code block in the editor. 
+<SpecList spec="code-block" />

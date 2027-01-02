@@ -1,0 +1,616 @@
+---
+title: 脚注
+description: 插入内联脚注引用并链接到带编号的文档注释。
+docs:
+  - route: /docs/markdown
+    title: Markdown
+  - route: /docs/navigation-feedback
+    title: 导航反馈
+---
+
+<ComponentPreview name="footnote-demo" caption="Click a footnote marker or insert a new footnote to jump between inline references and numbered notes." />
+
+脚注（Footnote）将 GFM 脚注标记（`[^1]` 引用和 `[^1]: text` 定义）转换为专用的 Plate 节点，你可以插入、修复它们并在两者之间跳转。引用是一个行内 void `<sup>` 元素；定义是位于文档末尾的块级元素。在 `MarkdownPlugin` 中启用 GFM 后，引用和定义可以往返解析为真实的脚注 Markdown，而不是降级文本。
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 与 GFM 兼容的脚注引用和定义，作为专用的 Plate 节点。
+- 派生的连续显示编号（`literal`、`document` 或按页计算的 `page`），支持排版格式（`decimal`、`lower-roman`、`upper-roman`、`lower-alpha`、`upper-alpha`、`symbol`），既能保证存储的 `ref` 键在 CRDT 同步和 GFM Markdown 中保持稳定，又提供了显式的 `tx.footnote.renumber()` 命令。
+- 单次变换插入（`Mod+Alt+F` 或 `tx.footnote.insert`），支持自动分配数字 ref；在定义内部按 `Escape` 可跳回对应的引用。
+- 输入 `[^` 可打开行内选择器，用于选择已有脚注或创建数字及具名（`[A-Za-z0-9_-]+`）ref。
+- 单击、点击、按 Enter 或悬浮可打开预览卡片，提供跳转、行内“编辑”和创建操作；`Mod+单击` 可直接跳转。
+- 分页模式下页面底部的可编辑脚注带（`PagedFootnotesBand` / `createPageFootnotesLens`）以及点击即可编辑的 Tufte 边注（`TufteSidenoteLayout`）。
+- 可从悬空的引用重新创建缺失的定义而不会重复。
+- 将第一个重复定义保持为规范定义；后续重复项带有 `Duplicate` 徽章并支持按需重新编号。
+- 导航辅助函数，可在引用和定义之间跳转并提供目标落点闪烁效果。
+- HTML 导出和静态页面将每个引用链接到其注释，从 GitHub 复制的脚注可原样粘贴为脚注。
+- 无论光标位于何处，粘贴的注释都会置于文档末尾，发生冲突的粘贴“引用-定义”对会自动重新映射到可用的空闲 ref。
+
+</PackageInfo>
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+使用 `FootnoteKit` 获取引用和定义组件以及 `[^` 选择器。添加 `MarkdownKit` 用于 Markdown 的解析和序列化。
+
+<ComponentSource name="footnote" />
+
+<ComponentSource name="markdown" />
+
+### 添加套件 [#add-kit]
+
+```tsx
+import { createEditor } from 'platejs';
+import { FootnoteKit } from '@/components/editor/footnote';
+import { MarkdownKit } from '@/components/editor/markdown';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...FootnoteKit,
+    ...MarkdownKit,
+  ],
+});
+```
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装 [#installation-1]
+
+```bash
+npm install platejs entities
+```
+
+### 添加插件 [#add-plugins]
+
+添加行内引用和块级定义。在 `MarkdownPlugin` 中开启 GFM，使 `[^1]` 可以往返转换为脚注。
+
+```tsx
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+} from 'platejs';
+import { MarkdownPlugin } from 'platejs/markdown';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    FootnotePlugin,
+    FootnoteDefinitionPlugin,
+    MarkdownPlugin.configure({ syntax: { gfm: true } }),
+  ],
+});
+```
+
+在插件的 `afterEditable` 插槽中挂载 `FootnoteCombobox`，以便在读者输入 `[^` 时打开选择器：
+
+```tsx
+import { createEditor, FootnotePlugin } from 'platejs';
+import { slotView } from 'platejs/react';
+
+import { FootnoteCombobox } from '@/components/editor/footnote';
+
+createEditor({
+  plugins: [
+    FootnotePlugin,
+    slotView('afterEditable', FootnoteCombobox),
+  ],
+});
+```
+
+### 插入脚注 [#insert-a-footnote]
+
+按 `Mod+Alt+F`（macOS 上为 `Cmd+Option+F`，Windows/Linux 上为 `Ctrl+Alt+F`）或在当前选区调用 `tx.footnote.insert`。这会插入引用，在文档末尾创建匹配的定义，并将光标移动到定义内容中以便直接开始编写。在任何定义内部（无分页或分页模式下）按 `Escape` 可跳回其行内引用：
+
+```tsx
+import { footnoteInsert } from 'platejs';
+
+editor.update((tx) => footnoteInsert(tx));
+```
+
+当选区处于展开状态时，选中的片段会预填入定义内容中，方便你选中一段文本并一键将其“脚注化”。
+
+若需要将引用保留在行内（例如在大型模板内部），可传入 `focusDefinition: false`：
+
+```tsx
+import { footnoteInsert } from 'platejs';
+
+editor.update((tx) => footnoteInsert(tx, { focusDefinition: false }));
+```
+
+传入 `ref` 可复用现有的 ref；若对应定义已存在，该变换将跳过重复创建步骤。
+
+### 配置编号和格式 [#configure-numbering-and-format]
+
+存储的 `ref` 字符串在每次编辑时保持不可变，因此协同同步对等端与具名 GFM 引用（`[^note]`）绝不会发生冲突。`FootnotePlugin` 默认为 `numbering: 'literal'`（直接显示存储的 `ref`），而 `FootnoteKit` 和 `BaseFootnoteKit` 默认为 `numbering: 'document'`（即使在 `[1]` 前面插入脚注，也会按照阅读顺序派生出 `1, 2, 3` 标签）。
+
+可通过 `initialState` 配置 `numbering`（`'literal' | 'document' | 'page'`）和 `numberingFormat`（`'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`），或在运行时通过 `store.set(...)` 更新它们：
+
+```tsx
+import { getPluginStore } from 'platejs';
+import { FootnotePlugin } from 'platejs';
+
+FootnotePlugin.configure({
+  initialState: {
+    numbering: 'page',
+    numberingFormat: 'symbol',
+  },
+});
+
+// Switch format at runtime without mutating document nodes:
+getPluginStore(editor, FootnotePlugin).set({ numberingFormat: 'lower-roman' });
+```
+
+在 `'page'` 模式下且 `PaginationPlugin` 处于激活状态时，每个分页页面的编号都会重新从 `1`（或 `*`）开始，从上一页延续的脚注保留其原始序号，无分页或静态视图则回退到 `'document'` 编号。需要字面量 `[^note]` 标签的原始 Markdown 场景可通过 `FootnotePlugin.configure({ initialState: { numbering: 'literal' } })` 进行覆盖。
+
+如果想在单作者会话中将存储的 `ref` ID 重写为连续的 `'1'`、`'2'`、`'3'`，可调用 `tx.footnote.renumber()`。当安装了 `SyncPlugin`（传入 `{ allowSynced: true }` 可覆盖）或在建议（`propose`）视图中时，该操作默认会拒绝执行；它会固定被锁定或处于跟踪删除状态的 ref 组以防止链接断开，并将 `reorderDefinitions` 保持为可选项（`{ reorderDefinitions: true }`）：
+
+```tsx
+import { footnoteRenumber } from 'platejs';
+
+editor.update((tx) => footnoteRenumber(tx, { reorderDefinitions: true }));
+```
+
+### 修复悬空引用 [#repair-an-unresolved-reference]
+
+当引用指向一个不存在定义的 ref 时（例如从别处粘贴过来），可以使用 `tx.footnote.createDefinition` 仅创建定义，而无需额外插入引用：
+
+```tsx
+import { footnoteCreateDefinition } from 'platejs';
+
+editor.update((tx) => footnoteCreateDefinition(tx, { ref: '3' }));
+```
+
+若希望光标保留在原处，可传入 `focus: false`：
+
+```tsx
+import { footnoteCreateDefinition } from 'platejs';
+
+editor.update((tx) =>
+  footnoteCreateDefinition(tx, { focus: false, ref: '3' })
+);
+```
+
+### 在引用与定义之间导航 [#navigate-between-reference-and-definition]
+
+来自 `platejs/react` 的 `footnoteFocusDefinition(editor, ref)` 和 `footnoteFocusReference(editor, ref)`
+会将目标滚动到可视区域并通过
+[导航反馈](/docs/navigation-feedback) 进行闪烁高亮。在可编辑视图中，它们还会将选区移动到目标处并聚焦视图。在只读视图中，选区和焦点保持不变。可通过 `useEditor()` 返回的挂载编辑器来调用它们：
+
+```tsx
+import {
+  footnoteFocusDefinition,
+  footnoteFocusReference,
+} from 'platejs/react';
+
+footnoteFocusDefinition(editor, { ref: '3' });
+footnoteFocusReference(editor, { ref: '3' });
+```
+
+当多个引用共享一个定义时，传入 `index` 可按文档顺序指定引用：
+
+```tsx
+import { footnoteFocusReference } from 'platejs/react';
+
+footnoteFocusReference(editor, { ref: '3', index: 1 });
+```
+
+两个命令在导航成功后均返回 `true`，目标不存在或编辑器未挂载时返回 `false`。若仅需要在事务中更改选区，可使用 `tx.footnote.selectDefinition` 或 `tx.footnote.selectReference`；移动选区成功后返回 `true`，未解析时返回 `false`。
+
+当在 `plugins` 中配置 `NavigationFeedbackPlugin.configure({ enabled: false })` 时，脚注导航仍会将目标滚动到可视区域，并在可编辑视图中选中并聚焦它，只是不会显示高亮动画。
+
+在可编辑视图中，悬停、单击、点击或在 `FootnoteKit` 引用上按 Enter 会打开预览卡片，显示注释文本以及“转到脚注”、行内“编辑”（使用 `createPageFootnotesLens` 就地编辑富文本，而无需滚动到文档底部）或“创建定义”操作（锁定状态下禁用）。`Mod+单击` 可直接跳转到定义；若定义缺失且未锁定则会自动创建。未解析的引用会显示虚线琥珀色徽章，未被引用的定义显示普通文本标签而不是返回链接，后续的重复定义则在“重新编号”按钮旁显示 `Duplicate` 徽章。
+
+在只读视图中，`FootnoteKit` 组件在普通单击或按 Enter 时直接跳转。引用会跳转到对应注释。注释的返回链接会跳回引用，当多个引用共享该注释时则打开引用选择器；使用方向键可在选择器中移动，按 Enter 即可跳转。跳转后，焦点会移动到目标自身的跳转控件上，因此按 Enter 可跳回。在只读视图中，重复定义仍会显示 `Duplicate` 徽章，但不包含重新编号按钮。
+
+### 处理重复定义 [#handle-duplicate-definitions]
+
+当定义共享一个 ref 时，按文档顺序排列的第一个定义保持为规范定义；后续定义会被标记为重复项。使用以下命令重新编号后续重复项：
+
+```tsx
+import { footnoteNormalizeDuplicateDefinition, type NodeKey } from 'platejs';
+
+export function normalizeDuplicateFootnote(duplicateKey: NodeKey) {
+  editor.update((tx) =>
+    footnoteNormalizeDuplicateDefinition(tx, {
+      key: duplicateKey,
+    })
+  );
+}
+```
+
+变换在成功时返回新分配的 ref 字符串，若该路径不是重复定义或请求的 ref 已被占用则返回 `false`。可传入 `ref` 指定特定的空闲 ref，而不是采用下一个可用编号。
+
+### 粘贴注释 [#paste-notes]
+
+粘贴的定义会落入文档末尾，位于所有已存在块之后、`TrailingBlockPlugin` 维护的空段落之前。其引用以及粘贴内容的其余部分将落在光标所在位置（无论是段落、表格单元格、引用块还是列表项中），光标最终停留在粘贴文本的末尾。当粘贴内容同时包含引用及其定义，且该 ref 已在文档中存在时，跨段落、表格单元格、多单元格选区和粘贴表格中的引用与定义都会自动重新映射到下一个可用的数字 ref。单独粘贴的定义会保留其 ref，以便你显式解决或重新编号重复项。单次撤销即可移除整个粘贴操作。保存在其他块级元素内部的定义将保留在原处。
+
+从注释内部复制的单词将作为普通单词粘贴，不带注释属性。复制完整注释则会予以保留，拖放的注释将落入其释放的位置。
+
+### Markdown 往返 [#round-trip-markdown]
+
+配置 `syntax: { gfm: true }` 时，引用被序列化为 `[^1]`，定义被序列化为 `[^1]: text`。在 Markdown 中原本可能被视为同一标签的 ref（如 `A` 和 `a`）会被写为不同的标签。输出中缺少定义的引用将反向解析为纯文本，并报告 `markdown-unsupported-node` 警告。
+
+### 导出与粘贴 HTML [#export-and-paste-html]
+
+`serializeHtml` 将每个引用写为指向其注释的链接，每个注释带有一个指向其首个引用的返回链接：
+
+```html
+<sup><a data-editor-html-footnote-ref="1" href="#fn-1" id="fnref-1">1</a></sup>
+<div data-editor-html-footnote-definition="1" id="fn-1">
+  <p>Source text</p>
+  <a data-editor-html-footnote-chrome="" href="#fnref-1">↩</a>
+</div>
+```
+
+主根中指向某个 ref 的第一个引用获得 ID `fnref-<ref>`，第 n 个获得 `fnref-<ref>:<n>`。主根注释获得 `fn-<ref>`，后续重复项获得 `fn-<ref>:<n>` 且无返回链接。在具名内容根节点中，每个 ID 都会按根作用域限定为 `fnref@<root>@<ref>` 和 `fn@<root>@<ref>`（重复项附加 `:<n>`），并对根名和 ref 进行百分号编码。在主根和具名根中，缺失定义的引用和未被引用的定义都会省略 `href`，但保留 `data-editor-html-footnote-ref`，以便 HTML 解码时能无损往返还原。将生成的 HTML 粘贴回编辑器可还原相同的引用和定义（不包含返回链接）。若自定义的静态定义渲染器在注释正文旁渲染了标签，应使用 `data-editor-html-footnote-chrome="label"` 标记该标签，并用 `data-editor-footnote-body` 包裹注释正文，这样部分复制正文文本时会粘贴为普通段落，而不会变成空定义。
+
+从 GitHub 渲染的页面（如 README 或评论）中复制的脚注，会按 GitHub 显示的编号粘贴为引用和根定义。粘贴未包含注释的引用将成为未解析的悬空引用。
+
+### 静态、Word 与纯文本输出 [#static-word-and-plain-text-output]
+
+`BaseFootnoteKit` 静态组件将每个引用渲染为指向其注释的链接，并为每个规范注释提供一个指向其首个引用的返回链接，ID 由 `footnoteAnchor` 生成。在主根和具名根中，未解析的引用和未引用的定义都会省略 `target` 和 `href`。`EditorStatic` 会跟踪每个脚注的锚点键，以便未更改的脚注块在重新渲染时可以复用；如果自定义静态脚注组件读取了 `read.anchor` 之外的内容（例如定义文本或引用计数），应为其配置 `render: { readsDocument: true }`。Word 导出可生成原生的 `w:footnoteReference` 运行元素和 `word/footnotes.xml` 部分，Word 导入可将 `word/footnotes.xml` 解码回 `footnoteReference` 和 `footnoteDefinition` 节点。纯文本序列化将引用写为 `[<ref>]`，将定义写为 `[<ref>]: <text>`。
+
+### 分页页底脚注与行内透镜 [#paged-page-bottom-footnotes-and-inline-lenses]
+
+与 [分页](/docs/pagination) 结合使用时，`FootnotePlugin` 会自动将每页引用的脚注定义投射到该页页脚上方的可编辑 `PagedFootnotesBand` 中，同时保持底层存储的根级尾注结构不变。当光标位于该区域内时，选区和所有编辑都将局限在该脚注内，该区域未显示的块绝对不会受到更改。光标会随着移至其他页面的脚注一同移动，按 `Escape` 可返回其引用。
+
+使用来自 `platejs` 的 `createPageFootnotesLens`，可以在浮动弹出层或 Tufte 边注（`TufteSidenoteLayout`）等自定义界面中，为一个或多个脚注 ref 挂载一个可写的双向 `EditorLens`。
+
+### 自定义渲染 [#customize-rendering]
+
+使用 `component` 替换为你自己的 React 组件：
+
+```tsx
+import {
+  createEditor,
+  FootnoteDefinitionPlugin,
+  FootnotePlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+
+function MyFootnoteReference(props: EditorElementProps) {
+  return <EditorElement as="sup" {...props} />;
+}
+
+function MyFootnoteDefinition(props: EditorElementProps) {
+  return <EditorElement as="div" {...props} />;
+}
+
+const editor = createEditor({
+  plugins: [
+    FootnotePlugin,
+    nodeView({
+      component: MyFootnoteReference,
+      type: FootnotePlugin.key,
+    }),
+    FootnoteDefinitionPlugin,
+    nodeView({
+      component: MyFootnoteDefinition,
+      type: FootnoteDefinitionPlugin.key,
+    }),
+  ],
+});
+```
+
+该包负责处理节点语义、ref 分配和导航辅助函数。诸如悬浮预览、`[^` 组合框、斜杠命令项以及工具栏按钮等应用级 UI，均构建在下述状态更新与 API 方法之上。
+
+</Steps>
+
+## 插件 [#plugins]
+
+### `FootnotePlugin`
+
+渲染为 `<sup>` 的行内 void 节点。负责维护 ref 注册表、导航变换和查询 API。`[^` 触发策略（`trigger="[^"`, `triggerPreviousCharPattern={null}`) 通过 [Combobox](/docs/combobox) 配置在 `FootnoteCombobox` 上。
+
+
+
+### `FootnoteDefinitionPlugin`
+
+用于脚注定义的块级节点。位于文档末尾，承载 ref 和正文内容。
+
+
+
+## 读取操作 [#reads]
+
+从 `platejs` 导入独立的脚注读取辅助函数。每个辅助函数接受一个 `Editor` 或 `Transaction` 作为其首个参数，并直接对当前快照求值。
+
+### `footnoteDefinition`
+
+按文档顺序获取某个 ref 的首个定义条目。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
+| `ref` | `string` | 脚注 ref。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `Block<ElementNode> \| undefined` | 规范定义条目，若无匹配项则返回 `undefined`。 |
+
+### `footnoteDefinitions`
+
+按文档顺序获取定义条目。传入 `ref` 可筛选指定 ref；省略 `ref`（或选项对象）则返回当前活动根节点中的所有定义。当多个重复项共享同一个 ref 时，首个条目为规范定义，后续条目为重复项。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
+| `ref` | `string` *(可选)* | 用于筛选的脚注 ref。省略时返回所有定义。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `Block<ElementNode>[]` | 按文档顺序排列的定义条目。 |
+
+### `footnoteReferences`
+
+按文档顺序获取指向某个 ref 的所有引用条目。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
+| `ref` | `string` | 脚注 ref。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `Block<ElementNode>[]` | 按文档顺序排列的引用条目。 |
+
+### `footnoteRefs`
+
+按文档顺序返回所有至少拥有一个定义的 ref 列表。
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `string[]` | 已定义的 ref 列表。 |
+
+### `footnoteNextRef`
+
+计算下一个可用的数字 ref。在调用方未显式提供 ref 时供 `footnoteInsert` 使用。
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `string` | 下一个空闲的 ref（例如 `'1'`, `'2'`）。 |
+
+### `footnoteAnchor`
+
+获取指定路径处脚注引用或定义的片段 ID，以及它所链接的目标 ID。静态组件和 HTML 编码器使用相同的 ID。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
+| `path` | `number[]` | 脚注引用或定义的路径。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `{ id: string; target?: string } \| undefined` | `{ id, target? }`，若 `path` 处没有脚注则返回 `undefined`。引用指向其规范定义，规范定义指向其首个引用。在主根和具名根中，未解析的引用、未引用的定义和后续重复定义均会省略 `target`。在具名根内部，ID 作用域限定为 `fn@<root>@<ref>` 和 `fnref@<root>@<ref>`。 |
+
+### `footnoteIsDuplicateDefinition`
+
+检查给定的定义路径是否为后续重复项（非规范定义）。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Reader` | 目标编辑器、读取状态或事务。 |
+| `path` | `number[]` | 待检查定义的路径。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 当 `path` 处的节点是规范定义之后的重复脚注定义时返回 `true`。 |
+
+## 更新操作 [#updates]
+
+从 `platejs` 导入独立的脚注更新辅助函数。
+
+### `footnoteInsert`
+
+在当前选区插入脚注引用，如果尚不存在匹配的定义则创建该定义，并将焦点置于定义内容中。
+
+当选区处于展开状态时，选中的片段会预填入新定义的内容中，从而支持通过一次调用将选中的文本转换为脚注。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `input` | `object` *(可选)* | 脚注插入选项。 |
+| `input.ref` | `string` *(可选)* | 复用已有的 ref。默认为 `footnoteNextRef(editor)`。 |
+| `input.focusDefinition` | `boolean` *(可选)* | 插入后聚焦定义内容。传入 `false` 可让光标保留在引用后的行内位置。 |
+| `options` | `{ at?: Point \| Span; select?: boolean }` *(可选)* | 标准的引用插入选项，例如 `at` 和 `select`。 |
+
+### `footnoteCreateDefinition`
+
+为已有的 ref 创建缺失的定义，而不插入新的引用。返回该定义的路径：新创建的路径，或者在 ref 已解析时返回已有定义的路径。
+
+**参数**
+
+- `editor` (`Editor | EditorTransaction`): 目标编辑器或事务。
+- `ref` (`string`): 要为其创建定义的 ref。
+- `focus` (`boolean` *(可选)*):
+
+  创建后是否聚焦定义内容。
+  - **默认值：** `true`
+- `fragment` (`readonly NodeJSON[]` *(可选)*): 用于预填新定义内容的初始块级或行内节点。
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `number[]` | 解析后的定义路径。 |
+
+### `footnoteNormalizeDuplicateDefinition`
+
+对后续的重复定义进行重新编号，以保证规范定义不受破坏。传入重复项的路径；可选传入特定的目标 `ref`，否则该更新操作将使用 `footnoteNextRef(editor)`。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `path` | `number[]` | 待重新编号的重复定义路径。 |
+| `ref` | `string` *(可选)* | 目标 ref。必须未被占用。默认为 `footnoteNextRef(editor)`。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `false \| string` | 成功时返回分配的 ref，若路径不是重复定义或目标 ref 已被占用则返回 `false`。 |
+
+### `footnoteRenumber`
+
+在单次撤销步骤中，按首个引用的阅读顺序将存储的脚注 `ref` 字符串重写为规范的连续整数（`'1'`, `'2'`, `'3'`, ...）。安装了 `SyncPlugin`（除非设置 `allowSynced: true`）或在 `propose` 建议视图中时拒绝执行（返回 `false`），并固定包含锁定或处于跟踪删除状态节点的任何 ref 组。
+
+**参数**
+
+- `editor` (`Editor | EditorTransaction`): 目标编辑器或事务。
+- `allowSynced` (`boolean` *(可选)*): 当安装了 `SyncPlugin` 时是否允许重写存储的 ref。默认值：`false`。
+- `preserveNamed` (`boolean` *(可选)*): 是否保留非数字的存储 ref（例如 `note`）不作修改，仅对数字 ref 重新编号。默认值：`false`。
+- `reorderDefinitions` (`boolean` *(可选)*): 在符合规范安全的前提下，将未锁定的根级脚注定义重排为阅读顺序（保留嵌套的重复项和非脚注块）。默认值：`false`。
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 当有任何 ref 或定义顺序发生改变时返回 `true`，若已经规范化或操作被拒绝则返回 `false`。 |
+
+### `footnoteSelectDefinition`
+
+将选区移动到某个 ref 的规范定义开头，不修改文档内容。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `ref` | `string` | 脚注 ref。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 选区成功移动到定义中返回 `true`，若定义不存在则返回 `false`。 |
+
+### `footnoteSelectReference`
+
+将选区移动到匹配引用的旁边，不修改文档内容。
+
+**参数**
+
+- `editor` (`Editor | EditorTransaction`): 目标编辑器或事务。
+- `ref` (`string`): 脚注 ref。
+- `index` (`number` *(可选)*):
+
+  当多个引用共享该 ref 时，按文档顺序指定特定的引用。
+  - **默认值：** `0`
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 选区成功移动到引用旁返回 `true`，若引用不存在则返回 `false`。 |
+
+## API 参考 [#api-reference]
+
+从 `platejs/react` 导入 React 聚焦辅助函数。
+
+### `footnoteFocusDefinition`
+
+将规范定义滚动到可视区域，并通过导航反馈进行闪烁高亮。在可编辑视图中，还会将选区移动到定义内容中并聚焦该视图。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor` | 已挂载的 React 编辑器视图。 |
+| `ref` | `string` | 脚注 ref。 |
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 当定义缺失或调用视图未挂载时返回 `false`；在可编辑或只读视图中导航成功后返回 `true`。 |
+
+### `footnoteFocusReference`
+
+将匹配的引用滚动到可视区域，并通过导航反馈进行闪烁高亮。在可编辑视图中，还会将选区移动到引用旁并聚焦该视图。
+
+**参数**
+
+- `editor` (`Editor`): 已挂载的 React 编辑器视图。
+- `ref` (`string`): 脚注 ref。
+- `index` (`number` *(可选)*):
+
+  当定义被多个引用指向时，指定具体的引用序号。按文档顺序索引。
+  - **默认值：** `0`
+
+**返回值**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 当引用缺失或调用视图未挂载时返回 `false`；在可编辑或只读视图中导航成功后返回 `true`。 |
+
+## 导出项 [#exports]
+
+<ApiReference entrypoint="platejs" runtimeOnly />
+
+<ApiReference entrypoint="platejs/react" runtimeOnly />
+
+## 已验证行为 [#verified-behavior]
+
+<SpecList spec="footnote" />
+
+## 相关文档 [#related-docs]
+
+- [Markdown](/docs/markdown)
+- [导航反馈](/docs/navigation-feedback)
+- [编辑器方法](/docs/editor-methods)
+
+
+## 组件 [#components]
+
+安装该插件复制的代码 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/footnote
+```
+
+<ComponentProps name="footnote" />
+## Pro 和 Business [#pro-and-business]
+
+针对多目标 Typst、CSP 锁定的 Tufte HTML 以及配合 BibTeX 和 CSL 样式的 Word OOXML `SEQ`/`REF` 引用编译，Plate Pro 提供了 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)、[`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph)（跨文档反向链接与偏离检查）以及 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)（Typst 和 CSS `@page` PDF 发布）。针对私有化部署的数据室道德墙隔离、基于语料库的引文准入（`verifyCitations`）、WORM 引文审计链和 `plate verify` 幻觉探测，Plate Business 提供了 [`@plate-business/security-kernel`](/docs/business/security-kernel) 与 [`plate verify`](/docs/business/verify) CI。详见[定价页面](/pricing)。

@@ -3,13 +3,12 @@
 import { execFileSync } from 'node:child_process';
 
 const IGNORED = [
-  // next.config.ts imports this one file from docs/.
-  /^docs\/(?!plite\/reference\/public-route-map\.json$)/,
+  /^docs\//,
   /^\.(agents|changeset|claude|codex|github|vscode)\//,
   /^(apps\/plite|benchmarks|execution|skills|templates)\//,
   // Package builds read tooling/config, tooling/entrypoints and these scripts
   // with their imports.
-  /^tooling\/(?!config\/|entrypoints\/|scripts\/(check-package-build-artifacts|check-package-declaration-brands|finalize-plate-declarations|fix-declaration-specifiers|plite-internal-symbols)\.mjs$)/,
+  /^tooling\/(?!config\/|entrypoints\/|scripts\/(build-bun-package|check-package-build-artifacts|check-package-declaration-brands|check-package-runtime-graph|finalize-plate-declarations|plate-internal-symbols)\.mjs$)/,
   /\.md$/,
   /\.(spec|test)\.[cm]?[jt]sx?$/,
   /(^|\/)(__snapshots__|__tests__)\//,

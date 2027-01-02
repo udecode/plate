@@ -1,0 +1,99 @@
+---
+title: "DOM 覆盖范围"
+description: "在无需挂载 DOM 的情况下，让隐藏的 Plate 内容保持可选、可复制且可具象化。"
+---
+
+DOM 覆盖边界（DOM coverage boundaries）让 Plate 能够在有意未挂载对应可编辑 DOM 时，仍保持模型内容可选和可复制。适用于折叠的手风琴、非活动的标签页面板、折叠的小节以及应用隐藏的元素外壳。它们属于 React 渲染工具；文档内容仍保留在 Plate 值中，而[选区与 DOM](/docs/selection) 则负责更广泛的模型选区与原生选区协议。
+
+## 渲染边界 [#render-a-boundary]
+
+插件元素组件会接收 `slots.contentBoundary` 和 `slots.children`。使用边界包裹元素的隐藏部分，并告知 Plate 其覆盖了哪些子节点。此示例假定应用中存在一个带有 `collapsed` 属性的 `SectionPlugin`，其第一个子节点为标题，并带有一个用于清除该属性的 `openSection` 操作。
+
+```tsx showLineNumbers
+import { definePlugin } from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+
+const SectionPlugin = definePlugin({ key: 'section', build: () => [] });
+declare function openSection(id: string): void;
+
+const CollapsibleSectionPlugin = definePlugin({
+  key: 'collapsibleSection',
+  requires: [SectionPlugin],
+  build: () => [
+    nodeView({
+      component: (props: EditorElementProps) => (
+        <EditorElement as="section" {...props}>
+          {props.element.collapsed ? (
+            <button onClick={() => openSection(props.nodeKey)} type="button">
+              Show section
+            </button>
+          ) : (
+            props.children
+          )}
+        </EditorElement>
+      ),
+      type: SectionPlugin.key,
+    }),
+  ],
+});
+```
+
+当边界覆盖子节点时，使用 `scope: { type: 'children', from, to }`。省略 `to` 时默认与 `from` 相同（仅覆盖单个子节点索引），因此可传入 `to: element.children.length - 1` 以覆盖所有剩余子节点。当整个元素被应用 UI 外壳隐藏时，使用 `scope: { type: 'self' }`。
+
+`mounted` 默认为 `true`。在 `EditorStatic` 中，`slots.contentBoundary` 会忽略 `mounted` 和 `renderPlaceholder`，直接渲染作用域内的子节点。
+
+## 边界原因与默认值 [#boundary-reason-and-defaults]
+
+`reason` 用于归类 DOM 未挂载的原因（`'app-collapse' | 'app-hidden' | 'external-text' | 'viewport-virtualization' | 'runtime-atom'`）。每个 scope 都有自己的默认配置：
+
+| Scope | Default `reason` | Default `selectionPolicy` | Default `copyPolicy` |
+| --- | --- | --- | --- |
+| `{ type: 'children', from, to }` | `'app-collapse'` | `'skip'` | `'model'` |
+| `{ type: 'self' }` | `'app-hidden'` | `'skip'` | `'exclude'` |
+
+## 选区策略 [#selection-policy]
+
+`selectionPolicy` 控制通过键盘和模型选区穿过隐藏内容时的行为。
+
+| Policy | Behavior |
+| --- | --- |
+| `skip` | 将选区移出隐藏范围。适用于关闭的 UI 外壳。 |
+| `model` | 允许模型选区包含隐藏内容而无需挂载它。 |
+| `materialize` | 在 Plate 将选区移入隐藏内容之前先挂载它。 |
+
+`materialize` 会调用 `onMaterialize({ boundary, reason, range, rangeRole })`，其中 `reason` 为 `'selection' | 'copy' | 'paste' | 'focus' | 'programmatic' | 'background' | 'drag'`（占位符的 `materialize()` 回调会传入 `'programmatic'`），`rangeRole` 为 `'anchor' | 'focus' | 'interior'`。使用 `onMaterialize` 打开手风琴、激活标签页或展开折叠的面板。
+
+当拖拽块在某个块上悬停 800 毫秒且其子节点位于 `'app-collapse'` 边界之后时，也会调用 `onMaterialize`（`reason: 'drag'`），以便内容挂载后可以放置在其中。快速划过则会保持内容折叠。忽略 `reason === 'drag'` 可在拖拽期间保持内容折叠。
+
+## 复制策略 [#copy-policy]
+
+`copyPolicy` 控制复制的选区跨越隐藏内容时的剪贴板输出。
+
+| Policy | Behavior |
+| --- | --- |
+| `model` | 将选中的模型内容序列化为纯文本、HTML 和 fragment。 |
+| `exclude` | 从所有三种剪贴板表示形式中忽略被覆盖的内容。 |
+
+`model` 是 `scope: { type: 'children' }` 的默认值，适用于折叠的文档内容。`exclude` 是 `scope: { type: 'self' }` 的默认值，适用于应用隐藏的外包装、私有元数据和纯 UI 外壳。
+
+浏览器原生查找无法搜索未挂载到 DOM 中的内容。如果产品需要对折叠内容支持 Cmd+F，其模型搜索所有者必须展开或呈现匹配的内容。
+
+屏幕阅读器同样遍历已挂载的 DOM，而不是隐藏的 Plate 模型子节点。如果折叠内容必须对辅助技术可用，请保持已挂载的可访问摘要、从边界处具象化该内容，或在可编辑根节点之外渲染应用自有的可访问表示。
+
+## 边界标识 [#boundary-identity]
+
+`boundaryId` 是可选的。Plate 会根据渲染的元素和作用域派生出稳定的视图局部边界 ID。当测试或诊断需要可预测的名称时，可传入显式 ID。
+
+每个挂载的编辑器视图都拥有独立的覆盖会话。同一文档的两个视图可以覆盖不同的范围，或使用相同的边界 ID，而无需共享注册或清理逻辑。
+
+边界占位符是运行时拥有的不可编辑 DOM。请将标签页触发器、手风琴按钮和其他应用 UI 控件保持在可编辑文本流之外，以避免原生选区捕获到 UI 标签而不是文档文本。
+
+## 边界与内容根节点 [#boundaries-versus-content-roots]
+
+当内容属于当前根节点但其 DOM 被隐藏时，使用 DOM 覆盖边界。当某个元素拥有另一个可编辑根节点（例如同步块正文或可编辑卡片正文）时，请使用[内容根节点](/docs/roots#content-roots)。
+
+当另一个编辑引擎在同一个根节点中渲染单个 Text 时，请使用[外部文本视图](/docs/external-text)。该插槽拥有模型复制集成和本地搜索能力；它不是 void 节点、独立的内容根节点或通用虚拟化列表。

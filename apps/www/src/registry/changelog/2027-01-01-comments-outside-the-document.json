@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-comments-outside-the-document",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-comments-outside-the-document.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Keep comments outside of the document",
+  "targets": [
+    {
+      "name": "comment",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-composer.tsx",
+        "apps/www/src/registry/components/editor/comment.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-sheet.tsx",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "import-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/document-import.ts",
+        "apps/www/src/registry/components/editor/import-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "export-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/document-export.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts",
+        "apps/www/src/registry/components/editor/export-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-comment-keep-comments-outside-document-f3c7c83e",
+      "kind": "behavior",
+      "summary": "Save each reaction on its own with `commentsReact` and `commentsUnreact`. Two people who react at the same time both count when the store decides with `reduceComment`, as `memoryComments` does.",
+      "details": [],
+      "migrationNotes": [
+        "Move `message.data.reactions` of saved messages to `message.reactions`, a list of `{ emoji, userIds }`."
+      ],
+      "targets": ["comment", "discussion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-comments-outside-the-document",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-import-toolbar-button-open-word-comments-9a41d6e2",
+      "kind": "behavior",
+      "summary": "Open the comments of a Word file with the new document through `initialComments`, and export them from where their text is.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["import-toolbar-button", "export-toolbar-button"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-comments-outside-the-document",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-use-chat-sign-ai-comments-4c07be13",
+      "kind": "behavior",
+      "summary": "Sign generated comments with the `userId` option of `commentsCreateThread`. They never enter document undo.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["use-chat"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-comments-outside-the-document",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-discussion-name-refused-undo-5b90d1c4",
+      "kind": "fix",
+      "summary": "Say once, in a toast, why the service refused the Undo of a resolved comment, an emoji reaction from the toolbar, or a new comment whose text was deleted while it was being saved. Say nothing when the page was closed first. Remove any toast that your own `store` shows for the same refusal.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["comment", "discussion", "floating-toolbar-buttons"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-comments-outside-the-document",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

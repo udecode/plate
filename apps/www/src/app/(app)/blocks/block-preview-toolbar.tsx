@@ -1,0 +1,244 @@
+'use client';
+
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Monitor,
+  RotateCw,
+  Smartphone,
+  Tablet,
+  Terminal,
+} from 'lucide-react';
+import Link from 'next/link';
+import type * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import {
+  getRegistryClipboardInstallCommand,
+  getRegistryInstallCommand,
+} from '@/lib/registry-install';
+import { cn } from '@/lib/utils';
+
+const COPY = {
+  cn: {
+    code: '代码',
+    copied: '已复制',
+    copyInstall: '复制安装命令',
+    desktop: '桌面',
+    install: '安装',
+    mobile: '手机',
+    open: '打开演示',
+    openShort: '打开',
+    preview: '预览',
+    refresh: '刷新预览',
+    source: '源码',
+    tablet: '平板',
+    viewport: '预览宽度',
+  },
+  en: {
+    code: 'Code',
+    copied: 'Copied',
+    copyInstall: 'Copy install command',
+    desktop: 'Desktop',
+    install: 'Install',
+    mobile: 'Mobile',
+    open: 'Open demo',
+    openShort: 'Open',
+    preview: 'Preview',
+    refresh: 'Refresh preview',
+    source: 'Source',
+    tablet: 'Tablet',
+    viewport: 'Preview width',
+  },
+} as const;
+
+const VIEWPORTS = [
+  { icon: Monitor, value: 'desktop' },
+  { icon: Tablet, value: 'tablet' },
+  { icon: Smartphone, value: 'mobile' },
+] as const;
+
+export type BlockViewport = (typeof VIEWPORTS)[number]['value'];
+
+export type BlockView = 'code' | 'preview';
+
+// Radix focuses the tab from its own mousedown handler, and browsers treat
+// script focus as keyboard focus, so a click would leave a focus ring behind.
+function focusWithoutRing(event: React.MouseEvent<HTMLButtonElement>) {
+  if (event.button !== 0 || event.ctrlKey) return;
+
+  event.currentTarget.focus({ focusVisible: false });
+}
+
+export function BlockPreviewToolbar({
+  canInstall,
+  locale,
+  slug,
+  view,
+  viewport,
+  onRefresh,
+  onViewChange,
+  onViewportChange,
+}: {
+  canInstall: boolean;
+  locale: 'cn' | 'en';
+  slug: string;
+  view: BlockView;
+  viewport: BlockViewport;
+  onRefresh: () => void;
+  onViewChange: (view: BlockView) => void;
+  onViewportChange: (viewport: BlockViewport) => void;
+}) {
+  const copy = COPY[locale];
+
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Tabs
+        value={view}
+        onValueChange={(value) =>
+          onViewChange(value === 'code' ? 'code' : 'preview')
+        }
+      >
+        <TabsList className="grid h-8! grid-cols-2 p-1 pointer-coarse:h-10!">
+          {(['preview', 'code'] as const).map((value) => (
+            <TabsTrigger
+              key={value}
+              className="h-6 rounded-sm px-2.5 text-xs text-foreground/75 focus-visible:border-transparent focus-visible:outline-none pointer-coarse:h-8"
+              value={value}
+              onMouseDown={focusWithoutRing}
+            >
+              {value === 'code' && !canInstall ? copy.source : copy[value]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        <div className="flex h-8 shrink-0 items-center gap-1 rounded-lg border p-[3px] pointer-coarse:h-10">
+          <ToggleGroup
+            aria-label={copy.viewport}
+            className="hidden lg:flex"
+            spacing={1}
+            type="single"
+            value={viewport}
+            onValueChange={(value) =>
+              // Pressing the active width clears the group, so keep that width.
+              onViewportChange(
+                VIEWPORTS.find((item) => item.value === value)?.value ??
+                  viewport
+              )
+            }
+          >
+            {VIEWPORTS.map(({ icon: Icon, value }) => (
+              <ToggleGroupItem
+                key={value}
+                aria-label={copy[value]}
+                className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground data-[state=on]:bg-muted data-[state=on]:text-foreground pointer-coarse:size-8"
+                title={copy[value]}
+                value={value}
+              >
+                <Icon />
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <Separator
+            className="mx-0.5 hidden h-4! lg:block"
+            orientation="vertical"
+          />
+          <Button
+            asChild
+            className="extend-touch-target h-6 gap-1 rounded-sm px-2 text-xs text-muted-foreground shadow-none hover:text-foreground pointer-coarse:h-8"
+            size="sm"
+            title={copy.open}
+            variant="ghost"
+          >
+            <Link href={{ pathname: `/blocks/${slug}` }} prefetch={false}>
+              <span className="max-sm:hidden">{copy.open}</span>
+              <span className="sm:hidden">{copy.openShort}</span>
+              <ArrowUpRight className="size-3.5" />
+            </Link>
+          </Button>
+          <Button
+            className="extend-touch-target size-6 rounded-sm p-0 text-muted-foreground hover:text-foreground pointer-coarse:size-8"
+            size="icon"
+            title={copy.refresh}
+            type="button"
+            variant="ghost"
+            onClick={onRefresh}
+          >
+            <RotateCw />
+            <span className="sr-only">{copy.refresh}</span>
+          </Button>
+        </div>
+
+        {canInstall && <InstallCommandButton locale={locale} slug={slug} />}
+      </div>
+    </div>
+  );
+}
+
+function InstallCommandButton({
+  locale,
+  slug,
+}: {
+  locale: 'cn' | 'en';
+  slug: string;
+}) {
+  const copy = COPY[locale];
+  const command = getRegistryInstallCommand(slug);
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+
+  return (
+    <>
+      <Button
+        className="extend-touch-target min-w-0 shrink rounded-lg text-xs shadow-none pointer-coarse:h-10"
+        data-state={isCopied ? 'copied' : 'idle'}
+        size="sm"
+        title={command}
+        type="button"
+        variant="outline"
+        onClick={() =>
+          copyToClipboard(getRegistryClipboardInstallCommand(slug))
+        }
+      >
+        <span className="sr-only">{copy.copyInstall}</span>
+        {isCopied ? (
+          <Check className="size-3.5 md:order-last" />
+        ) : (
+          <Copy className="order-last size-3.5 text-muted-foreground max-md:hidden" />
+        )}
+        <Terminal
+          className={cn(
+            'size-3.5 text-muted-foreground',
+            isCopied && 'max-md:hidden'
+          )}
+        />
+        <span className="min-w-0 truncate font-mono font-normal max-md:hidden">
+          {command}
+        </span>
+        <span className="inline-grid items-center justify-items-center md:hidden">
+          <span
+            aria-hidden={isCopied || undefined}
+            className={cn('col-start-1 row-start-1', isCopied && 'invisible')}
+          >
+            {copy.install}
+          </span>
+          <span
+            aria-hidden={!isCopied || undefined}
+            className={cn('col-start-1 row-start-1', !isCopied && 'invisible')}
+          >
+            {copy.copied}
+          </span>
+        </span>
+      </Button>
+      <span className="sr-only" role="status">
+        {isCopied ? copy.copied : ''}
+      </span>
+    </>
+  );
+}

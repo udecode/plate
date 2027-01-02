@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-book-studio-live-spread",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-book-studio-live-spread.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Edit both pages of a spread in Book Studio",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-ruler",
+      "files": [
+        "apps/www/src/registry/components/editor/page-ruler-math.ts",
+        "apps/www/src/registry/components/editor/page-ruler.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-book-studio-edit-both-pages-spread-233fec2d",
+      "kind": "fix",
+      "summary": "Edit both pages of a spread in place: click, drag, type, and move with the arrow keys from one page to the other",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-book-studio-live-spread",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-book-studio-rewrites-7f20c4ab",
+      "kind": "fix",
+      "summary": "Keep the Accept and Reject bar at the text it belongs to, and allow a second rewrite of the same paragraph",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-book-studio-live-spread",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-page-ruler-zoom-step-51d9e6c8",
+      "kind": "fix",
+      "summary": "Fix the `ResizeObserver loop` error in Firefox when the window width crosses a zoom step",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-book-studio-live-spread",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-page-chrome-line-numbers-8c41f0be",
+      "kind": "fix",
+      "summary": "Count continuous line numbers over sections with other margins from the lines that the pages before them show",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-book-studio-live-spread",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": true,
+      "dependsOn": ["^build"],
+      "env": ["CI"],
+      "inputs": [
+        "src/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "$TURBO_ROOT$/tooling/scripts/build-bun-package.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-package-build-artifacts.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-package-runtime-graph.mjs",
+        "tsconfig*.json",
+        "build.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "cache": false,
+      "dependsOn": []
+    }
+  }
+}

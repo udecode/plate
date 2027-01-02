@@ -1,46 +1,49 @@
 ---
 title: Indent
+description: Configure discrete, continuous, first-line, and hanging block indents.
 docs:
   - route: /docs/components/indent-toolbar-button
     title: Indent Toolbar Buttons
 ---
 
-<ComponentPreview name="indent-demo" />
+<ComponentPreview name="indent-demo" caption="Press Tab or Shift+Tab, or use the indent split button to adjust block indent steps and continuous paragraph indents." />
 
 <PackageInfo>
 
 ## Features
 
-- Add indentation to block elements using Tab/Shift+Tab keyboard shortcuts.
-- Apply consistent indentation with customizable offset and units.
-- Injects an `indent` prop into targeted block elements.
-- Support for maximum indentation depth control.
+- Add discrete block indentation using `Tab` and `Shift+Tab` keyboard shortcuts (`indent`).
+- Set continuous paragraph indents in CSS pixels (`indentStart`, `indentEnd`, and signed `firstLineIndent` for first-line or hanging indents) through `setParagraphIndent`.
+- Protect list items and nested continuation blocks from `indentStart`, `firstLineIndent`, and discrete `indent.set`/`clear` mutations while allowing `indentEnd`.
+- Remove one indent level with `Backspace` at the start of an indented paragraph. A paragraph with no indent joins the one before it.
+- Round-trip discrete and continuous indents through HTML (encoding `margin-left`, `margin-right`, `text-indent`, and `data-editor-html-*` attributes; decoding both physical `margin-left`/`margin-right` and logical `margin-inline-start`/`margin-inline-end` properties) and Word DOCX (`w:left`, `w:right`, `w:firstLine`, `w:hanging`, plus custom `tabStops`).
+- [Clear formatting](/docs/clear-formatting) removes `indent`, `indentStart`, `indentEnd`, `firstLineIndent`, and `tabStops` from fully covered blocks, keeping `indent` on list items where it stores list depth.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add indent functionality is with the `IndentKit`, which includes pre-configured `IndentPlugin` targeting paragraph, heading, blockquote, code block, and toggle elements.
+The fastest way to add indent functionality is with the `IndentKit`, which includes a pre-configured `IndentPlugin` for text, Details, media and other common blocks. Tables are not among them, because a table keeps its own left margin.
 
-<ComponentSource name="indent-kit" />
+<ComponentSource name="indent" />
 
-- Configures `Paragraph`, `Heading`, `Blockquote`, `CodeBlock`, and `Toggle` elements to support the `indent` property.
+- Configures paragraph, heading, blockquote, code block, Details, image, audio, video, file, media embed, upload, callout, column group, equation, board, horizontal rule and table of contents elements to support the `indent` property, so a Details body that holds them can become a list.
 - Sets a custom offset of `24px` for indentation spacing.
 - Provides Tab/Shift+Tab keyboard shortcuts for indenting and outdenting.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { IndentKit } from '@/components/editor/plugins/indent-kit';
+import { createEditor } from "platejs";
+import { IndentKit } from "@/components/editor/indent";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...IndentKit,
@@ -50,25 +53,25 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/indent
+npm install platejs
 ```
 
-### Add Plugin
+### Add plugin
 
 Include `IndentPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { IndentPlugin } from '@platejs/indent/react';
-import { createPlateEditor } from 'platejs/react';
+import { IndentPlugin } from "platejs";
+import { createEditor } from "platejs";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     IndentPlugin,
@@ -76,42 +79,44 @@ const editor = createPlateEditor({
 });
 ```
 
-### Configure Plugin
+### Configure plugin
 
 You can configure the `IndentPlugin` to target specific elements and customize indentation behavior.
 
 ```tsx
-import { IndentPlugin } from '@platejs/indent/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+import { IndentPlugin, PLUGINS, createEditor, inject } from "platejs";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     IndentPlugin.configure({
-      inject: {
-        nodeProps: {
-          styleKey: 'marginLeft',
-        },
-        targetPlugins: [...KEYS.heading, KEYS.p, KEYS.blockquote],
-      },
-      options: {
-        offset: 24,
-        unit: 'px',
+      initialState: {
         indentMax: 10,
+        offset: 24,
+        unit: "px",
       },
+      targetPlugins: [
+        PLUGINS.heading,
+        PLUGINS.paragraph,
+        PLUGINS.blockquote,
+      ],
     }),
+    inject((node) =>
+      typeof node.indent === "number"
+        ? { style: { marginInlineStart: `${node.indent * 24}px` } }
+        : null
+    ),
   ],
 });
 ```
 
-- `inject.nodeProps.styleKey`: Maps the injected prop to the CSS `marginLeft` property.
-- `inject.targetPlugins`: An array of plugin keys indicating which element types can be indented.
-- `options.offset`: Indentation offset in pixels (default: `24`).
-- `options.unit`: Unit for indentation values (default: `'px'`).
-- `options.indentMax`: Maximum number of indentations allowed.
+- `inject(...)` (`injectFacet`): Maps the `indent` property to the CSS `marginInlineStart` property, so indentation starts from the right in [right-to-left](/docs/rtl) text.
+- `targetPlugins`: Element plugin descriptors or dynamic names whose nodes can store indentation.
+- `initialState.offset`: Indentation offset in pixels (default: `24`).
+- `initialState.unit`: Unit for indentation values (default: `'px'`).
+- `initialState.indentMax`: Maximum number of indentations allowed.
 
-### Add Toolbar Button
+### Add toolbar button
 
 You can add [`IndentToolbarButton`](/docs/components/indent-toolbar-button) to your [Toolbar](/docs/toolbar) to control indentation.
 
@@ -121,137 +126,147 @@ You can add [`IndentToolbarButton`](/docs/components/indent-toolbar-button) to y
 
 ### `IndentPlugin`
 
-Plugin for indenting block elements. It injects an `indent` prop into the elements specified by `inject.targetPlugins` and applies `marginLeft` styling.
+Plugin for indenting block elements. It injects an `indent` prop into the elements specified by `targetPlugins` and applies `marginInlineStart` styling.
 
-<API name="IndentPlugin">
-<APIOptions type="object">
-  <APIItem name="inject.nodeProps.nodeKey" type="string" optional>
-    The property name injected into target elements.
-    - **Default:** `'indent'`
-  </APIItem>
-  <APIItem name="inject.nodeProps.styleKey" type="string" optional>
-    CSS property name for styling.
-    - **Default:** `'marginLeft'`
-  </APIItem>
-  <APIItem name="inject.targetPlugins" type="string[]" optional>
-    Array of plugin keys to target for indent injection.
-    - **Default:** `['p']`
-  </APIItem>
-  <APIItem name="options.offset" type="number" optional>
-    Indentation offset used in `(offset * element.indent) + unit`.
-    - **Default:** `24`
-  </APIItem>
-  <APIItem name="options.unit" type="string" optional>
-    Indentation unit used in `(offset * element.indent) + unit`.
-    - **Default:** `'px'`
-  </APIItem>
-  <APIItem name="options.indentMax" type="number" optional>
-    Maximum number of indentations allowed.
-  </APIItem>
-</APIOptions>
-</API>
+**Options** (`object`)
 
-## API
+| Name | Type | Description |
+| --- | --- | --- |
+| `targetPlugins` | `readonly (Plugin \| string)[]` *(optional)* | Element plugin descriptors or dynamic names targeted for indent storage and injection. **Default:** `[ParagraphPlugin]` |
+| `initialState.offset` | `number` *(optional)* | Indentation offset used in `(offset * element.indent) + unit`. **Default:** `24` |
+| `initialState.unit` | `string` *(optional)* | Indentation unit used in `(offset * element.indent) + unit`. **Default:** `'px'` |
+| `initialState.indentMax` | `number` *(optional)* | Maximum number of indentations allowed. |
 
-### `indent`
+## API Reference
 
-Indents the selected block(s) in the editor.
+Import standalone indent helpers from `platejs` (or `platejs/react`).
 
-<API name="indent">
-  <APIOptions type="SetIndentOptions" optional>
-    Options for indenting blocks.
-  </APIOptions>
-</API>
+### `indentIncrease`
 
-### `outdent`
+Indents the selected block(s) in the editor and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks.
 
-Decrease the indentation of the selected blocks.
+**Parameters**
 
-<API name="outdent">
-  <APIOptions type="SetIndentOptions" optional>
-    Options for outdenting blocks.
-  </APIOptions>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
-### `setIndent`
+### `indentDecrease`
 
-Add offset to the indentation of the selected blocks.
+Decreases the indentation of the selected blocks and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks, and outer list items clear their list fields.
 
-<API name="setIndent">
-<APIOptions type="SetIndentOptions">
-  <APIItem name="offset" type="number" optional>
-    Indentation offset used in `(offset * element.indent) + unit`.
-    - **Default:** `1`
-  </APIItem>
-  <APIItem name="getNodesOptions" type="EditorNodesOptions" optional>
-    Options to get nodes to indent.
-  </APIItem>
-  <APIItem name="setNodesProps" type="object" optional>
-    Additional props to set on nodes to indent.
-  </APIItem>
-  <APIItem name="unsetNodesProps" type="string[]" optional>
-    Additional props to unset on nodes to indent.
-    - **Default:** `[]`
-  </APIItem>
-</APIOptions>
-</API>
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
+### `indentSet`
+
+Sets a positive integer `indent` level on matching non-list blocks, clamped to `indentMax` when configured. Passing `0` or a negative number clears `indent`.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `level` | `number` | Target indent level. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
+### `indentSetParagraphIndent`
+
+Sets or clears continuous paragraph indents in CSS pixels on matching blocks and returns `true` when at least one writable block changed. Setting a positive `indentStart` replaces discrete `indent` on non-list blocks and clamps to `indentMax * offset` when `indentMax` is configured. List items and continuation blocks inside a list family ignore `indentStart` and `firstLineIndent` writes while still accepting `indentEnd`.
+
+```tsx
+import { indentSetParagraphIndent } from "platejs";
+
+indentSetParagraphIndent(editor, {
+  indentStart: 36,
+  indentEnd: 24,
+  firstLineIndent: 18,
+});
+
+indentSetParagraphIndent(editor, {
+  indentStart: 36,
+  firstLineIndent: -18,
+});
+```
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `values` | `ParagraphIndentInput` | Continuous pixel values (`indentStart`, `indentEnd`, `firstLineIndent`). Pass `0` or `null` to clear a property; omit keys to leave them unchanged. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
+### `indentSetTabStops`
+
+Replaces custom `tabStops` (`Array<{ alignment: 'left' | 'center' | 'right'; positionPx: number }>`) on matching writable blocks and returns `true` when at least one block changed. Passing an empty list removes `tabStops`.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `stops` | `readonly ParagraphTabStop[]` | Custom tab stops positioned in CSS pixels from the paragraph's leading content edge (up to 64 stops; stops within `2px` collapse). |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
+### `indentClear`
+
+Removes `indentStart`, `indentEnd`, and `firstLineIndent` from matching blocks, and removes `indent` from matching non-list blocks while leaving list depth intact.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 ## Types
 
-### `SetIndentOptions`
+### `ParagraphIndentInput`
 
-Used to provide options for setting the indentation of a block of text.
+Continuous paragraph indent fields in CSS pixels (`px`).
 
-<API name="SetIndentOptions">
-<APIOptions>
-  <APIItem name="offset" type="number">
-    Change in indentation (1 to indent, -1 to outdent).
-    - **Default:** `1`
-  </APIItem>
-  <APIItem name="getNodesOptions" type="EditorNodesOptions<V>">
-    Additional `getNodes` options.
-  </APIItem>
-  <APIItem name="setNodesProps" type="object">
-    Additional `setNodes` options.
-  </APIItem>
-  <APIItem name="unsetNodesProps" type="string[]">
-    Properties to unset when indentation is 0.
-  </APIItem>
-</APIOptions>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `indentStart` | `number \| null` *(optional)* | Positive inline-start/left indent in pixels (replaces discrete `indent` on non-list blocks); `0` or `null` clears both `indentStart` and `indent`. |
+| `indentEnd` | `number \| null` *(optional)* | Positive inline-end/right indent in pixels; `0` or `null` clears `indentEnd`. |
+| `firstLineIndent` | `number \| null` *(optional)* | Positive value for a first-line indent or negative value for a hanging indent in pixels (text blocks outside lists); `0` or `null` clears `firstLineIndent`. |
 
-## Hooks
+### `IndentChangeOptions`
 
-### `useIndentButton`
+Flat options for targeting blocks to indent, outdent, set, or clear.
 
-A behavior hook for the indent button component.
+**Options**
 
-<API name="useIndentButton">
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    Props for the indent button.
-    <APISubList>
-      <APISubListItem parent="props" name="onClick" type="function">
-        Callback to handle click event. Indents selected content and focuses editor.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `at` | `Location \| Selection` *(optional)* | Target location or node selection; defaults to the current selection. |
+| `match` | `(node: ElementNode, path: Path) => boolean` *(optional)* | Additional predicate to filter target blocks. |
+| `mode` | `'all' \| 'highest' \| 'lowest'` *(optional)* | Block matching mode. **Default:** `'lowest'` |
 
-### `useOutdentButton`
+## Toolbar buttons
 
-A behavior hook for the outdent button component.
+`IndentToolbarButton` renders a split button whose primary action calls `indentIncrease(editor)` and whose popover edits Left (`indentStart`), Right (`indentEnd`), and Special (`None`, `First line`, or `Hanging` via `firstLineIndent`) indents in points. `OutdentToolbarButton` calls `indentDecrease(editor)`. Custom toolbar controls can call the standalone helpers directly:
 
-<API name="useOutdentButton">
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    Props for the outdent button.
-    <APISubList>
-      <APISubListItem parent="props" name="onClick" type="function">
-        Callback to handle click event. Outdents selected content and focuses editor.
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+```tsx
+import { indentDecrease, indentIncrease } from 'platejs';
+import { useEditor } from 'platejs/react';
+
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function IndentButtons() {
+  const editor = useEditor();
+
+  return (
+    <>
+      <ToolbarButton onClick={() => indentIncrease(editor)}>Indent</ToolbarButton>
+      <ToolbarButton onClick={() => indentDecrease(editor)}>Outdent</ToolbarButton>
+    </>
+  );
+}
+```

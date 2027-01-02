@@ -1,0 +1,100 @@
+---
+title: Pro Templates
+description: Clone and deploy the Plate Space, Paper, and Plate Agent web templates on your own infrastructure, plus Early preview desktop and mobile companions in Space.
+---
+
+Plate Pro includes 3 standalone web templates: **Plate Space**, **Paper**, and **Plate Agent**. Plate Space also ships Early preview Electron desktop and Expo mobile companions in the same monorepo. All three run on public MIT `platejs` APIs inside your own infrastructure.
+
+Pro templates build on `platejs@54`; upgrade customized apps with `plate-upgrade`. Invite your developers to the `plate-pro` GitHub organization from [/account](/account) before cloning, and see [Pricing](/pricing?from=docs&tier=pro#pro-deliverables) for plan details.
+
+Already building inside your own Expo mobile app? Install `@plate-pro/mobile-sync` as a standalone headless TypeScript SDK rather than cloning Space. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
+
+## Plate Space
+
+**Availability.** Web is available now ([Live demo](https://space.platejs.org)). Desktop and mobile companions are in Early preview.
+
+<TemplateSpotlight id="sync" />
+
+Space is a collaborative web workspace monorepo built on Plate with Cloudflare Workers, D1, and Durable Object real-time sync. The monorepo also includes Early preview Electron desktop and Expo mobile companions backed by the same worker API.
+
+### Web (`apps/web`, Available now)
+
+- **Stack:** Plate, copied `@plate/*` shadcn UI, TanStack Start, Cloudflare Workers + Durable Objects (`platejs/sync/server`), D1, R2, and Browser Rendering.
+- **Included web workflows:** Hierarchical workspace sidebar, slash commands, AI menu and copilot, block drag-and-drop, tables, media, comments, suggestions, and real-time multi-tab collaboration.
+
+### Desktop and mobile (`apps/desktop` and `apps/mobile`, Early preview)
+
+- **Included today:**
+  - **Mobile (`apps/mobile`, Expo SDK 58):** Offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, `+` block-insert sheet, tablet split-view, and mobile Ask AI.
+  - **Mobile review & page organization:** Native Comments & Suggestions drawer (view, reply, and resolve comments; accept or reject tracked suggestions), nested subpage tree with breadcrumbs, and a drag-free `Move to` sheet.
+  - **Mobile formatting toolbar:** Native controls for bold/italic/underline/code, H1/H2, bulleted and to-do lists, quote, link, undo/redo, and haptics.
+  - **Desktop (`apps/desktop`, Electron 45.7):** Thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, `@electron/fuses`, and `space://` deep links.
+- **In progress (not yet native):** Mobile offline conflict resolution UI, op/CRDT offline merge, native media upload and share intake, desktop offline local-first persistence, mobile Databases/Board view, native drag-and-drop page reordering (drag-free `Move to` ships today), and custom native background sync or speech modules outside Expo SDK 58.
+- **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store / Google Play submission, and `electron-updater` release feed.
+
+### Clone and deploy
+
+```bash
+git clone https://github.com/plate-pro/space.git
+cd space
+```
+
+Pair with `plate-deploy-cloudflare` to provision Workers, Durable Objects, D1, R2, and live smoke checks. When pairing with Plate Business, Space vendors `@plate-business/security-kernel` (Core) alone.
+
+## Paper
+
+**Availability:** Available now ([Live demo](https://paper.platejs.org))
+
+<TemplateSpotlight id="pagination" />
+
+Paper is a paginated document and review workspace built on Plate for long-form drafting, redlining, and print-accurate export.
+
+- **Stack:** Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.
+- **Included workflows:** Continuous page breaks (`PaginationPlugin`), wide-screen margin comments and authored suggestions (paired with the live-room comments of `@plate-pro/collab-do`), Word `.docx` import/export and tracked-change redlines (`@plate-pro/legal-redlines`), and print/PDF export (`@plate-pro/docs-press`).
+- **Clone and deploy:**
+
+```bash
+git clone https://github.com/plate-pro/paper.git
+cd paper
+```
+
+Deploy to Cloudflare with `plate-deploy-cloudflare` or adapt the frontend to Vercel with `plate-deploy-vercel`. When pairing with Plate Business, Paper vendors `@plate-business/security-kernel` (Core) alone.
+
+## Plate Agent
+
+**Availability:** Available now ([Live demo](https://agent.platejs.org) · [Interactive preview](/blocks/agent-starter-demo))
+
+<TemplateSpotlight id="prompt-editor" />
+
+Plate Agent is a full-stack Next.js 16 + AI SDK v7 agent workspace starter, available as a standalone repository (`plate-pro/agent`) or via `@plate-pro/agent-starter` layered on MIT `@plate/agent-starter`.
+
+- **Stack:** Next.js 16 App Router, AI SDK v7, Better Auth, D1 persistence (or Postgres via `@plate-pro/agent-starter`), Upstash rate limiting, and `@plate-pro/collab-do` Durable Object rooms.
+- **Workspace UI:** Rich `PromptEditor`, multi-question `ask_user` workflows, and live Docs, Board, Ink, and Table artifacts.
+- **Clone and deploy:**
+
+```bash
+git clone https://github.com/plate-pro/agent.git
+cd agent
+```
+
+Or add the source pack and its MIT base to an existing Next.js 16 app:
+
+```bash
+npx shadcn@latest add @plate/agent-starter @plate-pro/agent-starter
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-cloudflare,plate-deploy-vercel,plate-upgrade
+```
+
+Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`. When pairing with Plate Business, Plate Agent vendors `@plate-business/security-kernel` (Core) plus `@plate-business/agent-security`.
+
+## Standalone mobile offline sync SDK
+
+To connect your existing Expo + `react-native-webview` app to Plate Durable Object rooms without adopting the Plate Space mobile app, install the headless `@plate-pro/mobile-sync` SDK layered on MIT `@plate/mobile-webview-bridge`. It adds local SQLite caching and an offline mutation outbox, while you supply your own Expo Router screens, navigation shell, and app branding. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync) and [Mobile WebView](/docs/mobile).
+
+```bash
+npx shadcn@latest add @plate-pro/mobile-sync
+npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
+```
+
+## Keeping templates up to date
+
+All 3 flagship templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli sync` to pull new Plate releases without overwriting local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).

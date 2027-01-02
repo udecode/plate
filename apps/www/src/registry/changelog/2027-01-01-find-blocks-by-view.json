@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-find-blocks-by-view",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-find-blocks-by-view.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Find blocks through the view that shows them",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": [
+        "apps/www/src/registry/components/editor/block-handle-menu.tsx",
+        "apps/www/src/registry/components/editor/dnd.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "column",
+      "files": ["apps/www/src/registry/components/editor/column.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-sheet.tsx",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "live-markdown",
+      "files": [
+        "apps/www/src/registry/components/editor/live-markdown-delimiters.ts",
+        "apps/www/src/registry/components/editor/live-markdown.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": [
+        "apps/www/src/registry/components/editor/table-menus.tsx",
+        "apps/www/src/registry/components/editor/table-spec.ts",
+        "apps/www/src/registry/components/editor/table.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-dnd-find-blocks-through-mounted-b3fe342e",
+      "kind": "wiring",
+      "summary": "Find blocks with `closest` of the nearest view that shows them, or pass the known `nodeKey` from a handle, instead of reading the `data-editor-node-key` attribute.",
+      "details": [],
+      "migrationNotes": [
+        "Copy these components again when you update `platejs`. Plain blocks no longer have a `data-editor-node-key` attribute, so older copies cannot find them."
+      ],
+      "targets": ["dnd", "column", "discussion", "live-markdown"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-find-blocks-by-view",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2027-01-01-table-selected-cells-by-node-4d1c7a52",
+      "kind": "wiring",
+      "summary": "Tint selected cells through `:is(td,th)[data-editor-node]` instead of `data-editor-node-key`.",
+      "details": [],
+      "migrationNotes": [
+        "Copy `table-spec.ts` again when you update `platejs`. In your own CSS, replace `:is(td,th)[data-editor-node-key]` with `:is(td,th)[data-editor-node]`, and build the CSS of your exports again."
+      ],
+      "targets": ["table"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-find-blocks-by-view",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,266 @@
+---
+title: "Document Meta"
+description: "Persist primary children, extra roots, and typed document meta fields in one value."
+---
+
+Plate persists a document as primary children, optional extra roots, optional
+meta, and optional record sets. Use roots for editable content outside the
+primary document and state fields for document metadata, settings, and other
+small model state that should share the editor runtime.
+
+Use external stores for comment bodies, permissions, and audit events; Plate can
+render their anchors through annotations.
+
+## Value shape
+
+The full persisted value is `DocumentJSON`.
+
+```ts
+import type { NodeJSON } from 'platejs';
+
+type DocumentJSON = {
+  children: NodeJSON[];
+  roots?: Record<string, NodeJSON[]>;
+  meta?: Record<string, unknown>;
+  records?: Record<string, Record<string, unknown>>;
+};
+```
+
+`children` is the primary editable body. Extra roots store headers, footers,
+content roots, synced blocks, captions, and other editable regions owned by the
+same editor.
+
+`meta` stores local fields whose descriptors define a versioned `persist` codec.
+Plate encodes those fields in `valueOf(editor)` and validates their codec
+version when loading `initialValue`. Undeclared `meta` keys are kept as plain
+JSON, so application data without a state field belongs there too.
+
+`records` stores plugin-owned records by record set and record id, and stores
+`collab: "shared"` state fields under `records["shared-state"]`.
+
+Loading refuses any other top-level field, such as `{ children, title }`; store
+it as `{ children, meta: { title } }`. It also refuses a `meta` key named
+`__proto__`.
+
+## Save the document
+
+Read the full document value from `valueOf(editor)`.
+
+```tsx
+import { type Editor, valueOf } from 'platejs';
+
+export async function persistDocument(
+  editor: Editor,
+  saveDocument: (payload: string) => Promise<void>
+) {
+  const documentValue = valueOf(editor);
+
+  await saveDocument(JSON.stringify(documentValue));
+}
+```
+
+`EditorRoot` passes the full `DocumentJSON` to `onValueChange`, including changes to named roots and persistent metadata. Use `onCommit` when a consumer also needs commit tags, selection changes, or changed-field information.
+
+```tsx
+import { hasEdits, valueOf } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  localStorage.setItem('editor.document', JSON.stringify(valueOf(editor)));
+});
+
+<EditorRoot editor={editor}>
+  <PlateView />
+</EditorRoot>;
+```
+
+## Load the document
+
+Pass the saved document value back as `initialValue` when the editor is created.
+
+```tsx
+import { definePlugin } from "platejs";
+import { useCreateEditor } from "platejs/react";
+
+const saved = localStorage.getItem("editor.document");
+const initialValue = saved
+  ? JSON.parse(saved)
+  : {
+      children: [{ type: "paragraph", children: [{ text: "Body" }] }],
+    };
+
+const editor = useCreateEditor({
+  plugins: [definePlugin({ key: "documentState", build: () => [] })],
+  initialValue,
+});
+```
+
+`initialValue` seeds the editor once. Replace document content later with
+`editor.update`, not by changing `initialValue` props.
+
+A declared schema validates and snapshots `initialValue` before publication.
+Unknown element types, roots, properties, invalid property values, and illegal
+content relationships fail closed. See [Schema](/docs/schema#validate-a-document)
+for explicit validation and canonicalization APIs.
+
+## Schema identity
+
+The document value does not embed its schema. Read the compiled identity when
+documents can move between schema deployments.
+
+```ts
+import { valueOf } from 'platejs';
+
+const persisted = {
+  document: valueOf(editor),
+  schemaId: editor.state.schema.id,
+};
+```
+
+Every editor returns an identity. A complete schema without `id` and `version`
+returns `{ kind: "derived", fingerprint }`; a named lineage returns
+`{ kind: "named", id, version, fingerprint }`. Treat a named lineage's
+`version` as the application migration boundary and `fingerprint` as a
+deterministic check that the same ID/version still describes the same compiled
+semantics.
+
+`platejs/history` stores this identity in `History.toJSON(editor)` and
+rejects mismatches in `History.fromJSON(editor, json)` before decoding any
+batch. Application document storage owns its own envelope and migration policy.
+
+## State fields
+
+Use `pluginStoreFacet` for document metadata and settings that belong to the
+editor model.
+
+```tsx
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+
+const DocumentTitlePlugin = definePlugin({
+  key: "document.title",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "document.title",
+      initialState: (): { title: string } => ({ title: "Untitled" }),
+    }),
+  ],
+});
+```
+
+Read and write state fields through the editor.
+
+```tsx
+import { getPluginStore, recordSet } from "platejs";
+
+const title = getPluginStore(editor, DocumentTitlePlugin).get("title");
+
+editor.update((tx) => {
+  recordSet(tx, "meta", "document.title", { title: "Q3 Launch Brief" });
+});
+```
+
+In React, use `usePluginStore` and `getPluginStore` for UI controls.
+
+```tsx
+import { getPluginStore } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
+
+export function DocumentTitleInput() {
+  const editor = useEditor();
+  const title = usePluginStore(DocumentTitlePlugin, 'title');
+
+  return (
+    <input
+      value={title}
+      onChange={(event) =>
+        getPluginStore(editor, DocumentTitlePlugin).set(
+          'title',
+          event.target.value
+        )
+      }
+    />
+  );
+}
+```
+
+Write through `getPluginStore` from external controls without stealing editor focus:
+
+```tsx
+import { getPluginStore } from 'platejs';
+import { useEditor } from 'platejs/react';
+
+export function ImportTitleButton() {
+  const editor = useEditor();
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        getPluginStore(editor, DocumentTitlePlugin).set('title', 'Imported title')
+      }
+    >
+      Import title
+    </button>
+  );
+}
+```
+
+Use state fields for title, layout settings, spellcheck, page settings, or
+document-level mode flags. Do not store ephemeral UI state there unless it
+should persist with the document.
+
+## Persistent and local fields
+
+Omit document records for local runtime fields. Plate keeps the value available
+through `getPluginStore(editor, plugin)` and omits it from `valueOf(editor)`.
+
+```tsx
+const SidePanelPlugin = definePlugin({
+  key: "ui.side-panel",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "ui.side-panel",
+      initialState: (): { status: "open" | "closed" } => ({ status: "closed" }),
+    }),
+  ],
+});
+```
+
+Use this for view-only UI state, temporary panels, local drafts, or caches.
+
+## Collaboration
+
+Shared document metadata lives in `records` and syncs through `platejs/sync` using atomic record steps:
+
+```tsx
+import { recordSet } from 'platejs';
+
+const receipt = editor.update((tx) => {
+  recordSet(tx, 'meta', 'document.title', { title: 'Remote Q2 Brief' });
+});
+```
+
+Every shared record write is carried on the commit's `receipt.changes`,
+including writes from `recordSet`, `recordPatch`, `recordDelete`,
+`rootsReplace`, history undo/redo, and remote sync updates. Read values with
+`recordGet(editor, collection, key)`.
+
+Set a shared record with `recordSet(tx, collection, key, value)`, and
+collaborators and late joiners receive its value. Keep large binary or
+application payloads in your app or collaboration service, and store only the
+reference ID in a document record.
+
+Within one transaction, if the final value equals the baseline value, Plate
+emits no register step and keeps the baseline bytes. When a remote peer's write
+arrives, Plate adopts the room's canonical register bytes.
+
+## Comments
+
+Comment bodies, permissions, resolved state, and audit events belong to the app
+or collaboration service. Store a lightweight comment, thread, or annotation id
+only when the product needs the reference to copy, paste, serialize, or travel
+with content.
+
+Use [Annotations](/docs/decorations) to render external
+comment anchors in the editor.

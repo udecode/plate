@@ -1,252 +1,86 @@
 ---
-title: 存储
-description: Plate 存储的 API 参考文档。
+title: 编辑器上下文
+description: 在 React 中读取编辑器上下文、插件 store、容器引用和聚焦历史。
 ---
 
-`Plate` 使用 [jotai-x](https://github.com/udecode/jotai-x) 来存储编辑器的状态。
+从 `platejs/react` 导入 Plate 状态 hook。使用编辑器 hook 获取文档状态，使用 `usePluginStore` 获取插件状态，使用事件 hook 获取聚焦历史。
 
-## Plate 存储
+## 编辑器状态 [#editor-state]
 
-<API name="Store">
-`PlateStoreState` 对象存储了 Plate 编辑器的状态。它包含了编辑器的 ID、当前值、插件以及其他设置的信息。
+在 `EditorRoot` 下渲染编辑器 hook，或者在将共享 UI 连接到其编辑器的控制器 [EditorRoot](/docs/api/core#controller-editorroot-and-plate) 下渲染。
 
-<APIState>
-<APIItem name="editor" type="PlateEditor">
-Plate 编辑器的引用。
+| Hook | 返回值 |
+| --- | --- |
+| `useEditor()` | 匹配的编辑器；当没有活跃的编辑器时抛出异常。 |
+| `useOptionalEditor()` | 匹配的编辑器；当其控制器没有匹配的编辑器时返回 `null`。 |
+| `useEditorSelector(selector, options?)` | 从所选编辑器派生的订阅值。 |
 
-- **默认值:** `createPlateFallbackEditor()`
-</APIItem>
+Hook 使用由最近的 `PlateView`、`EditorRoot` 或 `Plate` 所选中的编辑器。在没有 provider 或选中编辑器时，`useOptionalEditor()` 返回 `null`。应用 ID 不会路由已挂载的视图。
 
-<APIItem name="id" type="string">
-用作 provider 作用域的唯一 ID。如果在同一个 React 树中有多个 `Plate`，请使用它。
+```tsx
+import { useEditorSelector } from 'platejs/react';
+import { valueOf } from 'platejs';
 
-- **默认值:** 随机 ID
-</APIItem>
+export function EditorStatus() {
+  const count = useEditorSelector(
+    (editor) => valueOf(editor).children.length,
+    { dependsOn: 'document' }
+  );
 
-<APIItem name="containerRef" type="React.RefObject<HTMLDivElement>">
-编辑器容器元素的引用。
-</APIItem>
-
-<APIItem name="decorate" type="function" optional>
-用于装饰编辑器中范围的函数。
-
-```ts
-(options: { editor: PlateEditor; entry: NodeEntry }) => TRange[]
-```
-</APIItem>
-
-<APIItem name="isMounted" type="boolean" optional>
-`Editable` 是否已渲染，以便 slate DOM 可解析。
-</APIItem>
-
-<APIItem name="onChange" type="function" optional>
-编辑器状态变化时的受控回调函数。
-
-```ts
-(options: { editor: PlateEditor; value: ValueOf<PlateEditor> }) => void
-```
-</APIItem>
-
-<APIItem name="onSelectionChange" type="function" optional>
-编辑器选区变化时的受控回调函数。
-
-```ts
-(options: { editor: PlateEditor; selection: TSelection }) => void
-```
-</APIItem>
-
-<APIItem name="onValueChange" type="function" optional>
-编辑器子节点变化时的受控回调函数。
-
-```ts
-(options: { editor: PlateEditor; value: ValueOf<PlateEditor> }) => void
-```
-</APIItem>
-
-<APIItem name="onNodeChange" type="function" optional>
-节点操作发生时的受控回调函数。
-
-```ts
-(options: {
-  editor: PlateEditor;
-  node: Descendant;
-  operation: NodeOperation;
-  prevNode: Descendant
-}) => void
+  return <p>{count} top-level nodes</p>;
+}
 ```
 
-**参数:**
-- `editor`: Plate 编辑器实例
-- `node`: 操作后的节点
-- `operation`: 发生的节点操作（insert、remove、set、merge、split、move）
-- `prevNode`: 操作前的节点
+## 容器与生命周期 [#container-and-lifetime]
 
-**注意:** 对于 `insert_node` 和 `remove_node` 操作，`node` 和 `prevNode` 包含相同的值，以避免空值情况。
-</APIItem>
+使用来自 `platejs/dom` 的 `getEditableElement(editor)` 读取已挂载的可编辑 DOM 元素。它在挂载前和卸载后返回 `null`。
 
-<APIItem name="onTextChange" type="function" optional>
-文本操作发生时的受控回调函数。
+`getEditableElement()` 返回匹配视图的 `PlateView` 元素 ref。挂载前其 `current` 值为 `null`。可以使用它读取 DOM 选区或相对文本定位 UI，类似于浮动工具栏的做法。在插件的 [`caret` 插槽](/docs/toolbar#act-where-the-caret-is)中，它是持有光标的视图挂载在插槽编辑区域内时的 `PlateView`。
 
-```ts
-(options: {
-  editor: PlateEditor;
-  node: Descendant;
-  operation: TextOperation;
-  prevText: string;
-  text: string
-}) => void
+`EditorRoot` 和 `PlateView` 管理编辑器的注册与挂载状态。通过 `EditorRoot` 的 `primary` prop 设置主编辑器资格，并通过它们的 `readOnly` prop 传递只读状态。
+
+## 插件状态 [#plugin-state]
+
+插件状态属于已安装的描述符及其编辑器。由描述符推断状态键和选择器结果。
+
+```tsx
+import { pluginStoreFacet, provide } from 'platejs';
+import { definePlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
+
+export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provide(pluginStoreFacet, { key: 'panel', initialState: { open: false } })]; } });
+
+export function PanelStatus() {
+  const open = usePluginStore(PanelPlugin, 'open');
+
+  return <p>{open ? 'Panel open' : 'Panel closed'}</p>;
+}
 ```
 
-**参数:**
-- `editor`: Plate 编辑器实例
-- `node`: 包含变化文本的父节点
-- `operation`: 发生的文本操作（`insert_text` 或 `remove_text`）
-- `prevText`: 操作前的文本内容
-- `text`: 操作后的文本内容
-</APIItem>
+在编辑器的 `plugins` 数组中包含 `PanelPlugin`。使用 `usePluginStore(PanelPlugin, (state) => state.open)` 作为选择器回调。对于使用 `initialViewState` 声明的视图级状态，使用 `useViewStore(Plugin, key)` 或 `useViewStore(Plugin, selector, options?)`；首先传入显式编辑器（`useViewStore(editor, Plugin, ...)`）以读取特定已挂载视图的状态。`useEditor().plugin(PanelPlugin)` 返回描述符推断出的 portal 用于 API 调用；它不会订阅插件状态。在 React 渲染之外，`getPluginStore(editor, PanelPlugin).get('open')` 可读取当前值。
 
-<APIItem name="primary" type="boolean" optional>
-编辑器是否是主要的。如果没有活跃的编辑器，PlateController 将使用第一个挂载的主要编辑器。
+## 聚焦历史 [#focus-history]
 
-- **默认值:** `true`
-</APIItem>
+`useEditorFocused()` 读取当前可编辑区域是否拥有焦点。`useEditorFocused()` 读取 provider 的编辑器是否在其所属文档中最后一次获得焦点。当工具栏输入框获得焦点时它保持为 `true`，当该文档中的另一个编辑器获得焦点或聚焦的视图卸载时变为 `false`。不同文档中的编辑器保留独立的聚焦历史，且匹配的编辑器 ID 并不会使它们的实例等同。
 
-<APIItem name="readOnly" type="boolean" optional>
-编辑器是否为只读模式。
-</APIItem>
+```tsx
+import { useEditorFocused } from 'platejs/react';
 
-<APIItem name="renderElement" type="function" optional>
-渲染编辑器中元素的函数。
-</APIItem>
+export function EditorTools() {
+  const focusedLast = useEditorFocused();
 
-<APIItem name="renderLeaf" type="function" optional>
-渲染编辑器中叶子节点的函数。
-</APIItem>
-
-<APIItem name="versionDecorate" type="number" optional>
-调用 `redecorate` 时递增的版本号。这是 `decorate` 函数的依赖项。
-</APIItem>
-
-<APIItem name="versionEditor" type="number" optional>
-每次编辑器变化时递增的版本号。
-</APIItem>
-
-<APIItem name="versionSelection" type="number" optional>
-每次编辑器选区变化时递增的版本号。
-</APIItem>
-
-<APIItem name="versionValue" type="number" optional>
-每次编辑器子节点变化时递增的版本号。
-</APIItem>
-</APIState>
-</API>
-
-## 访问存储
-
-```ts
-import { usePlateStore, useEditorRef, useEditorPlugin } from 'platejs/react'
-
-// 直接访问存储
-const store = usePlateStore(id?)
-
-// 通过编辑器引用访问
-const store = useEditorRef().store
-
-// 通过插件上下文访问
-const store = useEditorPlugin(myPlugin).store
+  return <div hidden={!focusedLast}>Editor tools</div>;
+}
 ```
 
-注意：`id` 参数是可选的，默认使用最近的编辑器。
+在 `EditorRoot` 下渲染此 hook（直接渲染，或在带有活跃编辑器的控制器模式下渲染）。当空控制器没有编辑器时，使用 `useOptionalEditor()` 来保护包含严格编辑器 hook 的子组件。状态、值和选区 hook 都需要活跃的编辑器。
 
-## 存储钩子
+## 显式编辑器 [#explicit-editors]
 
-以下钩子可用于与 Plate 存储交互：
+使用 `<Plate editor={editor}>` 将 UI 绑定到现有编辑器；`editor={null}` 表示没有目标。此 provider 不会创建文档、历史记录或可编辑视图。当 `editor` 是 `EditorRoot` 内部来自 `useEditor()` 的已挂载视图时，`useEditor()` 会实时读取该挂载目标。若要在选择器中保留具体的编辑器类型而不订阅 provider 上下文，请使用 `useEditorSelector(selector, { editor })`，或通过 `getPluginStore(editor, Plugin)` 直接读取 store。在 `<Plate>` 或 `<EditorRoot>` 内部，`usePluginStore(Plugin, select?, equalityFn?)` 和 `useViewStore(Plugin, select?, equalityFn?)` 分别订阅编辑器级别和视图级别的插件状态。当外部 UI 必须共享 `EditorRoot` 的视图 store 时，请传入来自 `useEditor()` 的已挂载视图；headless 模型的编辑器则读取基础视图 store。
 
-```ts
-import { usePlateState, usePlateValue, usePlateSet } from 'platejs/react'
-```
+`useEditorReadOnly()` 读取所选视图的当前权限。被捕获的视图在卸载后将拒绝写入。同一模型的多个视图共享文档内容、插件 store 和撤销历史。
 
-### usePlateState
+## 导出 [#exports]
 
-获取和设置存储属性的值。
-
-```ts
-const [readOnly, setReadOnly] = usePlateState('readOnly', id?)
-```
-
-### usePlateValue
-
-订阅存储属性的值。
-
-```ts
-const readOnly = usePlateValue('readOnly', id?)
-```
-
-### usePlateSet
-
-设置存储属性的值。
-
-```ts
-const setReadOnly = usePlateSet('readOnly', id?)
-```
-
-## 事件编辑器存储
-
-该存储是一个对象，其属性键是事件名称（例如 `'focus'`），属性值是[编辑器 ID](Plate#id)。
-
-- 这在有[多个编辑器](multiple-editors)时非常有用，可以根据 DOM 事件（例如最近聚焦的编辑器）获取一个编辑器。
-- [Plate](Plate) 的核心插件之一将存储以下事件。
-
-<API name="EventEditorStore">
-<APIState>
-<APIItem name="blur" type="string | null">
-
-最近失去焦点的编辑器 ID。
-
-</APIItem>
-
-<APIItem name="focus" type="string | null">
-
-当前正在聚焦的编辑器 ID。
-
-</APIItem>
-
-<APIItem name="last" type="string | null">
-
-最近的编辑器 ID。
-
-</APIItem>
-</APIState>
-</API>
-
-
-```ts
-import { EventEditorStore, useEventEditorValue } from 'platejs'
-
-// 获取值
-const focusedId = EventEditorStore.get('focus')
-
-// 设置值
-EventEditorStore.set('focus', editorId)
-
-// 订阅变化
-const focusedId = useEventEditorValue('focus')
-```
-
-### `useEventPlateId`
-
-获取最近的事件编辑器 ID。
-
-<API name="useEventPlateId">
-<APIParameters>
-<APIItem name="id" type="string | null">
-
-如果定义了，则返回该 ID。
-
-</APIItem>
-</APIParameters>
-
-<APIReturns type="string">
-  如果可用，则返回上下文中的 plate id，否则返回最近的事件编辑器 ID 或 `PLATE_SCOPE`。
-</APIReturns>
-</API>
+<ApiReference entrypoint="platejs/react" symbols={['useEditor', 'useOptionalEditor', 'useEditorSelector', 'usePluginStore', 'useViewStore', 'usePluginStore', 'getPluginStore', 'useEditorFocused']} />

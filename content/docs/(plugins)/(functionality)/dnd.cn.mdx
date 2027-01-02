@@ -1,45 +1,45 @@
 ---
-title: 拖拽功能
-description: 通过拖拽区块来重新组织编辑器中的内容。
-docs:
-  - route: /docs/components/block-draggable
-    title: 可拖拽区块组件
+title: 拖放
+description: 拖动块在文档内移动它们，或在编辑器之间复制它们。
 ---
 
-<ComponentPreview name="dnd-demo" />
+<ComponentPreview name="dnd-demo" caption="Hover a block to reveal its drag handle and drag it above or below another block to reorder." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性 [#features]
 
-- 通过拖拽区块实现内容移动和插入
-- 拖拽至视窗边缘时自动滚动
-- 支持文件拖放插入媒体区块
-- 可视化拖放指示器和拖拽手柄
+- 通过把手（handle）拖动块。选中的块，或列表项及其嵌套项，会一起移动，落位后的块保持块选中状态。
+- 点击或右键点击把手会块选中其对应的块，包括点击的图片，因此块高亮会取代图片的外圈光晕和工具栏。
+- 每个视图在放置落位的边缘绘制一个放置指示器。
+- 拖拽可以在单个文档内移动块，也可以将其复制到另一个编辑器中。在 macOS 上按住 Option 键，或在其他系统上按住 Ctrl 键，可改为复制。
+- 点击把手可打开块操作菜单（上移、下移、移至旁边、剪切、复制、删除和锁定/解锁；安装 `BlockMenuKit` 后还包括转换为、询问 AI、缩进和对齐）。不可达的边缘移动保持禁用状态，`Mod+Shift+ArrowUp` / `Mod+Shift+ArrowDown` 可围绕光标移动块。
+- 在桌面端点击顶层块把手旁的 `+` 按钮，可在下方插入一个空块（安装 `SlashKit` 后还会打开 `/`）。
+- 安装分栏后，将一个块放置在另一个块旁边，可将两者并排放置在一个新的分栏组中，或者在已处于分栏中的块旁添加一列。在顶层块旁边，编辑器的侧边内边距（padding）同样有效。把手菜单提供相同的“移至上一项旁边”和“移至下一项旁边”操作。
+- 只要 Schema 允许，块可以放置在任何地方，例如引用块、details 内容区、分栏或表格单元格内部。表格行、列、列表、details summary 以及上传块保留各自的规则，因此指示器仅显示允许放置的边缘。
+- 安装 React `UploadPlugin` 后，拖放的文件会在指针下方的边缘转换为上传块。
 
 </PackageInfo>
 
-## 套件使用
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷的方式是使用 `DndKit` 套件，它包含预配置的 `DndPlugin`、React DnD 设置以及 [`BlockDraggable`](/docs/components/block-draggable) UI组件。
+`DndKit` 基于 `platejs/dnd`（`DndPlugin`）和 `platejs/dnd/react`（`DndPlugin`、`DndExternalDropProvider`、`useDndDropIndicator`、`readDndGutterTop`、`startNativeBlockDrag`、`setExternalDragGhost`、`copyBlockLink`）构建。它为任意深度的每个可选块添加一个把手（例如引用块、details、分栏和表格单元格内的块），并仅显示鼠标悬停的最内层块的把手。表格行、单元格、分栏项、details summary 以及对象内部的块（例如白板的便签、形状或箭头标签）不会获得把手。它还绘制放置指示器，将外部拖放（例如侧边栏页面）路由到块边缘或面板侧边停靠区，并绑定键盘移动操作。拖放使用浏览器的原生事件；不需要外部拖拽库或额外依赖。
 
-<ComponentSource name="dnd-kit" />
+<ComponentSource name="dnd" />
 
-- [`BlockDraggable`](/docs/components/block-draggable): 为区块渲染拖拽手柄和放置指示器
-
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { DndKit } from '@/components/editor/plugins/dnd-kit';
+import { createEditor } from 'platejs';
+import { DndKit } from '@/components/editor/dnd';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...DndKit,
   ],
 });
@@ -47,307 +47,308 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动配置
+## 示例 [#examples]
 
-<Steps>
+### 多个编辑器 [#multiple-editors]
 
-### 安装依赖
+<ComponentPreview name="dnd-multi-editor-demo" caption="Drag blocks between two separate editors to move or copy content across editor instances." />
 
-```bash
-npm install @platejs/dnd react-dnd react-dnd-html5-backend
-```
+基于同一个编辑器的两个 `EditorRoot` 是同一个文档的两个视图，因此在它们之间拖拽会移动块。放置到另一个独立的编辑器中则会执行复制，且源编辑器保留其块。
 
-### 添加插件
+### 表格与分栏 [#tables-and-columns]
+
+<ComponentPreview name="dnd-multi-editor-demo" defaultTab="table" caption="Drag table row handles to reorder rows and drag external blocks into or out of table cells." />
+
+复制的 `table` 和 `column` 组件添加了它们各自的行和列把手。行只能落在同一表格的行旁边，且表格会拒绝导致拆分合并单元格的放置。列在其组内重新排序。其他块可以放置到单元格或列中。
+
+将块拖放到顶层块的行内末尾边缘（在从左到右文本中为右边缘）的高度中间半区，指示器将变为垂直方向：放置操作会将这两个块放入一个新的双栏组中。顶层块旁边的编辑器侧边内边距在其整个高度范围内也有相同效果。右侧内边距将放置的块置于其后，左侧内边距则置于其前。仅当指针超过拖拽起始点 20px 时，内边距判定才会生效，因此直接从内边距中的把手向下拖拽仍然会落在上方或下方。在分栏内部的块旁边拖放，会在该组中添加一列，最多支持五列。一个分栏组绝不会嵌套在另一个分栏组中，并且表格单元格、引用块或 details 内容区内的块不接受侧边放置。
+
+### 文件拖放 [#file-drops]
+
+React `UploadPlugin` 负责放置拖入的文件，复制的 [Upload](/docs/upload) 套件会安装它。文件拖放显示相同的指示器，并且仅落在每个文件可生成一个上传块的位置。若浏览器在拖拽过程中隐藏了文件数量，指示器将按照单块进行校验。放置操作本身会检查每个文件。被拒绝的放置不会插入任何内容。
+
+## 自定义拖拽把手 [#custom-drag-handle]
+
+编辑器自身处理所有 `dragover` 和 `drop` 事件。它寻找落位点、发布指示器并执行传输。把手仅用于启动拖拽，由一个组件负责绘制指示器。
 
 ```tsx
-import { DndPlugin } from '@platejs/dnd';
-import { createPlateEditor } from 'platejs/react';
+import {
+  definePlugin,
+} from 'platejs';
+import type { NodeViewProps } from 'platejs/react';
+import {
+  useDropIndicator,
+} from 'platejs/dnd/react';
+import { dndStartDrag } from 'platejs/dnd';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    DndPlugin,
+function DragHandle({ children, editor, nodeKey }: NodeViewProps) {
+  return (
+    <div className="relative [&>[data-editor-dragging]]:opacity-50">
+      <button
+        aria-label="Drag block"
+        className="absolute -start-6 cursor-grab"
+        contentEditable={false}
+        draggable
+        type="button"
+        onDragStart={() => {
+          dndStartDrag(editor, nodeKey);
+        }}
+      >
+        ⠿
+      </button>
+      {children}
+    </div>
+  );
+}
+
+function DropIndicator() {
+  const indicator = useDropIndicator();
+
+  if (!indicator?.rect) return null;
+
+  const { rect } = indicator;
+
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none fixed top-0 left-0 bg-blue-500"
+      style={{
+        height: Math.max(2, rect.height),
+        transform: `translate(${rect.left}px, ${rect.top}px)`,
+        width: Math.max(2, rect.width),
+      }}
+    />
+  );
+}
+
+export const DragHandlePlugin = definePlugin({ key: 'dragHandle', build() { return []; } });
+```
+
+该匹配项为任意深度的每个可选块赋予一个把手；若仅匹配顶层块，可检查 `chainAt(editor.state, point(block.start, block.root)).length === 1`。复制的套件还会跳过父级为对象的块（例如白板便签、形状或箭头标签），以避免悬浮拖拽把手干扰紧凑的图形形状。当无法拖拽任何内容（例如已删除的块）时，`drag.start` 返回 `null`。在拖拽进行期间，每个被拖拽的块都会附带 `data-editor-dragging` 属性，上面的包装器会将其调暗。只读视图将启动仅复制的拖拽。
+
+指示器在每次 `dragover` 时都会移动，因此使用 `transform` 对其定位，这样可以跳过重排（layout）。分栏项呈水平排列，因此它们的指示器属性为 `axis: 'x'`。使用 `line.x`、`line.y` 和 `line.height` 绘制垂直线。
+
+### 拖拽图像 [#drag-image]
+
+`drag.start` 还会返回被拖拽块的非活跃克隆节点（剔除 `iframe`、`embed` 和 `object` 后代，以避免嵌入内容拖慢拖拽启动）以及指针相对于第一个块的偏移量。套件的 `startBlockDrag` 会在被拖拽块上方以半透明度放置最多三个块（选中更多块时追加一个 `+N more` 胶囊标记），且不带背景，然后将它们作为拖拽图像交给浏览器：
+
+```tsx
+import { resolveDOMNode } from 'platejs/dom';
+import { dndStartDrag } from 'platejs/dnd';
+import type { NodeViewProps } from 'platejs/react';
+
+function DragImageButton({ editor, nodeKey }: NodeViewProps) {
+  return (
+    <button
+      draggable
+      type="button"
+      onDragStart={(event) => {
+        dndStartDrag(editor, nodeKey);
+        const domNode = resolveDOMNode(editor, nodeKey);
+        if (!domNode) {
+          event.preventDefault();
+          return;
+        }
+
+        const rect = domNode.getBoundingClientRect();
+        const image = document.createElement('div');
+
+        image.style.cssText = `position:fixed;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;`;
+        image.className = 'flow-root opacity-50';
+        image.append(domNode.cloneNode(true));
+
+        document.body.append(image);
+        event.dataTransfer.setDragImage(image, 0, 0);
+        // The browser snapshots the image during dragstart.
+        requestAnimationFrame(() => image.remove());
+      }}
+    >
+      ⠿
+    </button>
+  );
+}
+```
+
+只有淡化的块会跟随指针。自行绘制背景的块（如代码块或表格单元格）会保留该背景并保持半透明度。
+
+## 以编程方式移动块 [#move-blocks-programmatically]
+
+`replace` 执行与放置相同的规则。每次调用都是一个撤销步骤，并返回其执行结果。
+
+```tsx
+import { type NodeKey, elementOf, move, point } from 'platejs';
+
+function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
+  const target = elementOf(editor, targetKey);
+  if (!target) return;
+
+  const outcome = editor.updateResult((tx) => {
+    move(tx, sourceKey, point(target.end + 1, target.root));
+  });
+
+  if (outcome.status === 'refused') {
+    console.warn(outcome.code);
+  }
+}
+```
+
+使用 `platejs/dnd` 中的 `dndStartDrag` 和 `dndDropBlock` 来驱动编程式拖放移动：
+
+```tsx
+import { blocksIn, span } from 'platejs';
+import { dndDropBlock, dndStartDrag } from 'platejs/dnd';
+
+const [first, second] = blocksIn(editor, span(0, editor.doc.size()));
+if (first && second) {
+  dndStartDrag(editor, first.key);
+  dndDropBlock(editor, second.key);
+}
+```
+
+传入带有另一个编辑器的 `from`，以从中移动或复制。在独立编辑器之间，移动操作始终表现为复制。
+
+移动或复制到 `point` 的文本会像粘贴一样落在该处。[`insertSlice`](/docs/clipboard#where-a-paste-lands) 决定其结构形态，因此列表项会继承其落入项的深度。当落位会改变文本、标记或所携带块的类型/属性（除非元素属性声明为 `landing: 'rebase'` 或 `'adopt'`）时，移动将被拒绝并返回 `lossy`。它不检查移动文本在放置点加入的块或包含它的块，但会检查移动所携带的所有其他块，包括末尾的空块。闭合块（例如标题）不与任何内容合并。在空块中，移动的块可能会继承被替换块的属性。复制或移动到边缘的块保留它们自身的深度，并获取 [`insertSlice`](#shape-dropped-blocks) / `insertSlice` 赋予它们的属性，例如其旁边的列表属性。
+
+`to` 还接受块的侧边 `{ key, side: 'start' | 'end' }`，当有特性支持侧边落位时（例如 Column 插件），会将块放置在其旁边。侧边仅接受同一文档内的移动；复制操作会被拒绝并返回 `policy`。在提供该操作之前先行询问，把手菜单正是这样做的：
+
+```tsx
+import { type NodeKey, elementOf, move, point } from 'platejs';
+
+function moveBlockBeside(sourceKey: NodeKey, previousKey: NodeKey) {
+  const previous = elementOf(editor, previousKey);
+  if (!previous) return;
+
+  const destination = point(previous.end + 1, previous.root);
+
+  if (editor.can((tx) => move(tx, sourceKey, destination))) {
+    editor.update((tx) => {
+      move(tx, sourceKey, destination);
+    });
+  }
+}
+```
+
+### 拒绝落位 [#refuse-a-landing]
+
+块只要满足目标 Schema 允许即可落位。当 Schema 允许但具体特性不允许（例如拖入另一个表格的行）时，插件可通过 `transferFacet` 处理器进行拒绝。在列表等特性完成调整后，它会在每次拖拽、键盘移动和 `replace` 调用的最终边缘上运行。
+
+```tsx
+import { definePlugin } from 'platejs';
+
+
+export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
+```
+
+输入还包含源视图（`from`）、意图（`intent`，`move` 或 `copy`）、有效载荷（`payload`）以及文档间关系（`relation`）。第二个参数是目标视图。
+
+要移动或自定义落位边缘（例如跳过列表项的嵌套项），可以通过 `transferFacet` 提供一个处理器；随后 Schema 和传输处理器会检查最终的落位。
+
+### 定型放置的块 [#shape-dropped-blocks]
+
+块的复制或移动可以通过 `insertSlice` 和 `insertSlice` 从落位点继承属性，正如 List 会将放置的项纳入其旁边的列表中一样。在 `schemaContribution(...)` 中使用 `landing: 'adopt'` 声明每个要继承的属性，并在同一个插件 `build()` 数组中提供 `insertSlice`：
+
+```tsx
+import {
+  InsertSlice,
+  definePlugin,
+  override,
+  schemaContribution,
+} from 'platejs';
+
+export const GroupPlugin = definePlugin({
+  key: 'group',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          group: { kind: 'string' },
+        },
+      },
+      'group'
+    ),
+    override(InsertSlice, ({ next }) => next()),
   ],
 });
 ```
 
-### 配置插件
+如果对节点类型未声明 `landing: 'adopt'` 的属性、对 `type` 或内容根节点、或在有效载荷之外进行补丁修改，整个传输将被拒绝并返回 `policy`，因此本示例仅对放置的段落应用补丁。移动操作会保留其块及键名。编辑器会在同一次更新中对移动的块设置补丁，因此一次撤销即可恢复两者。设置为 `null` 的移动补丁将被拒绝并返回 `policy`。Schema 和否决逻辑（veto）会对打了补丁的块进行校验。放置指示器也会执行读取操作，针对每个候选边缘执行一次，因此它仅绘制拖放允许落位的边缘。
 
-通过可拖拽组件和DnD provider配置拖放功能：
+### 在块旁构建 [#build-beside-a-block]
+
+只有当某个特性通过 `transferFacet` 处理侧边传输时，块侧边的放置才能生效：
 
 ```tsx
-import { DndProvider } from 'react-dnd';
-import { HTML5Backend } from 'react-dnd-html5-backend';
-import { DndPlugin } from '@platejs/dnd';
+import { definePlugin, provide, transferFacet } from 'platejs';
 
-DndPlugin.configure({
-  render: {
-    aboveSlate: ({ children }) => (
-      <DndProvider backend={HTML5Backend}>{children}</DndProvider>
-    ),
-  },
+export const SideColumnDropPlugin = definePlugin({
+  key: 'sideColumnDrop',
+  build: () => [
+    provide(transferFacet, {
+      allow: (operation) => operation === 'move' || operation === 'drop',
+      pluginKey: 'sideColumnDrop',
+    }),
+  ],
 });
 ```
 
-- `render.aboveNodes`: 分配 [`BlockDraggable`](/docs/components/block-draggable) 组件在区块上方渲染拖拽手柄
-- `render.aboveSlate`: 用 `DndProvider` 包裹编辑器。如果React树中已有 `DndProvider` 可移除此配置
+带有 `target` 时，外壳（shell）会替代目标的位置，目标则移入该槽位中。不带时，返回 `ancestor` 和 `edge` 可将外壳置于目标之前或之后，或者其向上数级的祖先节点之前或之后，正如 Column 在某个块所在列旁边新增一列所做的那样。被拖拽的块移入 `payload` 所在的槽位，所有操作都在一个撤销步骤内完成。其特性族范围超出自身的目标（例如带有嵌套项的列表项）将被拒绝。Schema 会检查填充后的外壳及各个槽位，并且所有否决逻辑都会在设置了 `wrap` 的情况下运行；替代目标位置的包裹操作还会以目标作为有效载荷运行否决逻辑。
 
-### 高级配置
+## API 参考 [#api-reference]
 
-添加自动滚动和文件拖放处理：
+### `replace(editor, input)`
 
-```tsx
-import { DndPlugin } from '@platejs/dnd';
-import { PlaceholderPlugin } from '@platejs/media/react';
+**参数**
 
-DndPlugin.configure({
-  options: {
-    enableScroller: true,
-    onDropFiles: ({ dragItem, editor, target }) => {
-      editor
-        .getTransforms(PlaceholderPlugin)
-        .insert.media(dragItem.files, { at: target, nextBlock: false });
-    },
-  },
-  render: {
-    aboveNodes: BlockDraggable,
-    aboveSlate: ({ children }) => (
-      <DndProvider backend={HTML5Backend}>{children}</DndProvider>
-    ),
-  },
-});
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `input` | `TransferInput` | 拖拽传输输入选项。 |
+| `input.to` | `{ key: NodeKey; edge: 'before' \| 'after' } \| { key: NodeKey; side: 'start' \| 'end' } \| { point: Point } \| 'next' \| 'previous'` | 有效载荷的落位位置：块之前或之后、块旁边、文本点、或越过同级节点一步。 |
+| `input.nodes` | `NodeKey[]` *(可选)* | 要移动的块，按 `from` 中的键指定。**默认值：** 选中的块，或包含选区的块。 |
+| `input.range` | `Range` *(可选)* | 代替块进行移动的文本。移动携带删除该范围所移除的内容：起点或终点位于行内 void（例如 mention）内部的范围会包含该 void；当块开头的终点回退到前一个块后，若边缘仍位于任何其他不可编辑元素内部，则拒绝并返回 `lossy`；删除未移除任何内容的范围拒绝并返回 `no-op`。 |
+| `input.from` | `Editor` *(可选)* | 源编辑器或视图。**默认值：** 执行传输的编辑器。 |
+| `input.announce` | `string` *(可选)* | 传输落位时向屏幕阅读器播报的消息。 |
+
+**返回值** (`TransferOutcome`)
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `status` | `'moved' \| 'copied' \| 'refused'` | `moved` 和 `copied` 将落位后的选区作为 `at` 包含在内。`copied` 会给出其 `reason`，例如针对另一个编辑器返回 `independent`。`refused` 会给出 `reason`：`inside-source`、`lossy`、`no-op`、`policy`、`read-only-target`、`schema` 或 `source-missing`。 |
+
+### `sliceOf(editor, options?)`
+
+`sliceOf(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回传输所携带的块，例如带有嵌套项的列表项。传入 `node` 时，它返回把手对应的块：当选区包含 `node` 时返回选中的块，否则仅返回 `node`。不传时，返回选中的块，或包含选区的块。可将结果作为 `nodes` 传给 `replace(editor, ...)`。
+
+### `useDropIndicator`
+
+`useDropIndicator(): DropIndicator | null` 读取当前视图的放置指示器。
+
+**属性**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `key` | `NodeKey` | 放置落位所在边缘相邻的块。 |
+| `edge` | `'before' \| 'after'` | 该块的一侧。 |
+| `axis` | `'x' \| 'y'` | 堆叠块为 `y`，并排项（如分栏）以及块侧边放置为 `x`，此时 `edge` 表示左侧（`before`）或右侧（`after`）。 |
+| `line` | `{ x: number; y: number; width: number; height: number }` | 边缘的视口矩形，在 `y` 轴上高度为零，在 `x` 轴上宽度为零。 |
+
+### DOM 拖拽 API [#dom-drag-api]
+
+[`DndPlugin`](/docs/api/dom#drag-and-drop) 为自定义把手驱动拖拽会话和放置目标。
+
+
+## 验证行为 [#verified-behavior]
+
+<SpecList spec="dnd" />
+
+## 组件 [#components]
+
+为该插件安装复制的 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/dnd
 ```
 
-- `enableScroller`: 启用拖拽至视窗边缘时的自动滚动
-- `onDropFiles`: 处理文件拖放，在目标位置插入媒体区块
+<ComponentProps name="dnd" />
+## Pro 与 Business [#pro-and-business]
 
-</Steps>
-
-## 插件
-
-### `DndPlugin`
-
-实现编辑器内拖拽功能的插件。
-
-<API name="DndPlugin">
-<APIOptions>
-  <APIItem name="enableScroller" type="boolean" optional>
-    是否启用拖拽至视窗边缘自动滚动
-    - **默认值:** `false`
-  </APIItem>
-  <APIItem name="scrollerProps" type="Partial<ScrollerProps>" optional>
-    当启用滚动时的 `Scroller` 组件属性
-  </APIItem>
-  <APIItem name="onDropFiles" type="function" optional>
-    文件拖放事件处理器
-    <APISubList>
-      <APISubListItem parent="onDropFiles" name="id" type="string">
-        目标元素ID
-      </APISubListItem>
-      <APISubListItem parent="onDropFiles" name="dragItem" type="FileDragItemNode">
-        包含拖放文件的对象
-      </APISubListItem>
-      <APISubListItem parent="onDropFiles" name="editor" type="PlateEditor">
-        编辑器实例
-      </APISubListItem>
-      <APISubListItem parent="onDropFiles" name="target" type="Path">
-        文件应插入的路径
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-  <APIItem name="dropTarget" type="{ id: string | null; line: DropLineDirection }" optional>
-    当前拖放目标状态，包含目标元素ID和放置线方向
-  </APIItem>
-</APIOptions>
-</API>
-
-## API
-
-### `focusBlockStartById`
-
-通过ID选中区块起始位置并聚焦编辑器。
-
-<API name="focusBlockStartById">
-<APIParameters>
-  <APIItem name="id" type="string">
-    要聚焦的区块ID
-  </APIItem>
-</APIParameters>
-</API>
-
-### `getBlocksWithId`
-
-返回带有ID的区块数组。
-
-<API name="getBlocksWithId">
-<APIOptions type="EditorNodesOptions">
-  获取节点条目的选项
-</APIOptions>
-
-<APIReturns type="NodeEntry[]">
-  带有ID的区块数组
-</APIReturns>
-</API>
-
-### `selectBlockById`
-
-通过ID选中区块。
-
-<API name="selectBlockById">
-<APIParameters>
-  <APIItem name="id" type="string">
-    要选中的区块ID
-  </APIItem>
-</APIParameters>
-</API>
-
-## 钩子
-
-### `useDndNode`
-
-组合了 `useDragNode` 和 `useDropNode` 的自定义钩子，用于启用编辑器节点的拖拽功能。提供默认的拖拽预览效果，可自定义或禁用。
-
-<API name="useDndNode">
-<APIOptions type="UseDndNodeOptions">
-  <APIItem name="element" type="TElement">
-    要拖拽的节点
-  </APIItem>
-  <APIItem name="type" type="string" optional>
-    拖拽项类型
-    - **默认值:** `'block'`
-  </APIItem>
-  <APIItem name="nodeRef" type="any">
-    节点拖拽引用
-  </APIItem>
-  <APIItem name="orientation" type="'horizontal' | 'vertical'" optional>
-    拖拽方向
-    - **默认值:** `'vertical'`
-  </APIItem>
-  <APIItem name="canDropNode" type="(args: { dragEntry: NodeEntry; dragItem: DragItemNode; dropEntry: NodeEntry; editor: PlateEditor }) => boolean" optional>
-    判断节点能否放置到当前位置的回调
-  </APIItem>
-  <APIItem name="preview" type="previewOptions" optional>
-    拖拽节点的预览选项
-  </APIItem>
-  <APIItem name="drag" type="dragOptions" optional>
-    拖拽节点的拖拽选项
-  </APIItem>
-  <APIItem name="drop" type="dropOptions" optional>
-    拖拽节点的放置选项
-  </APIItem>
-  <APIItem name="onDropHandler" type="string" optional>
-    节点放置时的处理函数
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="object">
-  <APIItem name="isDragging" type="boolean">
-    节点是否正在被拖拽
-  </APIItem>
-  <APIItem name="isOver" type="boolean">
-    拖拽节点是否在放置目标上方
-  </APIItem>
-  <APIItem name="dragRef" type="ConnectDragSource">
-    可拖拽元素的拖拽引用
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useDragNode`
-
-使用 `react-dnd` 的 `useDrag` 钩子实现节点拖拽功能的自定义钩子。
-
-<API name="useDragNode">
-<APIOptions type="UseDragNodeOptions">
-  <APIItem name="element" type="TElement">
-    要拖拽的节点
-  </APIItem>
-  <APIItem name="item" type="DragObject | DragObjectFactory<DragObject>" optional>
-    拖拽对象或其工厂函数
-  </APIItem>
-</APIOptions>
-</API>
-
-### `useDraggable`
-
-使元素具备可拖拽行为的自定义钩子，提供可自定义或禁用的拖拽预览效果。
-
-<API name="useDraggable">
-<APIOptions type="object">
-  <APIItem name="element" type="TElement">
-    要设为可拖拽的元素
-  </APIItem>
-  <APIItem name="orientation" type="'horizontal' | 'vertical'" optional>
-    拖拽方向
-    - **默认值:** `'vertical'`
-  </APIItem>
-  <APIItem name="type" type="string" optional>
-    拖拽项类型
-    - **默认值:** `'block'`
-  </APIItem>
-  <APIItem name="onDropHandler" type="function" optional>
-    元素放置时的处理函数
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="object">
-  <APIItem name="handleRef" type="(element: Element | React.ReactElement | React.RefObject<any> | null) => void">
-    拖拽源连接函数
-  </APIItem>
-  <APIItem name="isDragging" type="boolean">
-    元素是否正在被拖拽
-  </APIItem>
-  <APIItem name="previewRef" type="React.RefObject<HTMLDivElement>">
-    可拖拽元素的引用
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useDropNode`
-
-使用 `react-dnd` 的 `useDrop` 钩子实现节点放置功能的自定义钩子。
-
-<API name="useDropNode">
-<APIOptions type="UseDropNodeOptions">
-  <APIItem name="nodeRef" type="any">
-    被拖拽节点的引用
-  </APIItem>
-  <APIItem name="element" type="TElement">
-    放置线依附的节点
-  </APIItem>
-  <APIItem name="dropLine" type="string">
-    当前放置线的值
-  </APIItem>
-  <APIItem name="onChangeDropLine" type="function">
-    放置线变化时的回调
-  </APIItem>
-  <APIItem name="onDropHandler" type="object">
-    拦截放置处理的回调
-    - 返回 `true` 阻止默认行为
-    - 返回 `false` 执行默认行为
-  </APIItem>
-</APIOptions>
-</API>
-
-### `useDropLine`
-
-返回元素的当前放置线状态。
-
-<API name="useDropLine">
-<APIOptions type="object">
-  <APIItem name="id" type="string" optional>
-    显示放置线的元素ID
-    - **默认值:** 当前元素ID
-  </APIItem>
-  <APIItem name="orientation" type="'horizontal' | 'vertical'" optional>
-    按方向过滤放置线
-    - **默认值:** `'vertical'`
-  </APIItem>
-</APIOptions>
-
-<APIReturns type="object">
-  <APIItem name="dropLine" type="'top' | 'bottom' | 'left' | 'right' | ''">
-    当前放置线方向
-  </APIItem>
-</APIReturns>
-</API>
+Plate Pro 提供了 `Plate Space` 和 `Paper` 旗舰模板，内置块拖拽把手、多栏放置布局以及位于 [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) 中的跨浏览器 Playwright 检查。请参阅[定价](/pricing)。

@@ -1,8 +1,5 @@
 'use client';
 
-import { DndProvider } from 'react-dnd';
-import { HTML5Backend } from 'react-dnd-html5-backend';
-
 import { Provider as JotaiProvider } from 'jotai';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -14,14 +11,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <JotaiProvider>
       <ThemeProvider
         attribute="class"
-        defaultTheme="light"
+        defaultTheme={
+          process.env.NEXT_PUBLIC_PLATE_WWW_NO_SYSTEM_THEME === '1'
+            ? 'light'
+            : 'system'
+        }
         disableTransitionOnChange
         enableColorScheme
-        enableSystem
+        enableSystem={process.env.NEXT_PUBLIC_PLATE_WWW_NO_SYSTEM_THEME !== '1'}
       >
-        <TooltipProvider delayDuration={0}>
-          <DndProvider backend={HTML5Backend}>{children}</DndProvider>
-        </TooltipProvider>
+        <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
       </ThemeProvider>
     </JotaiProvider>
   );

@@ -1,0 +1,765 @@
+---
+title: React Hooks
+description: "Read editor state, root state, selection geometry, and DOM-aware facts from React."
+---
+
+Import these hooks from `platejs/react`. Use them inside an `EditorRoot` provider when React UI needs editor facts. Prefer the
+narrowest hook that matches the UI: editor-wide hooks for toolbars, element
+hooks for rendered nodes, and geometry hooks for anchored floating UI.
+
+## On this page
+
+- [Editor Hooks](/docs/api/react-hooks#editor-hooks)
+- [Runtime And Root Hooks](/docs/api/react-hooks#runtime-and-root-hooks)
+- [Element And Node Hooks](/docs/api/react-hooks#element-and-node-hooks)
+- [Geometry Hooks](/docs/api/react-hooks#geometry-hooks)
+- [Selector Results](/docs/api/react-hooks#selector-results)
+- [Feature Subpath Hooks](/docs/api/react-hooks#feature-subpath-hooks)
+
+## Editor hooks
+
+#### `useCreateEditor(options?, deps?): Editor`
+
+Create one component-owned editor. A change of `id`, of the user that `userId`
+names or of an entry in the optional dependency list creates a replacement
+editor from that render's options; other option changes keep the current
+editor. A missing, empty or `'local'` `userId` all name the local user. Mount
+the component that calls `useCreateEditor` only after the session that supplies
+`userId` loads. Plugins take outside resources, such as a sync room connection, when
+React commits the component, and give them back when it unmounts or the editor
+is replaced.
+
+The replacement editor starts from the options you pass, so capture the old
+editor's document and comments before you switch users:
+
+```tsx
+import { useState } from "react";
+import { type DocumentJSON, type Plugin, valueOf } from "platejs";
+import {
+  CommentsPlugin,
+  type SavedComments,
+  commentsAnchors,
+  commentsGetThreads,
+} from "platejs/comments";
+import { useCreateEditor } from "platejs/react";
+
+type SavedDocument = {
+  comments: SavedComments;
+  document: DocumentJSON;
+};
+
+export function useSwitchableUserEditor(params: {
+  plugins: readonly Plugin[];
+  saved: SavedDocument;
+  session: { user: { id: string } };
+}) {
+  const [userId, setUserId] = useState(params.session.user.id);
+  const [snapshot, setSnapshot] = useState(params.saved);
+  const editor = useCreateEditor({
+    initialValue: snapshot.document,
+    plugins: [
+      ...params.plugins,
+      CommentsPlugin.configure({
+        initialComments: snapshot.comments,
+      }),
+    ],
+    userId,
+  });
+
+  const switchUser = (nextUserId: string) => {
+    setSnapshot({
+      comments: {
+        anchors: commentsAnchors(editor),
+        threads: commentsGetThreads(editor),
+      },
+      document: valueOf(editor),
+    });
+    setUserId(nextUserId);
+  };
+
+  return { editor, switchUser };
+}
+```
+
+With a [comment store](/docs/comment#connect-a-server), make a new one for the
+next user instead, since a store reads and writes as one user. The old editor closes its
+sync room connection when React commits the new one, so the new editor joins the
+room cleanly without holding a duplicate lock.
+
+#### `useEditor(): Editor`
+
+Get the active editor from the nearest `EditorRoot` provider. Inside an
+`PlateView`, `useEditor()` returns that editing area's editor. Outside every
+`PlateView`, such as in a toolbar, it returns the editor of the root holding
+the caret, or the `EditorRoot`'s own root editor while nothing is selected.
+
+#### `useOptionalEditor(): Editor | null`
+
+Get the active editor from the nearest `EditorRoot` or
+`Plate`, or return `null` when rendered outside every provider.
+
+#### `useEditorFocused(): boolean`
+
+Get whether the editor is focused. Use this for toolbar UI, not for
+every rendered node in a large document.
+
+#### `useEditorReadOnly(): boolean`
+
+Get whether the current editor is read-only.
+
+#### `useEditorSelector<T>(selector, options?): T`
+
+#### `useEditorSelector<T, TEditor>(editor, selector, options?): T`
+
+Subscribe to a derived value from the active editor (from `useEditor()`) or from
+an explicit editor instance. The selector runs inside a read callback (`editor.read(fn)`), so toolbar
+UI does not need to open a read boundary by hand.
+
+```typescript
+import { marksAt, rangeOf, selectionOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useIsBold() {
+  return useEditorSelector((current) => {
+    const range = rangeOf(selectionOf(current));
+    return range ? marksAt(current.state, range.focus).bold === true : false;
+  });
+}
+```
+
+Pass an explicit editor as the first argument for toolbars, containers, root
+readers, or app chrome that receives an editor directly or renders outside that
+editor's `EditorRoot` provider:
+
+```typescript
+import { valueOf } from "platejs";
+import { useEditor, useEditorSelector } from "platejs/react";
+
+export function useHeaderCount() {
+  const editor = useEditor();
+  return useEditorSelector(
+    (current) => valueOf(current).roots?.header?.length ?? 0,
+    { dependsOn: "document", editor }
+  );
+}
+```
+
+A selector may return an object or a list. The hook renders the component again
+only when a value inside it changes, as
+[Selector results](/docs/api/react-hooks#selector-results) describes.
+
+```typescript
+import { marksAt, rangeOf, selectionOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useActiveMarks() {
+  return useEditorSelector((current) => {
+    const range = rangeOf(selectionOf(current));
+    const marks = range ? marksAt(current.state, range.focus) : {};
+    return {
+      bold: marks.bold === true,
+      italic: marks.italic === true,
+    };
+  });
+}
+```
+
+Use `options.dependsOn` to scope invalidation to a single dependency or a
+non-empty tuple of:
+
+- commit change kinds (`"document"`, `"text"`, `"structure"`, `"properties"`,
+  `"replace"`, `"root-order"`, `"selection"`, `"marks"`, `"state"`,
+  `"snapshot"`),
+- `pluginStoreFacet` descriptors,
+- live node-key descriptors (`{ useNodeKey, kind? }` / `{ nodeKeys, kind? }`),
+- view-state tokens (`"authored"`, `"composing"`, `"focused"`, `"readOnly"`, or
+  `"view"` for every view-state bucket).
+
+Omitted `kind` on a node-key descriptor watches `'node'`, `'path'`, and
+`'presence'`. Passing a nullish `useNodeKey` or an empty/nullish `nodeKeys` fails
+open and updates on every commit. Passing an empty array (`dependsOn: []`) or an
+invalid entry throws `TypeError` synchronously during render.
+
+```typescript
+import { selectionOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useSelectionAndReadOnly() {
+  // Include "document" when reading selection because a block
+  // selection's end offset follows the selected block's text length.
+  const selection = useEditorSelector((current) => selectionOf(current), {
+    dependsOn: ["selection", "document"],
+  });
+
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: "configuration",
+  });
+
+  return { readOnly, selection };
+}
+```
+
+Selectors always call the latest render's function, so they can close over
+component props without a dependency list. Prefer the
+[element and node hooks](/docs/api/react-hooks#element-and-node-hooks) when
+rendering editor content.
+
+```typescript
+import { span, textOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useHasMatchingText(query: string) {
+  return useEditorSelector((current) =>
+    textOf(current, span(0, current.doc.size())).includes(query)
+  );
+}
+```
+
+#### `usePluginStore<P>(plugin, key | selector): T`
+
+Subscribe to one `pluginStoreFacet` value.
+
+```tsx
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+import { usePluginStore } from "platejs/react";
+
+const DocumentTitlePlugin = definePlugin({
+  key: "document.title",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "document.title",
+      initialState: (): { title: string } => ({ title: "Untitled" }),
+    }),
+  ],
+});
+
+export function useDocumentTitle() {
+  return usePluginStore(DocumentTitlePlugin, "title");
+}
+```
+
+The hook re-evaluates when that store changes and re-renders only when the
+selected value changes. Use it for document title, page settings, spellcheck,
+and other document meta controls.
+
+#### `getPluginStore(editor, plugin)`
+
+Read or update one `pluginStoreFacet` store outside React selectors.
+
+```tsx
+import { getPluginStore } from "platejs";
+import { useEditor } from "platejs/react";
+
+export function useRenameDocument() {
+  const editor = useEditor();
+
+  return () =>
+    getPluginStore(editor, DocumentTitlePlugin).set("title", "Q3 Launch Brief");
+}
+```
+
+The setter writes through `editor.update` and preserves DOM selection by
+default. Pass the editor's typed update policy when the app needs history or
+additional tags; the hook appends its selection-preservation tags.
+
+#### `usePluginStore(plugin, key | selector, ...args)`
+
+#### `usePluginStore(editor, plugin, key | selector, ...args)`
+
+Subscribe to one plugin state field, named selector, or derived selector
+callback on the active editor or an explicit editor passed as the first
+argument.
+
+```tsx
+import { getPluginStore } from "platejs";
+import { AIPlugin } from "platejs/ai/react";
+import { useEditor, usePluginStore } from "platejs/react";
+
+export function useAIStatus() {
+  const editor = useEditor();
+  const status = usePluginStore(AIPlugin, "status");
+  const isOpen = getPluginStore(editor, AIPlugin).get("isOpen");
+
+  return { isOpen, status };
+}
+```
+
+#### `useViewStore(plugin, key | selector, options?)`
+
+#### `useViewStore(editor, plugin, key | selector, options?)`
+
+Subscribe to one view-state field or derived value from a plugin's per-view
+store on the active editor or an explicit editor passed as the first argument.
+Every `EditorRoot` owns one view store shared across its `PlateView` areas,
+and a headless model editor reads the base view store. Pass the mounted editor
+from `useEditor()` when UI rendered outside `EditorRoot` must share that
+`EditorRoot`'s view state. Writes in another view do not run this selector.
+
+```tsx
+import { DetailsPlugin, getPluginViewStore } from "platejs";
+import { FormatPainterPlugin, useViewStore } from "platejs/react";
+
+export function useViewFlags(key: string) {
+  const open = useViewStore(
+    DetailsPlugin,
+    (viewState) =>
+      viewState.openKeys instanceof Set && viewState.openKeys.has(key)
+  );
+  const armed = useViewStore(FormatPainterPlugin, "armed");
+  const explicitArmed = getPluginViewStore(editor, FormatPainterPlugin).get(
+    "armed"
+  );
+
+  return { armed, explicitArmed, open };
+}
+```
+
+Pass `options.equalityFn` with a selector callback to replace the default
+[result comparison](/docs/api/react-hooks#selector-results).
+
+#### `useSelectionFragmentProp(options?)`
+
+Read a shared property value across the blocks in the current selection
+fragment, re-evaluating on selection and document commits.
+
+#### `useEditorHistory(options?): EditorHistoryState`
+
+Subscribe to the active editor's undo and redo availability (`canUndo`,
+`canRedo`) and command callbacks (`undo()`, `redo()`). When the editor's
+history is attached to a `HistoryCoordinator`, `useEditorHistory` follows that
+coordinator's timeline automatically.
+
+```tsx
+import { useEditorHistory } from "platejs/react";
+
+export function UndoButton() {
+  const history = useEditorHistory();
+
+  return (
+    <button disabled={!history.canUndo} onClick={history.undo}>
+      Undo
+    </button>
+  );
+}
+```
+
+Pass `options.editor` to bind toolbar controls to an explicit `Editor`
+instance, including outside a Plate provider. Read `history.canUndo` and
+`history.canRedo` independently for button disabled states, and call
+`history.undo()` or `history.redo()` to trigger a replay turn.
+
+Use `historyOf(editor)` directly when application code outside React needs the
+underlying `EditorHistory` handle (`canUndo`, `canRedo`, `undo()`, `redo()`):
+
+```typescript
+import { type Editor, historyOf } from "platejs";
+
+export function undoOnce(editor: Editor) {
+  return historyOf(editor)?.undo() ?? false;
+}
+```
+
+Use `useGlobalHistoryShortcuts` to bind `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
+across surrounding chrome and observe replay direction via `onReplay`:
+
+```tsx
+import { PlateView, useGlobalHistoryShortcuts } from "platejs/react";
+
+export function HistorySurface() {
+  useGlobalHistoryShortcuts({
+    onReplay: ({ direction }) => {
+      console.info("History replay:", direction);
+    },
+  });
+
+  return <PlateView />;
+}
+```
+
+`useGlobalHistoryShortcuts` skips native text controls (`input`, `textarea`),
+IME composition events, read-only editors, and open modal overlays (unless
+`allowInOverlay: true` is passed). Pass `target` to route shortcuts to a
+custom `GlobalHistoryTarget` (such as a `HistoryCoordinator`).
+
+## Runtime and root hooks
+
+Use these when one editor owns multiple roots or external chrome.
+
+- `useEditor()` returns the complete document editor owned by the nearest
+  `EditorRoot`.
+- `useEditor(root)` returns a command-capable editor for one root.
+- Pair either hook with `useEditorSelector(editor, selector, options?)` to
+  subscribe to whole-runtime or single-root derived state.
+
+Prefer `useEditor(root)` when UI knows its root. Outside every
+`PlateView`, `useEditor()` already follows the root that holds the caret.
+Inside an `PlateView`, `useEditor()` returns that editing area's editor, so
+select the caret's root from `useEditor()` and pass it to `useEditor`
+when an inner component must track the global selection root:
+
+```tsx
+import { ends, rangeOf, selectionOf } from "platejs";
+import { useEditor, useEditorSelector } from "platejs/react";
+
+const editor = useEditor();
+const activeRoot = useEditorSelector(
+  (current) => {
+    const range = rangeOf(selectionOf(current));
+    return range ? ends(range).root : undefined;
+  },
+  { dependsOn: "selection", editor }
+);
+```
+
+#### `useEditor(): Editor`
+
+Get the complete document editor owned by the nearest `EditorRoot`. Pass it to
+`useEditorSelector` when UI needs whole-runtime state across roots.
+
+#### `useEditor(root?, options?)`
+
+Create a command-capable editor for one root under the active `EditorRoot`,
+`EditorRoot`, or `Plate`. Its only type argument is the
+root key, inferred from `root`; call standalone plugin helpers on the returned
+editor or read its store with `getPluginStore(editor, Plugin)`.
+
+Use this for root-specific toolbar or sidebar commands. Pass `{ readOnly:
+true }` to lock a single handle (for example, copy-only drags while sibling
+controls on the same writable surface stay writable).
+Omit `root` for the primary document.
+
+The editor follows the `PlateView` that shows its root inside the
+`EditorRoot` around the hook. When several show the root, it follows the one
+the user last focused or pressed. Until the user has focused or pressed one,
+it follows the first one mounted. Once the one it follows unmounts, it follows
+the one the user focused or pressed before that, or the first one mounted when
+the user has focused or pressed no other. While every `PlateView` of the
+root there is hidden, as under an `Activity` or a plugin whose `wrapRoot`
+returns `null`, it follows a hidden one. While none of the root is mounted
+there, it follows the `EditorRoot`, or the `PlateView` around the hook when
+the hook renders inside one. An `EditorRoot`'s `readOnly` holds for every
+write of the render that sets it. That includes writes through each
+`PlateView` inside it that sets no `readOnly` and that the render keeps,
+mounts, removes, hides or suspends. An `PlateView` inside another
+`PlateView`, or inside an `EditorReadOnlyProvider` that sets `readOnly`,
+takes the lock through its own `readOnly` instead. The lock covers a control's unmount code and a custom
+element's connect. It does not cover the first `attributeChangedCallback` of a
+custom element that React creates in that render with an observed attribute,
+because React runs that callback while it renders. When `readOnly` turns off,
+writes stay refused until React has removed and inserted the nodes of that
+render. A preview takes hold in the `EditorRoot`'s layout effect, and an
+`PlateView`'s own `readOnly` takes hold in its layout effect in the render
+that mounts it. In such a render, a write from code that runs before that
+layout effect can still land, such as a control's mount or unmount code or an
+earlier layout effect. An `PlateView` that the render keeps applies its
+own `readOnly` where it sits in the tree. So a class component's
+`getSnapshotBeforeUpdate` placed before it can still write, and a render that
+hides or suspends it applies the lock only once it shows again.
+`editor.readOnly = true` and `authoredSetView(editor, ...)` take hold immediately at the call, so call one before that render to refuse
+those writes too. A preview set while the user composes text takes hold when
+the composition ends.
+
+The editor never acts in another `EditorRoot`, even while an `PlateView`
+there holds the caret in the hook's root, and that `EditorRoot`'s lock and
+authored mode never apply to it. So a press in a writable `EditorRoot` writes
+plain text into a root that another `EditorRoot` shows read-only or in
+suggesting mode. A write through it that places the
+caret moves the caret into its own `EditorRoot`. Under an `EditorRoot` that
+shows a preview, its content edits throw and its selection changes go through.
+
+While what it follows is read-only, every update through the editor throws,
+and `{ readOnly: false }` does not make the editor writable. An `PlateView`
+that overrides the `readOnly` of its `EditorRoot` decides for the editor too.
+The editor also takes the
+[authored view](/docs/api/core/plate-components#authored-view) of what it
+follows, so it records its edits as proposals in suggesting mode.
+
+A nested `EditorRoot` is a view of its own, and an editor from a hook outside
+it never acts in it.
+
+Its DOM helper calls (`focusEditor`, `toDOMNode`, `getEditableElement`, etc.) run in the view it follows, so it can focus the
+view it edits, even after focus moves to the button:
+
+```tsx
+import { focusEditor } from "platejs/dom";
+import { useEditor } from "platejs/react";
+
+export function EditNoteButton() {
+  const editor = useEditor();
+
+  return <button onClick={() => focusEditor(editor, { root: "note" })}>Edit note</button>;
+}
+```
+
+While no `PlateView` in its `EditorRoot` shows the root, `editable()`
+returns `null` and `focus()` does nothing, even when an `PlateView` in
+another `EditorRoot` holds the caret. A call given a
+DOM node, an event or pointer coordinates runs in the view of the root that
+holds them, when that view belongs to the same `EditorRoot`, as
+[Views](/docs/api/dom#views) describes.
+
+#### `useRootChrome(root?, options?): RootChromeController`
+
+Create root chrome props for mouse interaction outside the editable content,
+such as margin clicks and drag selection around a root.
+
+```tsx
+import type { ReactNode } from "react";
+import { useRootChrome } from "platejs/react";
+
+export function BodyChrome({ children }: { children: ReactNode }) {
+  const chrome = useRootChrome("body");
+
+  return <div {...chrome.props}>{children}</div>;
+}
+```
+
+Pass `selection: 'end'` for chrome that should place the caret at the end of a
+root when clicked.
+
+#### `useChildRoot(element?, slot?): RootKey`
+
+Resolve the stable child-root key for an element and slot.
+
+Prefer persisted `childRoots[slot]` when the child root is part of document
+data. The runtime fallback is for ephemeral editor islands.
+
+## Element and node hooks
+
+Use these inside rendered editor content or node-local UI.
+
+#### `useElement(): ElementNode`
+
+#### `useElement<TPlugin>(plugin: TPlugin): ElementForDescriptor<TPlugin>`
+
+Get the current element object inside an element renderer. Pass a plugin
+descriptor to read that plugin's ancestor element with its schema type.
+
+#### `useNodeSelection(): boolean`
+
+Subscribe to whether the current element, or an explicit element target,
+matches the current selection. Pass `{ at: path }` or `{ at: useNodeKey }` to
+watch an explicit element.
+
+| Mode | True when |
+| --- | --- |
+| `intersects` (default) | Any selection reaches the element, including text inside it and a node selection of it or its ancestor |
+| `collapsed` | A collapsed text selection reaches the element; any node selection is `false` |
+| `text` | A text selection reaches the element; any node selection is `false` |
+| `node` | A node selection, block or object, holds the element's exact path |
+| `object` | An object selection holds the element itself |
+
+Asset rings and toolbars use `object`, so a block selection of the same
+element paints only the shared block highlight. Caret-entry rings on voids and
+inline elements use `text`, so they stay off under a selected parent block.
+Caption or descendant editing UI uses `intersects`.
+
+```ts
+import type { NodeKey, Span } from "platejs";
+
+type UseElementSelectedOptions = {
+  at?: NodeKey | Span | null;
+  mode?: "intersects" | "collapsed" | "node" | "object" | "text";
+};
+```
+
+#### `useElementSelector<T>(selector, options?): T`
+
+Subscribe to a value derived from the current element inside an element
+renderer. The hook throws when called outside a matching element provider.
+
+```tsx
+import { useElementSelector } from "platejs/react";
+
+export function useTableRowHeight() {
+  return useElementSelector((node) => node.height);
+}
+```
+
+Pass `options.equalityFn` to replace the default
+[result comparison](/docs/api/react-hooks#selector-results).
+
+#### `useNodeKey()`
+
+Read the current element's live `NodeKey` inside an element renderer. It throws
+outside a rendered element.
+
+```tsx
+import { useNodeKey } from "platejs/react";
+
+export function useCurrentElementKey() {
+  return useNodeKey();
+}
+```
+
+Without a selector, the hook compares paths with `samePoint`. With one,
+it compares results as [Selector results](/docs/api/react-hooks#selector-results)
+describes, and `options.equalityFn` replaces that comparison.
+
+## Geometry hooks
+
+#### `useSelectionGeometry({ editableRef }): RangeGeometry | null`
+
+Read immutable viewport rectangles for the current selection in one mounted
+`PlateView`. Pass the exact `editableRef` from the render slot. The hook
+returns `null` during server rendering or when the ref is unmounted, belongs to
+another editor, or has no native selection range.
+
+```tsx
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
+
+export function useToolbarReferenceRect(
+  editableRef: RefObject<HTMLElement | null>
+) {
+  const geometry = useSelectionGeometry({ editableRef });
+  return geometry?.boundingRect ?? null;
+}
+```
+
+`RangeGeometry` contains `boundingRect`, `focusRect`, `rects`, `clipRect` and
+`visible`. Every rectangle uses viewport coordinates.
+
+- `boundingRect`, `focusRect` and `rects` cover the whole range, scrolled out
+  of view or not. Use `boundingRect` to place a toolbar and `focusRect` to
+  place a caret or label.
+- `clipRect` is the area where the `PlateView`'s text can show: the
+  viewport cut by every box that clips it, its own box included when its
+  overflow clips. It is `null` when that area is empty.
+- `visible` holds the same three boxes cut to `clipRect`. A line that only
+  touches the edge is dropped, and a caret on the edge stays. It is `null`
+  when no part of the range shows.
+
+Hide a popup or caret while `visible` is `null`. Cut a caret's paint to
+`clipRect` with `clip-path`, or place it with `position: absolute`, offset by
+`clipRect`'s top-left corner, inside a box at `clipRect` that clips its
+overflow. Either way it never paints over controls outside the editor. A
+`position: fixed` caret escapes that box.
+
+```tsx
+import type { RefObject } from "react";
+import { useSelectionGeometry } from "platejs/react";
+
+export function CaretOverlay({
+  editableRef,
+}: {
+  editableRef: RefObject<HTMLElement | null>;
+}) {
+  const geometry = useSelectionGeometry({ editableRef });
+  const caret = geometry?.visible?.focusRect;
+
+  if (!caret || !geometry.clipRect) return null;
+
+  return <div style={{ left: caret.left, top: caret.top }} />;
+}
+```
+
+The geometry updates on scroll, resize and layout changes, and when a `class`
+or `style` attribute changes on a box around the `PlateView`. When a
+stylesheet change starts or stops clipping, or a box around the
+`PlateView` moves to another parent, the geometry shows it at its next
+update.
+
+#### `useEditableClip({ editableRef }): (rects) => readonly ViewportRect[]`
+
+Cut boxes your UI measured itself, such as the lines a popover anchors to, to
+the `clipRect` of one mounted `PlateView`, by the rule of `visible`. `rects`
+accepts any iterable of viewport boxes with `top`, `right`, `bottom`, and `left`
+(including `DOMRectReadOnly`, `ViewportRect`, and `getClientRects()`). The
+returned function is stable and returns `[]` when no part of the boxes shows or
+the ref is unmounted. Call it while measuring, such as inside a virtual anchor's
+`getBoundingClientRect`.
+
+```tsx
+import type { RefObject } from "react";
+import { useEditableClip } from "platejs/react";
+
+export function useIsElementHidden(
+  editableRef: RefObject<HTMLElement | null>,
+  element: Element
+) {
+  const clip = useEditableClip({ editableRef });
+  const lines = clip(element.getClientRects());
+  return lines.length === 0;
+}
+```
+
+Cuts made before the next `await` share one read of the visible area. Mounting
+`useEditableClip` alone keeps the clip chain watched without scheduling range
+measurement work on scroll or editor updates, and reads no layout until you cut.
+
+#### `useDropIndicator(): DropIndicator | null`
+
+Subscribe to the active view's block drop indicator while a block drag hovers an
+admitted edge. Returns the target key, edge, axis, and viewport line to paint,
+or `null` when no drop target is active.
+
+## Selector results
+
+A selector hook runs its selector again when the state it reads changes. When
+the call passes no `equalityFn`, the hook compares the new result with the
+earlier one. When both hold the same contents, it returns the earlier result
+and the component does not render again. So a selector may return an object
+or a list. This applies to `useEditorSelector`, `usePluginStore`,
+`useElementSelector`, `useNodeKey` with a selector, `usePluginStore` and
+`useViewStore`.
+
+- Lists and plain objects compare by their contents, with `Object.is` for
+  each value, at every depth.
+- A document node, a React element, a class instance, a function, a `Map`, a
+  `Set` and a DOM node compare by identity. Two paragraphs with the same text
+  are two nodes.
+- One comparison counts at most 100 values and goes at most 64 levels deep.
+  Each list entry and each object field counts as one value, so 20 records of
+  four fields reach the limit. A larger or deeper result counts as changed
+  unless the selector returns the same object.
+- A live object inside a result, such as the editor or the plugin handle from
+  `getPluginStore(editor, Plugin)`, counts as unchanged while it is the same object.
+  Select the fact the component shows instead of the object that holds it.
+
+`equalityFn` replaces this comparison on a hook that takes options. Pass
+`equalityFn: Object.is` to compare one call's results by reference. Use it
+when the selector returns a new object exactly when the contents change, such
+as the document's children, so the hook checks one reference instead of every
+value. Use it too when the component must render each time the selector builds
+a new object.
+
+```typescript
+import { valueOf } from "platejs";
+import { useEditorSelector } from "platejs/react";
+
+export function useDocumentChildren() {
+  return useEditorSelector((current) => valueOf(current), {
+    equalityFn: Object.is,
+  });
+}
+```
+
+To render after every commit, select `current.state` directly:
+
+```typescript
+import { useEditorSelector } from "platejs/react";
+
+export function useLatestEditorState() {
+  return useEditorSelector((current) => current.state);
+}
+```
+
+## Feature subpath hooks
+
+Domain-specific hooks ship from their feature React subpaths rather than `platejs/react`:
+
+| Hooks | Subpath | Guide |
+| --- | --- | --- |
+| `useInlineAI`, `useEditorAI`, `useAICaret`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
+| `useAuthoredChanges`, `useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/docs/authored-changes), [Suggestions](/docs/suggestion) |
+| `useSyncStatus`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [Sync](/docs/sync) |
+| `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, `useCommentThreadIndex` | `platejs/comments/react` | [Comments](/docs/comment) |
+| `useFieldRead` | `platejs/field/react` | [Field](/docs/field) |
+| `useIsLocked`, `useIsOwnLocked` | `platejs/lock/react` | [Block Lock](/docs/lock) |
+| `useCombobox` | `platejs/react` | [Combobox](/docs/combobox) |
+| `usePageLayout`, `usePageOfBlock`, `useVisiblePageNumber` | `platejs/pagination/react` | [Pagination](/docs/pagination) |
+
+## Exports
+
+<ApiReference entrypoint="platejs/react" prefix="use" runtimeOnly />

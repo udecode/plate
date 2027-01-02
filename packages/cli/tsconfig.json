@@ -1,0 +1,126 @@
+{
+  "extends": "../../tooling/config/tsconfig.base.json",
+  "include": ["src", "test", "../../tooling/config/global.d.ts"],
+  "exclude": [],
+  "compilerOptions": {
+    "paths": {
+      "platejs": ["../platejs/src/subpaths/root/index.ts"],
+      "platejs/agent/artifacts": ["../platejs/src/agent/artifacts/index.ts"],
+      "platejs/agent/canvas": ["../platejs/src/agent/canvas/index.ts"],
+      "platejs/agent/memory": ["../platejs/src/agent/memory/index.ts"],
+      "platejs/agent/policy": ["../platejs/src/agent/policy/index.ts"],
+      "platejs/agent/prompt": ["../platejs/src/agent/prompt/index.ts"],
+      "platejs/agent/react": ["../platejs/src/agent/react/index.ts"],
+      "platejs/agent/research": ["../platejs/src/agent/research/index.ts"],
+      "platejs/agent/runs": ["../platejs/src/agent/runs/index.ts"],
+      "platejs/agent/starter": ["../platejs/src/agent/starter/index.ts"],
+      "platejs/ai": ["../platejs/src/ai/index.ts"],
+      "platejs/ai/react": ["../platejs/src/ai/react/index.ts"],
+      "platejs/authored": ["../platejs/src/authored/index.ts"],
+      "platejs/authored/react": ["../platejs/src/authored/react/index.ts"],
+      "platejs/board": ["../platejs/src/board/index.ts"],
+      "platejs/board/export": ["../platejs/src/board/export/index.ts"],
+      "platejs/board/react": ["../platejs/src/board/react/index.ts"],
+      "platejs/code-block/codemirror": [
+        "../platejs/src/features/code-block/react/codemirror/index.ts"
+      ],
+      "platejs/comments": ["../platejs/src/features/comments/index.ts"],
+      "platejs/comments/react": [
+        "../platejs/src/features/comments/react/index.ts"
+      ],
+      "platejs/core": ["../platejs/src/core/index.ts"],
+      "platejs/database": ["../platejs/src/database/index.ts"],
+      "platejs/database/react": ["../platejs/src/database/react/index.ts"],
+      "platejs/database/records": ["../platejs/src/database/records/index.ts"],
+      "platejs/diff": ["../platejs/src/diff/index.ts"],
+      "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
+      "platejs/dnd/react": ["../platejs/src/features/dnd/react/index.ts"],
+      "platejs/docx": ["../platejs/src/docx/index.ts"],
+      "platejs/docx/paste": ["../platejs/src/docx/paste/index.ts"],
+      "platejs/dom": ["../platejs/src/dom/index.ts"],
+      "platejs/field": ["../platejs/src/features/field/index.ts"],
+      "platejs/field/react": ["../platejs/src/features/field/react/index.ts"],
+      "platejs/history": ["../platejs/src/history/index.ts"],
+      "platejs/html": ["../platejs/src/html/index.ts"],
+      "platejs/ink": ["../platejs/src/ink/index.ts"],
+      "platejs/ink/ai": ["../platejs/src/ink/ai/index.ts"],
+      "platejs/ink/export": ["../platejs/src/ink/export/index.ts"],
+      "platejs/ink/react": ["../platejs/src/ink/react/index.ts"],
+      "platejs/labs/approvals": ["../platejs/src/approvals/index.ts"],
+      "platejs/labs/calc": ["../platejs/src/calc/index.ts"],
+      "platejs/labs/citations": ["../platejs/src/citations/index.ts"],
+      "platejs/labs/database/automations": [
+        "../platejs/src/database/automations/index.ts"
+      ],
+      "platejs/labs/deck": ["../platejs/src/deck/index.ts"],
+      "platejs/labs/doc-audio": ["../platejs/src/doc-audio/index.ts"],
+      "platejs/labs/doc-share": ["../platejs/src/doc-share/index.ts"],
+      "platejs/labs/e2ee-vault": ["../platejs/src/e2ee-vault/index.ts"],
+      "platejs/labs/emailpress": ["../platejs/src/emailpress/index.ts"],
+      "platejs/labs/explainer": ["../platejs/src/explainer/index.ts"],
+      "platejs/labs/format-blocks": ["../platejs/src/format-blocks/index.ts"],
+      "platejs/labs/guardrails": ["../platejs/src/guardrails/index.ts"],
+      "platejs/labs/lens": ["../platejs/src/lens/index.ts"],
+      "platejs/labs/lint": ["../platejs/src/features/lint/index.ts"],
+      "platejs/labs/mcp-apps": ["../platejs/src/mcp-apps/index.ts"],
+      "platejs/labs/meeting-docs": ["../platejs/src/meeting-docs/index.ts"],
+      "platejs/labs/playbook": ["../platejs/src/playbook/index.ts"],
+      "platejs/labs/prompt-editor": [
+        "../platejs/src/features/prompt-editor/index.ts"
+      ],
+      "platejs/labs/reference": ["../platejs/src/features/reference/index.ts"],
+      "platejs/labs/smart-chip": ["../platejs/src/smart-chip/index.ts"],
+      "platejs/labs/template": ["../platejs/src/template/index.ts"],
+      "platejs/labs/workspace": ["../platejs/src/workspace/index.ts"],
+      "platejs/labs/workspace/branch-inbox": [
+        "../platejs/src/workspace/branch-inbox/index.ts"
+      ],
+      "platejs/labs/workspace/document-tabs": [
+        "../platejs/src/workspace/document-tabs/index.ts"
+      ],
+      "platejs/labs/workspace/gitsync": [
+        "../platejs/src/workspace/gitsync/index.ts"
+      ],
+      "platejs/labs/workspace/migrator": [
+        "../platejs/src/workspace/migrator/index.ts"
+      ],
+      "platejs/labs/workspace/query": [
+        "../platejs/src/workspace/query/index.ts"
+      ],
+      "platejs/labs/workspace/react": [
+        "../platejs/src/workspace/react/index.ts"
+      ],
+      "platejs/labs/workspace/server": [
+        "../platejs/src/workspace/server/index.ts"
+      ],
+      "platejs/labs/workspace/supertags": [
+        "../platejs/src/workspace/supertags/index.ts"
+      ],
+      "platejs/lock": ["../platejs/src/features/lock/index.ts"],
+      "platejs/lock/react": ["../platejs/src/features/lock/react/index.ts"],
+      "platejs/markdown": ["../platejs/src/markdown/index.ts"],
+      "platejs/markdown/react": ["../platejs/src/markdown/react/index.ts"],
+      "platejs/media": ["../platejs/src/features/media/index.ts"],
+      "platejs/migrations": ["../platejs/src/migrations/index.ts"],
+      "platejs/page-chrome": ["../platejs/src/page-chrome/index.ts"],
+      "platejs/pagination": ["../platejs/src/pagination/index.ts"],
+      "platejs/pagination/react": ["../platejs/src/pagination/react/index.ts"],
+      "platejs/react": ["../platejs/src/react/index.ts"],
+      "platejs/react/external-text": [
+        "../platejs/src/features/code-block/react/codemirror/external-text-stage.ts"
+      ],
+      "platejs/serialize": ["../platejs/src/serialize/index.ts"],
+      "platejs/static": ["../platejs/src/static/index.ts"],
+      "platejs/sync": ["../platejs/src/sync/index.ts"],
+      "platejs/sync/e2ee": ["../platejs/src/sync/e2ee/index.ts"],
+      "platejs/sync/react": ["../platejs/src/sync/react/index.ts"],
+      "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
+      "platejs/table": ["../platejs/src/features/table/index.ts"],
+      "platejs/table/react": ["../platejs/src/features/table/react/index.ts"],
+      "platejs/test": ["../platejs/src/test/index.ts"],
+      "platejs/upload": ["../platejs/src/features/upload/index.ts"],
+      "platejs/virtualized": ["../platejs/src/react/virtualized/index.ts"]
+    },
+    "types": ["bun", "node"]
+  }
+}

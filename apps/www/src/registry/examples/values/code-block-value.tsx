@@ -1,86 +1,66 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+
+import { jsx } from 'platejs/test';
 
 jsx;
 
-export const codeBlockValue: any = (
+const verifySignature = `import { createHmac, timingSafeEqual } from 'node:crypto';
+
+export function verifySignature(body: string, headers: Headers, key: string) {
+  const received = Buffer.from(headers.get('webhook-signature') ?? '', 'hex');
+  const hmac = createHmac('sha256', key).update(body).digest();
+
+  if (received.length !== hmac.length || !timingSafeEqual(received, hmac)) {
+    throw new Error('Invalid webhook-signature: check the endpoint signing secret and send the raw request body');
+  }
+}`;
+
+const invoicePaid =
+  '{"id":"evt_3Qd8LkT2","type":"invoice.paid","created":1766361600,"data":{"object":{"id":"in_1Qd8Lj","customer":"cus_R7yNw2","amount_paid":4900,"currency":"usd","status":"paid"}}}';
+
+const deliveryFlow = `graph LR
+  Webhook --> Verify{Valid HMAC?}
+  Verify -->|No| Reject[401 Reject]
+  Verify -->|Yes| Deliver[Deliver]
+  Deliver -->|2xx| Ack[Acknowledge]
+  Deliver -->|5xx| Retry[Backoff 1m / 5m / 30m] --> DLQ[Dead-letter Queue]`;
+
+const retryQueue = `from datetime import timedelta
+
+BACKOFF = [timedelta(minutes=m) for m in (1, 5, 30)]
+
+
+class RetryQueue:
+    def __init__(self, store, dead_letters) -> None:
+        self.store = store
+        self.dead_letters = dead_letters
+
+    def reschedule(self, delivery) -> None:
+        if delivery.attempt >= len(BACKOFF):
+            self.dead_letters.append(delivery)
+            return
+
+        self.store.enqueue(delivery, delay=BACKOFF[delivery.attempt])`;
+
+export const codeBlockValue = (
   <fragment>
-    <hh2>Code Blocks</hh2>
+    <hheading level={2}>Webhook Delivery Runbook</hheading>
     <hp>
-      Showcase your code with syntax highlighting. Supports multiple programming
-      languages with proper formatting and indentation.
+      Verify HMAC signatures, format raw event payloads, and trace retry backoff
+      paths.
     </hp>
-    <hcodeblock lang="javascript">
-      <hcodeline>// JavaScript example with async/await</hcodeline>
-      <hcodeline>{'async function fetchUserData(userId) {'}</hcodeline>
-      <hcodeline>{'  try {'}</hcodeline>
-      <hcodeline>
-        {'    const response = await fetch(`/api/users/${userId}`);'}
-      </hcodeline>
-      <hcodeline>{'    const userData = await response.json();'}</hcodeline>
-      <hcodeline>{'    return userData;'}</hcodeline>
-      <hcodeline>{'  } catch (error) {'}</hcodeline>
-      <hcodeline>{`    console.error('Failed to fetch user data:', error);`}</hcodeline>
-      <hcodeline>{'    throw error;'}</hcodeline>
-      <hcodeline>{'  }'}</hcodeline>
-      <hcodeline>{'}'}</hcodeline>
+    <hcodeblock language="typescript" meta='title="webhooks/verify.ts"'>
+      {verifySignature}
     </hcodeblock>
-    <hp>Python example with class definition:</hp>
-    <hcodeblock lang="python">
-      <hcodeline># Python class with type hints</hcodeline>
-      <hcodeline>from typing import List, Optional</hcodeline>
-      <hcodeline>
-        <htext />
-      </hcodeline>
-      <hcodeline>class TaskManager:</hcodeline>
-      <hcodeline>{'    def __init__(self) -> None:'}</hcodeline>
-      <hcodeline>{'        self.tasks: List[str] = []'}</hcodeline>
-      <hcodeline>
-        <htext />
-      </hcodeline>
-      <hcodeline>{'    def add_task(self, task: str) -> None:'}</hcodeline>
-      <hcodeline>{`        """Add a new task to the list."""`}</hcodeline>
-      <hcodeline>{'        self.tasks.append(task)'}</hcodeline>
-      <hcodeline>
-        <htext />
-      </hcodeline>
-      <hcodeline>
-        {'    def get_task(self, index: int) -> Optional[str]:'}
-      </hcodeline>
-      <hcodeline>{`        """Get a task by index, return None if not found."""`}</hcodeline>
-      <hcodeline>
-        {
-          '        return self.tasks[index] if 0 <= index < len(self.tasks) else None'
-        }
-      </hcodeline>
+    <hcodeblock language="json" meta='title="invoice-paid.json"'>
+      {invoicePaid}
     </hcodeblock>
-    <hp>CSS styling example:</hp>
-    <hcodeblock lang="css">
-      <hcodeline>/* Modern CSS with custom properties */</hcodeline>
-      <hcodeline>{':root {'}</hcodeline>
-      <hcodeline>{'  --primary-color: #3b82f6;'}</hcodeline>
-      <hcodeline>{'  --secondary-color: #64748b;'}</hcodeline>
-      <hcodeline>{'  --border-radius: 0.5rem;'}</hcodeline>
-      <hcodeline>{'}'}</hcodeline>
-      <hcodeline>
-        <htext />
-      </hcodeline>
-      <hcodeline>{'.card {'}</hcodeline>
-      <hcodeline>{'  background: white;'}</hcodeline>
-      <hcodeline>{'  border-radius: var(--border-radius);'}</hcodeline>
-      <hcodeline>
-        {'  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);'}
-      </hcodeline>
-      <hcodeline>{'  padding: 1.5rem;'}</hcodeline>
-      <hcodeline>{'  transition: transform 0.2s ease-in-out;'}</hcodeline>
-      <hcodeline>{'}'}</hcodeline>
-      <hcodeline>
-        <htext />
-      </hcodeline>
-      <hcodeline>{'.card:hover {'}</hcodeline>
-      <hcodeline>{'  transform: translateY(-2px);'}</hcodeline>
-      <hcodeline>{'}'}</hcodeline>
+    <hcodeblock language="mermaid" meta='title="delivery-flow.mmd"'>
+      {deliveryFlow}
+    </hcodeblock>
+    <hcodeblock language="python" meta='title="workers/retry_queue.py"'>
+      {retryQueue}
     </hcodeblock>
   </fragment>
 );

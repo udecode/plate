@@ -1,16 +1,16 @@
-import { notFound } from 'next/navigation';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import {
+  createMarkdownNotFoundResponse,
+  getAbsoluteUrl,
+  getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
+  getRegistryDocLLMPageMarkdown,
+  safeGetPlateLLMPage,
   stripMarkdownSuffixFromSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
 import { hrefWithLocale } from '@/lib/withLocale';
-
-export const revalidate = false;
-export const dynamic = 'force-static';
-export const dynamicParams = true;
 
 export async function GET(
   _req: NextRequest,
@@ -18,26 +18,38 @@ export async function GET(
 ) {
   const { slug } = await params;
   const pageSlug = stripMarkdownSuffixFromSlug(slug);
-  const source = await getPlateLLMSource();
-  const page = source.getPage(pageSlug, 'cn') ?? source.getPage(pageSlug, 'en');
+  const source = getPlateLLMSource();
+  const page =
+    safeGetPlateLLMPage(source, pageSlug, 'cn') ??
+    safeGetPlateLLMPage(source, pageSlug, 'en');
+  let fallbackPath: string = '/cn/docs';
+  if (pageSlug?.length) {
+    fallbackPath = hrefWithLocale(`/docs/${pageSlug.join('/')}`, 'cn');
+  }
+  const docUrl = page
+    ? getAbsoluteUrl(hrefWithLocale(page.url, 'cn'))
+    : getAbsoluteUrl(fallbackPath);
 
-  if (!page) {
-    notFound();
+  const content = page
+    ? await getPlateLLMPageMarkdownFromPage({
+        docUrl,
+        page,
+      })
+    : getRegistryDocLLMPageMarkdown({
+        docUrl,
+        locale: 'cn',
+        slug: pageSlug,
+      });
+
+  if (!content) {
+    return createMarkdownNotFoundResponse({ docUrl, locale: 'cn' });
   }
 
-  const content = await getPlateLLMPageMarkdownFromPage({
-    docUrl: `https://platejs.org${hrefWithLocale(page.url, 'cn')}`,
-    page,
-  });
-
   return new NextResponse(content, {
-    headers: {
-      'Content-Type': 'text/markdown; charset=utf-8',
-      Vary: 'Accept',
-    },
+    headers: getMarkdownResponseHeaders(content, docUrl, { varyAccept: true }),
   });
 }
 
 export function generateStaticParams() {
-  return [];
+  return [{ slug: [] }];
 }

@@ -1,20 +1,26 @@
 'use client';
 
-import { Plate, usePlateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { EditorKit } from '@/registry/components/editor/editor-kit';
-import { Editor, EditorContainer } from '@/registry/ui/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
+import { EditorKit } from '@/registry/components/editor/plugins';
 
 export default function EditorDefault() {
-  const editor = usePlateEditor({
+  const editor = useCreateEditor({
     plugins: EditorKit,
   });
 
   return (
-    <Plate editor={editor}>
-      <EditorContainer>
-        <Editor placeholder="Type your message here." />
-      </EditorContainer>
-    </Plate>
+    <EditorRoot editor={editor}>
+      <EditorFrame>
+        <EditorContainer>
+          <Editor placeholder="Type your message here." />
+        </EditorContainer>
+      </EditorFrame>
+    </EditorRoot>
   );
 }

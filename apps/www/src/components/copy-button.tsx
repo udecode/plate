@@ -1,12 +1,9 @@
 'use client';
 
+import { CheckIcon, ClipboardIcon } from 'lucide-react';
+import type { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 import type { ComponentProps } from 'react';
 import * as React from 'react';
-
-import type { NpmCommands } from '@/types/unist';
-import type { DropdownMenuTriggerProps } from '@radix-ui/react-dropdown-menu';
-
-import { CheckIcon, ClipboardIcon } from '@radix-ui/react-icons';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -16,67 +13,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { writeTextToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { type Event, trackEvent } from '@/lib/events';
 import { cn } from '@/lib/utils';
+import type { NpmCommands } from '@/types/unist';
 
 import { Icons } from './icons';
 
 const codeCopyButtonClassName =
-  'relative z-10 size-6 bg-code text-code-foreground opacity-70 hover:bg-muted-foreground/15 hover:text-code-foreground hover:opacity-100 focus-visible:opacity-100 [&_svg]:!size-3';
-
-interface CopyButtonProps extends ComponentProps<typeof Button> {
-  value: string;
-  event?: Event['name'];
-  src?: string;
-}
-
-function legacyCopyToClipboard(value: string) {
-  if (!document.body) {
-    return false;
-  }
-
-  const textArea = document.createElement('textarea');
-  textArea.value = value;
-  textArea.setAttribute('readonly', '');
-  textArea.style.position = 'fixed';
-  textArea.style.opacity = '0';
-  textArea.style.pointerEvents = 'none';
-
-  document.body.appendChild(textArea);
-  textArea.focus();
-  textArea.select();
-  textArea.setSelectionRange(0, value.length);
-
-  let hasCopied = false;
-
-  try {
-    hasCopied = document.execCommand('copy');
-  } catch {
-    hasCopied = false;
-  }
-
-  document.body.removeChild(textArea);
-
-  return hasCopied;
-}
+  'relative z-10 size-7 bg-code text-code-foreground/70 hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground [&_svg]:!size-3.5';
 
 export async function copyToClipboardWithMeta(value: string, event?: Event) {
-  if (typeof window === 'undefined' || !value) {
-    return false;
-  }
-
-  let hasCopied = false;
-
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      hasCopied = true;
-    } catch {
-      hasCopied = legacyCopyToClipboard(value);
-    }
-  } else {
-    hasCopied = legacyCopyToClipboard(value);
-  }
+  const hasCopied = await writeTextToClipboard(value);
 
   if (!hasCopied) {
     return false;
@@ -96,17 +44,23 @@ export function CopyButton({
   value,
   variant = 'ghost',
   ...props
-}: CopyButtonProps) {
+}: ComponentProps<typeof Button> & {
+  value: string;
+  event?: Event['name'];
+  src?: string;
+}) {
   const [hasCopied, setHasCopied] = React.useState(false);
 
   React.useEffect(() => {
-    if (!hasCopied) return;
+    if (!hasCopied) return undefined;
 
     const timeout = setTimeout(() => {
       setHasCopied(false);
     }, 2000);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+    };
   }, [hasCopied]);
 
   return (
@@ -115,7 +69,7 @@ export function CopyButton({
       variant={variant}
       className={cn(codeCopyButtonClassName, className)}
       onClick={async () => {
-        const hasCopied = await copyToClipboardWithMeta(
+        const innerHasCopied = await copyToClipboardWithMeta(
           value,
           event
             ? {
@@ -127,7 +81,7 @@ export function CopyButton({
             : undefined
         );
 
-        if (hasCopied) {
+        if (innerHasCopied) {
           setHasCopied(true);
         }
       }}
@@ -139,32 +93,33 @@ export function CopyButton({
   );
 }
 
-interface CopyNpmCommandButtonProps extends DropdownMenuTriggerProps {
-  commands: Required<NpmCommands>;
-  icon?: React.ReactNode;
-}
-
 export function CopyWithClassNames({
   className,
   classNames,
   value,
-}: CopyWithClassNamesProps) {
+}: DropdownMenuPrimitive.DropdownMenuTriggerProps & {
+  classNames: string;
+  value: string;
+  className?: string;
+}) {
   const [hasCopied, setHasCopied] = React.useState(false);
 
   React.useEffect(() => {
-    if (!hasCopied) return;
+    if (!hasCopied) return undefined;
 
     const timeout = setTimeout(() => {
       setHasCopied(false);
     }, 2000);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+    };
   }, [hasCopied]);
 
   const copyToClipboard = async (_value: string) => {
-    const hasCopied = await copyToClipboardWithMeta(_value);
+    const innerHasCopied2 = await copyToClipboardWithMeta(_value);
 
-    if (hasCopied) {
+    if (innerHasCopied2) {
       setHasCopied(true);
     }
   };
@@ -178,9 +133,9 @@ export function CopyWithClassNames({
           className={cn(codeCopyButtonClassName, className)}
         >
           {hasCopied ? (
-            <Icons.check className="size-3" />
+            <Icons.check className="size-3.5" />
           ) : (
-            <ClipboardIcon className="size-3" />
+            <ClipboardIcon className="size-3.5" />
           )}
           <span className="sr-only">Copy</span>
         </Button>
@@ -199,34 +154,33 @@ export function CopyWithClassNames({
   );
 }
 
-interface CopyWithClassNamesProps extends DropdownMenuTriggerProps {
-  classNames: string;
-  value: string;
-  className?: string;
-}
-
 export function CopyNpmCommandButton({
   className,
   commands,
   icon,
-}: CopyNpmCommandButtonProps) {
+}: DropdownMenuPrimitive.DropdownMenuTriggerProps & {
+  commands: Required<NpmCommands>;
+  icon?: React.ReactNode;
+}) {
   const [hasCopied, setHasCopied] = React.useState(false);
 
   React.useEffect(() => {
-    if (!hasCopied) return;
+    if (!hasCopied) return undefined;
 
     const timeout = setTimeout(() => {
       setHasCopied(false);
     }, 2000);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      clearTimeout(timeout);
+    };
   }, [hasCopied]);
 
   const copyCommand = async (
     value: string,
     pm: 'bun' | 'npm' | 'pnpm' | 'yarn'
   ) => {
-    const hasCopied = await copyToClipboardWithMeta(value, {
+    const innerHasCopied3 = await copyToClipboardWithMeta(value, {
       name: 'copy_npm_command',
       properties: {
         command: value,
@@ -234,7 +188,7 @@ export function CopyNpmCommandButton({
       },
     });
 
-    if (hasCopied) {
+    if (innerHasCopied3) {
       setHasCopied(true);
     }
   };
@@ -248,9 +202,9 @@ export function CopyNpmCommandButton({
           className={cn(codeCopyButtonClassName, className)}
         >
           {hasCopied ? (
-            <Icons.check className="size-3" />
+            <Icons.check className="size-3.5" />
           ) : (
-            (icon ?? <ClipboardIcon className="size-3" />)
+            (icon ?? <ClipboardIcon className="size-3.5" />)
           )}
           <span className="sr-only">Copy</span>
         </Button>

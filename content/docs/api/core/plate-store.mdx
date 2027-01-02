@@ -1,253 +1,112 @@
 ---
-title: Store
-description: API reference for Plate store.
+title: Editor Context
+description: Read editor context, plugin stores, container refs, and focus history in React.
 ---
 
-`Plate` is using [jotai-x](https://github.com/udecode/jotai-x) to store the state of the editor.
+Import Plate state hooks from `platejs/react`. Use editor hooks for document
+state, `usePluginStore` for plugin state, and event hooks for focus history.
 
-## Plate Store
+## Editor state
 
-<API name="Store">
-The `PlateStoreState` object stores the state of the Plate editor. It contains information about the editor's ID, its current value, its plugins, and other settings.
+Render editor hooks below `EditorRoot`, or below a controller [EditorRoot](/docs/api/core#controller-editorroot-and-plate)
+that connects shared UI to its editors.
 
-<APIState>
-<APIItem name="editor" type="PlateEditor">
-Plate editor reference.
+| Hook | Returns |
+| --- | --- |
+| `useEditor()` | The matching editor; throws when no editor is active. |
+| `useOptionalEditor()` | The matching editor, or `null` while its controller has no matching editor. |
+| `useEditorSelector(selector, options?)` | A subscribed value derived from the selected editor. |
 
-- **Default:** `createPlateFallbackEditor()`
-</APIItem>
+Hooks use the editor selected by the nearest `PlateView`, `EditorRoot`, or `Plate`. `useOptionalEditor()` returns `null` without a provider or selected editor. Application IDs do not route mounted views.
 
-<APIItem name="id" type="string">
-A unique ID used as a provider scope. Use it if you have multiple `Plate` in the same React tree.
+```tsx
+import { useEditorSelector } from 'platejs/react';
+import { valueOf } from 'platejs';
 
-- **Default:** random id
-</APIItem>
+export function EditorStatus() {
+  const count = useEditorSelector(
+    (editor) => valueOf(editor).children.length,
+    { dependsOn: 'document' }
+  );
 
-<APIItem name="containerRef" type="React.RefObject<HTMLDivElement>">
-A reference to the editor container element.
-</APIItem>
-
-<APIItem name="decorate" type="function" optional>
-Function used to decorate ranges in the editor.
-
-```ts
-(options: { editor: PlateEditor; entry: NodeEntry }) => TRange[]
-```
-</APIItem>
-
-<APIItem name="isMounted" type="boolean" optional>
-Whether `Editable` is rendered so slate DOM is resolvable.
-</APIItem>
-
-<APIItem name="onChange" type="function" optional>
-Controlled callback called when the editor state changes.
-
-```ts
-(options: { editor: PlateEditor; value: ValueOf<PlateEditor> }) => void
-```
-</APIItem>
-
-<APIItem name="onSelectionChange" type="function" optional>
-Controlled callback called when the editor.selection changes.
-
-```ts
-(options: { editor: PlateEditor; selection: TSelection }) => void
-```
-</APIItem>
-
-<APIItem name="onValueChange" type="function" optional>
-Controlled callback called when the editor.children changes.
-
-```ts
-(options: { editor: PlateEditor; value: ValueOf<PlateEditor> }) => void
-```
-</APIItem>
-
-<APIItem name="onNodeChange" type="function" optional>
-Controlled callback called when a node operation occurs.
-
-```ts
-(options: { 
-  editor: PlateEditor; 
-  node: Descendant; 
-  operation: NodeOperation; 
-  prevNode: Descendant 
-}) => void
+  return <p>{count} top-level nodes</p>;
+}
 ```
 
-**Parameters:**
-- `editor`: The Plate editor instance
-- `node`: The node after the operation
-- `operation`: The node operation that occurred (insert, remove, set, merge, split, move)
-- `prevNode`: The node before the operation
+## Container and lifetime
 
-**Note:** For `insert_node` and `remove_node` operations, both `node` and `prevNode` contain the same value to avoid null cases.
-</APIItem>
+Use `getEditableElement(editor)` from `platejs/dom` to read the mounted editable
+DOM element. It returns `null` before mount and after unmount.
 
-<APIItem name="onTextChange" type="function" optional>
-Controlled callback called when a text operation occurs.
+`getEditableElement()` returns the matching view's `PlateView` element ref. Its
+`current` value is `null` before mount. Use it to read the DOM selection or position UI against the text,
+as the copied floating toolbar does. In a plugin's
+[`caret` slot](/docs/toolbar#act-where-the-caret-is) it is the `PlateView` of the view that
+holds the caret while that view is mounted inside the slot's editing area.
 
-```ts
-(options: { 
-  editor: PlateEditor; 
-  node: Descendant; 
-  operation: TextOperation; 
-  prevText: string; 
-  text: string 
-}) => void
+`EditorRoot` and `PlateView` manage editor registration and mount status. Set
+primary-editor eligibility through `EditorRoot`'s `primary` prop and pass read-only
+state through their `readOnly` props.
+
+## Plugin state
+
+Plugin state belongs to an installed descriptor and its editor. Let the
+descriptor infer the state keys and selector result.
+
+```tsx
+import { pluginStoreFacet, provide } from 'platejs';
+import { definePlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
+
+export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provide(pluginStoreFacet, { key: 'panel', initialState: { open: false } })]; } });
+
+export function PanelStatus() {
+  const open = usePluginStore(PanelPlugin, 'open');
+
+  return <p>{open ? 'Panel open' : 'Panel closed'}</p>;
+}
 ```
 
-**Parameters:**
-- `editor`: The Plate editor instance
-- `node`: The parent node containing the text that changed
-- `operation`: The text operation that occurred (`insert_text` or `remove_text`)
-- `prevText`: The text content before the operation
-- `text`: The text content after the operation
-</APIItem>
+Include `PanelPlugin` in the editor's `plugins` array. Use
+`usePluginStore(PanelPlugin, (state) => state.open)` for a selector callback.
+For per-view state declared with `initialViewState`, use
+`useViewStore(Plugin, key)` or `useViewStore(Plugin, selector, options?)`; pass
+an explicit editor first (`useViewStore(editor, Plugin, ...)`) to read a
+specific mounted view's state. `useEditor().plugin(PanelPlugin)` returns the
+descriptor's inferred portal for API calls; it does not subscribe to plugin
+state. Outside React rendering, `getPluginStore(editor, PanelPlugin).get('open')`
+reads the current value.
 
-<APIItem name="primary" type="boolean" optional>
-Whether the editor is primary. If no editor is active, then PlateController will use the first-mounted primary editor.
+## Focus history
 
-- **Default:** `true`
-</APIItem>
+`useEditorFocused()` reads whether the current editable has focus.
+`useEditorFocused()` reads whether the provider's editor was last focused in its
+owning document. It stays `true` while a toolbar input has focus and becomes
+`false` when another editor in that document receives focus or the focused view
+unmounts. Editors in separate documents keep independent focus history, and
+matching editor IDs do not make their instances equivalent.
 
-<APIItem name="readOnly" type="boolean" optional>
-Whether the editor is read-only.
-</APIItem>
+```tsx
+import { useEditorFocused } from 'platejs/react';
 
-<APIItem name="renderElement" type="function" optional>
-Function to render elements in the editor.
-</APIItem>
+export function EditorTools() {
+  const focusedLast = useEditorFocused();
 
-<APIItem name="renderLeaf" type="function" optional>
-Function to render leaf nodes in the editor.
-</APIItem>
-
-<APIItem name="versionDecorate" type="number" optional>
-Version incremented when calling `redecorate`. This is a dependency of the `decorate` function.
-</APIItem>
-
-<APIItem name="versionEditor" type="number" optional>
-Version incremented on each editor change.
-</APIItem>
-
-<APIItem name="versionSelection" type="number" optional>
-Version incremented on each editor.selection change.
-</APIItem>
-
-<APIItem name="versionValue" type="number" optional>
-Version incremented on each editor.children change.
-</APIItem>
-</APIState>
-</API>
-
-## Accessing the Store
-
-```ts
-import { usePlateStore, useEditorRef, useEditorPlugin } from 'platejs/react'
-
-// Direct store access
-const store = usePlateStore(id?) 
-
-// Via editor reference
-const store = useEditorRef().store
-
-// Via plugin context
-const store = useEditorPlugin(myPlugin).store
+  return <div hidden={!focusedLast}>Editor tools</div>;
+}
 ```
 
-Note: The `id` parameter is optional and defaults to the closest editor.
+Render this hook under `EditorRoot` (either directly or in controller mode with an active editor).
+Use `useOptionalEditor()` to guard a child containing strict editor hooks while
+an empty controller has no editor. State, value and selection hooks require an
+active editor.
 
-## Store Hooks
+## Explicit editors
 
-The following hooks are available to interact with the Plate store:
+Use `<Plate editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is a mounted view from `useEditor()` inside an `EditorRoot`, `useEditor()` reads that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(selector, { editor })`, or read stores directly with `getPluginStore(editor, Plugin)`. Inside `<Plate>` or `<EditorRoot>`, `usePluginStore(Plugin, select?, equalityFn?)` and `useViewStore(Plugin, select?, equalityFn?)` subscribe to editor-level and view-level plugin state. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
 
-```ts
-import { usePlateState, usePlateValue, usePlateSet } from 'platejs/react'
-```
+`useEditorReadOnly()` reads the selected view's current permission. A captured view rejects writes after unmount. Views of one model share document content, plugin stores, and undo history.
 
-### usePlateState
+## Exports
 
-Get and set a store property value.
-
-```ts
-const [readOnly, setReadOnly] = usePlateState('readOnly', id?)
-```
-
-### usePlateValue
-
-Subscribe to a store property value.
-
-```ts
-const readOnly = usePlateValue('readOnly', id?)
-```
-
-### usePlateSet
-
-Set a store property value.
-
-```ts
-const setReadOnly = usePlateSet('readOnly', id?)
-```
-
-## Event Editor Store
-
-This store is an object whose property keys are event names (e.g. `'focus'`) and whose property values are [editor IDs](Plate#id).
-
-- This is useful when having [multiple editors](multiple-editors) and get one based on DOM events (e.g. the last focused editor).
-- One of the core plugins of [Plate](Plate) will store the following events.
-
-<API name="EventEditorStore">
-<APIState>
-<APIItem name="blur" type="string | null">
-
-Last editor ID that has been blurred.
-
-</APIItem>
-
-<APIItem name="focus" type="string | null">
-
-Editor ID that is currently being focused.
-
-</APIItem>
-
-<APIItem name="last" type="string | null">
-
-Last editor ID.
-
-</APIItem>
-</APIState>
-</API>
-
-
-```ts
-import { EventEditorStore, useEventEditorValue } from 'platejs'
-
-// Get a value
-const focusedId = EventEditorStore.get('focus')
-
-// Set a value
-EventEditorStore.set('focus', editorId)
-
-// Subscribe to changes
-const focusedId = useEventEditorValue('focus')
-```
-
-### `useEventPlateId`
-
-Get the last event editor ID.
-
-<API name="useEventPlateId">
-<APIParameters>
-<APIItem name="id" type="string | null">
-
-Returned ID if defined.
-
-</APIItem>
-</APIParameters>
-
-<APIReturns type="string">
-  The plate id from the context if available, otherwise the last event editor
-  ID or `PLATE_SCOPE`.
-</APIReturns>
-</API>
+<ApiReference entrypoint="platejs/react" symbols={['useEditor', 'useOptionalEditor', 'useEditorSelector', 'usePluginStore', 'useViewStore', 'usePluginStore', 'getPluginStore', 'useEditorFocused']} />

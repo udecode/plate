@@ -1,7 +1,5 @@
 import * as React from 'react';
-
-import type { registryItemFileSchema } from 'shadcn/schema';
-import type { z } from 'zod';
+import type { RegistryItemFile } from 'shadcn/schema';
 
 import { highlightFiles } from './highlight-code';
 import {
@@ -16,12 +14,12 @@ export const getCachedRegistryItem = React.cache(
 );
 
 export const getCachedFileTree = React.cache(
-  (files: { path: string; target?: string }[]) =>
+  (files: Array<{ path: string; target?: string }>) =>
     createFileTreeForRegistryItemFiles(files)
 );
 
 export const getCachedHighlightedFiles = React.cache(
-  (files: z.infer<typeof registryItemFileSchema>[]) => highlightFiles(files)
+  (files: RegistryItemFile[]) => highlightFiles(files)
 );
 
 export const getCachedDependencies = React.cache((name: string) =>

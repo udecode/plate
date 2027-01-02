@@ -1,0 +1,1263 @@
+{
+  "schemaVersion": 1,
+  "specs": {
+    "ai": {
+      "count": 21,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "AI-05",
+              "text": "Lands what it showed, with a marker that the answer never closed"
+            },
+            {
+              "id": "AI-01",
+              "text": "Shows the answer while it comes in, and changes the document in one step at the end"
+            }
+          ],
+          "title": "A draft"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-12",
+              "text": "Is stale when a person wrote in one of the cells"
+            },
+            {
+              "id": "AI-12",
+              "text": "Writes in the cells that were given and in no other"
+            }
+          ],
+          "title": "A draft for table cells"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Does not delete a block because its new text was only remote media"
+            },
+            {
+              "id": "AI-07",
+              "text": "Refuses to write over a locked block and over a hidden one"
+            },
+            {
+              "id": "AI-07",
+              "text": "Writes around a locked item and goes on with the same list"
+            }
+          ],
+          "title": "A draft over locked blocks"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Keeps hidden blocks out of all that the agent gets"
+            },
+            {
+              "id": "AI-07",
+              "text": "Refuses edits that reach hidden text"
+            }
+          ],
+          "title": "A lens"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-05",
+              "text": "Is formatted from its first letters, also when it ends in the middle"
+            }
+          ],
+          "title": "An answer that streams in"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-08",
+              "text": "Starts a thread on a quote, which follows its text and outlives the agent"
+            }
+          ],
+          "title": "Editor_comment"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-03",
+              "text": "Drops an answer and stays open, then closes"
+            },
+            {
+              "id": "AI-05",
+              "text": "Lands what the review shows when an answer was stopped"
+            },
+            {
+              "id": "AI-04",
+              "text": "Makes a suggestion that is reviewed in the document"
+            },
+            {
+              "id": "AI-01",
+              "text": "Reviews an answer outside of the document, and accepts it in one step"
+            }
+          ],
+          "title": "The inline AI menu"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-06",
+              "text": "Takes the letters that it starts with, and drops it for others"
+            }
+          ],
+          "title": "Typing"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-04",
+              "text": "Puts an answer in as a suggestion"
+            },
+            {
+              "id": "AI-01",
+              "text": "Streams an answer for review and leaves the document alone"
+            }
+          ],
+          "title": "UseInlineAI"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Is a link in a text too, and the text cannot be edited then"
+            },
+            {
+              "id": "AI-07",
+              "text": "Is in none of the texts for a model"
+            }
+          ],
+          "title": "What a lens hides"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-12",
+              "text": "Is the cells of a table when more than one is selected, without locked ones"
+            }
+          ],
+          "title": "What a model edits"
+        }
+      ]
+    },
+    "autoformat": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "AFMT-01",
+              "text": "Autoformat markdown shortcuts convert headings, bullets, code fences, and horizontal rules cleanly"
+            },
+            {
+              "id": "AFMT-07",
+              "text": "List docs supports bullet/todo autoformat, Tab nesting, Shift+Tab outdent, and checkbox toggle"
+            }
+          ],
+          "title": "L2: lists, autoformat, indent, and subscript black-box journeys"
+        }
+      ]
+    },
+    "board": {
+      "count": 10,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "BRD-04",
+              "text": "Bound arrow tracks shape moves, loosens when a bound shape is deleted, and rebinds on undo"
+            },
+            {
+              "id": "BRD-07",
+              "text": "Copies shapes and bound arrows with fresh IDs and rebound endpoints leaving originals intact"
+            },
+            {
+              "id": "BRD-16",
+              "text": "Exports full/selected board as SVG and handles empty boards cleanly"
+            },
+            {
+              "id": "BRD-05",
+              "text": "Frame encloses shapes, moves them together, and boardRemoveFrame deletes only the frame"
+            },
+            {
+              "id": "BRD-06",
+              "text": "Inserts pen strokes and erases shapes/strokes with 1-step undo"
+            },
+            {
+              "id": "BRD-12",
+              "text": "Inserts ratio-locked image shapes and link notes with 1-step undo"
+            }
+          ],
+          "title": "Board behavioral contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-02",
+              "text": "Bottom-right drag down 40 stores 200 by 500"
+            },
+            {
+              "id": "BRD-09",
+              "text": "Mid-drag wheel pan keeps resizing when the pointer returns to press client coordinates"
+            }
+          ],
+          "title": "Board grown note resize"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-11",
+              "text": "Spatial snapBoundsMove and snapBoundsResize handle alignment, equal gaps, center/ratio resize, and bounded queries"
+            }
+          ],
+          "title": "Board native sync, invariants, and hot paths"
+        },
+        {
+          "items": [
+            {
+              "id": "BRD-08",
+              "text": "Refuses blockquote toggle, wrap, and wrap on a selected board"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "clipboard": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "CLP-01",
+              "text": "Keeps its open edges, and comes back the same"
+            }
+          ],
+          "title": "Copied content"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-05",
+              "text": "Backspace at the start of a quote lifts the block, and after a quote joins into it"
+            }
+          ],
+          "title": "Delete"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-07",
+              "text": "Decodes standalone <br> lines and nested font-weight/font-style resets"
+            }
+          ],
+          "title": "Html native codec"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-02",
+              "text": "Paste without formatting strips HTML styling and keeps clean lines"
+            }
+          ],
+          "title": "L2: clipboard, rich paste, and upload black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "CLP-04",
+              "text": "Switch a mark for the selected text"
+            }
+          ],
+          "title": "Shortcuts"
+        }
+      ]
+    },
+    "code-block": {
+      "count": 7,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "CODE-06",
+              "text": "Backspace at start of empty code block unwraps to paragraph while non-empty code block stays intact"
+            },
+            {
+              "id": "CODE-03",
+              "text": "CodeBlockSet updates language keeping code text intact"
+            },
+            {
+              "id": "CODE-02",
+              "text": "Enter preserves leading whitespace/tab, Tab/Shift+Tab indent and outdent, and Shift+Tab on unindented line adds no undo step"
+            },
+            {
+              "id": "CODE-08",
+              "text": "Mod+A once selects code block text, second press returns false to fall through to document select-all"
+            },
+            {
+              "id": "CODE-05",
+              "text": "Pasting multi-line code into a code block preserves newlines and indentation"
+            },
+            {
+              "id": "CODE-01",
+              "text": "Triple backticks plus language input rule creates normalized code block and reverts on undo"
+            }
+          ],
+          "title": "CodeBlock contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "CODE-04",
+              "text": "Code-block demo renders highlighted code, indents on Tab, exits on Mod+Enter, and supports diagram views"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "collaboration": {
+      "count": 9,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "COL-03",
+              "text": "Goes on, and brings its edits to the text as others have left it"
+            }
+          ],
+          "title": "A copy without a connection"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-08",
+              "text": "Brings back the document, waiting edits and undo after a reload"
+            }
+          ],
+          "title": "A store"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-05",
+              "text": "Extracts synced block IDs from document bodies and roots and keeps synced copies identical across live editors"
+            }
+          ],
+          "title": "Synced-block-engine"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-02",
+              "text": "Shows with a name, and moves with the text and with its owner"
+            }
+          ],
+          "title": "The caret of somebody else"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-07",
+              "text": "Enforces leaf-key rotation PCS, unpoisoned hashCache, canonical base64url, integer bounds, and acyclic unwrap"
+            },
+            {
+              "id": "COL-07",
+              "text": "Rejects empty ciphertext lockouts and forged keys, and revokes excluded devices on unwrap"
+            }
+          ],
+          "title": "The key tree of a document"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-01",
+              "text": "Show the edits of each other"
+            }
+          ],
+          "title": "Two copies of one document"
+        },
+        {
+          "items": [
+            {
+              "id": "COL-09",
+              "text": "Live grant downgrade to read blocks local writes while applying remote edits, and upgrade resumes editing"
+            },
+            {
+              "id": "COL-06",
+              "text": "Remote peer edit rebases local expanded selection cleanly"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "comment": {
+      "count": 7,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "CMT-04",
+              "text": "Takes back the last typed word and not the comment made after it, and types it again"
+            }
+          ],
+          "title": "Comments of an editor"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-10",
+              "text": "Discussion demo renders starter conversations cleanly on desktop and 360px narrow screen"
+            },
+            {
+              "id": "CMT-01",
+              "text": "Mod+Shift+M opens comment composer, Enter submits and Shift+Enter keeps newline"
+            }
+          ],
+          "title": "L2: comment and discussion black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-09",
+              "text": "Is the same after a reload, also next to text that reads the same"
+            },
+            {
+              "id": "CMT-06",
+              "text": "Is what is left when the first of its blocks goes"
+            },
+            {
+              "id": "CMT-05",
+              "text": "Leaves out what somebody types around it or into it"
+            },
+            {
+              "id": "CMT-07",
+              "text": "Moves with its block, through undo and redo, and is in no other editor"
+            }
+          ],
+          "title": "The text of a comment"
+        }
+      ]
+    },
+    "database": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DB-09",
+              "text": "%s goes from %s to %s"
+            },
+            {
+              "id": "DB-09",
+              "text": "%s on %s gives %s"
+            }
+          ],
+          "title": "A key in the grid"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-07",
+              "text": "Reads the days and the numbers of a spreadsheet, and leaves out what is neither"
+            }
+          ],
+          "title": "A paste"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-06",
+              "text": "Give a new row what it needs to show, and nothing where they disagree"
+            }
+          ],
+          "title": "The filters of a view"
+        },
+        {
+          "items": [
+            {
+              "id": "DB-07",
+              "text": "Neutralizes CWE-1236/DDE across Unicode bidi/controls/newlines and enforces strict recursive-descent formula allowlist"
+            }
+          ],
+          "title": "XML & formula/DDE safety"
+        }
+      ]
+    },
+    "details": {
+      "count": 9,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "BLK-01",
+              "text": "Callout supports split, unwrap, and lock/schema constraints"
+            },
+            {
+              "id": "BLK-06",
+              "text": "DateInsert inserts a date chip at a Point and allows following text"
+            },
+            {
+              "id": "BLK-09",
+              "text": "Math block equation is inert in read-only mode and Backspace after equation selects it"
+            },
+            {
+              "id": "BLK-12",
+              "text": "MentionInsert inserts atomic inline mention with clean follow-up typing and atomic Backspace"
+            }
+          ],
+          "title": "Blocks and voids behavioral contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-15",
+              "text": "Parses [display text](mention:id) format"
+            }
+          ],
+          "title": "MarkdownParse - mention link format"
+        },
+        {
+          "items": [
+            {
+              "id": "BLK-02",
+              "text": "Callout icon picker and date chip popover open and dismiss cleanly on Escape"
+            },
+            {
+              "id": "BLK-04",
+              "text": "Handles Enter on closed/open summary, trailing empty body exit, and Backspace at summary start"
+            },
+            {
+              "id": "BLK-03",
+              "text": "Playground collapsed details expands to reveal body and collapses cleanly"
+            },
+            {
+              "id": "BLK-05",
+              "text": "Unwraps Details lifting children and restores Details with 1-step undo"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "dnd": {
+      "count": 12,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DND-02",
+              "text": "Creates a column group with 1-step undo"
+            },
+            {
+              "id": "DND-03",
+              "text": "Moves blocks within one editor, isolates bystander editors, and keeps comments/inline voids attached across move and undo"
+            },
+            {
+              "id": "DND-05",
+              "text": "Refuses external drops in read-only views and respects transferFacet refusal"
+            }
+          ],
+          "title": "DndPlugin (react)"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-03",
+              "text": "A drop into another editor copies and undoes only there"
+            },
+            {
+              "id": "DND-06",
+              "text": "Block handle menu opens, runs duplicate, and Escape returns focus to editor"
+            },
+            {
+              "id": "DND-03",
+              "text": "Both split panes offer handles regardless of caret focus"
+            },
+            {
+              "id": "DND-12",
+              "text": "Column demo renders multi-column layout and accepts column actions cleanly"
+            },
+            {
+              "id": "DND-13",
+              "text": "Keyboard block move reorders blocks, undoes in one step, and preserves focus"
+            },
+            {
+              "id": "DND-08",
+              "text": "Right-click block context menu and bottom-padding click preserve selection and focus"
+            },
+            {
+              "id": "DND-06",
+              "text": "The block menu shortcut reveals its offscreen anchor"
+            },
+            {
+              "id": "DND-10",
+              "text": "The gutter leaves the task checkbox clickable"
+            }
+          ],
+          "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-01",
+              "text": "Features/dnd block selection, actions, insert below, and drag/drop move work without selection-writes"
+            }
+          ],
+          "title": "Wave 2C-1 zero-bridge native runtime verification"
+        }
+      ]
+    },
+    "docx": {
+      "count": 6,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "DOCX-07",
+              "text": "Rejects CRC corruption and encrypted entry flags"
+            }
+          ],
+          "title": "Bounded DOCX package reader"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-06",
+              "text": "Leaves creator, lastModifiedBy, and keywords empty in docProps/core.xml when metadata is unset"
+            }
+          ],
+          "title": "ExportDocx (Wave 2A native)"
+        },
+        {
+          "items": [
+            {
+              "id": "DOCX-05",
+              "text": "Imports run text intact when unsupported run/paragraph formats are encountered and emits loss diagnostics"
+            },
+            {
+              "id": "DOCX-03",
+              "text": "Imports Word underline, red text, yellow highlight/shading, superscript, subscript, alignments, and Quote style"
+            },
+            {
+              "id": "DOCX-02",
+              "text": "Round-trips 2-paragraph blockquote, heading with bold word, table with header and link, and numbered list split by a table"
+            },
+            {
+              "id": "DOCX-01",
+              "text": "Round-trips centered paragraph with marks, colors, inline code, and kbd"
+            }
+          ],
+          "title": "ImportDocx (Wave 2A native + W6 Pass 1 bug-fix invariants)"
+        }
+      ]
+    },
+    "field": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FLD-02",
+              "text": "Copy/paste of paired conditional fields mints fresh IDs and rebinds conditions across undo/redo"
+            },
+            {
+              "id": "FLD-03",
+              "text": "Deleting a field with Backspace removes it atomically, warns dependents, and undo restores original ID"
+            },
+            {
+              "id": "FLD-08",
+              "text": "Role fill updates field value cleanly and undo/redo restores answer without losing author body text"
+            }
+          ],
+          "title": "Field contracts"
+        }
+      ]
+    },
+    "find": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FND-05",
+              "text": "Non-printing characters decorate spaces/pilcrows without mutating model or leaking into copied text"
+            },
+            {
+              "id": "FND-02",
+              "text": "Replace updates only active match and Replace all updates all matches in 1 undoable step"
+            }
+          ],
+          "title": "Find and NonPrinting contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-04",
+              "text": "Lint and guardrails routes render diagnostics cleanly and keep editor interactive"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "footnote": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FTN-07",
+              "text": "Backspace immediately after a footnote reference deletes it atomically and undo restores it"
+            },
+            {
+              "id": "FTN-08",
+              "text": "Pasting GitHub-rendered Markdown footnote places reference inline and definition in end matter"
+            },
+            {
+              "id": "FTN-05",
+              "text": "Read-only footnote navigation resolves definition and multi-cited references without mutating document"
+            }
+          ],
+          "title": "Footnote contracts"
+        }
+      ]
+    },
+    "format-painter": {
+      "count": 7,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "FPT-13",
+              "text": "Painting a whole heading onto a whole bulleted list item preserves list type and depth"
+            },
+            {
+              "id": "FPT-08",
+              "text": "Painting from a link copies marks without turning target into a link, and painting onto a link preserves its URL"
+            },
+            {
+              "id": "FPT-06",
+              "text": "Paints a whole centered paragraph onto a whole left-aligned block"
+            },
+            {
+              "id": "FPT-05",
+              "text": "Paints a whole heading onto a whole paragraph and reverts in 1 undo step"
+            },
+            {
+              "id": "FPT-07",
+              "text": "Paints one word of a heading onto one word of a paragraph keeping paragraph type"
+            },
+            {
+              "id": "FPT-15",
+              "text": "Read-only editor refuses arming and pasting formatting"
+            }
+          ],
+          "title": "FormatPainter contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "FPT-11",
+              "text": "Format painter arms on first click and disarms cleanly on second click without painting"
+            }
+          ],
+          "title": "L2: lists, autoformat, indent, and subscript black-box journeys"
+        }
+      ]
+    },
+    "hidden-content-blocks": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "HCB-01",
+              "text": "Hidden details keep surrounding text stable across toggles, copy canonical content, and reveal on target navigation"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "indent": {
+      "count": 6,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "IND-09",
+              "text": "Backspace at start of a nested list item outdents item and its nested child"
+            },
+            {
+              "id": "IND-05",
+              "text": "Backspace at start of first indented paragraph clears indent then no-ops"
+            },
+            {
+              "id": "IND-06",
+              "text": "Backspace at start of indented paragraph below an empty paragraph removes indent and keeps empty paragraph"
+            },
+            {
+              "id": "IND-02",
+              "text": "Backspace at start of indented paragraph outdents level by level then joins, and undo restores cleanly"
+            },
+            {
+              "id": "IND-07",
+              "text": "Backspace on leading selection or after offset 0 deletes characters and preserves indent"
+            },
+            {
+              "id": "IND-01",
+              "text": "Tab adds one indent level and Shift+Tab removes it keeping caret in place"
+            }
+          ],
+          "title": "Indent contracts"
+        }
+      ]
+    },
+    "ink": {
+      "count": 5,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "INK-06",
+              "text": "Ink in suggesting mode creates no text suggestion cards; deleting a marked block removes its ink in 1 undo step"
+            },
+            {
+              "id": "INK-01",
+              "text": "Mounts InkPlugin, sketches text and margin marks, and erases in 1 undo step without moving caret"
+            },
+            {
+              "id": "INK-03",
+              "text": "Preserves marks across block insertion above, reload, multi-author identity, and SVG print export"
+            },
+            {
+              "id": "INK-10",
+              "text": "Reflows 1D/margin marks across narrow wrap, pins broken 2D marks as drifted, and reanchors mid-stroke edits"
+            }
+          ],
+          "title": "Ink native runtime"
+        },
+        {
+          "items": [
+            {
+              "id": "INK-02",
+              "text": "Mounts InkContent, toggles Draw mode, disables Draw in read-only views, and keeps external UI interactive"
+            }
+          ],
+          "title": "Ink/react native mount"
+        }
+      ]
+    },
+    "list": {
+      "count": 7,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "LST-03",
+              "text": "List docs supports bullet/todo autoformat, Tab nesting, Shift+Tab outdent, and checkbox toggle"
+            }
+          ],
+          "title": "L2: lists, autoformat, indent, and subscript black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "LST-05",
+              "text": "Copy/paste sibling list items keeps peer levels through paste and undo"
+            },
+            {
+              "id": "LST-07",
+              "text": "Enter on empty nested list outdents then unwraps; root Backspace unwraps and lifts nested child"
+            },
+            {
+              "id": "LST-02",
+              "text": "Indent increases nested list depth and decrease outdents nested while leaving root untouched with zero undo step"
+            },
+            {
+              "id": "LST-01",
+              "text": "Inserting a new task item after a checked task item starts unchecked at the same indent"
+            },
+            {
+              "id": "LST-06",
+              "text": "Moving an item into another list joins its numbering and moving away starts independent depth"
+            },
+            {
+              "id": "LST-08",
+              "text": "Ordered list item with explicit listStart keeps listStart on first and subsequent item continues numbering"
+            }
+          ],
+          "title": "List contracts"
+        }
+      ]
+    },
+    "live-markdown": {
+      "count": 12,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "LMD-15",
+              "text": "Backspace right after prefix removes whole prefix in live mode and deletes 1 char in source mode"
+            },
+            {
+              "id": "LMD-09",
+              "text": "Enter continues bullets, ordered ordinals, unchecked tasks, and blockquote depth"
+            },
+            {
+              "id": "LMD-13",
+              "text": "Enter on empty nested list/quote peels 1 level, top-level clears to paragraph, heading splits to paragraph"
+            },
+            {
+              "id": "LMD-06",
+              "text": "Expanded range reveals intersected spans, pointer drag defers reveal until pointerup, and deferred flush runs cleanly"
+            },
+            {
+              "id": "LMD-24",
+              "text": "Fenced code auto-closes, disables list continuation inside fence, and tracks nested quote/list depths"
+            },
+            {
+              "id": "LMD-22",
+              "text": "GFM tables parse aligned cells and Tab/Shift+Tab/Enter navigate, add rows, and skip delimiter"
+            },
+            {
+              "id": "LMD-01",
+              "text": "Hides bold delimiters at rest, reveals at inclusive token edges, and re-hides outside"
+            },
+            {
+              "id": "LMD-27",
+              "text": "Per-editor mode isolation, raw Markdown clipboard copy, and static HTML export in live vs source mode"
+            },
+            {
+              "id": "LMD-04",
+              "text": "Renders and reveals all 9 inline syntaxes (bold/italic/both/code/strike/link/wikilink/highlight/math)"
+            },
+            {
+              "id": "LMD-03",
+              "text": "Scales across 1,000 blocks and decorates only the requested visible window"
+            },
+            {
+              "id": "LMD-16",
+              "text": "Shift+Enter inserts literal soft break without prefix and later Enter continues prefix"
+            },
+            {
+              "id": "LMD-14",
+              "text": "Tab prepends 2 spaces and Shift+Tab strips tab or up to 2 spaces on list/task items"
+            }
+          ],
+          "title": "Live Markdown contracts"
+        }
+      ]
+    },
+    "lock": {
+      "count": 9,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "LCK-08",
+              "text": "Refuses an answer when somebody locked %s meanwhile"
+            },
+            {
+              "id": "LCK-08",
+              "text": "Writes around a locked item and goes on with the same list"
+            },
+            {
+              "id": "LCK-08",
+              "text": "Writes nothing in a locked container, also around a block that has to stay"
+            }
+          ],
+          "title": "A draft over locked blocks"
+        },
+        {
+          "items": [
+            {
+              "id": "LCK-02",
+              "text": "Copying from a locked block and pasting into an unlocked block drops locked flag"
+            },
+            {
+              "id": "LCK-03",
+              "text": "Cutting text inside a locked block is refused leaving locked text intact"
+            },
+            {
+              "id": "LCK-04",
+              "text": "Enter mid-locked-block is refused while Enter at start/end inserts an unlocked sibling paragraph"
+            },
+            {
+              "id": "LCK-06",
+              "text": "ToggleLock updates own lock state, inherited children report locked without own lock, and moving locked block is refused"
+            },
+            {
+              "id": "LCK-01",
+              "text": "Typing, backspace/delete, and range replacement inside a locked block leave document unchanged"
+            }
+          ],
+          "title": "Lock contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "LCK-08",
+              "text": "Puts a placeholder in the place of each locked block"
+            }
+          ],
+          "title": "What a model edits"
+        }
+      ]
+    },
+    "media": {
+      "count": 6,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "MED-06",
+              "text": "Editing a media caption keeps the media block intact"
+            },
+            {
+              "id": "MED-04",
+              "text": "Inserts a file block named after the decoded last path segment"
+            },
+            {
+              "id": "MED-02",
+              "text": "Inserts a video block by URL"
+            },
+            {
+              "id": "MED-03",
+              "text": "Inserts an audio block by URL"
+            },
+            {
+              "id": "MED-01",
+              "text": "Inserts an image block by URL and removes it on Mod+Z undo"
+            },
+            {
+              "id": "MED-05",
+              "text": "Rejects non-URL input without inserting a media block"
+            }
+          ],
+          "title": "Media contracts"
+        }
+      ]
+    },
+    "pagination": {
+      "count": 4,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "PAG-08",
+              "text": "Pageless and Paged keep the editor, the caret, and the next letters"
+            },
+            {
+              "id": "PAG-03",
+              "text": "Pagination demo supports live typing, Enter split, undo reflow, control clicks, and print media cleanly"
+            },
+            {
+              "id": "PAG-01",
+              "text": "Typing in a paragraph leaves all page breaks alone"
+            }
+          ],
+          "title": "L2: pagination, TOC, and footnotes black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "PAG-10",
+              "text": "Serializing a split table across a page break emits zero spacer rows or duplicate headers"
+            }
+          ],
+          "title": "Page breaks on pages and print CSS for #350"
+        }
+      ]
+    },
+    "prompt-editor": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "PRM-09",
+              "text": "Prompt editor grows cleanly across Shift+Enter multiline drafts and keeps Send visible"
+            }
+          ],
+          "title": "L2: AI, Copilot, and Agent black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "PRM-10",
+              "text": "Home starter prompt renders context rail on desktop and context trigger on 390px mobile without overflow"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "read-only": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "RO-05",
+              "text": "Read-only html-export preview stays static, non-editable, and unfocused on click and typing"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "selection": {
+      "count": 1,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "SEL-06",
+              "text": "Right-click block context menu and bottom-padding click preserve selection and focus"
+            }
+          ],
+          "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
+        }
+      ]
+    },
+    "suggestion": {
+      "count": 14,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "SUG-07",
+              "text": "Says what it adds, removes and formats, and where"
+            },
+            {
+              "id": "SUG-01",
+              "text": "Waits next to the document until somebody accepts it"
+            }
+          ],
+          "title": "A suggestion"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-13",
+              "text": "Going back to the document keeps the caret at its text"
+            },
+            {
+              "id": "SUG-02",
+              "text": "Typing goes on in one suggestion, and one place further starts another"
+            },
+            {
+              "id": "SUG-12",
+              "text": "Undo and redo of a suggestion"
+            }
+          ],
+          "title": "An editor with suggestions in its text"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-23",
+              "text": "Suggestion demo records live edits in Suggesting mode and switches Editing/Suggesting/Viewing cleanly"
+            }
+          ],
+          "title": "L2: suggestion and review mode black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-20",
+              "text": "A document comes back with its suggestions"
+            }
+          ],
+          "title": "Saving"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-19",
+              "text": "Accept all and reject all match sequential single-card decisions"
+            },
+            {
+              "id": "SUG-09",
+              "text": "Bolding a word then unbolding own pending bold cancels the pending format change"
+            },
+            {
+              "id": "SUG-22",
+              "text": "Deleting across a pending suggestion in editing mode merges cleanly"
+            },
+            {
+              "id": "SUG-17",
+              "text": "Second author editing, deleting, and backspacing inside first author insertion"
+            },
+            {
+              "id": "SUG-25",
+              "text": "Select-all delete, type, split, accept-all, and subsequent typing never throws"
+            },
+            {
+              "id": "SUG-04",
+              "text": "Single-char backspace, word delete, and start-of-line join record deletions without removing base text"
+            },
+            {
+              "id": "SUG-14",
+              "text": "Typing and splitting at end of a list item proposes insertion and new item"
+            }
+          ],
+          "title": "Suggestion editing contracts"
+        }
+      ]
+    },
+    "tabbable": {
+      "count": 2,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "TAB-04",
+              "text": "Tab and Shift+Tab inside a list item indent and outdent the list instead of stealing focus to void buttons"
+            }
+          ],
+          "title": "TabbablePlugin contracts"
+        },
+        {
+          "items": [
+            {
+              "id": "TAB-01",
+              "text": "Tabbable demo traverses void controls in Tab and Shift+Tab document order"
+            }
+          ],
+          "title": "Verified behavior"
+        }
+      ]
+    },
+    "table": {
+      "count": 3,
+      "groups": [
+        {
+          "items": [
+            {
+              "id": "TBL-11",
+              "text": "Mounts TablePlugin in PlateView and updates cell content without mutating sibling rows"
+            },
+            {
+              "id": "TBL-02",
+              "text": "Tab navigation advances across cells, Shift+Tab steps back, and Tab on the last cell appends a row"
+            },
+            {
+              "id": "TBL-05",
+              "text": "TableResize updates column widths with integer pixels and undoes cleanly"
+            }
+          ],
+          "title": "Table/react native mount"
+        }
+      ]
+    }
+  }
+}

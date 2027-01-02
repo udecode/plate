@@ -1,329 +1,363 @@
 ---
 title: 插件方法
-description: 探索可用于扩展Plate插件的各种方法。
+description: 编写和配置 Plate 插件。
 ---
 
-## 配置方法
+插件作者在插件构造函数中定义独立的字段。应用程序和注册表通过一次终端 `.configure()` 调用来完善描述符，包括在渲染常规节点时的 `component`。
 
-扩展插件时，默认情况下所有属性都会进行深度合并，但有两个例外：数组会被完全替换，而`options`对象会进行浅合并。
+## 方法一览 [#method-map]
 
-### .configure
+| 辅助函数 | 适用场景 | 类型行为 |
+| --- | --- | --- |
+| `definePlugin()` | 通过 `key`、可选的 `options`/`requires`/`conflicts` 以及 `build()` 编写可组合插件。 | 推导插件句柄和默认选项。 |
+| `.configure()` | 为单个使用者覆盖现有字段。 | 终端调用且不扩展类型。 |
 
-`.configure`方法允许你覆盖插件的配置。
+`definePlugin()` 通过 `build()` 管理作者贡献的全部内容：
 
-```ts
-const ConfiguredPlugin = MyPlugin.configure({
-  options: {
-    myOption: 'new value',
-  },
-});
-```
+| 贡献项 | 管理内容 |
+| --- | --- |
+| `provide(pluginStoreFacet, ...)` | 每个编辑器（`initialState`）和每个视图（`initialViewState`）的响应式 store。 |
+| `nodeSchema` / `markSchema` / `propertySchema` / `schemaContribution` | 文档 schema 元素、mark、属性和关联关系。 |
+| `override(Command, ...)` | 可覆盖的命令拦截器（`InsertText`、`InsertBreak`、`Delete`、自定义 `defineCommand`）。 |
+| `keymap(...)`、`provide(inputRuleFacet, ...)` | 键盘快捷键和输入规则（input rules）。 |
+| `provide(lifecycleFacet, ...)`、`provide(correctionFacet, ...)`、`provide(invariantFacet, ...)` | 编辑器生命周期钩子、提交修正（commit corrections）和准入不变量（admission invariants）。 |
+| `htmlRule` / `markdownRule` / `docxRule` / `plainTextRule` | 插件自有的格式解码与编码。 |
 
-你也可以使用函数来访问当前配置：
+## 使用 `definePlugin` 编写插件 [#author-with-defineplugin]
 
-```ts
-const ConfiguredPlugin = MyPlugin.configure(({ getOptions }) => ({
-  options: {
-    ...getOptions(),
-    myOption: `${getOptions().myOption} + extra`,
-  },
-}));
-```
+从 `build({ options })` 返回 facet 提供项、schema 贡献项和命令覆盖项，并在插件旁导出独立的辅助函数：
 
-- 用于修改插件的现有属性
-- 不会向插件添加新属性
-- 最后应用的配置会被编辑器使用
-- 不返回扩展类型，保持原始插件类型
+```tsx title="counter-plugin.tsx" showLineNumbers
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
-### .configurePlugin
+export type CounterPluginState = {
+  value: number;
+};
 
-`.configurePlugin`方法允许你配置嵌套插件的属性：
-
-```ts
-const TablePlugin = createPlatePlugin({
-  key: 'table',
-  plugins: [TableCellPlugin],
-}).configurePlugin(TableCellPlugin, {
-  options: {
-    cellOption: 'modified',
-  },
-});
-```
-
-- 用于配置父插件中的嵌套插件
-- 与`.configure`类似，修改现有属性但不添加新属性
-- 适合在不扩展子插件类型的情况下调整其行为
-
-### .extend
-
-`.extend`方法允许你扩展插件的配置和功能。
-
-```ts
-const ExtendedPlugin = MyPlugin.extend({
-  options: {
-    newOption: 'new value',
-  },
-});
-```
-
-你也可以使用函数来访问当前配置和编辑器：
-
-```ts
-const ExtendedPlugin = MyPlugin.extend(({ editor, plugin }) => ({
-  options: {
-    newOption: 'new value',
-  },
-  handlers: {
-    onKeyDown: () => {
-      // 自定义按键逻辑
-    },
-  },
-}));
-```
-
-- 用于向插件添加新属性或修改现有属性
-- 返回具有扩展类型的新插件实例
-- 支持链式调用，允许多个扩展顺序应用
-
-### .extendPlugin
-
-`.extendPlugin`方法允许你扩展嵌套插件的配置和功能：
-
-```ts
-const TablePlugin = createPlatePlugin({
-  key: 'table',
-  plugins: [TableCellPlugin],
-}).extendPlugin(TableCellPlugin, {
-  options: {
-    newCellOption: 'added',
-  },
-  handlers: {
-    onKeyDown: () => {
-      // 表格单元格的自定义按键逻辑
-    },
-  },
-});
-```
-
-- 用于扩展父插件中的嵌套插件
-- 可以向嵌套插件添加新属性并修改现有属性
-- 返回包含扩展嵌套插件的新父插件实例
-
-### .configure与.extend的区别
-
-虽然这两种方法都可以用于修改插件配置，但存在一些关键差异：
-
-1. 链式调用：`.extend`支持链式调用，而`.configure`不支持
-2. 类型扩展：`.extend`返回具有扩展类型的新插件实例，而`.configure`保持原始类型
-3. 新属性：`.extend`可以向插件配置添加新属性，而`.configure`仅修改现有属性
-
-根据是否需要扩展插件类型和功能（使用`.extend`）或仅修改现有配置（使用`.configure`）来选择适当的方法。
-
-### .extendSelectors
-
-`extendSelectors`方法允许你向插件添加可订阅的选择器：
-
-```ts
-const CounterPlugin = createPlatePlugin({
+export const CounterPlugin = definePlugin({
   key: 'counter',
-  options: {
-    count: 0,
-  },
-}).extendSelectors(({ getOptions }) => ({
-  doubleCount: () => getOptions().count * 2,
-  isEven: () => getOptions().count % 2 === 0,
-}));
-```
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: { value: 0 } satisfies CounterPluginState,
+      key: 'counter',
+    }),
+  ],
+});
 
-然后你可以在组件或其他插件方法中使用这些选择器：
-
-```tsx
-const CounterComponent = () => {
-  const count = usePluginOption(CounterPlugin, 'count');
-  const doubleCount = usePluginOption(CounterPlugin, 'doubleCount');
-  const isEven = usePluginOption(CounterPlugin, 'isEven');
+export function CounterValue() {
+  const value = usePluginStore(CounterPlugin, (state) => state.value);
 
   return (
-    <div>
-      <p>Count: {count}</p>
-      <p>Double Count: {doubleCount}</p>
-      <p>Is Even: {isEven ? 'Yes' : 'No'}</p>
-    </div>
+    <span>
+      {value * 2} / {value % 2 === 0 ? 'even' : 'odd'}
+    </span>
   );
-};
+}
 ```
 
-- 允许你从插件选项创建派生状态或计算值
-- 使用`getOption`读取值
-- 使用`usePluginOption`订阅值，当选项变化时重新计算，仅在结果变化时重新渲染。**这是与`.extendApi`的主要区别**
+在插件旁导出独立的辅助函数，以便调用者只导入所需的函数，并直接在事务内部进行组合：
 
-### .withComponent
+```ts title="counter-helpers.ts" showLineNumbers
+import {
+  type Editor,
+  type Transaction,
+  insertText,
+  getPluginStore,
+} from 'platejs';
 
-`withComponent`方法允许你设置或替换与插件关联的组件。
+export function counterIsEmpty(editor: Editor): boolean {
+  return getPluginStore(editor, CounterPlugin).get('value') === 0;
+}
 
-```ts
-const ParagraphPlugin = createPlatePlugin({
-  key: 'p',
-  node: {
-    isElement: true,
-    type: 'p',
-  },
-}).withComponent(ParagraphElement);
+export function counterInsertLabel(editor: Editor): void {
+  const count = getPluginStore(editor, CounterPlugin).get('value');
+
+  editor.update((tx) => {
+    insertText(tx, `Count: ${count}`);
+  });
+}
+
+export function counterInsertPair(tx: Transaction, count: number): void {
+  insertText(tx, `Count: ${count}`);
+  insertText(tx, `Count: ${count}`);
+}
 ```
 
-## API和转换方法
+直接将 `tx` 传递给独立辅助函数可以在当前活动事务中组合变更，而无需打开嵌套事务。
 
-插件可以定义自己的API方法和转换方法，这些方法将被合并到编辑器的API和转换中。这是通过`extendApi`、`extendEditorApi`、`extendTransforms`和`extendEditorTransforms`方法实现的。
+## 命令 [#commands]
 
-### .extendApi
+直接在插件上声明编辑器行为：schema、命令、修正、读取中间件、状态字段、effect 类型、贡献项、生命周期处理程序、激活和验证。
 
-使用`extendApi`添加插件特定的API方法：
+```ts title="single-line-plugin.ts" showLineNumbers
+import { InsertBreak, definePlugin, override } from 'platejs';
 
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-}).extendApi(() => ({
-  pluginMethod: () => 'plugin method result',
-}));
-
-// 访问插件的API
-editor.api.myPlugin.api.pluginMethod();
-```
-
-### .extendEditorApi
-
-使用`extendEditorApi`添加根级API方法：
-
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-}).extendEditorApi(({ getOptions }) => ({
-  editorMethod: () => getOptions().someOption,
-}));
-
-// 访问插件的API
-editor.api.editorMethod();
-```
-
-### .extendTransforms
-
-使用`extendTransforms`添加插件特定的转换方法：
-
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-}).extendTransforms(() => ({
-  pluginTransform: () => {
-    // 自定义转换逻辑
-  },
-}));
-
-// 访问插件的转换方法
-editor.tf.myPlugin.pluginTransform();
-
-// 注意：`editor.tf`是`editor.transforms`的简写
-editor.transforms.myPlugin.pluginTransform();
-```
-
-### .extendEditorTransforms
-
-使用`extendEditorTransforms`添加根级转换方法：
-
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-}).extendEditorTransforms(({ editor }) => ({
-  editorTransform: () => {
-    // 自定义编辑器转换逻辑
-  },
-}));
-
-// 访问插件的转换方法
-editor.tf.editorTransform();
-```
-
-### .overrideEditor
-
-`overrideEditor`方法专门用于在不改变插件类型的情况下覆盖现有的编辑器方法：
-
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-}).overrideEditor(({ editor, tf: { insertText }, api: { isInline } }) => ({
-  transforms: {
-    insertText(text, options) {
-      // 覆盖insertText行为
-      insertText(text, options);
-    },
-  },
-  api: {
-    isInline(element) {
-      // 覆盖isInline行为
-      return isInline(element);
-    },
-  },
-}));
-```
-
-- 专门用于覆盖现有的编辑器方法
-- 返回包装在`transforms`或`api`对象中的重写方法
-- 不能添加新方法（使用`extendEditorTransforms`或`extendEditorApi`替代）
-- 通过上下文提供对原始方法的访问
-
-### API与转换方法的区别
-
-虽然目前Plate中API和转换方法在核心上没有区别，但它们服务于不同的目的，并为未来的可扩展性而设计：
-
-- **转换方法：**
-  - 存储所有Slate转换和编辑器操作。结构设计为未来可能支持中间件，允许更复杂的转换管道和开发工具。
-  - 通常用于修改编辑器状态的操作，如插入、删除或转换内容。
-  - 示例：`editor.tf.toggleBlock()`、`editor.tf.toggleMark('bold')`
-
-- **API方法：**
-  - 存储所有查询、实用函数和其他不直接修改编辑器状态的方法。
-  - 示例：`editor.api.save()`、`editor.api.debug.log()`
-
-### 链式扩展
-
-你可以链式调用这些方法来创建全面的插件：
-
-```ts
-const MyPlugin = createPlatePlugin({
-  key: 'myPlugin',
-  options: {
-    baseValue: 5,
-  },
-})
-  .extendApi(() => ({
-    pluginMethod: () => 'plugin method',
-  }))
-  .extendEditorApi(({ getOptions }) => ({
-    multiply: (factor: number) => getOptions().baseValue * factor,
-  }))
-  .extendTransforms(() => ({
-    pluginTransform: () => {
-      // 插件特定的转换
-    },
-  }))
-  .extendEditorTransforms(({ editor }) => ({
-    editorTransform: () => {
-      // 编辑器特定的转换
-    },
-  }));
-
-editor.api.myPlugin.api.pluginMethod();
-editor.api.multiply(3);
-editor.tf.myPlugin.pluginTransform();
-editor.tf.editorTransform();
-```
-
-## 将Slate插件转换为Plate插件
-
-要将类型化的Slate插件转换为Plate插件，可以使用`toPlatePlugin`：
-
-```ts
-const CodeBlockPlugin = toPlatePlugin(createSlatePlugin({ key: 'code_block' }), {
-  handlers: {},
-  options: { hotkey: ['mod+opt+8', 'mod+shift+8'] },
+export const SingleLinePlugin = definePlugin({
+  key: 'singleLine',
+  build: () => [override(InsertBreak, () => true)],
 });
 ```
+
+命令覆盖项通过 `tx.state`（例如能力槽的 `tx.state.field(slot)`）读取事务状态，并通过 `next()` 进行委托：
+
+```ts title="trigger-plugin.ts" showLineNumbers
+import {
+  InsertBreak,
+  definePlugin,
+  getPluginStore,
+  override,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
+
+export const TriggerPlugin = definePlugin({
+  key: 'trigger',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { enabled: boolean } => ({ enabled: true }),
+      key: 'trigger',
+    }),
+    override(InsertBreak, ({ next, tx }) => {
+      if (!getPluginStore(tx, TriggerPlugin).get('enabled')) return next();
+      return true;
+    }),
+  ],
+});
+```
+
+对于独立可复用的 Plate 插件，从 `platejs` 导入 `definePlugin`，并通过 `requires` 声明依赖项。
+
+### 命令 Token 与覆盖 [#command-tokens-and-overrides]
+
+当一个操作需要类型化且可覆盖的意图时，使用来自 `platejs` 的 `defineCommand(name, (tx, input) => ...)`。在更新中使用 `tx.run(Command, input)` 执行命令。在插件的 `build()` 数组中使用 `override(Command, ({ input, next, tx }) => ...)` 注册拦截器。调用 `next()`（或 `next(rewrittenInput)`）委托给下一个覆盖项或命令的基础实现，或者直接返回以截获该命令。插件顺序和可选的 `{ precedence }` 决定处理程序的执行顺序；命令 token 会保留输入和返回类型。
+
+### 键盘快捷键与工具栏订阅 [#keyboard-shortcuts-and-toolbar-subscriptions]
+
+在 `build()` 内部使用 `keymap(pluginKey, shortcuts)` 声明快捷键。快捷键在只读模式下默认关闭，除非条目显式声明 `readOnly: true` 用于查看器安全的操作。
+
+```ts title="callout-shortcut-plugin.ts" showLineNumbers
+import {
+  InsertBreak,
+  defineCommand,
+  definePlugin,
+  keymap,
+  override,
+  insertText,
+} from 'platejs';
+
+export const InsertStamp = defineCommand<void>('stamp.insert', (tx) => {
+  insertText(tx, '[STAMP] ');
+  return true;
+});
+
+export const StampPlugin = definePlugin({
+  key: 'stamp',
+  build: () => [
+    override(InsertBreak, ({ next }) => next()),
+    keymap('stamp', {
+      insert: {
+        handler: ({ editor }) => {
+          editor.update((tx) => tx.run(InsertStamp, undefined));
+          return true;
+        },
+        keys: 'mod+shift+k',
+      },
+    }),
+  ],
+});
+```
+
+为自定义插件接入 React 工具栏按钮时，使用 `useEditorSelector(fn, { dependsOn })`（例如 `{ dependsOn: ['selection', 'marks'] }`）限制状态读取范围，从而让无关的编辑跳过工具栏重渲染。请参阅 [React Hooks](/docs/api/react-hooks)。
+
+### 拒绝与预检（Refusals and preflight） [#refusals-and-preflight]
+
+当准入检查以 `EditorRefusalError` 拒绝某次更新时（例如只读模式、schema 准入、锁定的块、字段角色、Suggesting 或同步开启），Plate 会回滚草稿且不发布任何提交。`editor.update(...)` 返回 `undefined` 并通知拒绝监听器，而不是抛出异常。意外错误（如 `TypeError`）不属于拒绝；它们会回滚草稿并重新抛出异常。
+
+当调用者需要区分 `committed`、`unchanged` 和 `refused` 结果而不触发 UI 拒绝监听器时，使用 `updateResult(editor, fn)` 或 `updateResult(editor, meta, fn)`：
+
+```ts title="refusal-handling.ts" showLineNumbers
+import { insertText } from 'platejs';
+
+const outcome = editor.updateResult((tx) => {
+  insertText(tx, 'Updated');
+});
+
+if (outcome.status === 'refused') {
+  console.warn(outcome.code);
+}
+```
+
+在启用控件或打开对话框之前，使用 `editor.can(fn)` 预检可用性。它会在不提交、不修改实时状态且不通知监听器的情况下，通过修正、schema 准入和纯准入检查运行一次隔离的预演（dry run）。`editor.can(fn)` 可以在 `useEditorSelector(...)` 内部工作，仅捕获编辑器拒绝（`EditorRefusalError`、schema 准入和只读拒绝），并重新抛出程序错误。只允许传递纯事务回调。
+
+```ts title="preflight.ts" showLineNumbers
+import { InsertBreak, toggleMark } from 'platejs';
+
+const canBold = editor.can((tx) => {
+  toggleMark(tx, 'bold');
+});
+```
+
+### 目标根节点与建议 [#target-roots-and-suggestions]
+
+命令在活动事务（`tx`）内执行，未传递显式目标时继承调用者的视图或选区根节点。当传递包含其根节点的显式 `at` 位置（例如节点 key、活动节点、或限定根节点的作用域点或范围）时，事务将以该根节点为目标。在[编写的更改](/docs/authored-changes#configure-a-view)和 `SuggestionKit` 下，命令在当前活动视图的坐标系中运行。
+
+```ts title="clear-highlight.ts" showLineNumbers
+import {
+  type Editor,
+  type NodeKey,
+  blockOf,
+  defineCommand,
+  setProps,
+} from 'platejs';
+
+export const clearHighlight = defineCommand<{ at?: NodeKey } | undefined>(
+  'highlight.clear',
+  (tx, input) => {
+    const key = input?.at ?? blockOf(tx)?.key;
+    if (!key) return false;
+    setProps(tx, key, { highlight: null });
+    return true;
+  }
+);
+
+// The caret sits in the `header` root.
+export function clearHeaderAndBody(editor: Editor, bodyBlockKey: NodeKey) {
+  editor.update((tx) => {
+    tx.run(clearHighlight, undefined);
+    tx.run(clearHighlight, { at: bodyBlockKey });
+  });
+}
+```
+
+## 声明特性格式映射 [#declare-feature-format-mappings]
+
+`formatFacet` 辅助函数（`htmlRule`、`markdownRule`、`plainTextRule`、`docxRule`）在 `definePlugin({ key, build })` 内部描述单个插件的 schema 如何映射到语义化 HTML、Markdown、结构化纯文本和 DOCX。
+
+```ts title="strong-plugin.ts" showLineNumbers
+import { definePlugin, htmlRule, markSchema } from 'platejs';
+
+export const StrongPlugin = definePlugin({
+  key: 'strong',
+  build: () => [
+    ...markSchema('strong', { kind: 'boolean' }),
+    ...htmlRule(
+      'strong',
+      {
+        decode: () => true,
+        encode: () => ({ tag: 'strong' }),
+        match: ['strong'],
+      },
+      true
+    ),
+  ],
+});
+```
+
+直接从 `build()` 返回格式规则，与插件的 schema 贡献项并列。完整负载的 MIME 准入和发出属于 `dataTransferFormats`。不要标注映射回调的参数类型。
+
+## 绑定组件 [#bind-a-component]
+
+对于交互式块使用 `nodeView({ type, component })`，对于纯 DOM 规范使用 `domElementSpecFacet`。请参阅[选择渲染层级](/docs/plugin-components#choose-a-rendering-tier)。
+
+在现有描述符上绑定常规组件时，将 `component` 和所有其他使用者覆盖项放在一次终端 `.configure()` 调用中。
+
+```tsx title="plugins.tsx" showLineNumbers
+import { ParagraphPlugin, definePlugin, keymap } from 'platejs';
+
+import { ParagraphElement } from '@/components/editor/paragraph';
+
+export const AppParagraphPlugin = definePlugin({
+  key: 'appParagraph',
+  requires: [ParagraphPlugin.configure({ component: ParagraphElement })],
+  build: () => [
+    keymap(ParagraphPlugin.key, {
+      toggle: { keys: 'mod+alt+digit0' },
+    }),
+  ],
+});
+```
+
+复制的被动组件（如 `ParagraphElement`）会附加 `.domSpec`，因此即便传递给 `.configure({ component })`，实时编辑仍然通过 `.domSpec` 渲染零 Fiber DOM。不要通过渲染器注册表字段分配节点组件。
+
+## 配置现有字段 [#configure-existing-fields]
+
+在应用程序或注册表安装插件的位置使用一次 `.configure()`，以更改作者已声明的字段。
+
+```tsx title="plugins.tsx" showLineNumbers
+import { LinkPlugin } from 'platejs';
+
+export const AppLinkPlugin = LinkPlugin.configure({
+  initialState: {
+    allowedSchemes: ['http', 'https', 'mailto'],
+  },
+});
+```
+
+对象配置采用 Plate 的合并规则：对象深度合并，数组直接替换，`initialState` 浅合并。`.configure()` 不能发布新能力，且必须作为最终调用。
+
+## 配置相关插件 [#configure-related-plugins]
+
+在它自己的描述符上配置必需的依赖项，并将该完整的描述符与拥有者一同放置在应用程序或注册表的插件数组中。
+
+```ts
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
+
+type CellPluginState = {
+  padding: number;
+};
+
+const CellPlugin = definePlugin({
+  key: 'cell',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: {
+        padding: 12,
+      } satisfies CellPluginState,
+      key: 'cell',
+    }),
+  ],
+});
+
+const GridPlugin = definePlugin({
+  key: 'grid',
+  build: () => [],
+});
+
+export const AppGridPlugins = [
+  GridPlugin,
+  CellPlugin.configure({ initialState: { padding: 8 } }),
+];
+```
+
+可选能力是普通的数组条目。从同一编写插件派生的终端配置按数组顺序组合：较早的字段将保留，除非较后的配置定义了相同的字段。无关的插件和分化的编写分支不能共享相同的名称。
+
+## 添加 React 绑定 [#add-react-bindings]
+
+在所属的 React 入口点中使用 `createEditor()`（配合 `nodeView()`、`keymap()` 和 `provide(...)`）为可复用的 headless 插件添加 React 行为。应用程序使用者无需仅仅为了设置组件而引入转换。
+
+```tsx title="script-plugin.tsx" showLineNumbers
+import {
+  ScriptPlugin as CoreScriptPlugin,
+  definePlugin,
+  domLeafSpecFacet,
+  draw,
+  provide,
+} from 'platejs';
+
+export const ScriptPlugin = definePlugin({
+  key: 'scriptReact',
+  requires: [CoreScriptPlugin],
+  build: () => [
+    provide(domLeafSpecFacet, {
+      renderer: (value) =>
+        value === 'sub' || value === 'sup'
+          ? draw({ className: 'script-mark', tag: value })
+          : null,
+      type: 'script',
+    }),
+  ],
+});
+```
+
+核心插件提供 `sub` 和 `sup` 标签。React 扩展添加 CSS 类。静态代码可以直接使用核心插件，无需导入 `platejs/react`。

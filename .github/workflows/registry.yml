@@ -4,21 +4,13 @@ on:
   push:
     branches:
       - main
-      - templates/release-sync-failure
     paths:
       - '.github/actions/**'
-      - '.github/workflows/ci-templates.yml'
       - '.github/workflows/registry.yml'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
       - 'apps/www/package.json'
       - 'apps/www/scripts/**'
       - 'apps/www/src/app/globals.css'
       - 'apps/www/src/registry/**'
-      - 'tooling/scripts/check-templates*'
-      - 'tooling/scripts/prepare-local-template*'
-      - 'tooling/scripts/update-template*'
-      - 'tooling/templates/**'
   pull_request:
     types:
       - opened
@@ -26,36 +18,61 @@ on:
       - reopened
     paths:
       - '.github/actions/**'
-      - '.github/workflows/ci-templates.yml'
       - '.github/workflows/registry.yml'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
       - 'apps/www/package.json'
       - 'apps/www/scripts/**'
       - 'apps/www/src/app/globals.css'
       - 'apps/www/src/registry/**'
-      - 'tooling/scripts/check-templates*'
-      - 'tooling/scripts/prepare-local-template*'
-      - 'tooling/scripts/update-template*'
-      - 'tooling/templates/**'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate-registry:
     name: Validate Registry
-    if: github.event_name == 'pull_request' && github.repository == 'udecode/plate'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci-templates.yml
-    with:
-      regenerate: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event_name == 'pull_request' && github.repository == 'udecode/plate' && github.base_ref != 'next' && (
+        github.event.pull_request.head.repo.full_name != github.repository ||
+        !startsWith(github.event.pull_request.head.ref, 'changeset-release/')
+      )
+
+    concurrency:
+      group: ${{ github.workflow }}-validate-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - name: 📥 Checkout Repo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        name: Install bun
+        with:
+          bun-version: 1.5.0
+
+      - name: 📦 Monorepo install
+        uses: ./.github/actions/pnpm-install
+        with:
+          link-workspace-packages: 'true'
+
+      - name: 🏗 Build Registry
+        run: pnpm --filter www build:registry && pnpm --filter www build:tw
 
   update-registry:
     name: Update Registry
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'push' && github.repository == 'udecode/plate' && !contains(github.event.head_commit.message, '[skip release]') }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    if: ${{ github.event_name == 'push' && github.repository == 'udecode/plate' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]') }}
 
     concurrency:
       group: ${{ github.workflow }}-publish-${{ github.ref }}
@@ -63,19 +80,15 @@ jobs:
 
     steps:
       - name: 📥 Checkout Repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
           token: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
 
       - name: 🔎 Detect pending changesets
         id: changesets
         run: |
-          if [[ "$GITHUB_REF" == 'refs/heads/templates/release-sync-failure' ]]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           pending_changesets="$(find .changeset -maxdepth 1 -type f -name '*.md' ! -name 'README.md' -print)"
 
           if [[ -n "$pending_changesets" ]]; then
@@ -86,17 +99,11 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: ♻️ Setup Node.js
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: ${{ steps.changesets.outputs.present != 'true' }}
         name: Install bun
         with:
-          bun-version: 1.3.9
+          bun-version: 1.5.0
 
       - name: 📦 Monorepo install
         if: ${{ steps.changesets.outputs.present != 'true' }}
@@ -114,44 +121,17 @@ jobs:
         if: ${{ steps.changesets.outputs.present != 'true' }}
         run: pnpm --filter www build:registry && pnpm --filter www build:tw
 
-      - name: 🏗 Build local dev registry
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        run: pnpm --filter www rd
-
-      - name: 🔄 Update templates
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        env:
-          TEMPLATE_SKIP_VERIFY: 'true'
-        run: pnpm templates:update --local
-
-      - name: 🔍 Detect template changes
-        if: ${{ steps.changesets.outputs.present != 'true' }}
-        id: template-changes
-        run: |
-          if [[ -n "$(git status --porcelain --untracked-files=all -- templates)" ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: ✅ Run template CI
-        if: ${{ steps.changesets.outputs.present != 'true' && steps.template-changes.outputs.changed == 'true' }}
-        run: |
-          bash tooling/scripts/check-templates.sh
-
       - name: ⬆️ Push registry updates
         if: ${{ steps.changesets.outputs.present != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
         run: |
-          if [[ "$GITHUB_REF" == 'refs/heads/templates/release-sync-failure' ]]; then
-            git add templates
-          else
-            git add .
-          fi
+          git add -- apps/www/public/tailwind.css
 
           if git diff --cached --quiet; then
             echo "No registry changes to publish."
             exit 0
           fi
 
-          git commit -m "chore: sync registry and templates [skip release]"
-          git push origin "HEAD:$GITHUB_REF_NAME"
+          git commit -m "chore: sync registry tailwind.css [skip release]"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main

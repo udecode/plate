@@ -1,222 +1,200 @@
 ---
 title: 讨论
+description: 在浮动讨论（Floating Discussion）中审阅每个块的评论和建议。
 docs:
-  - route: /docs/components/block-discussion
-    title: 块讨论
+  - route: /docs/comment
+    title: 评论
+  - route: /docs/suggestion
+    title: 建议
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="discussion-demo" caption="Click a block discussion indicator to inspect and resolve comments and suggestions together in one popover." />
 
-<PackageInfo>
+Discussion 是一套复制到项目中的 UI 组件，用于在同一个锚定弹出层（anchored popover）中打开某个块的评论与作者修改（authored changes）。Authored 提供可复用的变更状态与激活逻辑。Comments 保持可选，并独立管理自身的线程记录。
 
-## 功能特点
+## 权责划分 [#ownership]
 
-- **用户管理**: 存储和管理带有头像和名称的用户数据
-- **讨论线程**: 管理带有评论的讨论数据结构
-- **当前用户跟踪**: 跟踪当前活跃用户以进行协作
-- **数据存储**: 用于存储协作状态的纯 UI 插件
-- **选择器 API**: 通过插件选择器轻松访问用户数据
+| 所有者 | 职责 |
+| --- | --- |
+| `platejs/authored` 与 `platejs/authored/react` | 在文档中存储建议编辑及其标识，发出语义变更属性，将变更分组为审阅卡片，对变更做出裁决，并提供精确视图激活与卡片 Hook |
+| `platejs/comments` 与 `platejs/comments/react` | 管理评论记录、引用校验锚点、操作、修饰（decoration）、激活、变更目标附件解析、`useActiveCommentIds`、`usePendingComment`、`useCommentThread`、`useOpenCommentThreadIds` 以及 `useCommentThreadIndex` |
+| 复制的 `user-directory` 项 | 提供 `UserDirectoryProvider`、`useUser` 和 `useUserDirectory` 用于获取作者姓名与头像 |
+| 复制的 `suggestion` 项 | 配置 `AuthoredReactPlugin` 的内容属性并组合 `SuggestionKit` |
+| 复制的 `discussion` 项 | 将作者变更与可选评论线程关联，然后渲染块触发器、卡片和浮动讨论（Floating Discussion） |
 
-</PackageInfo>
+应用程序将评论保存在 `CommentStore` 中（由其决定读写权限），或者随每个文档修订版本一起保存，并通过 `UserDirectoryProvider` 提供作者资料。审阅标记保留在文档节点上，审阅记录则保存在文档信封中。评论线程包含语义目标；当前位置来自 `attachment(id)`，并可引用稳定的作者变更 ID 及其成员形态。
 
-## Kit 使用
-
-<Steps>
-
-### 安装
-
-添加讨论功能最快的方法是使用 `DiscussionKit`,它包含预配置的 `discussionPlugin` 及其 [Plate UI](/docs/installation/plate-ui) 组件。
-
-<ComponentSource name="discussion-kit" />
-
-- [`BlockDiscussion`](/docs/components/block-discussion): 在节点上方渲染讨论 UI
-
-### 添加 Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { DiscussionKit } from '@/components/editor/plugins/discussion-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    ...DiscussionKit,
-  ],
-});
-```
-
-</Steps>
-
-## 手动使用
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
+
+安装组合视图与评论工具栏操作。registry 命令会复制其所需的 Comment 和 Suggestion UI 依赖项。
 
 ```bash
-npm install @platejs/comment @platejs/suggestion
+npx shadcn@latest add @plate/discussion @plate/comment-toolbar-button
 ```
 
-### 创建插件
+`DiscussionKit` 会安装 Comments 及完整的审阅界面。在审阅作者变更的编辑器中添加 `SuggestionKit`。
 
-```tsx
-import { createPlatePlugin } from 'platejs/react';
-import { BlockDiscussion } from '@/components/ui/block-discussion';
+### 添加 kit [#add-kit]
 
-export interface TDiscussion {
-  id: string;
-  comments: TComment[];
-  createdAt: Date;
-  isResolved: boolean;
+将数据表中的线程行以及与文档修订版本一同保存的锚点传递给 `CommentsPlugin`。`EditorKit` 包含了复制的 `SuggestionKit`；更小体量的 kit 也可以显式安装它。
+
+```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
+'use client';
+
+import type { DocumentJSON } from 'platejs';
+import type { CommentAnchors, CommentThread } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AllCommentsButton } from '@/components/editor/comment-toolbar-button';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { EditorKit } from '@/components/editor/plugins';
+import { Toolbar } from '@/components/editor/toolbar';
+import {
+  UserDirectoryProvider,
+  type UserProfile,
+} from '@/components/editor/user-directory';
+
+export function DiscussionEditor({
+  initialValue,
+  anchors,
+  threads,
+  users,
+  userId,
+}: {
+  initialValue: DocumentJSON;
+  anchors: CommentAnchors;
+  threads: readonly CommentThread[];
+  users: Record<string, UserProfile>;
   userId: string;
-  documentContent?: string;
+}) {
+  const editor = useCreateEditor({
+    plugins: [
+      ...EditorKit,
+      ...DiscussionKit,
+      CommentsPlugin.configure({
+        initialComments: { anchors, threads },
+      }),
+    ],
+    initialValue,
+    userId,
+  });
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Toolbar>
+            <AllCommentsButton />
+          </Toolbar>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
 }
-
-const usersData = {
-  alice: {
-    id: 'alice',
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=alice6',
-    name: 'Alice',
-  },
-  bob: {
-    id: 'bob', 
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=bob4',
-    name: 'Bob',
-  },
-};
-
-export const discussionPlugin = createPlatePlugin({
-  key: 'discussion',
-  options: {
-    currentUserId: 'alice',
-    discussions: [],
-    users: usersData,
-  },
-})
-  .configure({
-    render: { aboveNodes: BlockDiscussion },
-  })
-  .extendSelectors(({ getOption }) => ({
-    currentUser: () => getOption('users')[getOption('currentUserId')],
-    user: (id: string) => getOption('users')[id],
-  }));
 ```
 
-- `options.currentUserId`: 当前活跃用户的 ID
-- `options.discussions`: 讨论数据结构数组
-- `options.users`: 将用户 ID 映射到用户数据的对象
-- `render.aboveNodes`: 在节点上方渲染 [`BlockDiscussion`](/docs/components/block-discussion) 用于讨论 UI
-- `selectors.currentUser`: 获取当前用户数据
-- `selectors.user`: 通过 ID 获取用户数据
-
-### 添加插件
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    discussionPlugin,
-  ],
-});
-```
+若需更精简的编辑器组合，可直接配置来自 `platejs/authored/react` 的 `AuthoredReactPlugin`，或使用带有默认样式的 `SuggestionKit`。`DiscussionSlots` 从包的 Hook 中读取建议状态；它不需要 registry 本地的语义插件。
 
 </Steps>
 
-## 插件
+## 审阅模型 [#review-model]
 
-### `discussionPlugin`
+Discussion 按块对未解决的记录进行分组，并按时间先后对每个块内的记录进行排序：
 
-用于管理包括用户和讨论数据在内的协作状态的纯 UI 插件。
+- 根评论线程显示为评论卡片；
+- 待处理的作者变更显示在带有接受（Accept）和拒绝（Reject）操作的审阅卡片中；
+- 目标为某项变更的线程显示在包含该变更的审阅卡片内；
+- 解决某个线程会移除其评论修饰；
+- 接受或拒绝某张卡片会隐藏该卡片及其所有回复；
+- 文档撤销操作会还原接受或拒绝的裁决，且绝不会改变对话内容。
 
-<API name="discussionPlugin">
-<APIOptions>
-  <APIItem name="currentUserId" type="string">
-    协作会话中当前活跃用户的 ID。
-  </APIItem>
-  <APIItem name="discussions" type="TDiscussion[]">
-    包含评论和元数据的讨论对象数组。
-  </APIItem>
-  <APIItem name="users" type="Record<string, UserData>">
-    将用户 ID 映射到包括名称和头像在内的用户信息的对象。
-  </APIItem>
-</APIOptions>
-</API>
+`useAuthoredChanges({ at: blockKey })` 提供每个块的审阅卡片。在预览模式下，它们是该块所展示内容的卡片，如[建议](/docs/suggestion)中所述。卡片的主体通过 `read.groupDetails(card.id, { limit })` 读取其所展示的变更和组成部分，在每次文档变更后重新读取它们，并将各个部分转换为行。Discussion 在复制的 registry 代码中派生出日期、标签、范围和卡片文本，然后关联来自 Comments 的以变更为目标的线程。
 
-## 选择器
+审阅卡片用于裁决其展示的内容：
 
-### `currentUser`
+```tsx
+import {
+  type AuthoredChange,
+  authoredAccept,
+} from 'platejs/authored';
 
-获取当前用户数据。
+export function acceptReviewCard(card: AuthoredChange) {
+  return authoredAccept(editor, card);
+}
+```
 
-<API name="currentUser">
-<APIReturns type="UserData">
-  当前用户的数据,包括 id、name 和 avatarUrl。
-</APIReturns>
-</API>
+使用 `action: 'reject'` 来拒绝卡片。对于 `stale` 或 `blocked` 的结果，请保持卡片打开，以便审阅者可以重新阅读，或与 `result.with` 中列出的相关变更一起做出裁决。
 
-### `user`
+## 浮动讨论 (Floating Discussion) [#floating-discussion]
 
-通过 ID 获取用户数据。
+块触发器会打开当前附加到该块的所有未解决评论和待处理建议。点击内联评论文本可打开该位置的记录。点击作者变更标记可在已挂载的建议视图中激活其卡片。这些实时入口点会打开相同的已复制代码弹出层和卡片。在宽屏桌面布局上，创建评论会锚定在右侧页边距中，并在提交到活跃线程卡片时保持挂载在该页边距中。
 
-<API name="user">
-<APIParameters>
-  <APIItem name="id" type="string">
-    要查找的用户 ID。
-  </APIItem>
-</APIParameters>
-<APIReturns type="UserData | undefined">
-  如果找到则返回用户数据,否则返回 undefined。
-</APIReturns>
-</API>
+当弹出层所指向的文本滚动出编辑器的可见区域时，弹出层保持打开但处于隐藏状态，点击操作将穿透到其下方的文本。一旦该文本重新滚入视野，弹出层会再次显示。当焦点位于弹出层内的字段、按钮或菜单上时，以及弹出层内部按住指针期间，弹出层均保持显示，因此点击其发送按钮仍能正常发送。当新评论正在等待其输入框获取焦点时，弹出层同样保持显示。如果文档内部的滚动区域（如宽表格或代码块）将文本滚出视野，弹出层仍保持显示。复制的 `useVisibleAnchor` Hook 配合 `useEditableClip` 实现了这一功能。
 
-## 类型
+当评论范围重叠时，点击重叠文本会按源顺序打开该位置的所有线程。选中的分组在经历编辑和源重排后依然保持，直到另一次激活或线程移除将其更改。点击未标记的编辑器内容会清除当前活跃的审阅状态。在 Safari 中使用输入法（如微信输入法）时，轻点操作没有独立的点击事件，因此其按压操作会代为打开或清除记录。当指针下的评论或变更与拖拽起始处的项不同，或者指针离开编辑器时，拖拽操作会清除当前活跃的审阅状态。
 
-### `TDiscussion`
+当 `commentsAttachment(editor, id)` 返回除 `attached` 之外的任何状态时，Discussion 会移除其内联修饰和块计数。它不会记住之前的块，也不会将线程移动到附近的文本。**所有评论**（All comments）使得对话和原始摘录能够独立于块位置继续被访问。撤销操作可以恢复文本及其高亮显示，而无需回滚对话记录。
 
-包含评论和元数据的讨论数据结构。
+已解决的对话也会从浮动讨论中退出，并可通过**所有评论**中的**已解决**（Resolved）筛选器继续访问。该对话框归属于 `comment-toolbar-button`；它仅与 Comments 协同工作，并且只有在当前编辑器视图中安装了 Authored 时，才会定位作者变更目标。
 
-<API name="TDiscussion">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    讨论的唯一标识符。
-  </APIItem>
-  <APIItem name="comments" type="TComment[]">
-    讨论线程中的评论数组。
-  </APIItem>
-  <APIItem name="createdAt" type="Date">
-    讨论创建的时间。
-  </APIItem>
-  <APIItem name="isResolved" type="boolean">
-    讨论是否已解决。
-  </APIItem>
-  <APIItem name="userId" type="string">
-    创建讨论的用户 ID。
-  </APIItem>
-  <APIItem name="documentContent" type="string" optional>
-    与此讨论相关的文档内容。
-  </APIItem>
-</APIAttributes>
-</API>
+## 变更评论 [#change-comments]
 
-### `UserData`
+以作者变更 ID 为目标来附加对话：
 
-用于协作的用户信息结构。
+```tsx
+import {
+  type CommentBodyValue,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
 
-<API name="UserData">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    用户的唯一标识符。
-  </APIItem>
-  <APIItem name="name" type="string">
-    用户的显示名称。
-  </APIItem>
-  <APIItem name="avatarUrl" type="string">
-    用户头像图片的 URL。
-  </APIItem>
-  <APIItem name="hue" type="number" optional>
-    用于用户识别的可选颜色色调。
-  </APIItem>
-</APIAttributes>
-</API>
+export async function createChangeComment(
+  body: CommentBodyValue,
+  changeId: string
+) {
+  const result = await commentsCreateThread(editor, {
+    body,
+    excerpt: 'insert suggestion',
+    target: { id: changeId, type: 'change' },
+  });
+
+  if (result.status === 'applied') {
+    commentsSetActive(editor, [result.value]);
+  }
+}
+```
+
+发生未应用的结果或抛出错误时应保留输入内容。回复直接复用该变更的位置，而无需分配评论锚点。当变更不再处于待处理状态时，评论记录仍会保留其正文和解决状态。如果撤销操作或文档更新恢复了该变更 ID，其未解决的回复会再次出现。
+
+## 不使用 Comments [#without-comments]
+
+`AuthoredReactPlugin` 不依赖于 Comments。在不安装 `CommentsPlugin` 或 `DiscussionKit` 的情况下，编辑器可以通过 `AuthoredPlugin` 的 `api.setView` 在编辑与建议模式之间切换，并使用语义修饰、活跃卡片状态（`useActiveAuthored`）以及 `useAuthoredChanges(query?)`。
+
+仅在产品需要卡片、回复、作者、日期或弹出层时才添加 Discussion。这些展示层以及线程关联的逻辑保留在复制的 registry 代码中。
+
+## 只读与静态渲染 [#read-only-and-static-rendering]
+
+为每个新建的编辑器传入一个 `initialComments`，其锚点已随文档内容一同保存。对于只读 React 编辑器使用 `CommentsPlugin`，对于 `EditorStatic` 则使用带有复制静态评论样式的 `CommentsPlugin`。每个编辑器各自绑定自身的附件和建议视图状态；本地撤销栈初始为空。
+
+将 `commentsAnchors(editor)` 与 `valueOf(editor)` 及 `commentsGetThreads(editor)` 一同保存在同一修订版本下，或者为 Comments 提供一个 `store`。通过 `commentsSubscribeThreads` 观察对话数据，并通过 `commentsSubscribeAttachments` 观察位置变化。关于加载、保存、加载异常、自动保存、服务端处理、历史目标关联以及异步等待操作，请参阅[评论](/docs/comment#save-and-load)；关于各种模式和作者裁决，请参阅[建议](/docs/suggestion)。
+
+## API 参考 [#api-reference]
+
+### `DiscussionKit`
+
+在编辑器插件列表中安装此复制代码 kit。它包含 `CommentKit` 以及完整的 `DiscussionSlots` 组合。审阅作者变更的编辑器还需安装 `SuggestionKit` 或配置好的 `AuthoredReactPlugin`。
+
+### `DiscussionSlots`
+
+若需自定义组合，可将 `DiscussionSlots` 的每个条目与 `CommentsPlugin` 一起挂载，使用 `slotView('wrapRoot', DiscussionSlots.wrapRoot)` 和 `slotView('afterEditable', DiscussionSlots.afterEditable)`。它统一管理共享的讨论索引、块触发器、审阅卡片以及浮动讨论。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了 [`@plate-pro/collab-do`](/docs/pro/slices/collab-do)，用于宽屏页边距评论与作者建议列（`expanded`、`minimal` 和 `hidden` 紧凑度模式，Paged 与 Pageless 缩放几何结构，以及实时 `platejs/sync` 房间中的评论），以及 `Plate Space` 和 `Paper` 旗舰模板。Plate Business 增加了由 `plate verify` CI 校验的 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`policy.comments` 引用内容脱敏、仅内部可见性隔离、防止 `actorId` 伪造以及哈希链 WORM 评论审计）。详见[价格方案](/pricing)。

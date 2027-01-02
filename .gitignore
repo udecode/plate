@@ -1,10 +1,10 @@
 # See https://help.github.com/ignore-files/ for more about ignoring files.
+**/.registry-build
+**/test-results
 
 # Allow claude to read these files
-apps/www/src/app/api/ai
 apps/www/public/rd
 **/*.tsbuildinfo
-templates/my-app
 .cursor/local
 .bun
 **/screenshots
@@ -16,11 +16,27 @@ templates/my-app
 .netrc
 
 # Generated files
+/docs/plans/artifacts/**
+/docs/plans/topics/media/*.mp3
+/docs/plans/topics/media/.local/
+/docs/editor-issue-harvester/lexical/full/classified-issues.json
+/docs/editor-issue-harvester/lexical/full/classified-issues.tsv
+/docs/editor-issue-harvester/lexical/full/issue-closure-ledger.tsv
+/docs/editor-issue-harvester/prosemirror/full/classified-issues.json
+/docs/editor-issue-harvester/prosemirror/full/classified-issues.tsv
+/docs/editor-issue-harvester/prosemirror/full/issue-closure-ledger.tsv
+/.audit/
+# udecode/plate-private's git directory, a folder in a clone and a file in a
+# worktree; .gitprivate lists the files it tracks.
+/.git-private
+# Skiller writes these on every install. A clone without .gitprivate, such as
+# the release job's, would commit them; udecode/plate-private tracks them.
+/.mcp.json
+/.codex/config.toml
 .history
 apps/www/next-env.d.ts
-node_modules/
-report.*
-*.tsv
+**/out/
+node_modules
 
 # Dependency directories
 jspm_packages/
@@ -29,8 +45,9 @@ jspm_packages/
 
 # compiled output
 /dist
-/tmp
-/tmp*
+**/tmp/
+**/tmp-cli-*/
+**/tmp-migration-run-*/
 /out-tsc
 **/build
 
@@ -95,17 +112,20 @@ pnpm-error.log*
 # Output of 'npm pack'
 *.tgz
 
-# dotenv environment variables file
+# dotenv and Cloudflare Worker secrets
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
+.npmrc
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+**/.wrangler/
 
 # next.js build output
-.next
-/apps/www/.next-*/
-/apps/www/.source-async/
+**/.next*
 
 # System Files
 .DS_Store
@@ -117,21 +137,26 @@ Thumbs.db
 # misc
 .sass-cache
 connect.lock
+/apps/browser-harness/.editor-browser-clipboard.lock
 
 #storybook
 storybook-static/
 
 # Local
-packages/plate/docs/
+**/.tmp/
+packages/platejs/docs/
 # Local Netlify folder
 .netlify
 /test-results/
-/playwright-report/
+**/playwright-report/
+**/blob-report/
 /playwright/.cache/
 .turbo
 .vercel
+# Swift Package Manager cache from running tooling/ime/macos-ime.swift
+/.build/
 
-*.local*
+*.local
 
 .omx/
 
@@ -139,9 +164,77 @@ packages/plate/docs/
 /autoresearch.*
 /autoresearch.research/
 
-# Local workflow evidence and durable decision records
-/docs/plans/artifacts/
-!docs/plans/*.decisions.tsv
+.claude/*.local.md
+.agents/*.local.json
 
-# Runtime npm auth file written by release automation
-.npmrc
+# Materialized on demand in monorepo worktrees from business/src/registry/*;
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/server/plate-security/security-kernel/
+/private-apps/*/src/server/plate-security/agent-security/
+/private-apps/*/src/server/plate-security/records-security/
+/private-apps/*/apps/web/src/server/plate-security/security-kernel/
+/private-apps/*/apps/web/src/server/plate-security/agent-security/
+/private-apps/*/apps/web/src/server/plate-security/records-security/
+
+# Materialized on demand in monorepo worktrees from api/pro/registry/doc-share;
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/lib/doc-share/doc-share-access-routes.ts
+/private-apps/*/src/lib/doc-share/doc-share-content-routes.ts
+/private-apps/*/src/lib/doc-share/doc-share-d1-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-memory-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-room-token.ts
+/private-apps/*/src/lib/doc-share/doc-share-store-types.ts
+/private-apps/*/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-worker-types.ts
+/private-apps/*/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/src/lib/doc-share/worker-http.ts
+/private-apps/*/src/lib/doc-share/README.md
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-access-routes.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-content-routes.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-d1-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-memory-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-room-token.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-store-types.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-worker-types.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/apps/web/src/lib/doc-share/worker-http.ts
+/private-apps/*/apps/web/src/lib/doc-share/README.md
+/private-apps/*/packages/client-runtime/src/mobile-sync/
+
+# Materialized on demand in monorepo worktrees from api/pro/registry/{agent-runtime,agent-starter,collab-do,deep-research,live-blocks,mcp-apps};
+# standalone buyer mirrors (plate-plus/agent) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/lib/agent-runtime/
+/private-apps/*/src/lib/agent-starter/
+/private-apps/*/src/lib/deep-research/
+/private-apps/*/src/lib/live-blocks/
+/private-apps/*/tests/e2e/live-blocks.spec.ts
+/private-apps/*/src/lib/mcp-apps/
+/private-apps/*/src/lib/sync/agent-room-mcp.ts
+/private-apps/*/src/lib/sync/blind-relay-room.ts
+/private-apps/*/src/lib/sync/comment-sync-bridge.ts
+/private-apps/*/src/lib/sync/document-room.ts
+/private-apps/*/src/lib/sync/ink-loop-worker.ts
+/private-apps/*/src/lib/sync/ink-review-agent.ts
+/private-apps/*/src/lib/sync/room-token.ts
+/private-apps/*/src/lib/sync/worker-http.ts
+/private-apps/*/src/lib/sync/workspace-shape-worker.ts
+/private-apps/*/src/lib/sync/README.md
+
+# Materialized on demand in monorepo worktrees from private-apps/shared/edge-guard;
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/server/edge-guard/
+/private-apps/*/apps/web/src/server/edge-guard/
+
+# Materialized on demand in monorepo worktrees from apps/www/src/registry and each
+# template's src/registry-overrides; standalone buyer mirrors commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/registry/components/editor/
+/private-apps/*/src/registry/examples/
+/private-apps/*/src/registry/hooks/
+/private-apps/*/src/registry/lib/
+/private-apps/*/.plate-ui-sync/
+/private-apps/*/apps/web/src/registry/components/editor/
+/private-apps/*/apps/web/src/registry/examples/
+/private-apps/*/apps/web/src/registry/hooks/
+/private-apps/*/apps/web/src/registry/lib/
+/private-apps/*/apps/web/.plate-ui-sync/

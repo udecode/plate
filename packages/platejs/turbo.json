@@ -1,0 +1,6424 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": true,
+      "dependsOn": ["^build"],
+      "env": ["CI"],
+      "inputs": [
+        "src/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**",
+        "scripts/build-vnext.mjs",
+        "scripts/build-initializers.mjs",
+        "scripts/subpath-source-map.json",
+        "tsconfig.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": ["dist/**"]
+    },
+    "source-hash:partition:agent": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-cron",
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:safety",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-artifacts": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:agent-prompt",
+        "source-hash:partition:core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/artifacts/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-canvas": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:markdown-grammar",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/canvas/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-memory": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/memory/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-policy": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:agent-prompt",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/policy/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-prompt": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:safety", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/prompt/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-react": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:agent-runs", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-research": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/research/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-runs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-policy",
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/runs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-starter": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:agent", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/starter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-lens",
+        "source-hash:partition:live-block",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/**",
+        "!src/ai/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai",
+        "source-hash:partition:markdown-grammar",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:authored": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "inputs": [
+        "src/authored/**",
+        "!src/authored/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:authored-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/authored/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:board": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:spatial",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:board-export": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:board", "source-hash:tsconfig"],
+      "inputs": [
+        "src/board/export/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:board-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/board/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:callout": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/callout/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:code-block-codemirror": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:external-text-host",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/code-block/react/codemirror/**",
+        "!src/features/code-block/react/codemirror/external-text-host.*",
+        "!src/features/code-block/react/codemirror/external-text-stage.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:column": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:features-basic",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/column/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:comments": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:interchange",
+        "source-hash:partition:sync",
+        "source-hash:partition:sync-e2ee",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/comments/**",
+        "!src/features/comments/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:comments-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/comments/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-view-types",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/core/**",
+        "src/lib/splices.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-engine",
+        "source-hash:partition:doc-source",
+        "source-hash:partition:history",
+        "source-hash:partition:html-engine",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-engine": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:exact-number",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/formula-vm.*",
+        "src/database/data.*",
+        "src/database/decimal.*",
+        "src/database/exact.*",
+        "src/database/functions.*",
+        "src/database/predicate.*",
+        "src/database/values.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:database-records": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-engine",
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-csv",
+        "source-hash:partition:edge-xml",
+        "source-hash:partition:edge-zip",
+        "source-hash:partition:frontmatter-cst",
+        "source-hash:partition:labs-calc",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:date": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/date/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:details": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/details/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:diff": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/diff/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:dnd": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:lock",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/dnd/**",
+        "!src/features/dnd/react/node-selection.*",
+        "!src/features/dnd/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:dnd-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:dnd",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/dnd/react/**",
+        "!src/features/dnd/react/node-selection.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:doc-source": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/doc-source.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:docx": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/docx/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:docx-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-zip",
+        "source-hash:partition:html-engine",
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/docx/**",
+        "!src/docx/index.*",
+        "!src/docx/export/**",
+        "!src/docx/import/**",
+        "!src/docx/paste/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:docx-export": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:docx-core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/docx/export/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:docx-import": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:docx-core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/docx/import/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:docx-paste": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:docx-core",
+        "source-hash:partition:html",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/docx/paste/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:dom": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:kernel-view",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/dom/**",
+        "src/markdown/grammar/entities.browser.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-cron": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-cron/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-csv": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-csv/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-xml": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-xml/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-zip": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-zip/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:engine-kit": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/engine-kit/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:exact-number": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/exact-number.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:external-text-host": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/features/code-block/react/codemirror/external-text-host.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:features-basic": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/basic/**",
+        "!src/features/basic/react/placeholder.*",
+        "!src/features/basic/react/plugins.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:field": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:lock", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/field/**",
+        "!src/features/field/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:field-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:field",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/field/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:find": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/find/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:footnote": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html-engine",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/footnote/**",
+        "!src/features/footnote/react/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:frontmatter-cst": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:exact-number",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/internal/frontmatter-cst.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:history": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/history/**",
+        "!src/history/react/hooks.*",
+        "!src/history/react/port.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:html": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html-engine",
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/html/**",
+        "!src/html/engine/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**",
+        "$TURBO_ROOT$/packages/platejs/src/html/browser-parser.ts",
+        "$TURBO_ROOT$/packages/platejs/src/html/server-parser.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:html-engine": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/html/engine/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-ai": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:ink-export",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ink/ai/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-export": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:ink", "source-hash:tsconfig"],
+      "inputs": [
+        "src/ink/export/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ink-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ink",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ink/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:interchange": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/interchange/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-engine-model": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-model-types",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/engine/model/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-engine-view": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-view-types",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/engine/view/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-log": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/log/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-model": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-model-types": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/kernel/model/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-view": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-view",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/view/**",
+        "!src/kernel/view/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-view-types": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/view/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-approvals": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/approvals/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-calc": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/calc/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-citations": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/citations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-database-automations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-engine",
+        "source-hash:partition:edge-cron",
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/database/automations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-deck": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/deck/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-doc-audio": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/doc-audio/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-doc-share": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/doc-share/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-e2ee-vault": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:sync-e2ee",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/e2ee-vault/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-emailpress": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/emailpress/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-explainer": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-records",
+        "source-hash:partition:live-block",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/explainer/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-format-blocks": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/format-blocks/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-guardrails": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/guardrails/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-lens": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/lens/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-lint": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/lint/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-mcp-apps": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/mcp-apps/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-meeting-docs": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/meeting-docs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-playbook": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/playbook/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-prompt-editor": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-prompt",
+        "source-hash:partition:core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/prompt-editor/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-reference": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/reference/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-smart-chip": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/smart-chip/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-template": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/template/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:doc-source",
+        "source-hash:partition:labs-lens",
+        "source-hash:partition:workspace-blobs",
+        "source-hash:partition:workspace-frontmatter-fields",
+        "source-hash:partition:workspace-synced-block",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
+        "!src/workspace/query/**",
+        "!src/workspace/react/**",
+        "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
+        "!src/workspace/synced-block/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-branch-inbox": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/branch-inbox/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-document-tabs": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:edge-zip", "source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/document-tabs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-gitsync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:workspace-frontmatter-fields",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/gitsync/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-migrator": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-csv",
+        "source-hash:partition:edge-zip",
+        "source-hash:partition:workspace-frontmatter-fields",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/migrator/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-query": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/query/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-server": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/server/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:labs-workspace-supertags": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-engine",
+        "source-hash:partition:frontmatter-cst",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/supertags/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:live-block": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:safety",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/live-block/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:lock": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/lock/**",
+        "!src/features/lock/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:lock-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:lock",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/lock/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:html-engine",
+        "source-hash:partition:markdown-live",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/markdown/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/markdown/grammar/**",
+        "!src/markdown/live/**",
+        "!src/markdown/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown-grammar": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/markdown/grammar/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown-live": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:partition:markdown-grammar",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/markdown/live/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown",
+        "source-hash:partition:react",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/markdown/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:math": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html-engine",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/math/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:media": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/media/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:mention": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/mention/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:migrations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/migrations/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:non-printing": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/non-printing/**",
+        "!src/features/non-printing/react/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:outline": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/outline/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:page-chrome": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:pagination", "source-hash:tsconfig"],
+      "inputs": [
+        "src/page-chrome/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:pagination": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:engine-kit",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:pagination-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:pagination",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/pagination/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react-core",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/react/index.*",
+        "src/features/footnote/react/index.*",
+        "src/features/non-printing/react/index.*",
+        "src/features/toc/react/index.*",
+        "src/react/anchors/clip.*",
+        "src/react/anchors/geometry.*",
+        "src/react/anchors/hooks.*",
+        "src/react/anchors/types.*",
+        "src/features/basic/react/placeholder.*",
+        "src/features/basic/react/plugins.*",
+        "src/features/code-block/react/external-text.*",
+        "src/features/combobox/react/index.*",
+        "src/features/combobox/react/matcher.internal.*",
+        "src/features/combobox/react/owner.internal.*",
+        "src/features/dnd/react/node-selection.*",
+        "src/features/format-painter/react/index.*",
+        "src/history/react/hooks.*",
+        "src/history/react/port.*",
+        "src/features/list/react/markers.*",
+        "src/react/navigation/feedback.*",
+        "src/react/nodes/hooks.*",
+        "src/features/preview/react/index.*",
+        "src/react/resizable/index.*",
+        "src/react/roots/coordinator.*",
+        "src/react/roots/hooks.*",
+        "src/react/roots/nested-roots.*",
+        "src/react/stats/hooks.*",
+        "src/react/store/hooks.*",
+        "src/react/tabbable/index.*",
+        "src/timeline/react/hooks.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:react-core": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "inputs": [
+        "src/react/**",
+        "!src/react/index.*",
+        "!src/react/anchors/clip.*",
+        "!src/react/anchors/geometry.*",
+        "!src/react/anchors/hooks.*",
+        "!src/react/anchors/types.*",
+        "!src/react/navigation/feedback.*",
+        "!src/react/nodes/hooks.*",
+        "!src/react/resizable/index.*",
+        "!src/react/roots/coordinator.*",
+        "!src/react/roots/hooks.*",
+        "!src/react/roots/nested-roots.*",
+        "!src/react/stats/hooks.*",
+        "!src/react/store/hooks.*",
+        "!src/react/tabbable/index.*",
+        "!src/react/virtualized/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:react-external-text": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/code-block/react/codemirror/external-text-stage.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:root": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:callout",
+        "source-hash:partition:column",
+        "source-hash:partition:date",
+        "source-hash:partition:details",
+        "source-hash:partition:find",
+        "source-hash:partition:footnote",
+        "source-hash:partition:history",
+        "source-hash:partition:math",
+        "source-hash:partition:mention",
+        "source-hash:partition:non-printing",
+        "source-hash:partition:toc",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/features/footnote/react/index.*",
+        "!src/features/non-printing/react/index.*",
+        "!src/features/toc/react/index.*",
+        "!src/lib/splices.*",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/react/index.*",
+        "!src/react/anchors/clip.*",
+        "!src/react/anchors/geometry.*",
+        "!src/react/anchors/hooks.*",
+        "!src/react/anchors/types.*",
+        "!src/features/basic/react/placeholder.*",
+        "!src/features/basic/react/plugins.*",
+        "!src/features/code-block/react/codemirror/external-text-host.*",
+        "!src/features/code-block/react/codemirror/external-text-stage.*",
+        "!src/features/code-block/react/external-text.*",
+        "!src/features/combobox/react/index.*",
+        "!src/features/combobox/react/matcher.internal.*",
+        "!src/features/combobox/react/owner.internal.*",
+        "!src/features/dnd/react/node-selection.*",
+        "!src/features/format-painter/react/index.*",
+        "!src/history/react/hooks.*",
+        "!src/history/react/port.*",
+        "!src/features/list/react/markers.*",
+        "!src/react/navigation/feedback.*",
+        "!src/react/nodes/hooks.*",
+        "!src/features/preview/react/index.*",
+        "!src/react/resizable/index.*",
+        "!src/react/roots/coordinator.*",
+        "!src/react/roots/hooks.*",
+        "!src/react/roots/nested-roots.*",
+        "!src/react/stats/hooks.*",
+        "!src/react/store/hooks.*",
+        "!src/react/tabbable/index.*",
+        "!src/timeline/react/hooks.*",
+        "!src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/ai/**",
+        "!src/ai/react/**",
+        "!src/authored/**",
+        "!src/authored/react/**",
+        "!src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "!src/features/callout/**",
+        "!src/features/code-block/react/codemirror/**",
+        "!src/features/column/**",
+        "!src/features/comments/**",
+        "!src/features/comments/react/**",
+        "!src/core/**",
+        "!src/database/**",
+        "!src/database/formula-vm.*",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/features/date/**",
+        "!src/features/details/**",
+        "!src/diff/**",
+        "!src/features/dnd/**",
+        "!src/features/dnd/react/**",
+        "!src/docx/index.*",
+        "!src/docx/**",
+        "!src/docx/export/**",
+        "!src/docx/import/**",
+        "!src/docx/paste/**",
+        "!src/dom/**",
+        "!src/internal/doc-source.*",
+        "!src/internal/edge-cron/**",
+        "!src/internal/edge-crypto/**",
+        "!src/internal/edge-csv/**",
+        "!src/internal/edge-xml/**",
+        "!src/internal/edge-zip/**",
+        "!src/internal/engine-kit/**",
+        "!src/internal/exact-number.*",
+        "!src/features/basic/**",
+        "!src/features/field/**",
+        "!src/features/field/react/**",
+        "!src/features/find/**",
+        "!src/features/footnote/**",
+        "!src/internal/frontmatter-cst.*",
+        "!src/approvals/**",
+        "!src/calc/**",
+        "!src/citations/**",
+        "!src/database/automations/**",
+        "!src/deck/**",
+        "!src/doc-audio/**",
+        "!src/doc-share/**",
+        "!src/e2ee-vault/**",
+        "!src/emailpress/**",
+        "!src/explainer/**",
+        "!src/history/**",
+        "!src/html/**",
+        "!src/html/engine/**",
+        "!src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "!src/interchange/**",
+        "!src/kernel/engine/model/**",
+        "!src/kernel/engine/view/**",
+        "!src/kernel/log/**",
+        "!src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/kernel/view/**",
+        "!src/kernel/view/types.*",
+        "!src/format-blocks/**",
+        "!src/guardrails/**",
+        "!src/lens/**",
+        "!src/features/lint/**",
+        "!src/mcp-apps/**",
+        "!src/meeting-docs/**",
+        "!src/playbook/**",
+        "!src/features/prompt-editor/**",
+        "!src/features/reference/**",
+        "!src/smart-chip/**",
+        "!src/live-block/**",
+        "!src/features/lock/**",
+        "!src/features/lock/react/**",
+        "!src/markdown/**",
+        "!src/markdown/grammar/**",
+        "!src/markdown/live/**",
+        "!src/markdown/react/**",
+        "!src/features/math/**",
+        "!src/features/media/**",
+        "!src/features/mention/**",
+        "!src/migrations/**",
+        "!src/features/non-printing/**",
+        "!src/outline/**",
+        "!src/page-chrome/**",
+        "!src/pagination/**",
+        "!src/pagination/react/**",
+        "!src/react/**",
+        "!src/safety/**",
+        "!src/serialize/**",
+        "!src/spatial/**",
+        "!src/static/**",
+        "!src/sync/**",
+        "!src/sync/e2ee/**",
+        "!src/sync/server/**",
+        "!src/sync/cloudflare/**",
+        "!src/sync/react/**",
+        "!src/sync/server/index.*",
+        "!src/react/virtualized/**",
+        "!src/template/**",
+        "!src/workspace/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
+        "!src/workspace/query/**",
+        "!src/workspace/react/**",
+        "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/features/table/**",
+        "!src/features/table/react/**",
+        "!src/test/**",
+        "!src/features/toc/**",
+        "!src/features/upload/**",
+        "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
+        "!src/workspace/synced-block/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:safety": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/safety/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:serialize": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/serialize/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:spatial": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/spatial/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:static": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html-engine",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/static/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:kernel-log",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/sync/**",
+        "!src/sync/e2ee/**",
+        "!src/sync/server/**",
+        "!src/sync/cloudflare/**",
+        "!src/sync/react/**",
+        "!src/sync/server/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-cloudflare": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:sync-e2ee",
+        "source-hash:partition:sync-server-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/sync/cloudflare/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-e2ee": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/sync/e2ee/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react-core",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/sync/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-server": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:sync-cloudflare",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/sync/server/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-server-core": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "inputs": [
+        "src/sync/server/**",
+        "!src/sync/server/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:table": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/features/table/**",
+        "!src/features/table/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:table-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:table",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/table/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:test": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "inputs": [
+        "src/test/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:toc": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:outline",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/toc/**",
+        "!src/features/toc/react/index.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:upload": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/features/upload/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:virtualized": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/react/virtualized/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-blobs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/blobs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-frontmatter-fields": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:frontmatter-cst",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/workspace/frontmatter-fields.internal.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:workspace-synced-block": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
+      "inputs": [
+        "src/workspace/synced-block/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:comments": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/comments/**",
+        "!src/features/comments/react/**",
+        "test/features/comments/**",
+        "test/features/comments.*",
+        "test/features/comments-*",
+        "!test/features/comments/react/**",
+        "!test/features/comments/react.*",
+        "!test/features/comments/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:database": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
+        "test/database/**",
+        "test/database.*",
+        "test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:database-react": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/database/react/**",
+        "test/database/react/**",
+        "test/database/react.*",
+        "test/database/react-*",
+        "src/database/__tests__/server.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:database-records": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
+        "test/database/records/**",
+        "test/database/records.*",
+        "test/database/records-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:date": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/date/**",
+        "test/features/date/**",
+        "test/features/date.*",
+        "test/features/date-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:details": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/details/**",
+        "test/features/details/**",
+        "test/features/details.*",
+        "test/features/details-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:dnd-react": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/dnd/react/**",
+        "!src/features/dnd/react/node-selection.*",
+        "test/features/dnd/react/**",
+        "test/features/dnd/react.*",
+        "test/features/dnd/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:docx-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/docx/**",
+        "!src/docx/index.*",
+        "!src/docx/export/**",
+        "!src/docx/import/**",
+        "!src/docx/paste/**",
+        "test/docx/**",
+        "test/docx.*",
+        "test/docx-*",
+        "!test/docx/index/**",
+        "!test/docx/index.*",
+        "!test/docx/index-*",
+        "!test/docx/export/**",
+        "!test/docx/export.*",
+        "!test/docx/export-*",
+        "!test/docx/import/**",
+        "!test/docx/import.*",
+        "!test/docx/import-*",
+        "!test/docx/paste/**",
+        "!test/docx/paste.*",
+        "!test/docx/paste-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:docx-export": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/docx/export/**",
+        "test/docx/export/**",
+        "test/docx/export.*",
+        "test/docx/export-*",
+        "src/docx/__tests__/test-kit.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:docx-import": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/docx/import/**",
+        "test/docx/import/**",
+        "test/docx/import.*",
+        "test/docx/import-*",
+        "$TURBO_ROOT$/apps/www/src/__tests__/package-integration/docx/*.docx",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/docx/__tests__/test-kit.ts",
+        "test/docx-zip-test-support.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:docx-paste": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/docx/paste/**",
+        "test/docx/paste/**",
+        "test/docx/paste.*",
+        "test/docx/paste-*",
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "src/docx/__tests__/test-kit.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:field": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/field/**",
+        "!src/features/field/react/**",
+        "test/features/field/**",
+        "test/features/field.*",
+        "test/features/field-*",
+        "!test/features/field/react/**",
+        "!test/features/field/react.*",
+        "!test/features/field/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:find": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/find/**",
+        "test/features/find/**",
+        "test/features/find.*",
+        "test/features/find-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:footnote": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/footnote/**",
+        "!src/features/footnote/react/index.*",
+        "test/features/footnote/**",
+        "test/features/footnote.*",
+        "test/features/footnote-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:labs-database-automations": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/database/automations/**",
+        "test/database/automations/**",
+        "test/database/automations.*",
+        "test/database/automations-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:labs-doc-audio": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/doc-audio/**",
+        "test/doc-audio/**",
+        "test/doc-audio.*",
+        "test/doc-audio-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:labs-format-blocks": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/format-blocks/**",
+        "test/format-blocks/**",
+        "test/format-blocks.*",
+        "test/format-blocks-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:labs-lint": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/lint/**",
+        "test/features/lint/**",
+        "test/features/lint.*",
+        "test/features/lint-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:lock": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/lock/**",
+        "!src/features/lock/react/**",
+        "test/features/lock/**",
+        "test/features/lock.*",
+        "test/features/lock-*",
+        "!test/features/lock/react/**",
+        "!test/features/lock/react.*",
+        "!test/features/lock/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:math": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/math/**",
+        "test/features/math/**",
+        "test/features/math.*",
+        "test/features/math-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:pagination": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:table": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/table/**",
+        "!src/features/table/react/**",
+        "test/features/table/**",
+        "test/features/table.*",
+        "test/features/table-*",
+        "!test/features/table/react/**",
+        "!test/features/table/react.*",
+        "!test/features/table/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-files:table-react": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/features/table/react/**",
+        "test/features/table/react/**",
+        "test/features/table/react.*",
+        "test/features/table/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-harness": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "!$TURBO_ROOT$/config/*.tsbuildinfo",
+        "!$TURBO_ROOT$/tooling/config/*.tsbuildinfo",
+        "$TURBO_ROOT$/bunfig.toml",
+        "$TURBO_ROOT$/config/*",
+        "$TURBO_ROOT$/config/plate-source-aliases.ts",
+        "$TURBO_ROOT$/config/plate-source-test-setup.ts",
+        "$TURBO_ROOT$/config/plate-test-jsx.js",
+        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/packages/platejs/scripts/subpath-source-map.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/*",
+        "$TURBO_ROOT$/tooling/config/bunTestSetup.ts",
+        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tooling/config/withoutUnaskedIds.ts",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/builders.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-a-f.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-f-s.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-t-z.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-partitions.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/registry.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/resolve.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/validate.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-config.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-files.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-globs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-import-cache.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-paths.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-scripts.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-test-graph.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-tsconfigs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/bun-test-shard.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/entrypoint-task-runner.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/effect-detectors.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/parse-module.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/resolve.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-fs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-questions.mjs",
+        "$TURBO_ROOT$/tooling/scripts/load-trace.mjs",
+        "$TURBO_ROOT$/tooling/scripts/platejs-test-shards.mjs",
+        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-task.mjs",
+        "$TURBO_ROOT$/tsconfig.json",
+        "bunfig.toml",
+        "vitest.config.*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:authored": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:comments": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:docx-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/output/*.html",
+        "src/features/comments/__tests__/kit.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:history": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/tooling/gauntlet/kernel/harness/document.ts",
+        "$TURBO_ROOT$/tooling/gauntlet/kernel/harness/net.ts",
+        "src/core/__tests__/kit.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:html": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "$TURBO_ROOT$/packages/platejs/src/html/__tests__/office-control.json",
+        "$TURBO_ROOT$/packages/platejs/src/html/__tests__/workProbe.ts",
+        "$TURBO_ROOT$/packages/platejs/src/html/index.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:ink": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/ai/__tests__/fixtures.ts",
+        "src/docx/__tests__/test-kit.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:react-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/core/__tests__/kit.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:root": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/cli/src/compiler/compile-schema.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/content.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/diff.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/index.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/ir.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/properties.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/property-types.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/schema-targets.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/types.ts",
+        "$TURBO_ROOT$/packages/cli/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:sync": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/core/__tests__/kit.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:sync-server-core": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:test-inputs:table": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/parseHtmlSliceContent.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:tsconfig": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.base.json",
+        "$TURBO_ROOT$/tsconfig.json"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test": {
+      "cache": true,
+      "dependsOn": [
+        "test:partition:agent",
+        "test:partition:agent-artifacts",
+        "test:partition:agent-canvas",
+        "test:partition:agent-memory",
+        "test:partition:agent-policy",
+        "test:partition:agent-prompt",
+        "test:partition:agent-react",
+        "test:partition:agent-research",
+        "test:partition:agent-runs",
+        "test:partition:agent-starter",
+        "test:partition:ai",
+        "test:partition:ai-react",
+        "test:partition:authored",
+        "test:partition:authored-react",
+        "test:partition:board",
+        "test:partition:board-react",
+        "test:partition:comments",
+        "test:partition:core",
+        "test:partition:database",
+        "test:partition:database-react",
+        "test:partition:database-records",
+        "test:partition:date",
+        "test:partition:details",
+        "test:partition:diff",
+        "test:partition:dnd-react",
+        "test:partition:docx-core",
+        "test:partition:docx-export",
+        "test:partition:docx-import",
+        "test:partition:docx-paste",
+        "test:partition:dom",
+        "test:partition:edge-crypto",
+        "test:partition:features-basic",
+        "test:partition:field",
+        "test:partition:find",
+        "test:partition:footnote",
+        "test:partition:history",
+        "test:partition:html",
+        "test:partition:ink",
+        "test:partition:ink-react",
+        "test:partition:labs-approvals",
+        "test:partition:labs-calc",
+        "test:partition:labs-database-automations",
+        "test:partition:labs-doc-audio",
+        "test:partition:labs-doc-share",
+        "test:partition:labs-e2ee-vault",
+        "test:partition:labs-explainer",
+        "test:partition:labs-format-blocks",
+        "test:partition:labs-lens",
+        "test:partition:labs-lint",
+        "test:partition:labs-mcp-apps",
+        "test:partition:labs-meeting-docs",
+        "test:partition:labs-workspace",
+        "test:partition:labs-workspace-branch-inbox",
+        "test:partition:labs-workspace-document-tabs",
+        "test:partition:labs-workspace-gitsync",
+        "test:partition:labs-workspace-migrator",
+        "test:partition:labs-workspace-query",
+        "test:partition:labs-workspace-server",
+        "test:partition:labs-workspace-supertags",
+        "test:partition:lock",
+        "test:partition:markdown",
+        "test:partition:markdown-grammar",
+        "test:partition:markdown-live",
+        "test:partition:markdown-react",
+        "test:partition:math",
+        "test:partition:media",
+        "test:partition:migrations",
+        "test:partition:pagination",
+        "test:partition:react",
+        "test:partition:react-core",
+        "test:partition:root",
+        "test:partition:safety",
+        "test:partition:static",
+        "test:partition:sync",
+        "test:partition:sync-cloudflare",
+        "test:partition:sync-e2ee",
+        "test:partition:sync-react",
+        "test:partition:sync-server-core",
+        "test:partition:table",
+        "test:partition:table-react",
+        "test:partition:test",
+        "test:partition:upload",
+        "test:partition:virtualized",
+        "test:partition:workspace-synced-block"
+      ],
+      "inputs": [
+        "$TURBO_ROOT$/config/workspace-source-entries.mjs",
+        "$TURBO_ROOT$/tooling/config/test-suites.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/builders.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-a-f.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-f-s.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-entrypoints-t-z.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs-partitions.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/platejs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/registry.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/resolve.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/dag/validate.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-dag.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/entrypoint-turbo.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/test-module-effects.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-config.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-files.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-globs.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-import-cache.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-paths.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-scripts.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-test-graph.mjs",
+        "$TURBO_ROOT$/tooling/entrypoints/turbo-tsconfigs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/check-steps.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph-store.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/effect-detectors.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/parse-module.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/resolve.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-fs.mjs",
+        "$TURBO_ROOT$/tooling/scripts/import-graph/store-questions.mjs",
+        "$TURBO_ROOT$/tooling/scripts/platejs-test-shards.mjs",
+        "$TURBO_ROOT$/tooling/scripts/run-entrypoint-package-task.mjs"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": [],
+      "passThroughEnv": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ]
+    },
+    "test:partition:agent": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "test/agent/**",
+        "test/agent.*",
+        "test/agent-*",
+        "!test/agent/artifacts/**",
+        "!test/agent/artifacts.*",
+        "!test/agent/artifacts-*",
+        "!test/agent/canvas/**",
+        "!test/agent/canvas.*",
+        "!test/agent/canvas-*",
+        "!test/agent/memory/**",
+        "!test/agent/memory.*",
+        "!test/agent/memory-*",
+        "!test/agent/policy/**",
+        "!test/agent/policy.*",
+        "!test/agent/policy-*",
+        "!test/agent/prompt/**",
+        "!test/agent/prompt.*",
+        "!test/agent/prompt-*",
+        "!test/agent/react/**",
+        "!test/agent/react.*",
+        "!test/agent/react-*",
+        "!test/agent/research/**",
+        "!test/agent/research.*",
+        "!test/agent/research-*",
+        "!test/agent/runs/**",
+        "!test/agent/runs.*",
+        "!test/agent/runs-*",
+        "!test/agent/starter/**",
+        "!test/agent/starter.*",
+        "!test/agent/starter-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-artifacts": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-artifacts",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/artifacts/**",
+        "test/agent/artifacts/**",
+        "test/agent/artifacts.*",
+        "test/agent/artifacts-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-canvas": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-canvas",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/canvas/**",
+        "test/agent/canvas/**",
+        "test/agent/canvas.*",
+        "test/agent/canvas-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-memory": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-memory",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/memory/**",
+        "test/agent/memory/**",
+        "test/agent/memory.*",
+        "test/agent/memory-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-policy": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-policy",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/policy/**",
+        "test/agent/policy/**",
+        "test/agent/policy.*",
+        "test/agent/policy-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-prompt": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-prompt",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/prompt/**",
+        "test/agent/prompt/**",
+        "test/agent/prompt.*",
+        "test/agent/prompt-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-react",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/react/**",
+        "test/agent/react/**",
+        "test/agent/react.*",
+        "test/agent/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-research": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-research",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/research/**",
+        "test/agent/research/**",
+        "test/agent/research.*",
+        "test/agent/research-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-runs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-runs",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/runs/**",
+        "test/agent/runs/**",
+        "test/agent/runs.*",
+        "test/agent/runs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-starter": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-starter",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/starter/**",
+        "test/agent/starter/**",
+        "test/agent/starter.*",
+        "test/agent/starter-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai",
+        "source-hash:partition:authored",
+        "source-hash:partition:board",
+        "source-hash:partition:comments",
+        "source-hash:partition:html",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/**",
+        "!src/ai/react/**",
+        "test/ai/**",
+        "test/ai.*",
+        "test/ai-*",
+        "!test/ai/react/**",
+        "!test/ai/react.*",
+        "!test/ai/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai-react",
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:labs-prompt-editor",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/react/**",
+        "test/ai/react/**",
+        "test/ai/react.*",
+        "test/ai/react-*",
+        "src/ai/__tests__/copilot.ts",
+        "src/ai/__tests__/fixtures.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:authored": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:migrations",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:authored"
+      ],
+      "inputs": [
+        "src/authored/**",
+        "!src/authored/react/**",
+        "test/authored/**",
+        "test/authored.*",
+        "test/authored-*",
+        "!test/authored/react/**",
+        "!test/authored/react.*",
+        "!test/authored/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:authored-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored-react",
+        "source-hash:partition:react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/authored/react/**",
+        "test/authored/react/**",
+        "test/authored/react.*",
+        "test/authored/react-*",
+        "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:board": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board-export",
+        "source-hash:partition:board-react",
+        "source-hash:partition:media",
+        "source-hash:partition:sync-server",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "test/board/**",
+        "test/board.*",
+        "test/board-*",
+        "!test/board/export/**",
+        "!test/board/export.*",
+        "!test/board/export-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:board-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:board-export",
+        "source-hash:partition:board-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/board/react/**",
+        "test/board/react/**",
+        "test/board/react.*",
+        "test/board/react-*",
+        "src/board/lib/__tests__/boardTestHelpers.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:comments": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:comments"
+      ],
+      "inputs": [
+        "src/features/comments/**",
+        "!src/features/comments/react/**",
+        "test/features/comments/**",
+        "test/features/comments.*",
+        "test/features/comments-*",
+        "!test/features/comments/react/**",
+        "!test/features/comments/react.*",
+        "!test/features/comments/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:html",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:serialize",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/core/**",
+        "src/lib/splices.*",
+        "test/core/**",
+        "test/core.*",
+        "test/core-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-react",
+        "source-hash:partition:database-records",
+        "source-hash:partition:markdown",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/database/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/database/formula-vm.*",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/database/automations/**",
+        "test/database/**",
+        "test/database.*",
+        "test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/database/react/**",
+        "test/database/react/**",
+        "test/database/react.*",
+        "test/database/react-*",
+        "src/database/__tests__/server.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:database-records": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-records",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/database/records/**",
+        "src/database/bases.*",
+        "src/database/policy.*",
+        "test/database/records/**",
+        "test/database/records.*",
+        "test/database/records-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:date": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/date/**",
+        "test/features/date/**",
+        "test/features/date.*",
+        "test/features/date-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:details": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/details/**",
+        "test/features/details/**",
+        "test/features/details.*",
+        "test/features/details-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:diff": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:diff",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/diff/**",
+        "test/diff/**",
+        "test/diff.*",
+        "test/diff-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:dnd-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:dnd-react",
+        "source-hash:partition:react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/dnd/react/**",
+        "!src/features/dnd/react/node-selection.*",
+        "test/features/dnd/react/**",
+        "test/features/dnd/react.*",
+        "test/features/dnd/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:docx-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
+        "source-hash:partition:docx-paste",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:docx-core"
+      ],
+      "inputs": [
+        "src/docx/**",
+        "!src/docx/index.*",
+        "!src/docx/export/**",
+        "!src/docx/import/**",
+        "!src/docx/paste/**",
+        "test/docx/**",
+        "test/docx.*",
+        "test/docx-*",
+        "!test/docx/index/**",
+        "!test/docx/index.*",
+        "!test/docx/index-*",
+        "!test/docx/export/**",
+        "!test/docx/export.*",
+        "!test/docx/export-*",
+        "!test/docx/import/**",
+        "!test/docx/import.*",
+        "!test/docx/import-*",
+        "!test/docx/paste/**",
+        "!test/docx/paste.*",
+        "!test/docx/paste-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:docx-export": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/docx/export/**",
+        "test/docx/export/**",
+        "test/docx/export.*",
+        "test/docx/export-*",
+        "src/docx/__tests__/test-kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:docx-import": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/docx/import/**",
+        "test/docx/import/**",
+        "test/docx/import.*",
+        "test/docx/import-*",
+        "$TURBO_ROOT$/apps/www/src/__tests__/package-integration/docx/*.docx",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/docx/__tests__/test-kit.ts",
+        "test/docx-zip-test-support.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:docx-paste": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:docx-paste",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/docx/paste/**",
+        "test/docx/paste/**",
+        "test/docx/paste.*",
+        "test/docx/paste-*",
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "src/docx/__tests__/test-kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:dom": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:labs-lint",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/dom/**",
+        "src/markdown/grammar/entities.browser.*",
+        "test/dom/**",
+        "test/dom.*",
+        "test/dom-*",
+        "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:edge-crypto": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/internal/edge-crypto/**",
+        "test/internal/edge-crypto/**",
+        "test/internal/edge-crypto.*",
+        "test/internal/edge-crypto-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:features-basic": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/basic/**",
+        "!src/features/basic/react/placeholder.*",
+        "!src/features/basic/react/plugins.*",
+        "test/features/basic/**",
+        "test/features/basic.*",
+        "test/features/basic-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:field": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:dnd",
+        "source-hash:partition:field",
+        "source-hash:partition:html",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/field/**",
+        "!src/features/field/react/**",
+        "test/features/field/**",
+        "test/features/field.*",
+        "test/features/field-*",
+        "!test/features/field/react/**",
+        "!test/features/field/react.*",
+        "!test/features/field/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:find": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/find/**",
+        "test/features/find/**",
+        "test/features/find.*",
+        "test/features/find-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:footnote": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:html",
+        "source-hash:partition:react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/footnote/**",
+        "!src/features/footnote/react/index.*",
+        "test/features/footnote/**",
+        "test/features/footnote.*",
+        "test/features/footnote-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:history": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-log",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:history"
+      ],
+      "inputs": [
+        "src/history/**",
+        "!src/history/react/hooks.*",
+        "!src/history/react/port.*",
+        "test/history/**",
+        "test/history.*",
+        "test/history-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:html": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-paste",
+        "source-hash:partition:labs-reference",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:html"
+      ],
+      "inputs": [
+        "src/html/**",
+        "!src/html/engine/**",
+        "test/html/**",
+        "test/html.*",
+        "test/html-*",
+        "!test/html/engine/**",
+        "!test/html/engine.*",
+        "!test/html/engine-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ink": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ai",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:ink-ai",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:ink"
+      ],
+      "inputs": [
+        "src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "test/ink/**",
+        "test/ink.*",
+        "test/ink-*",
+        "!test/ink/ai/**",
+        "!test/ink/ai.*",
+        "!test/ink/ai-*",
+        "!test/ink/export/**",
+        "!test/ink/export.*",
+        "!test/ink/export-*",
+        "!test/ink/react/**",
+        "!test/ink/react.*",
+        "!test/ink/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ink-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:ink-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ink/react/**",
+        "test/ink/react/**",
+        "test/ink/react.*",
+        "test/ink/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-approvals": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-approvals",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/approvals/**",
+        "test/approvals/**",
+        "test/approvals.*",
+        "test/approvals-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-calc": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-records",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/calc/**",
+        "test/calc/**",
+        "test/calc.*",
+        "test/calc-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-database-automations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-database-automations",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/database/automations/**",
+        "test/database/automations/**",
+        "test/database/automations.*",
+        "test/database/automations-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-doc-audio": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-doc-audio",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/doc-audio/**",
+        "test/doc-audio/**",
+        "test/doc-audio.*",
+        "test/doc-audio-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-doc-share": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-doc-share",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/doc-share/**",
+        "test/doc-share/**",
+        "test/doc-share.*",
+        "test/doc-share-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-e2ee-vault": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-e2ee-vault",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/e2ee-vault/**",
+        "test/e2ee-vault/**",
+        "test/e2ee-vault.*",
+        "test/e2ee-vault-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-explainer": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-explainer",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/explainer/**",
+        "test/explainer/**",
+        "test/explainer.*",
+        "test/explainer-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-format-blocks": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-format-blocks",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/format-blocks/**",
+        "test/format-blocks/**",
+        "test/format-blocks.*",
+        "test/format-blocks-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-lens": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:labs-lens",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/lens/**",
+        "test/lens/**",
+        "test/lens.*",
+        "test/lens-*",
+        "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-lint": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:labs-lint",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/lint/**",
+        "test/features/lint/**",
+        "test/features/lint.*",
+        "test/features/lint-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-mcp-apps": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-mcp-apps",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/mcp-apps/**",
+        "test/mcp-apps/**",
+        "test/mcp-apps.*",
+        "test/mcp-apps-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-meeting-docs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-meeting-docs",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/meeting-docs/**",
+        "test/meeting-docs/**",
+        "test/meeting-docs.*",
+        "test/meeting-docs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-react",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
+        "!src/workspace/query/**",
+        "!src/workspace/react/**",
+        "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
+        "!src/workspace/synced-block/**",
+        "test/workspace/**",
+        "test/workspace.*",
+        "test/workspace-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
+        "!test/workspace/query/**",
+        "!test/workspace/query.*",
+        "!test/workspace/query-*",
+        "!test/workspace/react/**",
+        "!test/workspace/react.*",
+        "!test/workspace/react-*",
+        "!test/workspace/server/**",
+        "!test/workspace/server.*",
+        "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/workspace/blobs/**",
+        "!test/workspace/blobs.*",
+        "!test/workspace/blobs-*",
+        "!test/workspace/frontmatter-fields.internal/**",
+        "!test/workspace/frontmatter-fields.internal.*",
+        "!test/workspace/frontmatter-fields.internal-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-branch-inbox": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-branch-inbox",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox/**",
+        "test/workspace/branch-inbox.*",
+        "test/workspace/branch-inbox-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-document-tabs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-document-tabs",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/document-tabs/**",
+        "test/workspace/document-tabs/**",
+        "test/workspace/document-tabs.*",
+        "test/workspace/document-tabs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-gitsync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-gitsync",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/gitsync/**",
+        "test/workspace/gitsync/**",
+        "test/workspace/gitsync.*",
+        "test/workspace/gitsync-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-migrator": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace",
+        "source-hash:partition:labs-workspace-migrator",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/migrator/**",
+        "test/workspace/migrator/**",
+        "test/workspace/migrator.*",
+        "test/workspace/migrator-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-query": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-query",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/query/**",
+        "test/workspace/query/**",
+        "test/workspace/query.*",
+        "test/workspace/query-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-server": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-workspace-server",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/server/**",
+        "test/workspace/server/**",
+        "test/workspace/server.*",
+        "test/workspace/server-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-workspace-supertags": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:database-records",
+        "source-hash:partition:labs-workspace-query",
+        "source-hash:partition:labs-workspace-supertags",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/supertags/**",
+        "test/workspace/supertags/**",
+        "test/workspace/supertags.*",
+        "test/workspace/supertags-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:lock": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:lock",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/lock/**",
+        "!src/features/lock/react/**",
+        "test/features/lock/**",
+        "test/features/lock.*",
+        "test/features/lock-*",
+        "!test/features/lock/react/**",
+        "!test/features/lock/react.*",
+        "!test/features/lock/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:labs-reference",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:react",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/markdown/grammar/**",
+        "!src/markdown/live/**",
+        "!src/markdown/react/**",
+        "test/markdown/**",
+        "test/markdown.*",
+        "test/markdown-*",
+        "!test/markdown/grammar/**",
+        "!test/markdown/grammar.*",
+        "!test/markdown/grammar-*",
+        "!test/markdown/live/**",
+        "!test/markdown/live.*",
+        "!test/markdown/live-*",
+        "!test/markdown/react/**",
+        "!test/markdown/react.*",
+        "!test/markdown/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-grammar": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown-grammar",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/grammar/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "test/markdown/grammar/**",
+        "test/markdown/grammar.*",
+        "test/markdown/grammar-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-live": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown-live",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/live/**",
+        "test/markdown/live/**",
+        "test/markdown/live.*",
+        "test/markdown/live-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/react/**",
+        "test/markdown/react/**",
+        "test/markdown/react.*",
+        "test/markdown/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:math": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/math/**",
+        "test/features/math/**",
+        "test/features/math.*",
+        "test/features/math-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:media": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/media/**",
+        "test/features/media/**",
+        "test/features/media.*",
+        "test/features/media-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:migrations": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:migrations",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/migrations/**",
+        "test/migrations/**",
+        "test/migrations.*",
+        "test/migrations-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:pagination": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:pagination-react",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/pagination/**",
+        "!src/pagination/react/**",
+        "test/pagination/**",
+        "test/pagination.*",
+        "test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/react/index.*",
+        "src/features/footnote/react/index.*",
+        "src/features/non-printing/react/index.*",
+        "src/features/toc/react/index.*",
+        "src/react/anchors/clip.*",
+        "src/react/anchors/geometry.*",
+        "src/react/anchors/hooks.*",
+        "src/react/anchors/types.*",
+        "src/features/basic/react/placeholder.*",
+        "src/features/basic/react/plugins.*",
+        "src/features/code-block/react/external-text.*",
+        "src/features/combobox/react/index.*",
+        "src/features/combobox/react/matcher.internal.*",
+        "src/features/combobox/react/owner.internal.*",
+        "src/features/dnd/react/node-selection.*",
+        "src/features/format-painter/react/index.*",
+        "src/history/react/hooks.*",
+        "src/history/react/port.*",
+        "src/features/list/react/markers.*",
+        "src/react/navigation/feedback.*",
+        "src/react/nodes/hooks.*",
+        "src/features/preview/react/index.*",
+        "src/react/resizable/index.*",
+        "src/react/roots/coordinator.*",
+        "src/react/roots/hooks.*",
+        "src/react/roots/nested-roots.*",
+        "src/react/stats/hooks.*",
+        "src/react/store/hooks.*",
+        "src/react/tabbable/index.*",
+        "src/timeline/react/hooks.*",
+        "test/react/index/**",
+        "test/react/index.*",
+        "test/react/index-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:react-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored-react",
+        "source-hash:partition:lock",
+        "source-hash:partition:react",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:react-core"
+      ],
+      "inputs": [
+        "src/react/**",
+        "!src/react/index.*",
+        "!src/react/anchors/clip.*",
+        "!src/react/anchors/geometry.*",
+        "!src/react/anchors/hooks.*",
+        "!src/react/anchors/types.*",
+        "!src/react/navigation/feedback.*",
+        "!src/react/nodes/hooks.*",
+        "!src/react/resizable/index.*",
+        "!src/react/roots/coordinator.*",
+        "!src/react/roots/hooks.*",
+        "!src/react/roots/nested-roots.*",
+        "!src/react/stats/hooks.*",
+        "!src/react/store/hooks.*",
+        "!src/react/tabbable/index.*",
+        "!src/react/virtualized/**",
+        "test/react/**",
+        "test/react.*",
+        "test/react-*",
+        "!test/react/index/**",
+        "!test/react/index.*",
+        "!test/react/index-*",
+        "!test/react/virtualized/**",
+        "!test/react/virtualized.*",
+        "!test/react/virtualized-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:root": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:dnd",
+        "source-hash:partition:field",
+        "source-hash:partition:frontmatter-cst",
+        "source-hash:partition:labs-lint",
+        "source-hash:partition:labs-reference",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:root"
+      ],
+      "inputs": [
+        "src/**",
+        "!src/database/data.*",
+        "!src/database/decimal.*",
+        "!src/database/exact.*",
+        "!src/database/functions.*",
+        "!src/database/predicate.*",
+        "!src/database/values.*",
+        "!src/database/bases.*",
+        "!src/database/policy.*",
+        "!src/features/footnote/react/index.*",
+        "!src/features/non-printing/react/index.*",
+        "!src/features/toc/react/index.*",
+        "!src/lib/splices.*",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/react/index.*",
+        "!src/react/anchors/clip.*",
+        "!src/react/anchors/geometry.*",
+        "!src/react/anchors/hooks.*",
+        "!src/react/anchors/types.*",
+        "!src/features/basic/react/placeholder.*",
+        "!src/features/basic/react/plugins.*",
+        "!src/features/code-block/react/codemirror/external-text-host.*",
+        "!src/features/code-block/react/codemirror/external-text-stage.*",
+        "!src/features/code-block/react/external-text.*",
+        "!src/features/combobox/react/index.*",
+        "!src/features/combobox/react/matcher.internal.*",
+        "!src/features/combobox/react/owner.internal.*",
+        "!src/features/dnd/react/node-selection.*",
+        "!src/features/format-painter/react/index.*",
+        "!src/history/react/hooks.*",
+        "!src/history/react/port.*",
+        "!src/features/list/react/markers.*",
+        "!src/react/navigation/feedback.*",
+        "!src/react/nodes/hooks.*",
+        "!src/features/preview/react/index.*",
+        "!src/react/resizable/index.*",
+        "!src/react/roots/coordinator.*",
+        "!src/react/roots/hooks.*",
+        "!src/react/roots/nested-roots.*",
+        "!src/react/stats/hooks.*",
+        "!src/react/store/hooks.*",
+        "!src/react/tabbable/index.*",
+        "!src/timeline/react/hooks.*",
+        "!src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/ai/**",
+        "!src/ai/react/**",
+        "!src/authored/**",
+        "!src/authored/react/**",
+        "!src/board/**",
+        "!src/board/export/**",
+        "!src/board/react/**",
+        "!src/features/callout/**",
+        "!src/features/code-block/react/codemirror/**",
+        "!src/features/column/**",
+        "!src/features/comments/**",
+        "!src/features/comments/react/**",
+        "!src/core/**",
+        "!src/database/**",
+        "!src/database/formula-vm.*",
+        "!src/database/react/**",
+        "!src/database/records/**",
+        "!src/features/date/**",
+        "!src/features/details/**",
+        "!src/diff/**",
+        "!src/features/dnd/**",
+        "!src/features/dnd/react/**",
+        "!src/docx/index.*",
+        "!src/docx/**",
+        "!src/docx/export/**",
+        "!src/docx/import/**",
+        "!src/docx/paste/**",
+        "!src/dom/**",
+        "!src/internal/doc-source.*",
+        "!src/internal/edge-cron/**",
+        "!src/internal/edge-crypto/**",
+        "!src/internal/edge-csv/**",
+        "!src/internal/edge-xml/**",
+        "!src/internal/edge-zip/**",
+        "!src/internal/engine-kit/**",
+        "!src/internal/exact-number.*",
+        "!src/features/basic/**",
+        "!src/features/field/**",
+        "!src/features/field/react/**",
+        "!src/features/find/**",
+        "!src/features/footnote/**",
+        "!src/internal/frontmatter-cst.*",
+        "!src/approvals/**",
+        "!src/calc/**",
+        "!src/citations/**",
+        "!src/database/automations/**",
+        "!src/deck/**",
+        "!src/doc-audio/**",
+        "!src/doc-share/**",
+        "!src/e2ee-vault/**",
+        "!src/emailpress/**",
+        "!src/explainer/**",
+        "!src/history/**",
+        "!src/html/**",
+        "!src/html/engine/**",
+        "!src/ink/**",
+        "!src/ink/ai/**",
+        "!src/ink/export/**",
+        "!src/ink/react/**",
+        "!src/interchange/**",
+        "!src/kernel/engine/model/**",
+        "!src/kernel/engine/view/**",
+        "!src/kernel/log/**",
+        "!src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/kernel/view/**",
+        "!src/kernel/view/types.*",
+        "!src/format-blocks/**",
+        "!src/guardrails/**",
+        "!src/lens/**",
+        "!src/features/lint/**",
+        "!src/mcp-apps/**",
+        "!src/meeting-docs/**",
+        "!src/playbook/**",
+        "!src/features/prompt-editor/**",
+        "!src/features/reference/**",
+        "!src/smart-chip/**",
+        "!src/live-block/**",
+        "!src/features/lock/**",
+        "!src/features/lock/react/**",
+        "!src/markdown/**",
+        "!src/markdown/grammar/**",
+        "!src/markdown/live/**",
+        "!src/markdown/react/**",
+        "!src/features/math/**",
+        "!src/features/media/**",
+        "!src/features/mention/**",
+        "!src/migrations/**",
+        "!src/features/non-printing/**",
+        "!src/outline/**",
+        "!src/page-chrome/**",
+        "!src/pagination/**",
+        "!src/pagination/react/**",
+        "!src/react/**",
+        "!src/safety/**",
+        "!src/serialize/**",
+        "!src/spatial/**",
+        "!src/static/**",
+        "!src/sync/**",
+        "!src/sync/e2ee/**",
+        "!src/sync/server/**",
+        "!src/sync/cloudflare/**",
+        "!src/sync/react/**",
+        "!src/sync/server/index.*",
+        "!src/react/virtualized/**",
+        "!src/template/**",
+        "!src/workspace/**",
+        "!src/workspace/branch-inbox/**",
+        "!src/workspace/document-tabs/**",
+        "!src/workspace/gitsync/**",
+        "!src/workspace/migrator/**",
+        "!src/workspace/query/**",
+        "!src/workspace/react/**",
+        "!src/workspace/server/**",
+        "!src/workspace/supertags/**",
+        "!src/features/table/**",
+        "!src/features/table/react/**",
+        "!src/test/**",
+        "!src/features/toc/**",
+        "!src/features/upload/**",
+        "!src/workspace/blobs/**",
+        "!src/workspace/frontmatter-fields.internal.*",
+        "!src/workspace/synced-block/**",
+        "test/**",
+        "!test/agent/**",
+        "!test/agent.*",
+        "!test/agent-*",
+        "!test/agent/artifacts/**",
+        "!test/agent/artifacts.*",
+        "!test/agent/artifacts-*",
+        "!test/agent/canvas/**",
+        "!test/agent/canvas.*",
+        "!test/agent/canvas-*",
+        "!test/agent/memory/**",
+        "!test/agent/memory.*",
+        "!test/agent/memory-*",
+        "!test/agent/policy/**",
+        "!test/agent/policy.*",
+        "!test/agent/policy-*",
+        "!test/agent/prompt/**",
+        "!test/agent/prompt.*",
+        "!test/agent/prompt-*",
+        "!test/agent/react/**",
+        "!test/agent/react.*",
+        "!test/agent/react-*",
+        "!test/agent/research/**",
+        "!test/agent/research.*",
+        "!test/agent/research-*",
+        "!test/agent/runs/**",
+        "!test/agent/runs.*",
+        "!test/agent/runs-*",
+        "!test/agent/starter/**",
+        "!test/agent/starter.*",
+        "!test/agent/starter-*",
+        "!test/ai/**",
+        "!test/ai.*",
+        "!test/ai-*",
+        "!test/ai/react/**",
+        "!test/ai/react.*",
+        "!test/ai/react-*",
+        "!test/authored/**",
+        "!test/authored.*",
+        "!test/authored-*",
+        "!test/authored/react/**",
+        "!test/authored/react.*",
+        "!test/authored/react-*",
+        "!test/board/**",
+        "!test/board.*",
+        "!test/board-*",
+        "!test/board/export/**",
+        "!test/board/export.*",
+        "!test/board/export-*",
+        "!test/board/react/**",
+        "!test/board/react.*",
+        "!test/board/react-*",
+        "!test/features/callout/**",
+        "!test/features/callout.*",
+        "!test/features/callout-*",
+        "!test/features/code-block/react/codemirror/**",
+        "!test/features/code-block/react/codemirror.*",
+        "!test/features/code-block/react/codemirror-*",
+        "!test/features/column/**",
+        "!test/features/column.*",
+        "!test/features/column-*",
+        "!test/features/comments/**",
+        "!test/features/comments.*",
+        "!test/features/comments-*",
+        "!test/features/comments/react/**",
+        "!test/features/comments/react.*",
+        "!test/features/comments/react-*",
+        "!test/core/**",
+        "!test/core.*",
+        "!test/core-*",
+        "!test/database/**",
+        "!test/database.*",
+        "!test/database-*",
+        "!test/database/formula-vm/**",
+        "!test/database/formula-vm.*",
+        "!test/database/formula-vm-*",
+        "!test/database/react/**",
+        "!test/database/react.*",
+        "!test/database/react-*",
+        "!test/database/records/**",
+        "!test/database/records.*",
+        "!test/database/records-*",
+        "!test/features/date/**",
+        "!test/features/date.*",
+        "!test/features/date-*",
+        "!test/features/details/**",
+        "!test/features/details.*",
+        "!test/features/details-*",
+        "!test/diff/**",
+        "!test/diff.*",
+        "!test/diff-*",
+        "!test/features/dnd/**",
+        "!test/features/dnd.*",
+        "!test/features/dnd-*",
+        "!test/features/dnd/react/**",
+        "!test/features/dnd/react.*",
+        "!test/features/dnd/react-*",
+        "!test/docx/index/**",
+        "!test/docx/index.*",
+        "!test/docx/index-*",
+        "!test/docx/**",
+        "!test/docx.*",
+        "!test/docx-*",
+        "!test/docx/export/**",
+        "!test/docx/export.*",
+        "!test/docx/export-*",
+        "!test/docx/import/**",
+        "!test/docx/import.*",
+        "!test/docx/import-*",
+        "!test/docx/paste/**",
+        "!test/docx/paste.*",
+        "!test/docx/paste-*",
+        "!test/dom/**",
+        "!test/dom.*",
+        "!test/dom-*",
+        "!test/internal/doc-source/**",
+        "!test/internal/doc-source.*",
+        "!test/internal/doc-source-*",
+        "!test/internal/edge-cron/**",
+        "!test/internal/edge-cron.*",
+        "!test/internal/edge-cron-*",
+        "!test/internal/edge-crypto/**",
+        "!test/internal/edge-crypto.*",
+        "!test/internal/edge-crypto-*",
+        "!test/internal/edge-csv/**",
+        "!test/internal/edge-csv.*",
+        "!test/internal/edge-csv-*",
+        "!test/internal/edge-xml/**",
+        "!test/internal/edge-xml.*",
+        "!test/internal/edge-xml-*",
+        "!test/internal/edge-zip/**",
+        "!test/internal/edge-zip.*",
+        "!test/internal/edge-zip-*",
+        "!test/internal/engine-kit/**",
+        "!test/internal/engine-kit.*",
+        "!test/internal/engine-kit-*",
+        "!test/internal/exact-number/**",
+        "!test/internal/exact-number.*",
+        "!test/internal/exact-number-*",
+        "!test/features/code-block/react/codemirror/external-text-host/**",
+        "!test/features/code-block/react/codemirror/external-text-host.*",
+        "!test/features/code-block/react/codemirror/external-text-host-*",
+        "!test/features/basic/**",
+        "!test/features/basic.*",
+        "!test/features/basic-*",
+        "!test/features/field/**",
+        "!test/features/field.*",
+        "!test/features/field-*",
+        "!test/features/field/react/**",
+        "!test/features/field/react.*",
+        "!test/features/field/react-*",
+        "!test/features/find/**",
+        "!test/features/find.*",
+        "!test/features/find-*",
+        "!test/features/footnote/**",
+        "!test/features/footnote.*",
+        "!test/features/footnote-*",
+        "!test/internal/frontmatter-cst/**",
+        "!test/internal/frontmatter-cst.*",
+        "!test/internal/frontmatter-cst-*",
+        "!test/approvals/**",
+        "!test/approvals.*",
+        "!test/approvals-*",
+        "!test/calc/**",
+        "!test/calc.*",
+        "!test/calc-*",
+        "!test/citations/**",
+        "!test/citations.*",
+        "!test/citations-*",
+        "!test/database/automations/**",
+        "!test/database/automations.*",
+        "!test/database/automations-*",
+        "!test/deck/**",
+        "!test/deck.*",
+        "!test/deck-*",
+        "!test/doc-audio/**",
+        "!test/doc-audio.*",
+        "!test/doc-audio-*",
+        "!test/doc-share/**",
+        "!test/doc-share.*",
+        "!test/doc-share-*",
+        "!test/e2ee-vault/**",
+        "!test/e2ee-vault.*",
+        "!test/e2ee-vault-*",
+        "!test/emailpress/**",
+        "!test/emailpress.*",
+        "!test/emailpress-*",
+        "!test/explainer/**",
+        "!test/explainer.*",
+        "!test/explainer-*",
+        "!test/history/**",
+        "!test/history.*",
+        "!test/history-*",
+        "!test/html/**",
+        "!test/html.*",
+        "!test/html-*",
+        "!test/html/engine/**",
+        "!test/html/engine.*",
+        "!test/html/engine-*",
+        "!test/ink/**",
+        "!test/ink.*",
+        "!test/ink-*",
+        "!test/ink/ai/**",
+        "!test/ink/ai.*",
+        "!test/ink/ai-*",
+        "!test/ink/export/**",
+        "!test/ink/export.*",
+        "!test/ink/export-*",
+        "!test/ink/react/**",
+        "!test/ink/react.*",
+        "!test/ink/react-*",
+        "!test/interchange/**",
+        "!test/interchange.*",
+        "!test/interchange-*",
+        "!test/kernel/engine/model/**",
+        "!test/kernel/engine/model.*",
+        "!test/kernel/engine/model-*",
+        "!test/kernel/engine/view/**",
+        "!test/kernel/engine/view.*",
+        "!test/kernel/engine/view-*",
+        "!test/kernel/log/**",
+        "!test/kernel/log.*",
+        "!test/kernel/log-*",
+        "!test/kernel/model/**",
+        "!test/kernel/model.*",
+        "!test/kernel/model-*",
+        "!test/kernel/model/types/**",
+        "!test/kernel/model/types.*",
+        "!test/kernel/model/types-*",
+        "!test/kernel/view/**",
+        "!test/kernel/view.*",
+        "!test/kernel/view-*",
+        "!test/kernel/view/types/**",
+        "!test/kernel/view/types.*",
+        "!test/kernel/view/types-*",
+        "!test/format-blocks/**",
+        "!test/format-blocks.*",
+        "!test/format-blocks-*",
+        "!test/guardrails/**",
+        "!test/guardrails.*",
+        "!test/guardrails-*",
+        "!test/lens/**",
+        "!test/lens.*",
+        "!test/lens-*",
+        "!test/features/lint/**",
+        "!test/features/lint.*",
+        "!test/features/lint-*",
+        "!test/mcp-apps/**",
+        "!test/mcp-apps.*",
+        "!test/mcp-apps-*",
+        "!test/meeting-docs/**",
+        "!test/meeting-docs.*",
+        "!test/meeting-docs-*",
+        "!test/playbook/**",
+        "!test/playbook.*",
+        "!test/playbook-*",
+        "!test/features/prompt-editor/**",
+        "!test/features/prompt-editor.*",
+        "!test/features/prompt-editor-*",
+        "!test/features/reference/**",
+        "!test/features/reference.*",
+        "!test/features/reference-*",
+        "!test/smart-chip/**",
+        "!test/smart-chip.*",
+        "!test/smart-chip-*",
+        "!test/live-block/**",
+        "!test/live-block.*",
+        "!test/live-block-*",
+        "!test/features/lock/**",
+        "!test/features/lock.*",
+        "!test/features/lock-*",
+        "!test/features/lock/react/**",
+        "!test/features/lock/react.*",
+        "!test/features/lock/react-*",
+        "!test/markdown/**",
+        "!test/markdown.*",
+        "!test/markdown-*",
+        "!test/markdown/grammar/**",
+        "!test/markdown/grammar.*",
+        "!test/markdown/grammar-*",
+        "!test/markdown/live/**",
+        "!test/markdown/live.*",
+        "!test/markdown/live-*",
+        "!test/markdown/react/**",
+        "!test/markdown/react.*",
+        "!test/markdown/react-*",
+        "!test/features/math/**",
+        "!test/features/math.*",
+        "!test/features/math-*",
+        "!test/features/media/**",
+        "!test/features/media.*",
+        "!test/features/media-*",
+        "!test/features/mention/**",
+        "!test/features/mention.*",
+        "!test/features/mention-*",
+        "!test/migrations/**",
+        "!test/migrations.*",
+        "!test/migrations-*",
+        "!test/features/non-printing/**",
+        "!test/features/non-printing.*",
+        "!test/features/non-printing-*",
+        "!test/outline/**",
+        "!test/outline.*",
+        "!test/outline-*",
+        "!test/page-chrome/**",
+        "!test/page-chrome.*",
+        "!test/page-chrome-*",
+        "!test/pagination/**",
+        "!test/pagination.*",
+        "!test/pagination-*",
+        "!test/pagination/react/**",
+        "!test/pagination/react.*",
+        "!test/pagination/react-*",
+        "!test/react/index/**",
+        "!test/react/index.*",
+        "!test/react/index-*",
+        "!test/features/code-block/react/codemirror/external-text-stage/**",
+        "!test/features/code-block/react/codemirror/external-text-stage.*",
+        "!test/features/code-block/react/codemirror/external-text-stage-*",
+        "!test/react/**",
+        "!test/react.*",
+        "!test/react-*",
+        "!test/safety/**",
+        "!test/safety.*",
+        "!test/safety-*",
+        "!test/serialize/**",
+        "!test/serialize.*",
+        "!test/serialize-*",
+        "!test/spatial/**",
+        "!test/spatial.*",
+        "!test/spatial-*",
+        "!test/static/**",
+        "!test/static.*",
+        "!test/static-*",
+        "!test/sync/**",
+        "!test/sync.*",
+        "!test/sync-*",
+        "!test/sync/e2ee/**",
+        "!test/sync/e2ee.*",
+        "!test/sync/e2ee-*",
+        "!test/sync/server/**",
+        "!test/sync/server.*",
+        "!test/sync/server-*",
+        "!test/sync/cloudflare/**",
+        "!test/sync/cloudflare.*",
+        "!test/sync/cloudflare-*",
+        "!test/sync/react/**",
+        "!test/sync/react.*",
+        "!test/sync/react-*",
+        "!test/sync/server/index/**",
+        "!test/sync/server/index.*",
+        "!test/sync/server/index-*",
+        "!test/react/virtualized/**",
+        "!test/react/virtualized.*",
+        "!test/react/virtualized-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
+        "!test/workspace/**",
+        "!test/workspace.*",
+        "!test/workspace-*",
+        "!test/workspace/branch-inbox/**",
+        "!test/workspace/branch-inbox.*",
+        "!test/workspace/branch-inbox-*",
+        "!test/workspace/document-tabs/**",
+        "!test/workspace/document-tabs.*",
+        "!test/workspace/document-tabs-*",
+        "!test/workspace/gitsync/**",
+        "!test/workspace/gitsync.*",
+        "!test/workspace/gitsync-*",
+        "!test/workspace/migrator/**",
+        "!test/workspace/migrator.*",
+        "!test/workspace/migrator-*",
+        "!test/workspace/query/**",
+        "!test/workspace/query.*",
+        "!test/workspace/query-*",
+        "!test/workspace/react/**",
+        "!test/workspace/react.*",
+        "!test/workspace/react-*",
+        "!test/workspace/server/**",
+        "!test/workspace/server.*",
+        "!test/workspace/server-*",
+        "!test/workspace/supertags/**",
+        "!test/workspace/supertags.*",
+        "!test/workspace/supertags-*",
+        "!test/features/table/**",
+        "!test/features/table.*",
+        "!test/features/table-*",
+        "!test/features/table/react/**",
+        "!test/features/table/react.*",
+        "!test/features/table/react-*",
+        "!test/test/**",
+        "!test/test.*",
+        "!test/test-*",
+        "!test/features/toc/**",
+        "!test/features/toc.*",
+        "!test/features/toc-*",
+        "!test/features/upload/**",
+        "!test/features/upload.*",
+        "!test/features/upload-*",
+        "!test/workspace/blobs/**",
+        "!test/workspace/blobs.*",
+        "!test/workspace/blobs-*",
+        "!test/workspace/frontmatter-fields.internal/**",
+        "!test/workspace/frontmatter-fields.internal.*",
+        "!test/workspace/frontmatter-fields.internal-*",
+        "!test/workspace/synced-block/**",
+        "!test/workspace/synced-block.*",
+        "!test/workspace/synced-block-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:safety": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:safety",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/safety/**",
+        "test/safety/**",
+        "test/safety.*",
+        "test/safety-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:static": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/static/**",
+        "test/static/**",
+        "test/static.*",
+        "test/static-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:sync"
+      ],
+      "inputs": [
+        "src/sync/**",
+        "!src/sync/e2ee/**",
+        "!src/sync/server/**",
+        "!src/sync/cloudflare/**",
+        "!src/sync/react/**",
+        "!src/sync/server/index.*",
+        "test/sync/**",
+        "test/sync.*",
+        "test/sync-*",
+        "!test/sync/e2ee/**",
+        "!test/sync/e2ee.*",
+        "!test/sync/e2ee-*",
+        "!test/sync/server/**",
+        "!test/sync/server.*",
+        "!test/sync/server-*",
+        "!test/sync/cloudflare/**",
+        "!test/sync/cloudflare.*",
+        "!test/sync/cloudflare-*",
+        "!test/sync/react/**",
+        "!test/sync/react.*",
+        "!test/sync/react-*",
+        "!test/sync/server/index/**",
+        "!test/sync/server/index.*",
+        "!test/sync/server/index-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-cloudflare": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/sync/cloudflare/**",
+        "test/sync/cloudflare/**",
+        "test/sync/cloudflare.*",
+        "test/sync/cloudflare-*",
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-e2ee": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-e2ee-vault",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/sync/e2ee/**",
+        "test/sync/e2ee/**",
+        "test/sync/e2ee.*",
+        "test/sync/e2ee-*",
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:sync-react",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/sync/react/**",
+        "test/sync/react/**",
+        "test/sync/react.*",
+        "test/sync/react-*",
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-server-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:sync-server-core"
+      ],
+      "inputs": [
+        "src/sync/server/**",
+        "!src/sync/server/index.*",
+        "test/sync/server/**",
+        "test/sync/server.*",
+        "test/sync/server-*",
+        "!test/sync/server/index/**",
+        "!test/sync/server/index.*",
+        "!test/sync/server/index-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:table": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:react",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:table"
+      ],
+      "inputs": [
+        "src/features/table/**",
+        "!src/features/table/react/**",
+        "test/features/table/**",
+        "test/features/table.*",
+        "test/features/table-*",
+        "!test/features/table/react/**",
+        "!test/features/table/react.*",
+        "!test/features/table/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:table-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:table-react",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/table/react/**",
+        "test/features/table/react/**",
+        "test/features/table/react.*",
+        "test/features/table/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:test": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/test/**",
+        "test/test/**",
+        "test/test.*",
+        "test/test-*",
+        "$TURBO_ROOT$/packages/cli/src/compiler/compile-schema.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/content.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/diff.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/index.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/ir.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/properties.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/property-types.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/schema-targets.ts",
+        "$TURBO_ROOT$/packages/cli/src/compiler/types.ts",
+        "$TURBO_ROOT$/packages/cli/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:upload": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:test",
+        "source-hash:partition:upload",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/upload/**",
+        "test/features/upload/**",
+        "test/features/upload.*",
+        "test/features/upload-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:virtualized": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:partition:virtualized",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/react/virtualized/**",
+        "test/react/virtualized/**",
+        "test/react/virtualized.*",
+        "test/react/virtualized-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:workspace-synced-block": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:partition:workspace-synced-block",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/workspace/synced-block/**",
+        "test/workspace/synced-block/**",
+        "test/workspace/synced-block.*",
+        "test/workspace/synced-block-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:shard:features": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:database-react",
+        "source-hash:partition:database-records",
+        "source-hash:partition:dnd",
+        "source-hash:partition:dnd-react",
+        "source-hash:partition:field",
+        "source-hash:partition:html",
+        "source-hash:partition:labs-database-automations",
+        "source-hash:partition:labs-doc-audio",
+        "source-hash:partition:labs-format-blocks",
+        "source-hash:partition:labs-lint",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:react",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-files:comments",
+        "source-hash:test-files:database",
+        "source-hash:test-files:database-react",
+        "source-hash:test-files:database-records",
+        "source-hash:test-files:date",
+        "source-hash:test-files:details",
+        "source-hash:test-files:dnd-react",
+        "source-hash:test-files:field",
+        "source-hash:test-files:find",
+        "source-hash:test-files:footnote",
+        "source-hash:test-files:labs-database-automations",
+        "source-hash:test-files:labs-doc-audio",
+        "source-hash:test-files:labs-format-blocks",
+        "source-hash:test-files:labs-lint",
+        "source-hash:test-files:lock",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:comments"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "inputs": [],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:shard:tables-docs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:docx-export",
+        "source-hash:partition:docx-import",
+        "source-hash:partition:docx-paste",
+        "source-hash:partition:html",
+        "source-hash:partition:pagination-react",
+        "source-hash:partition:react",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:table-react",
+        "source-hash:partition:test",
+        "source-hash:test-files:docx-core",
+        "source-hash:test-files:docx-export",
+        "source-hash:test-files:docx-import",
+        "source-hash:test-files:docx-paste",
+        "source-hash:test-files:math",
+        "source-hash:test-files:pagination",
+        "source-hash:test-files:table",
+        "source-hash:test-files:table-react",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:docx-core",
+        "source-hash:test-inputs:table"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "inputs": [],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "typecheck": {
+      "cache": false,
+      "dependsOn": [],
+      "outputLogs": "errors-only",
+      "outputs": []
+    }
+  }
+}

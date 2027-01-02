@@ -1,8 +1,9 @@
 'use client';
 
+import { ThemeProvider as NextThemesProvider, useTheme } from 'next-themes';
 import * as React from 'react';
 
-import { ThemeProvider as NextThemesProvider, useTheme } from 'next-themes';
+import { isEditableEventTarget } from '@/lib/is-editable-target';
 
 function ThemeShortcut() {
   const { resolvedTheme, setTheme } = useTheme();
@@ -10,6 +11,7 @@ function ThemeShortcut() {
   React.useEffect(() => {
     const down = (event: KeyboardEvent) => {
       if (
+        typeof event.key !== 'string' ||
         event.key.toLowerCase() !== 'd' ||
         event.metaKey ||
         event.ctrlKey ||
@@ -18,13 +20,7 @@ function ThemeShortcut() {
         return;
       }
 
-      if (
-        (event.target instanceof HTMLElement &&
-          event.target.isContentEditable) ||
-        event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement ||
-        event.target instanceof HTMLSelectElement
-      ) {
+      if (isEditableEventTarget(event)) {
         return;
       }
 
@@ -34,7 +30,9 @@ function ThemeShortcut() {
 
     document.addEventListener('keydown', down);
 
-    return () => document.removeEventListener('keydown', down);
+    return () => {
+      document.removeEventListener('keydown', down);
+    };
   }, [resolvedTheme, setTheme]);
 
   return null;
@@ -47,6 +45,7 @@ export function ThemeProvider({
   React.useEffect(() => {
     // Sync initial theme to cookie
     const theme = localStorage.getItem('theme') || 'system';
+    // oxlint-disable-next-line unicorn/no-document-cookie -- [P0 compatibility] Theme bootstrap needs a synchronous cross-browser cookie write.
     document.cookie = `theme=${theme};path=/;max-age=31536000`;
   }, []);
 

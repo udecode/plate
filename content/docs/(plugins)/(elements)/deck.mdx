@@ -1,0 +1,230 @@
+---
+title: Deck
+description: Present documents and boards as live slides with speaker notes and export.
+---
+
+<ComponentPreview name="deck-demo" caption="Edit slides directly inside the Deck Studio workbench, switch between Document and Slides views, tweak persisted design tokens, drop spatial comment pins, draw Ink callouts, edit whiteboard frames live, or open fullscreen Present mode." />
+
+<PackageInfo>
+
+## Features
+
+- Projects headings (`h1` and `h2`), horizontal rules (`horizontalRule`), and embedded `board` frames (`boardFrame`) directly into live bidirectional slides with no separate presentation format or document migration.
+- Provides a full Slide Studio workbench (`DeckWorkbench`) with a `Document | Slides` switcher, live multi-aspect thumbnail rail (`16:9`, `4:5`, `1:1`, `9:16`) with single-undo slide actions, persisted CRDT `DeckDesignPlugin` visual theme contact-sheet picker, WCAG contrast badge with one-click contrast fix, Auto-fit typography, accent and photo-text controls, safe-zone overlay toggle, CSS/URL brand-kit import, spatial review pins (`Comment` mode) with one-click batch apply, live `InkPlugin` slide markup (`Ink` mode and `I` shortcut), and a Slide Agent drawer with deterministic readability linting (`lintDeckSlideReadability`).
+- Renders live Plate plugins (tables, code blocks, ink marks, math equations, columns, callouts, `LiveBlock` KPI cards, charts, and diagrams, and interactive `boardFrame` whiteboard canvases) inside `DeckWorkbench`, `DeckPresenter`, and `DeckSlideCanvas` via writable `EditorLens` views (`mode="live"`, default) with a Live edit / Locked toggle, 16:9 vertical overflow warning, and optional `mode="static"` snapshot rendering.
+- Ships a chrome-less iframe-ready read-only player (`DeckEmbed`) and a single-slide visual self-check target (`DeckSlidePreview` with `data-deck-preview="ready"` once fonts and images settle).
+- Shares four zero-dependency theme token sets (`minimal`, `editorial`, `swiss`, `dark`) via `DECK_THEMES` and `deckThemeToCssVars` across live presentation, dark-safe 16:9 print, and Pro exports, with live theme cycling (`T`).
+- Compiles Markdown and prose outlines (including `Metric:` KPI grids, ```` ```chart ```` bars, and ```` ```mermaid ```` diagrams) into canonical Plate blocks and `LiveBlock` nodes through `parseOutlineToSlidePlan` and `compileSlidePlanToPlateBlocks`, with density-budget warnings (`checkSlideDensityWarnings`) and inline `AuthoredPlugin` Accept/Reject proposal review inside `DeckPresenter`.
+- Extracts speaker notes and optional per-slide time budgets (`[90s]` / `[2m]` title tags or `Duration: 90s` note lines) before rendering audience slides, keeping notes out of the audience stage across `details` blocks, `callout` blocks (`variant: 'speaker-notes'`), board sticky notes, and trailing `Notes: <Frame>` disclosure blocks.
+- Hides slides and sub-sections prefixed with `[draft]` or `[hidden]` (along with nested headings, boards, frames, and footnote definitions inside hidden sections), confines off-frame board scratchpads and pending `AuthoredPlugin` changes, and prunes orphaned footnote definitions.
+- Composes multi-document live slide decks across a `Workspace` through `createDeckSlideExcerpt` and `createDeckMultiBuffer`.
+- Presents a full-screen 16:9 stage with an auto-hiding floating control pill, digit slide jump (`0-9` + `Enter`), touch swipe navigation, next-slide asset preloading, progressive step reveals (`stepReveal="auto"`), lightweight Web Animations API transitions (`transition`), laser pointer (`L`), blackout (`B` or `.`), whiteout (`W`), slide overview grid (`O` or `G`), shortcut overlay (`?`), fullscreen toggle (`F`), and a speaker notes drawer (`S`) with talk and per-slide budget timers plus next-slide preview.
+- Syncs presenter and audience browser tabs through `createDeckSyncChannel` (`BroadcastChannel` with `localStorage` fallback and late-join `request-state` hydration) with optional pop-out presenter window (`presenterUrl`).
+- Prints slides to 16:9 PDF through `printDeck`, honoring the active `theme`, fast-forwarding animations for capture, and defaulting to accepted content when `AuthoredPlugin` is installed so pending suggestions never leak into handouts.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+The `deck` registry item installs the bidirectional slide lenses, full-screen presenter stage, Slide Studio workbench, and toolbar menu into your project, powered by the edge-safe `platejs/labs/deck` slide projector.
+
+<ComponentSource name="deck" />
+
+- `platejs/labs/deck`: pure `projectDeck` function that splits documents and board frames into typed slides while stripping speaker notes and hidden sections.
+- `deck-lenses.ts`: `createDeckSlideLens`, `createDeckSlideExcerpt`, and `createDeckMultiBuffer` for bidirectional writable `EditorLens` slide views and multi-document `MultiBuffer` decks.
+- `deck-design.ts`: `DeckDesignPlugin` CRDT record set (`aspectRatio`, `autoFit`, `accentStyle`, `photoTextStyle`, palette, fonts, scale, radius), `resolveDeckDesignTokens`, `applyDeckDesignUpdate`, `applyDeckDesignPreset`, `shuffleDeckDesign`, `checkDeckDesignContrast`, `getDeckSafeZones`, `analyzePhotoRegionReadability`, `extractDeckBrandKitFromCss`, `applyDeckBrandKit`, and `loadDeckGoogleFont`.
+- `deck.tsx`: outline-to-slide compilation (`parseOutlineToSlidePlan`, `compileSlidePlanToPlateBlocks`), density-budget warnings (`checkSlideDensityWarnings`), and readability linting (`lintDeckSlideReadability`).
+- `export-document-shell.ts`: shared HTML document shell and print/export stylesheet wrapper used by `printDeck`.
+- `deck-presenter.tsx`: `DeckPresenter`, `DeckEmbed`, `DeckSlidePreview`, `DeckProgressBar`, `DeckSlideCanvas`, `DeckLiveSlide`, `createDeckSlideView`, `useDeckSlideLens`, `projectEditorDeck`, `DEFAULT_DECK_PRESENTATION`, `createDeckSyncChannel`, and `printDeck`.
+- `deck-workbench.tsx`: `DeckWorkbench` Slide Studio, spatial comment pins (`formatDeckSlideCommentsPrompt`), and canonical slide structure actions (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`).
+- `deck-toolbar-button.tsx`: `DeckToolbarButton` dropdown menu for launching Present deck, Present board frames, and Print slides (PDF).
+
+### Add toolbar button
+
+Render `DeckToolbarButton` inside your editor toolbar. It reads the active editor from `Plate` context and opens `DeckPresenter` in a portal.
+
+```tsx
+import { DeckToolbarButton } from '@/components/editor/deck-toolbar-button';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import { ToolbarGroup } from '@/components/editor/toolbar';
+
+export function MyToolbar() {
+  return (
+    <FixedToolbar>
+      <ToolbarGroup>
+        <DeckToolbarButton />
+      </ToolbarGroup>
+    </FixedToolbar>
+  );
+}
+```
+
+</Steps>
+
+## Manual usage
+
+Control presentation mode directly with `DeckPresenter`, or call `projectDeck` to build a custom slide strip or export pipeline.
+
+```tsx
+'use client';
+
+import * as React from 'react';
+import { useEditor } from 'platejs/react';
+
+import {
+  DEFAULT_DECK_PRESENTATION,
+  DeckPresenter,
+  printDeck,
+} from '@/components/editor/deck-presenter';
+
+export function CustomDeckControls() {
+  const editor = useEditor();
+  const [open, setOpen] = React.useState(false);
+
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Present
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void printDeck(editor, {
+            presentation: DEFAULT_DECK_PRESENTATION,
+          });
+        }}
+      >
+        Print 16:9 PDF
+      </button>
+      <DeckPresenter
+        channelId="team-review"
+        editable
+        editor={editor}
+        mode="live"
+        onOpenChange={setOpen}
+        open={open}
+      />
+    </>
+  );
+}
+```
+
+## Bidirectional live lenses
+
+In `mode="live"` (the default for `DeckPresenter` and `DeckSlideCanvas`), document slides mount `<DeckLiveSlide>` over a writable `EditorLens` created by `createDeckSlideLens`. Edits made on a slide write directly back to the canonical document blocks in real time, and document edits update the slide immediately without cloning document trees. Speaker notes, `[draft]` / `[hidden]` sections, off-frame board scratchpads, and pending `AuthoredPlugin` suggestions stay excluded from the audience view.
+
+Board-frame slides mount live editable `BoardSurface` canvases inside `DeckLiveSlide` when `editable` is enabled and `BoardKit` is installed, automatically fitting the projected frame into the 16:9 stage while keeping off-frame scratchpads and speaker notes excluded through the lens. Locked audience views and static thumbnails render `EditorStatic`. Pass `editable={false}` to lock live editing by default (viewers can toggle Live edit / Locked in `DeckPresenter`), or pass `mode="static"` to render static snapshots via `EditorStatic`.
+
+## Slide boundaries
+
+`projectDeck(document, options)` derives slides without mutating the source document:
+
+- `splitBy: 'auto'` (default): starts a new slide on every top-level `horizontalRule`, every top-level heading whose level is in `headingLevels` (defaults to `[1, 2]`), and every visible `boardFrame` inside an embedded `board`.
+- `splitBy: 'headings'`: splits only on top-level headings in `headingLevels`.
+- `splitBy: 'hr'`: splits only on top-level `horizontalRule` blocks.
+- `splitBy: 'frames'`: projects only visible `boardFrame` slides from boards in the document.
+
+Board frame slides render each kept member shape relative to the frame origin in canonical board paint order, excluding off-frame scratchpad shapes and frame wrapper chrome.
+
+## Speaker notes and hidden slides
+
+Notes are extracted into `slide.notesText` and `slide.notesBlocks`, then removed from the audience slide AST before rendering:
+
+- A `details` block whose first `summary` child matches `Speaker notes`, `Presenter notes`, `Notes`, or `备注` (case-insensitive).
+- A `callout` block with `variant: 'speaker-notes'`.
+- A board sticky note (`boardNote`) inside a frame whose text begins with `Speaker notes:`, `Presenter notes:`, `Notes:`, or `备注:`.
+- A trailing `details` block after a framed board whose `summary` matches `Notes: <Frame Title>` (or `Speaker notes: <Frame Title>` / `备注: <Frame Title>`), which attaches to the matching board frame slide.
+
+Any heading or board frame title starting with `[draft]` or `[hidden]` (case-insensitive) is omitted from the projected deck, along with lower-level sub-headings, nested headings inside containers, embedded boards, and footnote definitions inside that section.
+
+## Keyboard shortcuts
+
+Shortcuts are active while `DeckPresenter` is open and focus is not inside an editable field.
+
+| Key | Action |
+| --- | --- |
+| `ArrowRight`, `ArrowDown`, `PageDown`, `Space`, `N` | Next slide or step |
+| `ArrowLeft`, `ArrowUp`, `PageUp`, `P` | Previous slide or step |
+| `0-9` + `Enter` | Jump directly to slide number |
+| `Home` / `End` | First / last slide |
+| `S` | Toggle speaker notes drawer and per-slide timer |
+| `O`, `G` | Toggle slide overview grid |
+| `B`, `.` | Toggle blackout screen |
+| `W` | Toggle whiteout screen |
+| `L` | Toggle laser pointer |
+| `I` | Toggle live Ink pen annotation (when `InkPlugin` is installed) |
+| `T` | Cycle slide theme (`minimal`, `editorial`, `swiss`, `dark`) |
+| `?` | Toggle keyboard shortcuts overlay |
+| `F` | Toggle browser fullscreen |
+| `Escape` | Dismiss active overlay, curtain, laser, or exit presenter |
+
+## API Reference
+
+### `projectDeck(document, options?)`
+
+Projects a Plate document (`{ children, roots? }`) into a `DeckProjection` (`{ slides, stats, title }`).
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `splitBy` | `'auto' \| 'headings' \| 'hr' \| 'frames'` | `'auto'` | Controls which boundaries start new slides. |
+| `headingLevels` | `readonly number[]` | `[1, 2]` | Heading levels that start a slide in `'auto'` and `'headings'` modes. |
+| `frameOrder` | `'spatial' \| 'stored'` | `'spatial'` | Orders board frames left-to-right by row (`'spatial'`) or document order (`'stored'`). |
+| `defaultStageSize` | `{ width: number; height: number }` | `{ width: 1280, height: 720 }` | Target stage size in pixels for document slides. |
+| `includeHidden` | `boolean` | `false` | Keeps `[draft]` and `[hidden]` slides when `true`. |
+| `title` | `string` | First visible slide title | Overrides the projected deck title. |
+| `getHeadingLevel` | `(node: DeckJsonNode) => number \| null` | Built-in heading resolver | Resolves heading levels for custom schemas. |
+| `isHiddenSlide` | `(candidate: DeckHiddenSlideCandidate) => boolean` | `[draft]` / `[hidden]` prefix | Custom predicate for hidden slides and frames. |
+| `isSpeakerNote` | `(node: DeckJsonNode, context: DeckSpeakerNoteContext) => boolean` | Built-in note matchers | Custom predicate for speaker note blocks and stickies. |
+| `types` | `Partial<DeckNodeTypes>` | Standard Plate keys | Overrides node type names for custom schemas. |
+
+### `DeckPresenter`
+
+Full-screen modal portal stage that renders projected slides via live bidirectional `EditorLens` views (`mode="live"`, default) or static `EditorStatic` snapshots (`mode="static"`).
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `open` | `boolean` | Required | Controls whether the presentation overlay is mounted. |
+| `onOpenChange` | `(open: boolean) => void` | Required | Called when the presenter closes via button or `Escape`. |
+| `editor` | `Editor` | Context editor | Optional editor instance when rendered outside `EditorRoot`. |
+| `mode` | `'live' \| 'static'` | `'live'` | Renders live bidirectional `EditorLens` slides (`'live'`) or static snapshots (`'static'`). |
+| `editable` | `boolean` | `true` | Initial live-editing state for document slides in `'live'` mode; toggleable in the presenter toolbar. |
+| `presentation` | `readonly Plugin[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit used for `'static'` mode, board frames, overview thumbnails, and print export. |
+| `projection` | `'accepted' \| 'proposed'` | `'accepted'` | Authored-change view used when `AuthoredPlugin` is active. |
+| `options` | `ProjectDeckOptions` | `{}` | Options forwarded to `projectDeck`. |
+| `channelId` | `string` | `undefined` | Enables cross-tab slide, step, and curtain sync through `createDeckSyncChannel` with `request-state` hydration. |
+| `initialSlideId` | `string` | First slide | Slide id to display when opening the presenter. |
+| `defaultShowNotes` | `boolean` | `false` | Opens the Presenter Console sidebar (wall clock, schedule delta, Up Next, resizable speaker notes, jump input) by default. |
+| `theme` | `DeckThemeName \| DeckThemeTokens` | Persisted `DeckDesignPlugin` or `'minimal'` | Shared slide theme tokens (`'minimal'`, `'editorial'`, `'swiss'`, `'dark'`, or custom tokens). |
+| `transition` | `'fade' \| 'none' \| 'slide'` | `'fade'` | Slide change transition (honors `prefers-reduced-motion`). |
+| `stepReveal` | `'auto' \| 'none'` | `'none'` | Progressive block step reveal in audience playback (hostless thumbnails, overview, Live edit, and print always reveal all blocks). |
+| `presenterUrl` | `string` | `undefined` | Optional URL opened in a popup window synced over `channelId`. |
+| `onRequestSlideAi` | `(context: DeckSlideAiContext) => Promise<void> \| void` | `undefined` | Optional callback triggered from the presenter AI button with active slide, overflow, and theme context. |
+
+### `DeckWorkbench`, `DeckEmbed`, and `DeckSlidePreview`
+
+- `DeckWorkbench`: Slide Studio authoring shell combining a `Document | Slides` switcher, live multi-aspect thumbnail rail (`insertDeckSlideAfter`, `duplicateDeckSlide`, `moveDeckSlide`, `deleteDeckSlide`), persisted `DeckDesignPlugin` visual theme contact-sheet picker, format switcher (`16:9`, `4:5`, `1:1`, `9:16`), Auto-fit typography, safe-zone overlay, WCAG contrast guard, brand-kit import (`onImportBrandKit` or local CSS tokens), spatial comment pins with one-click batch apply, live Ink toggle, and Slide Agent panel with deterministic readability linting.
+- `DeckEmbed`: chrome-less iframe-ready read-only Deck player with keyboard, touch swipe, edge-click navigation, clickable `DeckProgressBar`, and fullscreen toggle.
+- `DeckSlidePreview`: single-slide 16:9 preview target that sets `data-deck-preview="ready"` once fonts and slide images settle (`data-deck-preview="error"` if out of range).
+
+### `DeckLiveSlide` and `DeckSlideCanvas`
+
+- `DeckLiveSlide`: mounts `<EditorRoot editor={editor} lens={lens}>` for one projected document slide with optional `editable`, `authored`, `projection`, and `options`.
+- `DeckSlideCanvas`: renders a single 16:9 slide card in `'live'` (default) or `'static'` mode, falling back to static board rendering for board frames on stage.
+
+### Live lenses and workspace multi-doc decks
+
+- `createDeckSlideLens(slide, options?)`: creates a writable bidirectional `EditorLens` projecting only that slide's canonical blocks (`readOnly: true` locks writes).
+- `createDeckSlideView(editor, slide, options?)` and `useDeckSlideLens(slide, options?)`: create a headless lens view over an `Editor` or memoize a slide lens in React.
+- `createDeckSlideExcerpt(doc, slide, options?)` and `createDeckMultiBuffer(workspace, sources, options?)`: compose live editable slides from one or more `Workspace` documents into a single `MultiBuffer`.
+
+### `printDeck(editor, options?)`
+
+Renders the projected deck into a hidden 16:9 print iframe, honors the active `theme` with exact print color adjustment, fast-forwards CSS animations for capture, waits for fonts and images, triggers `window.print()`, and cleans up on `afterprint`. Accepts all `ProjectDeckOptions` plus `includeNotes`, `presentation`, `projection` (defaults to `'accepted'`), and `theme`.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/deck`](/docs/pro/slices/deck) for self-hosted HTML, multi-aspect PDF, and native OOXML `.pptx` slide exports, SSRF-hardened URL brand-kit extraction, presenter-to-audience HTTP follow rooms on Cloudflare Durable Objects, and `plate-deploy-cloudflare` Worker recipes. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed block and section RBAC redaction and hash-chained WORM audit logs, plus [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for forensic watermarks and zero-network redacted PDF export, verified in CI by `plate verify --suite sync-security`. See [Pricing](/pricing).

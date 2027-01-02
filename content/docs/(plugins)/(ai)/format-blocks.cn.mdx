@@ -1,0 +1,213 @@
+---
+title: 格式化块
+description: 添加状态药丸标签、可复用构建块以及 AI 风格匹配。
+docs:
+  - route: /docs/suggestion
+    title: 建议
+  - route: /docs/mention
+    title: 提及
+  - route: /docs/callout
+    title: 标注
+---
+
+<ComponentPreview
+  name="template-demo"
+  defaultTab="blocks"
+  height="680px"
+  caption="Type @dropdown for a status pill or @meeting for a Building Block, then run Match doc format or Match writing style and review each result as a tracked suggestion."
+/>
+
+Format Blocks 包含三个部分：
+
+- `DropdownChipKit` 渲染行内、带色彩基调的状态药丸标签。药丸标签既可以绑定到组织预设（`{ presetId, selectedValue }`），也可以携带自身选项（`{ label?, options, selectedValue }`）。
+- `<BuildingBlocksPicker>` 和 `@` 提及源可插入可复用的构建块（Building Blocks），例如会议记录或决策日志。
+- `<FormatAiComposer>` 从范例文档中读取纯结构的 `StyleBlueprint`，并通过 `AuthoredPlugin` 向当前文档提出更改建议。审阅者可在 `<SuggestionReviewBar>` 中接受或拒绝每项更改。
+
+这三个部分均使用支持边缘运行时的 `platejs/labs/format-blocks` 子路径。
+
+## Kit 用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+首先引入 [Editor](/docs/editor)、[Suggestions](/docs/suggestion) 和 [Mention](/docs/mention)。然后添加以下组件：
+
+```bash
+npx shadcn@latest add @plate/dropdown-chip @plate/format-blocks
+```
+
+<ComponentSource name="format-blocks" />
+
+### 添加状态药丸标签 [#add-status-pills]
+
+将 `DropdownChipKit` 添加到你的插件列表中。绑定到预设的药丸标签会从 `DropdownChipPresetContext` 中读取其选项，该上下文默认使用 `BUILTIN_DROPDOWN_PRESETS`。提供你组织批准的预设以替换它们：
+
+```tsx title="components/editor/spec-editor.tsx" showLineNumbers
+'use client';
+
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { BasicNodesKit } from '@/components/editor/basic-nodes';
+import {
+  DropdownChipKit,
+  DropdownChipPresetContext,
+} from '@/components/editor/dropdown-chip';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { SuggestionKit } from '@/components/editor/suggestion';
+import { BUILTIN_DROPDOWN_PRESETS } from 'platejs/labs/format-blocks';
+
+const PLUGINS = [...BasicNodesKit, ...DropdownChipKit, ...SuggestionKit];
+
+export function SpecEditor() {
+  const editor = useCreateEditor({ plugins: PLUGINS });
+
+  return (
+    <DropdownChipPresetContext.Provider value={BUILTIN_DROPDOWN_PRESETS}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </DropdownChipPresetContext.Provider>
+  );
+}
+```
+
+要通过代码插入药丸标签，请调用 `insertDropdownChip`。要更改其值，请调用 `setDropdownChipValue`：
+
+```tsx
+import { insertDropdownChip } from '@/components/editor/dropdown-chip-plugin';
+
+editor.update((tx) => {
+  insertDropdownChip(
+    tx,
+    { presetId: 'project-status', selectedValue: 'in-progress' },
+    { trailingSpace: true }
+  );
+});
+```
+
+### 通过 `@` 插入药丸标签和块 [#insert-pills-and-blocks-from-]
+
+`createDropdownMentionSource` 和 `createBuildingBlockMentionSource` 返回 `MentionContextSource` 对象。每个选项都设置了 `onSelect`，因此 `MentionCombobox` 会插入药丸标签或块，而不是普通的提及：
+
+```tsx title="components/editor/format-mention-kit.tsx" showLineNumbers
+'use client';
+
+import { MentionPlugin } from 'platejs';
+import type { SlotProps } from 'platejs/react';
+
+import {
+  createBuildingBlockMentionSource,
+  createDropdownMentionSource,
+} from '@/components/editor/format-blocks';
+import { MentionCombobox, MentionElement } from '@/components/editor/mention';
+import { nodeView, slotView } from 'platejs/react';
+
+const SOURCES = [
+  createDropdownMentionSource(),
+  createBuildingBlockMentionSource(),
+];
+
+function FormatMentionCombobox(props: SlotProps) {
+  return <MentionCombobox {...props} sources={SOURCES} />;
+}
+
+export const FormatMentionKit = [
+  MentionPlugin,
+  nodeView({ component: MentionElement, type: MentionPlugin.key }),
+  slotView('afterEditable', FormatMentionCombobox),
+];
+```
+
+### 添加编写器与选择器 [#add-the-composer-and-the-picker]
+
+在工具栏中渲染 `<BuildingBlocksPicker>`。在与编辑器相同的 flex 容器中、编辑器之后渲染 `<FormatAiComposer>`。将 `dockMode` 设置为 `'bottom-bar'` 可在编辑器下方显示操作栏，或设置为 `'side-panel'` 可在编辑器旁边显示面板。底部操作栏会占用自身空间，因此其容器需要设置 `flex-col`。在小屏幕上，侧边面板会覆盖在编辑器上方，因此请保持容器为 `relative`：
+
+```tsx
+import { cn } from 'cn';
+
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import {
+  type BuildingBlocksPickerProps,
+  type FormatAiComposerProps,
+  BuildingBlocksPicker,
+  FormatAiComposer,
+} from '@/components/editor/format-blocks';
+
+export function FormatWorkspace({
+  blocks,
+  dockMode,
+  exemplar,
+  onBlocksChange,
+  onDockModeChange,
+  rewriteStyle,
+}: Pick<BuildingBlocksPickerProps, 'blocks' | 'onBlocksChange'> &
+  Pick<
+    FormatAiComposerProps,
+    'dockMode' | 'exemplar' | 'onDockModeChange' | 'rewriteStyle'
+  >) {
+  return (
+    <>
+      <BuildingBlocksPicker blocks={blocks} onBlocksChange={onBlocksChange} />
+
+      <div
+        className={cn(
+          'relative flex min-h-0 flex-1',
+          dockMode === 'bottom-bar' && 'flex-col'
+        )}
+      >
+        <EditorContainer className="min-h-0 flex-1">
+          <Editor />
+        </EditorContainer>
+        <FormatAiComposer
+          dockMode={dockMode}
+          exemplar={exemplar}
+          onDockModeChange={onDockModeChange}
+          rewriteStyle={rewriteStyle}
+        />
+      </div>
+    </>
+  );
+}
+```
+
+`Match writing style` 需要一个调用你模型的 `rewriteStyle` 函数。该函数接收来自 `buildSafeFormatTransferPrompt` 的不含范例文本的提示词以及目标块。它会返回包含重写文本的相同块。如果省略 `rewriteStyle`，该按钮将被禁用。
+
+### 服务端渲染摘要 [#server-rendered-summary]
+
+在服务端组件（Server Components）中使用 `<FormatBlocksSummaryStatic>` 和 `DropdownChipStaticKit`。它们无需客户端 JavaScript 即可渲染蓝图标记、已批准的组织块、状态预设和药丸标签：
+
+```tsx title="app/workspace/format-summary.tsx"
+import { FormatBlocksSummaryStatic } from '@/components/editor/format-blocks-shell';
+import {
+  BUILTIN_BUILDING_BLOCKS,
+  BUILTIN_DROPDOWN_PRESETS,
+} from 'platejs/labs/format-blocks';
+
+export function FormatSummary() {
+  return (
+    <FormatBlocksSummaryStatic
+      blocks={BUILTIN_BUILDING_BLOCKS}
+      presets={BUILTIN_DROPDOWN_PRESETS}
+    />
+  );
+}
+```
+
+</Steps>
+
+## 运行时约定 [#runtime-contracts]
+
+- **药丸标签数据：** 药丸标签从不存储 `locked`，因为该键由 `LockPlugin` 负责管理。绑定预设的药丸标签不存储任何选项。锁定徽标来自预设（`locked: true` 且 `allowCustomValues: false`）。
+- **粘贴与导入：** HTML 和 Markdown 导出时会输出便携格式（`label`、`options`、`selectedValue`），且从不输出 `presetId`。解码时，插件会丢弃任何 `presetId`，从而防止粘贴的内容冒充组织预设。无效的药丸标签数据将被解码为纯文本。
+- **构建块（Building Blocks）：** `sanitizeBuildingBlockNodes` 在插入或保存前，会根据块类型、属性和 URL 的允许列表检查每个块。在插入前，编写器和选择器还会丢弃编辑器 schema 中未声明的 mark 和属性。
+- **匹配文档格式：** `applyStyleBlueprint` 仅更改标题级别、块对齐方式、行高和标注变体。它也可以插入空的状态药丸标签行。文档文本保持不变。整个结果是由 `agent:format-transfer` 记录的单项更改建议。
+- **匹配写作风格：** 在提出任何重写建议之前，`scanTransferOutputForExemplarBleed` 会检查其是否含有范例文本短语、金丝雀标记（包括编码形式）、标识符以及类似密钥的值。未通过扫描的重写将被拦截且不会被应用。该扫描仅查找复制的文本，不会检测改写（paraphrase）、翻译或形近字符。
+- **客户端检查不等于授权：** 在该直接复制使用的 UI 中，范例是在浏览器中读取的。若要将范例文档保存在服务器上并对每次更改强制执行预设，请使用下方的 Pro 和 Business 层。
+
+## Pro 与 Business [#pro-and-business]
+
+- **Plate Pro (`@plate-pro/docs-press`)：** 用于组织构建块和下拉预设的自托管 Cloudflare Worker 和 D1 存储，提供审批检查和服务端蓝图提取。请参阅 [Format Blocks Pro 切片](/docs/pro/slices/docs-press)。
+- **Plate Business (`@plate-business/security-kernel` + `plate verify --suite auto`)：** 服务端强制执行的仅建议准入隔离、传输脱敏以及仅追加的审计链。请参阅 [Security Kernel](/docs/business/security-kernel)、[Plate Verify CI](/docs/business/verify) 以及 [价格方案](/pricing)。

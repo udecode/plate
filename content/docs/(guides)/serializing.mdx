@@ -1,0 +1,349 @@
+---
+title: Import & Export
+description: Save complete Plate documents and convert them to text, HTML, Markdown, or DOCX.
+---
+
+Save Plate JSON when another Plate editor must recover the editable document.
+Use a format parser or serializer when content crosses an application boundary.
+
+## Choose a surface
+
+| Task | Surface |
+| --- | --- |
+| Persist the complete editor document, pending proposals included | `valueOf(editor)` |
+| Export a clean accepted or proposed document | `projectAuthoredDocument` from `platejs/authored` |
+| Extract plain text | `serializePlainText` from `platejs` or `platejs/react` |
+| Convert semantic HTML | `platejs/html` |
+| Convert Markdown | `platejs/markdown` |
+| Import or export Word | `platejs/docx` |
+| Migrate workspace archives (Notion, Obsidian, Logseq, Evernote, Confluence, DOCX) | `platejs/labs/workspace/migrator` |
+| Render component-styled HTML | `platejs/static` |
+| Exchange browser clipboard MIME payloads | `DataTransferFormat` through `platejs/dom` |
+
+There is no universal document converter. Each format owns its syntax,
+diagnostics, loss policy, limits, and retained source.
+
+## Save Plate JSON
+
+`valueOf(editor)` includes the primary children, named roots, and persistent
+metadata.
+
+```ts
+import {
+  type DocumentJSON,
+  type Editor,
+  valueOf,
+} from 'platejs';
+
+export async function saveEditorDocument(
+  editor: Editor,
+  saveDocument: (payload: {
+    document: DocumentJSON;
+    schemaId: string;
+  }) => Promise<void>
+) {
+  const document = valueOf(editor);
+  const schemaId = editor.state.schema.id;
+
+  await saveDocument({ document, schemaId });
+}
+```
+
+Saving only `children` drops roots and metadata. Persist an application schema
+identity when stored documents require versioned migration. Validate migrated
+data before publishing it to an editor.
+
+The saved value also holds the authored review: each node's pending review
+marks in its `authored` property and the review records in the document's
+`records`. Loading it into an editor that installs `AuthoredPlugin` restores
+the pending proposals. To save a clean document instead, project it:
+
+```ts
+import { projectAuthoredDocument } from 'platejs/authored';
+
+const accepted = projectAuthoredDocument(editor, 'accepted');
+```
+
+HTML and Markdown carry no review. Every HTML, Markdown, plain-text and static
+HTML export of a document with pending changes throws a `TypeError` unless
+`projection` is `'accepted'` or `'proposed'`. A document without pending
+changes needs no projection.
+
+## Serialize plain text
+
+Import `serializePlainText` from `platejs` or `platejs/react`. It returns
+`{ data, diagnostics }`, where `data` is the serialized string and `diagnostics`
+holds any projection or structural warnings.
+
+Pass a live `editor` to serialize the current editor state, such as inside
+`<EditorRoot onValueChange>`:
+
+```tsx
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+export function PlainTextPreviewEditor({
+  setPlainText,
+}: {
+  setPlainText: (text: string) => void;
+}) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          setPlainText(serializePlainText(editor).data);
+        }
+      }),
+    [setPlainText]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+Pass `projection: 'accepted'` or `'proposed'` when the document has pending
+authored changes. Outside a mounted editor, pass a detached
+`DocumentJSON` with `plugins`, plus optional `schema` and `projection`:
+
+```ts
+import { serializePlainText } from 'platejs';
+import { EditorKit } from '@/components/editor/plugins';
+
+const fromEditor = serializePlainText(editor, { projection: 'accepted' });
+const fromDocument = serializePlainText(doc, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+console.info(fromEditor.data, fromEditor.diagnostics);
+console.info(fromDocument.data, fromDocument.diagnostics);
+```
+
+Do not pass `value` alone to `serializePlainText`. Live calls use
+`serializePlainText(editor).data`, and detached calls require
+`serializePlainText(document, { plugins }).data`. Passing `plugins` or `schema`
+with a live `editor` throws a `TypeError`.
+
+Feature plugins contribute structural plain-text mappings through
+`plainTextRule(key, codec)` from `platejs` inside `definePlugin({ build })`. Plain text is one-way output; it does not become a
+universal parser or persistence format. Non-void elements fall back to their
+serialized children and owned content roots automatically, so declare
+a `plainTextRule` only when an element needs custom text:
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const MentionPlugin = definePlugin({
+  key: 'mention',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            label: { kind: 'string' },
+            ref: { kind: 'string', required: true },
+          },
+          void: true,
+        },
+      },
+      'mention'
+    ),
+  ],
+});
+```
+
+`encode` receives `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` and returns a string, or `undefined` to fall through to lower-priority mappings (higher `priority` runs first) or default serialization. Mark-only plugins cannot declare `plainText` mappings.
+
+## Convert HTML
+
+Use direct functions for detached work:
+
+```ts
+import { parseHtml, serializeHtml } from 'platejs/html';
+import { EditorKit } from '@/components/editor/plugins';
+
+export function convertHtml(source: string) {
+  const parsed = parseHtml(source, { plugins: EditorKit });
+  const output = serializeHtml(doc, {
+    plugins: EditorKit,
+    projection: 'accepted',
+  });
+  return { output, parsed };
+}
+```
+
+In Node.js, import `parseHtml` and `serializeHtml` from the same `platejs/html`
+entrypoint (optionally install `parse5` for HTML5 parser-recovery diagnostics).
+
+Install `HtmlPlugin` when a configured editor should pass directly into
+`parseHtml(source, editor)`, `parseHtml(source, editor, { slice: true })`, and
+`serializeHtml(editor)`. See [HTML](/docs/html).
+
+## Convert Markdown
+
+```ts
+import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
+import { EditorKit } from '@/components/editor/plugins';
+
+export function convertMarkdown(source: string) {
+  const parsed = parseMarkdown(source, { plugins: EditorKit });
+  const output = serializeMarkdown(doc, {
+    plugins: EditorKit,
+    projection: 'proposed',
+  });
+  return { output, parsed };
+}
+```
+
+Install `MarkdownPlugin` for `parseMarkdown` (documents, slices, and inline content), `serializeMarkdown`, and `markdownStream`. Use `markdownStream(editor)` for
+incremental Markdown previews with strict final reconciliation. See
+[Markdown](/docs/markdown).
+
+## Convert DOCX
+
+DOCX import is detached. Supply the complete plugin target before the operation
+starts, then publish a successful document explicitly.
+
+```ts
+import { type Editor, rootsReplace } from 'platejs';
+import { importDocx } from 'platejs/docx';
+import { EditorKit } from '@/components/editor/plugins';
+
+export async function importDocxFile(
+  editor: Editor,
+  file: ArrayBuffer | Blob | Uint8Array
+) {
+  const result = await importDocx(file, { plugins: EditorKit });
+
+  if (result.ok) {
+    editor.update((tx) =>
+      rootsReplace(tx, undefined, result.document.children)
+    );
+  }
+}
+```
+
+DOCX export works both detached (for server or worker jobs) and against a live
+editor:
+
+```ts
+import { exportDocx } from 'platejs/docx';
+import { EditorKit } from '@/components/editor/plugins';
+
+const detached = await exportDocx(doc, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+
+const fromEditor = await exportDocx(editor, {
+  projection: 'review',
+});
+```
+
+Pass an optional typed `styles` preset (`DocxExportStyles`) to style the Word
+output over neutral Word defaults.
+
+A Word file contains the visible Word document, its comments, and its tracked
+revisions. A `review` export also stores the reviewed blocks and review records
+in a custom XML part that a Plate import restores. Save Plate JSON beside it
+when another Plate editor must recover named roots or metadata.
+
+See [DOCX](/docs/docx) for cancellation, package limits, comments, and retained
+source.
+
+## Render static HTML
+
+`renderStaticHtml` renders component-styled HTML from either a detached
+`DocumentJSON` (with `plugins` and optional `schema`) or a live editor:
+
+```ts
+import { renderStaticHtml } from 'platejs/static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
+
+const detached = await renderStaticHtml(doc, {
+  plugins: BaseEditorKit,
+  projection: 'accepted',
+});
+```
+
+Detached calls run on a dormant per-call owner without activating plugins and
+dispose it after rendering. See [Static Rendering](/docs/static) for live
+editor `presentation` overrides and diagnostics.
+
+## Handle results
+
+HTML, Markdown, and DOCX use format-specific diagnosed results. Success carries
+warnings and the requested document, slice, string, or Blob. Failure carries a
+nonempty error-first diagnostic tuple and no publishable carrier.
+
+```ts
+import type { Editor } from 'platejs';
+import { serializeMarkdown } from 'platejs/markdown';
+
+export function exportMarkdownDocument(
+  editor: Editor,
+  showDiagnostics: (diagnostics: readonly unknown[]) => void,
+  downloadMarkdown: (markdown: string) => void
+) {
+  const result = serializeMarkdown(editor, { projection: 'accepted' });
+
+  showDiagnostics(result.diagnostics);
+  if (!result.ok) return;
+
+  downloadMarkdown(result.data);
+}
+```
+
+Expected source failure and representational loss return diagnostics.
+Configuration errors, mapping bugs, and invalid serializer model data throw.
+`lossPolicy` defaults to `'reject'`; opt into `'allow'` only when the caller
+accepts the exact reported loss.
+
+## Define feature mappings
+
+Feature plugins declare semantic mappings inside `definePlugin({ build })` using `htmlRule`, `markdownRule`, `plainTextRule`, and `docxRule` from `platejs` (which contribute to `formatFacet`). The narrow codec callback cannot read a live editor or store.
+
+Whole browser MIME payloads use `DataTransferFormat`, not feature mappings.
+Clipboard insertion remains destination-aware and can preserve native open
+edges and detached roots. See [Plugin Methods](/docs/plugin-methods) and
+[Clipboard](/docs/clipboard).
+
+## Document and slice authority
+
+A complete parse returns `DocumentJSON`. Direct syntax slice or inline
+parsing returns a closed, rootless `Slice`. The insertion owner fits that
+slice once the destination is known.
+
+```ts
+import { type Editor, InsertSlice, sliceOf } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
+
+export function insertMarkdownSlice(editor: Editor, source: string) {
+  const result = parseMarkdown(source, editor, { mode: 'slice' });
+
+  if (result.ok) {
+    editor.update((tx) => {
+      tx.run(
+        InsertSlice,
+        sliceOf(
+          result.slice.content,
+          result.slice.openStart,
+          result.slice.openEnd
+        )
+      );
+    });
+  }
+}
+```
+
+Do not turn a complete document into `children` before replacement; that drops
+named roots and metadata. Do not invent a destination during detached parsing.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake and multi-format clean audience exports (DOCX, HTML, Markdown, plain text, and JSON), [`@plate-pro/connectors`](/docs/pro/slices/connectors) for API-backed Notion, Confluence, GitBook, and Mintlify batch workspace migrations on Cloudflare Workers/D1/R2, [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for diff-minimal GitHub and GitLab `.md`/`.mdx` sync, and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, per-page `.md`, CSS `@page`, and Typst PDF publishing. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for signed `pcr1.` comparison receipts and pre-merge secret/redaction gates, [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted compliance PDFs with forensic watermarks and signed SHA-256 attestations, and `plate verify` CI probes. See [Pricing](/pricing).

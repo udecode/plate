@@ -1,0 +1,497 @@
+---
+title: Linting
+description: Check text blocks with custom rules, severity underlines, and quick fixes.
+---
+
+<ComponentPreview name="guardrails-demo" defaultTab="lint" caption="Hover or click underlined lint ranges to inspect diagnostics and apply quick fixes." />
+
+<PackageInfo>
+
+## Features
+
+- Checks only the text blocks a commit changed, and calls each rule once per changed block.
+- Reads a block's text through inline elements, marks each inline void with `U+FFFC`, and skips non-content text such as struck suggestions.
+- Paints flattened decorations by highest severity (`error`, `warning`, `info`), writing nothing into the document or its history.
+- Lists findings in document order, and rebuilds the list only after findings change or blocks move.
+- Applies a fix as its own undo step, and refuses a finding whose text changed or targets a locked or read-only range.
+- Dismisses false positives for the current session without modifying the document.
+- Keeps a server reply only while its block matches the one it sent, marks and properties included.
+- Moves between findings with `F8` and `Shift+F8`, applies the primary fix at the caret with `Alt+Enter`, inspects underlines on pointer hover without moving the caret, and closes the popover with `Escape`.
+- Applies all non-overlapping fixable findings in one undo step via `fixAllLintFindings`.
+- Includes an opt-in view-local sentence highlight lens (`SentenceLensPlugin` and `SentenceLensAssist`) with deterministic sentence-length rhythm histograms and multi-label semantic sentence-role tooltips without mutating the document.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+```bash
+npx shadcn@latest add @plate/lint
+```
+
+### Add Kit
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { LintKit } from '@/components/editor/lint';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...LintKit,
+  ],
+});
+```
+
+</Steps>
+
+`LintKit` configures `LintPlugin` with two example rules, `fillerWords` and
+`commaSpacing`, underline classes per severity, the `F8`, `Shift+F8`, and
+`Alt+Enter` keys, `LintPopover`, and the opt-in `SentenceLensPlugin` (off by
+default). The same file exports `useLintFindings`, `useLintFindingsAt`,
+`applyPrimaryLintFix`, `fixAllLintFindings`, `SentenceLensAssist`, and the
+sentence lens hooks for your own lint UI.
+
+<ComponentSource name="lint" />
+
+## Rules
+
+A rule checks one text block. `check` receives the block's content text and
+returns matches with UTF-16 offsets into that text, a message and optional
+fixes. Each inline void (such as a mention or inline equation) appears as
+`U+FFFC` (`\uFFFC`) in `text`, and any match that spans an inline void is
+dropped so fixes cannot delete void elements. `check` also receives the block
+and the editor, so a rule can skip code:
+
+```ts
+import {
+  CodeBlockPlugin,
+  type Editor,
+  type ElementNode,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
+import type { LintRule } from 'platejs/labs/lint';
+
+const isProse = (editor: Editor, block: ElementNode) => {
+  return !hasPlugin(editor, CodeBlockPlugin) || block.type !== pluginElementType(editor, CodeBlockPlugin);
+};
+
+export const commaSpacing: LintRule = {
+  id: 'style/comma-spacing',
+  severity: 'error',
+  check: (text, { block, editor }) =>
+    isProse(editor, block)
+      ? Array.from(text.matchAll(/ , ?/g), (match) => ({
+          start: match.index,
+          end: match.index + match[0].length,
+          message: 'Remove the space before commas.',
+          fixes: [', '],
+        }))
+      : [],
+};
+```
+
+`severity` is `'error'`, `'warning'` or `'info'`. Each entry in `fixes` is
+either a replacement string or a `LintFix` object `{ label?, text }` when the
+button label differs from the replacement text (for example
+`{ label: 'Remove', text: '' }`). The plugin drops a match whose offsets are not
+integers inside the text, that selects nothing, or that crosses an inline void.
+When a rule throws, the block keeps the findings of its other rules and the
+store's `error` holds the failure.
+
+Set the rules through `initialState`, or pass new rules to `api.run`:
+
+```ts
+import { lintRun } from 'platejs/labs/lint';
+
+import { fillerWords } from '@/components/editor/lint';
+
+lintRun(editor, [commaSpacing, fillerWords]);
+```
+
+## Server rules
+
+A rule whose `check` returns a promise is a server rule. Abort the request
+through `signal`:
+
+```ts
+const terminology: LintRule = {
+  id: 'server/terminology',
+  severity: 'info',
+  check: async (text, { signal }) => {
+    const response = await fetch('/api/lint', {
+      body: JSON.stringify({ text }),
+      method: 'POST',
+      signal,
+    });
+
+    return response.json();
+  },
+};
+```
+
+The plugin keeps a reply only while the block matches the one it sent,
+including its type, marks and inline elements. When the block changes before
+the reply arrives, the plugin drops the reply, ignores stale errors from the
+dropped request, and sends the latest block. Typing in a block hides that
+block's server findings until the reply for its new text arrives. Each block and
+rule has at most one request in flight, and each rule at most four. The rest
+wait, and a block whose text changed since its last request goes ahead of blocks
+not checked yet. `clear`, `run`, removing the block, and destroying the editor
+abort in-flight requests through `signal`. A non-stale rejected request sets
+the store's `error`.
+
+## Findings list
+
+`api.findings()` returns the findings in document order, as the same array until
+the store's `version` moves. Subscribe to the store to read it in React:
+
+```tsx
+import { getPluginStore } from 'platejs';
+import { LintPlugin, lintFindings } from 'platejs/labs/lint';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+export function useLintFindings() {
+  const editor = useEditor();
+  const getFindings = React.useCallback(() => lintFindings(editor), [editor]);
+
+  return React.useSyncExternalStore(
+    getPluginStore(editor, LintPlugin).subscribe,
+    getFindings,
+    getFindings
+  );
+}
+```
+
+A finding holds its `id`, `ruleId`, `severity`, `message`, matched `text` and
+normalized `fixes` (`readonly LintFix[]`), with no offsets. Pass its `id` to
+`lintSelect`, `lintFix`, `lintDismiss` or `lintRange`:
+
+```tsx
+import { lintDismiss, lintFix, lintSelect } from 'platejs/labs/lint';
+
+function LintList() {
+  const editor = useEditor();
+  const findings = useLintFindings();
+
+  return (
+    <ol>
+      {findings.slice(0, 50).map((finding) => (
+        <li key={finding.id}>
+          <button onClick={() => lintSelect(editor, finding.id)} type="button">
+            {finding.message}
+          </button>
+          {finding.fixes.length > 0 && (
+            <button onClick={() => lintFix(editor, finding.id)} type="button">
+              Fix
+            </button>
+          )}
+          <button onClick={() => lintDismiss(editor, finding.id)} type="button">
+            Dismiss
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+```
+
+Ids survive an edit in the same block that leaves its findings unchanged, such
+as typing before a finding. Any other change to the block's findings, from an
+edit, a dismissal or a server reply, gives all of them new ids, and `fix` and
+`select` return `false` for an old one. Dismissed findings stay hidden across
+unrelated edits in the same block and reset when you edit the dismissed text or
+call `api.run()` or `api.clear()`.
+
+## Collaboration and suggestions
+
+A collaborator's edit commits like a local one, so the plugin re-checks each
+block it changes. In a suggesting editor, a fix becomes a suggestion like any
+other edit. The replaced text stays as a struck suggestion that rules never see,
+and the inserted fix counts as content.
+
+## Caret popover
+
+`useLintFindingsAt` returns all findings under the selection focus, ordered by
+severity descending (`error`, `warning`, `info`). It reads again after store
+changes and commits, so a server reply that lands under a still caret opens
+`LintPopover`:
+
+```tsx
+import { getPluginStore } from 'platejs';
+import { LintPlugin, lintAt } from 'platejs/labs/lint';
+
+export function useLintFindingsAt() {
+  const editor = useEditor();
+  const lintStore = getPluginStore(editor, LintPlugin);
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const offStore = lintStore.subscribe(onChange);
+      const offCommit = editor.subscribe(onChange);
+
+      return () => {
+        offStore();
+        offCommit();
+      };
+    },
+    [editor, lintStore]
+  );
+  const getAt = React.useCallback(() => lintAt(editor), [editor]);
+
+  return React.useSyncExternalStore(subscribe, getAt, getAt);
+}
+```
+
+`LintPopover` opens while the editor is focused and editable, anchored to the
+primary finding's live range from `api.range(id)`. Moving a non-touch pointer
+over an underlined finding also opens `LintPopover` after a short hover delay
+without moving the caret, keeping the popover open as the pointer moves onto
+the card. It lists every overlapping finding with its message, inline diff
+preview for text rewrites and deletions, fix buttons, **Fix and next**, and
+**Dismiss**. Pressing `Escape` closes the popover until the caret leaves the
+finding or you navigate to another finding with `F8`. Its buttons keep focus in
+the editor, so typing continues after the fixed text.
+
+While the finding is scrolled out of the editor's visible part, the popover
+stays open but hidden, and clicks reach the text under it. It shows again once
+the finding scrolls back. If a scroll area inside the document, such as a wide
+table or code block, scrolls the finding out of view, the popover stays shown.
+The copied `useVisibleAnchor` hook does this with `useEditableClip`.
+
+## Keyboard behavior
+
+| Key | Behavior |
+| --- | --- |
+| `F8` | Select the next finding span, wrapping to the first. |
+| `Shift+F8` | Select the previous finding span, wrapping to the last. |
+| `Alt+Enter` | Apply the primary fix for the highest-severity finding at the caret. |
+| `Escape` | Close `LintPopover` while the caret stays on the current finding. |
+
+When findings overlap on different spans, `F8` steps through each distinct span
+and `LintPopover` displays every finding covering the caret.
+
+## Manual usage
+
+Use the headless plugin without the copied UI:
+
+```ts
+import { createEditor } from 'platejs';
+import { LintPlugin, lintFindings, lintFix } from 'platejs/labs/lint';
+
+const editor = createEditor({
+  initialValue: [
+    { type: 'paragraph', children: [{ text: 'Hello , world' }] },
+  ],
+  plugins: [
+    LintPlugin.configure({ initialState: { rules: [commaSpacing] } }),
+  ],
+});
+const [first] = lintFindings(editor);
+
+if (first) lintFix(editor, first.id);
+```
+
+Findings paint on the `lint-info`, `lint-warning`, and `lint-error` highlight channels; style them with `::highlight(editor-lint-info)`, `::highlight(editor-lint-warning)`, and `::highlight(editor-lint-error)`:
+
+```tsx
+import { createEditor } from 'platejs';
+import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
+
+const lintEditor = createEditor({
+  plugins: [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } })],
+});
+```
+
+The plugin checks the main document only, not text in nested editable areas
+inside blocks.
+
+## Plugins
+
+### `LintPlugin`
+
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `initialState.rules` | `readonly LintRule[]` *(optional)* | The rules to run. Default: `[]`. |
+| `initialState.active` | `boolean` *(optional)* | Whether the plugin lints. `clear` sets it to `false` and `run` to `true`. Default: `true`. |
+
+The store also holds `version`, which moves whenever the findings list changes,
+and `error`, the last non-stale rule failure.
+
+## API Reference
+
+### `api.findings`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | Findings in document order, the same array until `version` moves. Empty while the plugin is cleared. |
+
+### `api.at`
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `readonly LintFinding[]` | Findings under the selection focus, ordered by severity descending (`error`, `warning`, `info`), read from the focus block alone and reference-stable while unchanged. |
+
+### `api.range`
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `Range \| null` | The live document range for the finding, or `null` when stale. |
+
+### `api.dismiss`
+
+Dismiss a finding for this editor session without mutating the document.
+Dismissals survive unrelated edits in the same block and reset when the
+dismissed text is edited or on `api.run()` and `api.clear()`.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the finding was active and dismissed. |
+
+### `api.run`
+
+Lint the whole document again, clear session dismissals, and repaint.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `rules` | `readonly LintRule[]` *(optional)* | Rules that replace the current ones. |
+
+### `api.clear`
+
+Stop linting, drop every finding and dismissal, and abort server requests until
+the next `run`.
+
+### `update.fix`
+
+Replace a finding's text with one of its fixes, as its own undo step.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding's id. |
+| `index` | `number` *(optional)* | The fix to apply. Default: `0`. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the fix was applied. Returns `false` when the finding or fix is gone, the block changed before the fix ran, or the target range is locked or read-only. Calling through a read-only editor view throws `EditorReadOnlyError`. |
+
+### `update.select`
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The finding to select. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether the finding still exists and was selected. |
+
+### `update.move`
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `delta` | `-1 \| 1` | Select the previous or next distinct finding span from the selection, wrapping. |
+
+**Returns**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `return` | `boolean` | Whether a finding was selected. |
+
+### `LintFix`
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `text` | `string` | The replacement text written when the fix runs. |
+| `label` | `string` *(optional)* | Optional button label for copied or custom UI. |
+
+### `LintRule`
+
+**Attributes**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The rule's id, copied to each finding as `ruleId`. |
+| `severity` | `'error' \| 'info' \| 'warning'` | The severity of the rule's findings. |
+| `check` | `(text: string, context: { block: ElementNode; editor: Editor; signal: AbortSignal }) => Iterable<LintMatch> \| PromiseLike<Iterable<LintMatch>>` | Checks one block's content text (with `U+FFFC` at each inline void). Each `LintMatch` is `{ start, end, message, fixes? }`, with UTF-16 offsets into `text` and optional `string \| LintFix` fixes. |
+
+## Sentence highlight lens
+
+`SentenceLensPlugin` is a view-local decoration plugin (`static: false`) included in `LintKit` and exported standalone for editors such as compliance guardrails. It stays off by default with zero decorations until you switch modes via `<SentenceLensAssist />` or `sentenceLensSetMode(editor, mode)`:
+
+- **Sentence length (`'length'`)**: Runs synchronously with zero network calls, coloring prose sentences across five word-count buckets (`1-3`, `4-6`, `7-9`, `10-12`, `12+`) while skipping headings and code blocks. `<SentenceLensAssist />` renders a 20-segment discrete histogram, exact bucket percentages, clickable bucket span stepping (`update.stepBucket`), and concrete rebalance suggestions.
+- **Sentence roles (`'roles'`)**: Paints pastel role spans for either the `'editorial'` preset (`Claim`, `Opinion`, `Evidence`, `Example`, `Qualification`, `Speculation`, `Concession`, `Framing`) or the `'enterprise'` preset (`Unsubstantiated Claim`, `Cited Fact`, `Obligation`, `Qualification`). Hovering or placing the caret inside a highlighted sentence opens `SentenceLensTooltip` with live multi-label probability bars (`setClassifier` accepts a custom sync or async classifier with per-block abort on edit).
+
+## Compliance guardrails
+
+Install the copied `guardrails` item to enforce terminology, banned claims (with optional cross-block disclosures), and checksummed DLP detectors (Luhn credit cards, SSN, IBAN, AWS keys, private keys, and API tokens) over `platejs/labs/lint` (`DiagnosticStore`):
+
+```bash
+npx shadcn@latest add @plate/guardrails
+```
+
+<ComponentPreview
+  name="guardrails-demo"
+  caption="Switch guardrail presets, add a custom blocked phrase, or insert the sample AI draft to inspect inline findings and fix them one by one or in one undoable batch."
+/>
+
+`platejs/labs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/labs/lint` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/lint
+```
+
+<ComponentProps name="lint" />
+## Pro and Business
+
+For teams scaling compliance guardrails into production workflows, [Plate Pro](/pricing) includes [`@plate-pro/governance`](/docs/pro/slices/governance) (Vale-compatible rulepack import, org-over-team precedence merging with SHA-256 pinning, LanguageTool `AnnotatedText` and grounded LLM adapters with length-preserving pre-egress DLP scrubbing, and a Cloudflare check Worker deployed via `plate-deploy-cloudflare`). [Plate Business](/pricing) adds server-side `onAdmit`, comment-mutation, and pre-export compliance gates inside [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) plus automated evasion and export-leak CI checks in `plate verify`.
+
+## Related docs
+
+- [Find](/docs/find)
+- [Plugin Shortcuts](/docs/plugin-shortcuts)
+- [Authored Changes](/docs/authored-changes)

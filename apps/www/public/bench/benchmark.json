@@ -1,0 +1,6305 @@
+{
+  "rawUrl": "/bench/benchmark-raw.json",
+  "provenance": {
+    "draft": false,
+    "publishedAt": "2027-01-02T09:25:44.988Z",
+    "commit": "1261d8673ba2d36035051004ff5beaea08caef27",
+    "dirty": false,
+    "bun": "1.5.0",
+    "cpu": "Apple M5 Max",
+    "memoryBytes": 137438953472,
+    "os": "darwin 27.2.0 arm64",
+    "chrome": "149.0.7827.55",
+    "versions": {
+      "@blocknote/core": "0.57.1",
+      "@blocknote/react": "0.57.1",
+      "@codemirror/legacy-modes": "6.5.5",
+      "@codemirror/streamparser": "6.0.0",
+      "@lexical/code": "0.54.0",
+      "@lexical/history": "0.54.0",
+      "@lexical/link": "0.54.0",
+      "@lexical/list": "0.54.0",
+      "@lexical/react": "0.54.0",
+      "@lexical/rich-text": "0.54.0",
+      "@lexical/selection": "0.54.0",
+      "@lexical/table": "0.54.0",
+      "@lexical/utils": "0.54.0",
+      "@marijn/find-cluster-break": "1.0.3",
+      "@tiptap/core": "3.35.1",
+      "@tiptap/extension-table": "3.35.1",
+      "@tiptap/pm": "3.35.1",
+      "@tiptap/react": "3.35.1",
+      "@tiptap/starter-kit": "3.35.1",
+      "crelt": "1.0.6",
+      "lexical": "0.54.0",
+      "orderedmap": "2.1.1",
+      "prosemirror-commands": "1.7.2",
+      "prosemirror-history": "1.5.0",
+      "prosemirror-inputrules": "1.5.1",
+      "prosemirror-keymap": "1.2.3",
+      "prosemirror-model": "1.25.11",
+      "prosemirror-schema-list": "1.6.1",
+      "prosemirror-state": "1.4.4",
+      "prosemirror-tables": "1.8.5",
+      "prosemirror-transform": "1.12.1",
+      "prosemirror-view": "1.42.3",
+      "quill": "2.0.3",
+      "react": "19.2.8",
+      "react-dom": "19.2.8",
+      "slate": "0.124.1",
+      "slate-dom": "0.124.1",
+      "slate-history": "0.115.0",
+      "slate-react": "0.124.2",
+      "style-mod": "4.1.3",
+      "typescript": "6.0.3",
+      "platejs": "54.0.0-beta.221",
+      "wordgard": "0.8.0",
+      "wordgardRef": "3363692"
+    },
+    "packageSha256": "fc6c1d35bdd4304e4b2f8c60d1ff0afa96d5070fd2854d2d8ba644ca37c81992",
+    "conditions": [
+      "surfaces: [\"platejs-vnext-react\",\"platejs-vnext-dom\",\"plate-ui\",\"wordgard\",\"prosemirror\",\"tiptap\",\"lexical-react\",\"lexical-vanilla\",\"slate-flat\",\"slate-chunked\",\"blocknote\",\"quill\"]",
+      "rounds: 5",
+      "warmups: 1",
+      "viewport: {\"width\":1440,\"height\":900}",
+      "scrollContainerPx: {\"width\":960,\"height\":640}",
+      "reactCompiler: false",
+      "buildMode: production",
+      "harness: bun-route",
+      "warmupDocument: distinct-16-block",
+      "browserArgs: [\"--disable-background-timer-throttling\",\"--disable-backgrounding-occluded-windows\",\"--disable-renderer-backgrounding\"]",
+      "trace: false",
+      "aggregation: median-of-runs",
+      "execution: single-browser-sequential-interleaved",
+      "contention: {\"coreCount\":18,\"meanBusyPct\":58.09,\"noisySamples\":398,\"peakBusyPct\":100,\"peakLoad1m\":38.6,\"totalSamples\":655,\"warned\":true}",
+      "loadBefore: [6.1591796875,21.7822265625,23.27685546875]",
+      "loadAfter: [5.22,16.68,20.22]"
+    ]
+  },
+  "methodology": {
+    "Sampling": "Medians of independent runs after a separate warmup document, with alternating peer order and DOM/text consistency checks.",
+    "Browser clocks": "Sync measures synchronous JS work, Frame spans two animation callbacks, and Gap records the longest animation frame stall.",
+    "Memory": "Retained heap uses double CDP garbage collection; gross allocation and 6-stage checkpoints run in isolated Bun worker processes."
+  },
+  "surfaces": [
+    {
+      "id": "platejs/react",
+      "editor": "plate",
+      "label": "Plate",
+      "group": "React",
+      "mode": "DOM + React widgets",
+      "package": "platejs"
+    },
+    {
+      "id": "plate-ui",
+      "editor": "plate",
+      "label": "Plate UI",
+      "group": "React",
+      "mode": "Full React kit",
+      "package": "platejs"
+    },
+    {
+      "id": "platejs/dom",
+      "editor": "plate",
+      "label": "Plate",
+      "group": "Vanilla",
+      "mode": "Direct DOM renderer",
+      "package": "platejs"
+    },
+    {
+      "id": "tiptap",
+      "editor": "tiptap",
+      "label": "Tiptap",
+      "group": "React",
+      "mode": "React bindings",
+      "package": "@tiptap/core"
+    },
+    {
+      "id": "lexical-react",
+      "editor": "lexical",
+      "label": "Lexical",
+      "group": "React",
+      "mode": "React plugins",
+      "package": "@lexical/react"
+    },
+    {
+      "id": "lexical",
+      "editor": "lexical",
+      "label": "Lexical",
+      "group": "Vanilla",
+      "mode": "Core editor",
+      "package": "lexical"
+    },
+    {
+      "id": "prosemirror",
+      "editor": "prosemirror",
+      "label": "ProseMirror",
+      "group": "Vanilla",
+      "mode": "Direct DOM view",
+      "package": "prosemirror-view"
+    },
+    {
+      "id": "slate",
+      "editor": "slate",
+      "label": "Slate",
+      "group": "React",
+      "mode": "Flat React tree",
+      "package": "slate-react"
+    },
+    {
+      "id": "wordgard",
+      "editor": "wordgard",
+      "label": "Wordgard",
+      "group": "Vanilla",
+      "mode": "Direct DOM view",
+      "package": "wordgard"
+    },
+    {
+      "id": "blocknote",
+      "editor": "blocknote",
+      "label": "BlockNote",
+      "group": "React",
+      "mode": "React block UI",
+      "package": "@blocknote/core"
+    },
+    {
+      "id": "quill",
+      "editor": "quill",
+      "label": "Quill",
+      "group": "Vanilla",
+      "mode": "Delta DOM renderer",
+      "package": "quill"
+    }
+  ],
+  "suites": [
+    {
+      "id": "mount",
+      "label": "Mount",
+      "description": "Cold and warm document mount timings across sizes.",
+      "lanes": [
+        {
+          "id": "mixed-50:cold",
+          "label": "mixed-50:cold",
+          "description": "Mount workload (mixed-50:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4,
+              "retainedHeapBytes": 161216
+            },
+            "platejs/dom": {
+              "syncMs": 1.1,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 108652
+            },
+            "plate-ui": {
+              "syncMs": 1.6,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 193612
+            },
+            "wordgard": {
+              "syncMs": 1.8,
+              "frameMs": 16.6,
+              "gap": 8.6,
+              "retainedHeapBytes": 124512
+            },
+            "prosemirror": {
+              "syncMs": 0.5,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 79724
+            },
+            "tiptap": {
+              "syncMs": 2.9,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 268680
+            },
+            "lexical-react": {
+              "syncMs": 2.4,
+              "frameMs": 16.7,
+              "gap": 8.4,
+              "retainedHeapBytes": 261428
+            },
+            "lexical": {
+              "syncMs": 1.4,
+              "frameMs": 16.6,
+              "gap": 8.3,
+              "retainedHeapBytes": 163684
+            },
+            "slate": {
+              "syncMs": 2.3,
+              "frameMs": 16.7,
+              "gap": 8.4,
+              "retainedHeapBytes": 544268
+            },
+            "blocknote": {
+              "syncMs": 7.9,
+              "frameMs": 16.5,
+              "gap": 8.5,
+              "retainedHeapBytes": 512672
+            },
+            "quill": {
+              "syncMs": 2.1,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 145316
+            }
+          }
+        },
+        {
+          "id": "mixed-50:prebuilt",
+          "label": "mixed-50:prebuilt",
+          "description": "Mount workload (mixed-50:prebuilt).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.7,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 1,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 1.2,
+              "frameMs": 16.6,
+              "gap": 8.6
+            },
+            "prosemirror": {
+              "syncMs": 0.4,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 1.8,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 2,
+              "frameMs": 16.3,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 0.7,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "blocknote": {
+              "syncMs": 4.2,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "quill": {
+              "syncMs": 1.8,
+              "frameMs": 16.6,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:cold",
+          "label": "mixed-500:cold",
+          "description": "Mount workload (mixed-500:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3.7,
+              "frameMs": 16.7,
+              "gap": 8.7,
+              "retainedHeapBytes": 458340
+            },
+            "platejs/dom": {
+              "syncMs": 3.8,
+              "frameMs": 16.6,
+              "gap": 8.7,
+              "retainedHeapBytes": 379564
+            },
+            "plate-ui": {
+              "syncMs": 4,
+              "frameMs": 16.6,
+              "gap": 8.5,
+              "retainedHeapBytes": 492212
+            },
+            "wordgard": {
+              "syncMs": 9.4,
+              "frameMs": 16.7,
+              "gap": 10.6,
+              "retainedHeapBytes": 464744
+            },
+            "prosemirror": {
+              "syncMs": 2.2,
+              "frameMs": 16.6,
+              "gap": 8.7,
+              "retainedHeapBytes": 346816
+            },
+            "tiptap": {
+              "syncMs": 7.9,
+              "frameMs": 16.6,
+              "gap": 12.3,
+              "retainedHeapBytes": 568572
+            },
+            "lexical-react": {
+              "syncMs": 11.3,
+              "frameMs": 16.7,
+              "gap": 13.8,
+              "retainedHeapBytes": 826648
+            },
+            "lexical": {
+              "syncMs": 5.6,
+              "frameMs": 16.7,
+              "gap": 10.4,
+              "retainedHeapBytes": 556424
+            },
+            "slate": {
+              "syncMs": 11.2,
+              "frameMs": 16.7,
+              "gap": 16.5,
+              "retainedHeapBytes": 3696204
+            },
+            "blocknote": {
+              "syncMs": 21.4,
+              "frameMs": 25.4,
+              "gap": 23.2,
+              "retainedHeapBytes": 1819596
+            },
+            "quill": {
+              "syncMs": 8.8,
+              "frameMs": 16.6,
+              "gap": 13.4,
+              "retainedHeapBytes": 452088
+            }
+          }
+        },
+        {
+          "id": "mixed-500:prebuilt",
+          "label": "mixed-500:prebuilt",
+          "description": "Mount workload (mixed-500:prebuilt).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 2.6,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "platejs/dom": {
+              "syncMs": 2,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 2.5,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 5.7,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "prosemirror": {
+              "syncMs": 1,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 5.8,
+              "frameMs": 16.6,
+              "gap": 10
+            },
+            "lexical-react": {
+              "syncMs": 8.1,
+              "frameMs": 16.6,
+              "gap": 10
+            },
+            "lexical": {
+              "syncMs": 2.1,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 8.3,
+              "frameMs": 16.7,
+              "gap": 13.4
+            },
+            "blocknote": {
+              "syncMs": 13.1,
+              "frameMs": 17,
+              "gap": 14.8
+            },
+            "quill": {
+              "syncMs": 7.5,
+              "frameMs": 16.6,
+              "gap": 12.2
+            }
+          }
+        },
+        {
+          "id": "mixed-2500:cold",
+          "label": "mixed-2500:cold",
+          "description": "Mount workload (mixed-2500:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 9.6,
+              "frameMs": 33.3,
+              "gap": 30.1,
+              "retainedHeapBytes": 1069040
+            },
+            "platejs/dom": {
+              "syncMs": 9.1,
+              "frameMs": 33.4,
+              "gap": 29.4,
+              "retainedHeapBytes": 1012628
+            },
+            "plate-ui": {
+              "syncMs": 9.5,
+              "frameMs": 33.3,
+              "gap": 29.6,
+              "retainedHeapBytes": 1102852
+            },
+            "wordgard": {
+              "syncMs": 34,
+              "frameMs": 41.9,
+              "gap": 36.6,
+              "retainedHeapBytes": 1488388
+            },
+            "prosemirror": {
+              "syncMs": 5.1,
+              "frameMs": 29.5,
+              "gap": 25,
+              "retainedHeapBytes": 1248180
+            },
+            "tiptap": {
+              "syncMs": 26.6,
+              "frameMs": 50.1,
+              "gap": 47.1,
+              "retainedHeapBytes": 1530192
+            },
+            "lexical-react": {
+              "syncMs": 39.8,
+              "frameMs": 50,
+              "gap": 47.1,
+              "retainedHeapBytes": 2360916
+            },
+            "lexical": {
+              "syncMs": 14.9,
+              "frameMs": 41.7,
+              "gap": 36.8,
+              "retainedHeapBytes": 1462028
+            },
+            "slate": {
+              "syncMs": 46.6,
+              "frameMs": 75.7,
+              "gap": 74.3,
+              "retainedHeapBytes": 16970852
+            },
+            "blocknote": {
+              "syncMs": 84.1,
+              "frameMs": 92.7,
+              "gap": 90.8,
+              "retainedHeapBytes": 6870920
+            },
+            "quill": {
+              "syncMs": 44.9,
+              "frameMs": 70.4,
+              "gap": 69.3,
+              "retainedHeapBytes": 1473036
+            }
+          }
+        },
+        {
+          "id": "mixed-2500:prebuilt",
+          "label": "mixed-2500:prebuilt",
+          "description": "Mount workload (mixed-2500:prebuilt).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 6.5,
+              "frameMs": 33.4,
+              "gap": 26.9
+            },
+            "platejs/dom": {
+              "syncMs": 5.8,
+              "frameMs": 33.4,
+              "gap": 26.1
+            },
+            "plate-ui": {
+              "syncMs": 6.5,
+              "frameMs": 33.3,
+              "gap": 26.5
+            },
+            "wordgard": {
+              "syncMs": 23.8,
+              "frameMs": 33.3,
+              "gap": 26.3
+            },
+            "prosemirror": {
+              "syncMs": 3.6,
+              "frameMs": 25.4,
+              "gap": 23.8
+            },
+            "tiptap": {
+              "syncMs": 23.5,
+              "frameMs": 50,
+              "gap": 43.9
+            },
+            "lexical-react": {
+              "syncMs": 33.7,
+              "frameMs": 50,
+              "gap": 41.4
+            },
+            "lexical": {
+              "syncMs": 8.5,
+              "frameMs": 33.3,
+              "gap": 30.6
+            },
+            "slate": {
+              "syncMs": 50.1,
+              "frameMs": 83.3,
+              "gap": 77.6
+            },
+            "blocknote": {
+              "syncMs": 57.4,
+              "frameMs": 66.6,
+              "gap": 63.7
+            },
+            "quill": {
+              "syncMs": 48.1,
+              "frameMs": 75,
+              "gap": 71.8
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:cold",
+          "label": "mixed-10000:cold",
+          "description": "Mount workload (mixed-10000:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 24.5,
+              "frameMs": 108,
+              "gap": 100.4,
+              "retainedHeapBytes": 3317984
+            },
+            "platejs/dom": {
+              "syncMs": 22.8,
+              "frameMs": 105.3,
+              "gap": 98.2,
+              "retainedHeapBytes": 3259892
+            },
+            "plate-ui": {
+              "syncMs": 23.9,
+              "frameMs": 104.1,
+              "gap": 99.2,
+              "retainedHeapBytes": 3352344
+            },
+            "wordgard": {
+              "syncMs": 115,
+              "frameMs": 128.7,
+              "gap": 122.8,
+              "retainedHeapBytes": 4914584
+            },
+            "prosemirror": {
+              "syncMs": 12.6,
+              "frameMs": 93.2,
+              "gap": 86.4,
+              "retainedHeapBytes": 4254736
+            },
+            "tiptap": {
+              "syncMs": 88.2,
+              "frameMs": 168,
+              "gap": 164.3,
+              "retainedHeapBytes": 5183308
+            },
+            "lexical-react": {
+              "syncMs": 133.1,
+              "frameMs": 159.1,
+              "gap": 154.7,
+              "retainedHeapBytes": 8098316
+            },
+            "lexical": {
+              "syncMs": 45.8,
+              "frameMs": 135.2,
+              "gap": 128,
+              "retainedHeapBytes": 4637988
+            },
+            "slate": {
+              "syncMs": 144.7,
+              "frameMs": 240.5,
+              "gap": 232.5,
+              "retainedHeapBytes": 66512460
+            },
+            "blocknote": {
+              "syncMs": 325.9,
+              "frameMs": 353.8,
+              "gap": 349.6,
+              "retainedHeapBytes": 25724720
+            },
+            "quill": {
+              "syncMs": 441.2,
+              "frameMs": 523.6,
+              "gap": 516.8,
+              "retainedHeapBytes": 5192044
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:prebuilt",
+          "label": "mixed-10000:prebuilt",
+          "description": "Mount workload (mixed-10000:prebuilt).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 19.4,
+              "frameMs": 99.9,
+              "gap": 93.9
+            },
+            "platejs/dom": {
+              "syncMs": 18,
+              "frameMs": 91.7,
+              "gap": 89.1
+            },
+            "plate-ui": {
+              "syncMs": 19.2,
+              "frameMs": 92.3,
+              "gap": 90.4
+            },
+            "wordgard": {
+              "syncMs": 88.2,
+              "frameMs": 99.9,
+              "gap": 95.6
+            },
+            "prosemirror": {
+              "syncMs": 11.9,
+              "frameMs": 83.8,
+              "gap": 81.3
+            },
+            "tiptap": {
+              "syncMs": 79.7,
+              "frameMs": 159.8,
+              "gap": 157.9
+            },
+            "lexical-react": {
+              "syncMs": 111.2,
+              "frameMs": 134.1,
+              "gap": 131.7
+            },
+            "lexical": {
+              "syncMs": 25.3,
+              "frameMs": 108.3,
+              "gap": 102.6
+            },
+            "slate": {
+              "syncMs": 126.5,
+              "frameMs": 221.4,
+              "gap": 217.4
+            },
+            "blocknote": {
+              "syncMs": 277.3,
+              "frameMs": 303.6,
+              "gap": 299.9
+            },
+            "quill": {
+              "syncMs": 452.4,
+              "frameMs": 536.7,
+              "gap": 533.4
+            }
+          }
+        },
+        {
+          "id": "code-10000:cold",
+          "label": "code-10000:cold",
+          "description": "Mount workload (code-10000:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 31.6,
+              "frameMs": 93.1,
+              "gap": 89.6,
+              "retainedHeapBytes": 3894116
+            },
+            "platejs/dom": {
+              "syncMs": 31.2,
+              "frameMs": 97,
+              "gap": 92.8,
+              "retainedHeapBytes": 3833864
+            },
+            "plate-ui": {
+              "syncMs": 33.7,
+              "frameMs": 95.6,
+              "gap": 93.2,
+              "retainedHeapBytes": 3935652
+            },
+            "wordgard": {
+              "syncMs": 117.3,
+              "frameMs": 133,
+              "gap": 126.6,
+              "retainedHeapBytes": 7597436
+            },
+            "prosemirror": {
+              "syncMs": 15.3,
+              "frameMs": 77.7,
+              "gap": 71.9,
+              "retainedHeapBytes": 6555116
+            },
+            "tiptap": {
+              "syncMs": 72.7,
+              "frameMs": 130.5,
+              "gap": 128.6,
+              "retainedHeapBytes": 8491160
+            },
+            "lexical-react": {
+              "syncMs": 119.5,
+              "frameMs": 151,
+              "gap": 147.7,
+              "retainedHeapBytes": 8751408
+            },
+            "lexical": {
+              "syncMs": 44.4,
+              "frameMs": 113.9,
+              "gap": 111.2,
+              "retainedHeapBytes": 4882224
+            },
+            "slate": {
+              "syncMs": 141.4,
+              "frameMs": 219.5,
+              "gap": 216.6,
+              "retainedHeapBytes": 68720616
+            },
+            "blocknote": {
+              "syncMs": 297.9,
+              "frameMs": 324.5,
+              "gap": 319.6,
+              "retainedHeapBytes": 28407208
+            },
+            "quill": {
+              "syncMs": 595.1,
+              "frameMs": 732.1,
+              "gap": 727.1,
+              "retainedHeapBytes": 7328748
+            }
+          }
+        },
+        {
+          "id": "rich-500:cold",
+          "label": "rich-500:cold",
+          "description": "Mount workload (rich-500:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 7.5,
+              "frameMs": 16.8,
+              "gap": 16.5,
+              "retainedHeapBytes": 814056
+            },
+            "platejs/dom": {
+              "syncMs": 7.1,
+              "frameMs": 16.8,
+              "gap": 16.2,
+              "retainedHeapBytes": 757212
+            },
+            "plate-ui": {
+              "syncMs": 7.6,
+              "frameMs": 17,
+              "gap": 16.7,
+              "retainedHeapBytes": 848320
+            },
+            "wordgard": {
+              "syncMs": 18.3,
+              "frameMs": 25,
+              "gap": 20.6,
+              "retainedHeapBytes": 1143260
+            },
+            "prosemirror": {
+              "syncMs": 3.5,
+              "frameMs": 16.8,
+              "gap": 13.2,
+              "retainedHeapBytes": 902548
+            },
+            "tiptap": {
+              "syncMs": 15.1,
+              "frameMs": 25.1,
+              "gap": 23.2,
+              "retainedHeapBytes": 1305728
+            },
+            "lexical-react": {
+              "syncMs": 30.7,
+              "frameMs": 41.7,
+              "gap": 35.9,
+              "retainedHeapBytes": 1823324
+            },
+            "lexical": {
+              "syncMs": 12.3,
+              "frameMs": 25,
+              "gap": 22.9,
+              "retainedHeapBytes": 1185964
+            },
+            "slate": {
+              "syncMs": 22.4,
+              "frameMs": 41.8,
+              "gap": 36.1,
+              "retainedHeapBytes": 10586488
+            },
+            "blocknote": {
+              "syncMs": 29.1,
+              "frameMs": 33.9,
+              "gap": 32.4,
+              "retainedHeapBytes": 2930424
+            },
+            "quill": {
+              "syncMs": 48.2,
+              "frameMs": 67.3,
+              "gap": 64.2,
+              "retainedHeapBytes": 1019572
+            }
+          }
+        },
+        {
+          "id": "rich-2500:cold",
+          "label": "rich-2500:cold",
+          "description": "Mount workload (rich-2500:cold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 30.4,
+              "frameMs": 76.4,
+              "gap": 72.9,
+              "retainedHeapBytes": 2358720
+            },
+            "platejs/dom": {
+              "syncMs": 28.9,
+              "frameMs": 75.8,
+              "gap": 70.8,
+              "retainedHeapBytes": 2301720
+            },
+            "plate-ui": {
+              "syncMs": 31,
+              "frameMs": 77.3,
+              "gap": 72.9,
+              "retainedHeapBytes": 2399556
+            },
+            "wordgard": {
+              "syncMs": 94.6,
+              "frameMs": 103.8,
+              "gap": 101,
+              "retainedHeapBytes": 4726576
+            },
+            "prosemirror": {
+              "syncMs": 14.6,
+              "frameMs": 61.9,
+              "gap": 57.9,
+              "retainedHeapBytes": 3817808
+            },
+            "tiptap": {
+              "syncMs": 68.8,
+              "frameMs": 111.2,
+              "gap": 107.2,
+              "retainedHeapBytes": 4879176
+            },
+            "lexical-react": {
+              "syncMs": 137.8,
+              "frameMs": 159.5,
+              "gap": 157.2,
+              "retainedHeapBytes": 6177896
+            },
+            "lexical": {
+              "syncMs": 59.3,
+              "frameMs": 109.4,
+              "gap": 104.1,
+              "retainedHeapBytes": 3878736
+            },
+            "slate": {
+              "syncMs": 126.8,
+              "frameMs": 186.1,
+              "gap": 182.9,
+              "retainedHeapBytes": 51655332
+            },
+            "blocknote": {
+              "syncMs": 127.6,
+              "frameMs": 142.9,
+              "gap": 139.4,
+              "retainedHeapBytes": 11434584
+            },
+            "quill": {
+              "syncMs": 287.1,
+              "frameMs": 346.6,
+              "gap": 342.8,
+              "retainedHeapBytes": 3461048
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hooks",
+      "label": "React hooks",
+      "description": "Editor updates with live React hook subscribers.",
+      "lanes": [
+        {
+          "id": "hooks-cards-100:mount",
+          "label": "hooks-cards-100:mount",
+          "description": "React hooks workload (hooks-cards-100:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 8.7,
+              "frameMs": 16.7,
+              "gap": 14.2
+            },
+            "plate-ui": {
+              "syncMs": 8.2,
+              "frameMs": 16.6,
+              "gap": 13.6
+            },
+            "tiptap": {
+              "syncMs": 6.3,
+              "frameMs": 25,
+              "gap": 23.4
+            },
+            "lexical-react": {
+              "syncMs": 23.7,
+              "frameMs": 33.3,
+              "gap": 28.5
+            },
+            "slate": {
+              "syncMs": 6.2,
+              "frameMs": 16.7,
+              "gap": 12.4
+            }
+          }
+        },
+        {
+          "id": "hooks-cards-100:type-in-node",
+          "label": "hooks-cards-100:type-in-node",
+          "description": "React hooks workload (hooks-cards-100:type-in-node).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.15,
+              "frameMs": 15.35,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.15,
+              "frameMs": 15.65,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.05,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.9,
+              "gap": 8.25
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 15.25,
+              "gap": 8.2
+            }
+          }
+        },
+        {
+          "id": "hooks-cards-100:type-sibling",
+          "label": "hooks-cards-100:type-sibling",
+          "description": "React hooks workload (hooks-cards-100:type-sibling).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.35,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.05,
+              "frameMs": 15.65,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 15.45,
+              "gap": 8.2
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.55,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.05,
+              "frameMs": 15.35,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "hooks-cards-100:toggle-hook-state",
+          "label": "hooks-cards-100:toggle-hook-state",
+          "description": "React hooks workload (hooks-cards-100:toggle-hook-state).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 23.5,
+              "gap": 23.1
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 23.1,
+              "gap": 22.7
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 23.4,
+              "gap": 22.9
+            },
+            "lexical-react": {
+              "syncMs": 0.3,
+              "frameMs": 23.7,
+              "gap": 23.2
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 24.6,
+              "gap": 24.2
+            }
+          }
+        },
+        {
+          "id": "hooks-container-200:mount",
+          "label": "hooks-container-200:mount",
+          "description": "React hooks workload (hooks-container-200:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3.2,
+              "frameMs": 16.8,
+              "gap": 8.7
+            },
+            "plate-ui": {
+              "syncMs": 3.2,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 4,
+              "frameMs": 16.8,
+              "gap": 9.5
+            },
+            "lexical-react": {
+              "syncMs": 4.6,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "slate": {
+              "syncMs": 5.4,
+              "frameMs": 16.6,
+              "gap": 9.7
+            }
+          }
+        },
+        {
+          "id": "hooks-container-200:type-inside",
+          "label": "hooks-container-200:type-inside",
+          "description": "React hooks workload (hooks-container-200:type-inside).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.15,
+              "frameMs": 15.3,
+              "gap": 8.1
+            },
+            "plate-ui": {
+              "syncMs": 0.15,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0.05,
+              "frameMs": 15.4,
+              "gap": 8.2
+            },
+            "lexical-react": {
+              "syncMs": 0.15,
+              "frameMs": 15.2,
+              "gap": 8.05
+            },
+            "slate": {
+              "syncMs": 0.15,
+              "frameMs": 15.15,
+              "gap": 8.25
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "editing",
+      "label": "Editing",
+      "description": "Typing, splits, merges, undo, redo, and formatting edits.",
+      "lanes": [
+        {
+          "id": "mixed-500:type-start",
+          "label": "mixed-500:type-start",
+          "description": "Editing workload (mixed-500:type-start).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.15,
+              "frameMs": 15.8,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.7,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.15,
+              "frameMs": 15.55,
+              "gap": 8.25
+            },
+            "wordgard": {
+              "syncMs": 0.05,
+              "frameMs": 15.65,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.05,
+              "frameMs": 15.65,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.45,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15.65,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.4,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:type-middle",
+          "label": "mixed-500:type-middle",
+          "description": "Editing workload (mixed-500:type-middle).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.8,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 15.6,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0,
+              "frameMs": 15.7,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.4,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:type-end",
+          "label": "mixed-500:type-end",
+          "description": "Editing workload (mixed-500:type-end).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.8,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.2
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.9,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.6,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.7,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0,
+              "frameMs": 15.6,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0,
+              "frameMs": 15.6,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:enter-split",
+          "label": "mixed-500:enter-split",
+          "description": "Editing workload (mixed-500:enter-split).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.9,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "wordgard": {
+              "syncMs": 0.4,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 14.7,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 4.5,
+              "frameMs": 14.7,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 1.7,
+              "frameMs": 15.2,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 1.7,
+              "frameMs": 14.9,
+              "gap": 8.2
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 14.5,
+              "gap": 7.6
+            },
+            "blocknote": {
+              "syncMs": 3.1,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 1.8,
+              "frameMs": 14.7,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:backspace-char",
+          "label": "mixed-500:backspace-char",
+          "description": "Editing workload (mixed-500:backspace-char).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 6.5,
+              "gap": 5
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 7.3,
+              "gap": 5.9
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 6.8,
+              "gap": 5.4
+            },
+            "wordgard": {
+              "syncMs": 0.3,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 7.3,
+              "gap": 6.3
+            },
+            "tiptap": {
+              "syncMs": 0.4,
+              "frameMs": 6,
+              "gap": 4.6
+            },
+            "lexical-react": {
+              "syncMs": 1,
+              "frameMs": 5.9,
+              "gap": 4.7
+            },
+            "lexical": {
+              "syncMs": 0.8,
+              "frameMs": 7.4,
+              "gap": 6.5
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 5.3,
+              "gap": 3.4
+            },
+            "blocknote": {
+              "syncMs": 0.2,
+              "frameMs": 5.1,
+              "gap": 3.4
+            },
+            "quill": {
+              "syncMs": 0.2,
+              "frameMs": 7.3,
+              "gap": 6.5
+            }
+          }
+        },
+        {
+          "id": "mixed-500:backspace-merge",
+          "label": "mixed-500:backspace-merge",
+          "description": "Editing workload (mixed-500:backspace-merge).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 15.7,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.3,
+              "frameMs": 15.2,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0.4,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 1.6,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 2,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 1.8,
+              "frameMs": 15.2,
+              "gap": 8.2
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.2
+            },
+            "blocknote": {
+              "syncMs": 0.6,
+              "frameMs": 14.9,
+              "gap": 8.2
+            },
+            "quill": {
+              "syncMs": 1.5,
+              "frameMs": 15.3,
+              "gap": 7.9
+            }
+          }
+        },
+        {
+          "id": "mixed-500:replace-selection",
+          "label": "mixed-500:replace-selection",
+          "description": "Editing workload (mixed-500:replace-selection).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.7,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 7.8
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.2,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 14.8,
+              "gap": 8.2
+            },
+            "lexical-react": {
+              "syncMs": 0,
+              "frameMs": 15.1,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 0,
+              "frameMs": 15.9,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 15.1,
+              "gap": 8.2
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.4
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.2,
+              "gap": 8.2
+            }
+          }
+        },
+        {
+          "id": "mixed-500:format-bold",
+          "label": "mixed-500:format-bold",
+          "description": "Editing workload (mixed-500:format-bold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.2
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.8,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 7.9
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 7.9
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:paste-plain",
+          "label": "mixed-500:paste-plain",
+          "description": "Editing workload (mixed-500:paste-plain).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.4,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 15.4,
+              "gap": 8.1
+            },
+            "blocknote": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.1
+            },
+            "quill": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:paste-large-32kb",
+          "label": "mixed-500:paste-large-32kb",
+          "description": "Editing workload (mixed-500:paste-large-32kb).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.5,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.6,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 14.8,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 8.2
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.1
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.2,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:undo",
+          "label": "mixed-500:undo",
+          "description": "Editing workload (mixed-500:undo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 3.7,
+              "gap": 3.6
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 4.5,
+              "gap": 4.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 4.1,
+              "gap": 4
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 10.6,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 4.6,
+              "gap": 4.5
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 3.7,
+              "gap": 3.7
+            },
+            "lexical-react": {
+              "syncMs": 0.2,
+              "frameMs": 2.8,
+              "gap": 2.6
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 2.8,
+              "gap": 2.6
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 3.2,
+              "gap": 3.2
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 6.6,
+              "gap": 6.5
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 3.3,
+              "gap": 3.2
+            }
+          }
+        },
+        {
+          "id": "mixed-500:redo",
+          "label": "mixed-500:redo",
+          "description": "Editing workload (mixed-500:redo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.2,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 14.5,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 14.7,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.8,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 7.5
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0,
+              "frameMs": 14.1,
+              "gap": 8.4
+            },
+            "quill": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "mixed-500:serialize-json",
+          "label": "mixed-500:serialize-json",
+          "description": "Editing workload (mixed-500:serialize-json).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.4,
+              "frameMs": 0.4,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.3,
+              "frameMs": 0.3,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.4,
+              "frameMs": 0.4,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 0.4,
+              "frameMs": 0.4,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.3,
+              "frameMs": 0.3,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 0.3,
+              "frameMs": 0.3,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 0.9,
+              "frameMs": 0.9,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 1,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 0.2,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 0.4,
+              "frameMs": 0.4,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 0.2,
+              "frameMs": 0.2,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:type-start",
+          "label": "mixed-10000:type-start",
+          "description": "Editing workload (mixed-10000:type-start).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.25,
+              "gap": 7.95
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 14.45,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.4,
+              "gap": 7.95
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.15
+            },
+            "prosemirror": {
+              "syncMs": 0.05,
+              "frameMs": 14.65,
+              "gap": 8.1
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 14.55,
+              "gap": 8.15
+            },
+            "lexical-react": {
+              "syncMs": 0.15,
+              "frameMs": 14.4,
+              "gap": 8.65
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 8.2
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 22.05,
+              "gap": 17.7
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 19.05,
+              "gap": 12.7
+            },
+            "quill": {
+              "syncMs": 0.05,
+              "frameMs": 12.85,
+              "gap": 7.95
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:type-middle",
+          "label": "mixed-10000:type-middle",
+          "description": "Editing workload (mixed-10000:type-middle).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.3,
+              "gap": 7.6
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 7.8
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 7.6
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 14.8,
+              "gap": 7.7
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 14.6,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 14.5,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.2,
+              "gap": 9.5
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.2,
+              "gap": 9.2
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 22.4,
+              "gap": 18.1
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 20.5,
+              "gap": 13.8
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 13.6,
+              "gap": 9.9
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:type-end",
+          "label": "mixed-10000:type-end",
+          "description": "Editing workload (mixed-10000:type-end).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 7.8
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 7.9
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 7.7
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 14.7,
+              "gap": 7.6
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 14.6,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 9.2
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 9.4
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.7,
+              "gap": 9.5
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 23.5,
+              "gap": 19.5
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 22,
+              "gap": 15.7
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 13.9,
+              "gap": 10.1
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:enter-split",
+          "label": "mixed-10000:enter-split",
+          "description": "Editing workload (mixed-10000:enter-split).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 13.6,
+              "gap": 8.6
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 13.1,
+              "gap": 8.6
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 13.6,
+              "gap": 8.6
+            },
+            "wordgard": {
+              "syncMs": 0.9,
+              "frameMs": 17.5,
+              "gap": 11.8
+            },
+            "prosemirror": {
+              "syncMs": 10,
+              "frameMs": 14.8,
+              "gap": 10
+            },
+            "tiptap": {
+              "syncMs": 14,
+              "frameMs": 18.9,
+              "gap": 14.2
+            },
+            "lexical-react": {
+              "syncMs": 12.6,
+              "frameMs": 18.1,
+              "gap": 12.7
+            },
+            "lexical": {
+              "syncMs": 13.1,
+              "frameMs": 18.3,
+              "gap": 13.1
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 31.5,
+              "gap": 23.9
+            },
+            "blocknote": {
+              "syncMs": 19.7,
+              "frameMs": 31.2,
+              "gap": 19.7
+            },
+            "quill": {
+              "syncMs": 18.3,
+              "frameMs": 23.7,
+              "gap": 18.3
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:backspace-char",
+          "label": "mixed-10000:backspace-char",
+          "description": "Editing workload (mixed-10000:backspace-char).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 10.2,
+              "gap": 7.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 9.9,
+              "gap": 7.3
+            },
+            "plate-ui": {
+              "syncMs": 0.3,
+              "frameMs": 10,
+              "gap": 7.4
+            },
+            "wordgard": {
+              "syncMs": 0.9,
+              "frameMs": 15,
+              "gap": 9.1
+            },
+            "prosemirror": {
+              "syncMs": 0.2,
+              "frameMs": 10.1,
+              "gap": 7.3
+            },
+            "tiptap": {
+              "syncMs": 0.6,
+              "frameMs": 11.2,
+              "gap": 8.1
+            },
+            "lexical-react": {
+              "syncMs": 3,
+              "frameMs": 12.5,
+              "gap": 7.1
+            },
+            "lexical": {
+              "syncMs": 2.9,
+              "frameMs": 12.4,
+              "gap": 7
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 22.9,
+              "gap": 18.8
+            },
+            "blocknote": {
+              "syncMs": 0.3,
+              "frameMs": 18.7,
+              "gap": 12.2
+            },
+            "quill": {
+              "syncMs": 1.1,
+              "frameMs": 12,
+              "gap": 9.1
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:backspace-merge",
+          "label": "mixed-10000:backspace-merge",
+          "description": "Editing workload (mixed-10000:backspace-merge).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 13.7,
+              "gap": 8.5
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 14.5,
+              "gap": 8.9
+            },
+            "plate-ui": {
+              "syncMs": 0.3,
+              "frameMs": 13.8,
+              "gap": 8.6
+            },
+            "wordgard": {
+              "syncMs": 1.5,
+              "frameMs": 17.6,
+              "gap": 12.3
+            },
+            "prosemirror": {
+              "syncMs": 9.2,
+              "frameMs": 14.5,
+              "gap": 9.3
+            },
+            "tiptap": {
+              "syncMs": 10.6,
+              "frameMs": 15.2,
+              "gap": 10.6
+            },
+            "lexical-react": {
+              "syncMs": 12.1,
+              "frameMs": 17.7,
+              "gap": 12.2
+            },
+            "lexical": {
+              "syncMs": 11.9,
+              "frameMs": 17.5,
+              "gap": 11.9
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 32.6,
+              "gap": 24.9
+            },
+            "blocknote": {
+              "syncMs": 1,
+              "frameMs": 81.9,
+              "gap": 69.8
+            },
+            "quill": {
+              "syncMs": 17.9,
+              "frameMs": 23.7,
+              "gap": 17.9
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:replace-selection",
+          "label": "mixed-10000:replace-selection",
+          "description": "Editing workload (mixed-10000:replace-selection).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 19.3,
+              "gap": 10.6
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 19.2,
+              "gap": 10.2
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 19.3,
+              "gap": 10.1
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 8.5
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 18,
+              "gap": 9.4
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 19.5,
+              "gap": 10.4
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 13.9,
+              "gap": 10.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 17.2,
+              "gap": 10.8
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 24.2,
+              "gap": 19.7
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 20.5,
+              "gap": 13.1
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 28.8,
+              "gap": 25.1
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:format-bold",
+          "label": "mixed-10000:format-bold",
+          "description": "Editing workload (mixed-10000:format-bold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 18.6,
+              "gap": 15.4
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 18.7,
+              "gap": 15.6
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 18.5,
+              "gap": 15.6
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 17.7,
+              "gap": 9.5
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 18.6,
+              "gap": 16.1
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 20.3,
+              "gap": 17.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 16,
+              "gap": 11.5
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 16.2,
+              "gap": 12.8
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 23.8,
+              "gap": 21.8
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 29.3,
+              "gap": 27.6
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 14.8,
+              "gap": 14
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:paste-plain",
+          "label": "mixed-10000:paste-plain",
+          "description": "Editing workload (mixed-10000:paste-plain).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.3,
+              "gap": 9.1
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 9
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 13.6,
+              "gap": 8.8
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 16.3,
+              "gap": 9.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 12.9,
+              "gap": 9
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.6,
+              "gap": 12.8
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 10.4
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 10.4
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 23.4,
+              "gap": 19.4
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 34.5,
+              "gap": 23.4
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 21.2,
+              "gap": 20
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:paste-large-32kb",
+          "label": "mixed-10000:paste-large-32kb",
+          "description": "Editing workload (mixed-10000:paste-large-32kb).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 16.2,
+              "gap": 10.6
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.9,
+              "gap": 10.7
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 16.3,
+              "gap": 11
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 21.9,
+              "gap": 15.7
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.9,
+              "gap": 11.1
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 21.6,
+              "gap": 16.1
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 19.4,
+              "gap": 12.8
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 19.1,
+              "gap": 12.8
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 28,
+              "gap": 23.6
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 30.9,
+              "gap": 24.6
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 24.9,
+              "gap": 24.1
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:undo",
+          "label": "mixed-10000:undo",
+          "description": "Editing workload (mixed-10000:undo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 4.9,
+              "gap": 4.8
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 5.6,
+              "gap": 5.4
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 5.1,
+              "gap": 4.9
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 12.8,
+              "gap": 8.8
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 6.7,
+              "gap": 6.6
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 4.2,
+              "gap": 4.1
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 27.2,
+              "gap": 27
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 29.3,
+              "gap": 29.2
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 13,
+              "gap": 13
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 7.9,
+              "gap": 7.8
+            },
+            "quill": {
+              "syncMs": 0.1,
+              "frameMs": 12.9,
+              "gap": 12.8
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:redo",
+          "label": "mixed-10000:redo",
+          "description": "Editing workload (mixed-10000:redo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 12.2,
+              "gap": 7.5
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 11.8,
+              "gap": 7.3
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 13.9,
+              "gap": 7.1
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 9.1
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 8.1,
+              "gap": 7.3
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 12.6,
+              "gap": 7.7
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 32.6,
+              "gap": 29.7
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 30.5,
+              "gap": 29
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 20.5,
+              "gap": 20.4
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 12.8,
+              "gap": 12.3
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 17.6,
+              "gap": 15.8
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:serialize-json",
+          "label": "mixed-10000:serialize-json",
+          "description": "Editing workload (mixed-10000:serialize-json).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 2.7,
+              "frameMs": 2.7,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 2.8,
+              "frameMs": 2.8,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 2.8,
+              "frameMs": 2.8,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 3.7,
+              "frameMs": 3.7,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 2.9,
+              "frameMs": 2.9,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 3.2,
+              "frameMs": 3.2,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 9.1,
+              "frameMs": 9.1,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 9.8,
+              "frameMs": 9.8,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 2.4,
+              "frameMs": 2.4,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 8.1,
+              "frameMs": 8.1,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 1.4,
+              "frameMs": 1.4,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:scroll-sweep",
+          "label": "mixed-10000:scroll-sweep",
+          "description": "Editing workload (mixed-10000:scroll-sweep).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.36,
+              "frameMs": 10.7,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.39,
+              "frameMs": 11,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.37,
+              "frameMs": 10.5,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 0.25,
+              "frameMs": 14.6,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.19,
+              "frameMs": 10.9,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 0.21,
+              "frameMs": 11.3,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 0.21,
+              "frameMs": 12.5,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 0.24,
+              "frameMs": 13.8,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 0.18,
+              "frameMs": 17.5,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 0.27,
+              "frameMs": 17.2,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 0.22,
+              "frameMs": 11.7,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "mixed-10000:scroll-then-type",
+          "label": "mixed-10000:scroll-then-type",
+          "description": "Editing workload (mixed-10000:scroll-then-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.9,
+              "gap": 8.8
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 8.7
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 14.8,
+              "gap": 8.8
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.1,
+              "gap": 7.7
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 14.9,
+              "gap": 8.9
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 10.1
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 10.7
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 10.6
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 23.7,
+              "gap": 19.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 22.6,
+              "gap": 16.3
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 13.7,
+              "gap": 10.3
+            }
+          }
+        },
+        {
+          "id": "rich-2500:type-middle",
+          "label": "rich-2500:type-middle",
+          "description": "Editing workload (rich-2500:type-middle).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.25,
+              "frameMs": 13.55,
+              "gap": 8.25
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 12.65,
+              "gap": 7.9
+            },
+            "plate-ui": {
+              "syncMs": 0.25,
+              "frameMs": 13.45,
+              "gap": 8.05
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 8.15
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 13.85,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 13.5,
+              "gap": 7.7
+            },
+            "lexical-react": {
+              "syncMs": 0.15,
+              "frameMs": 13.45,
+              "gap": 7.9
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 12.9,
+              "gap": 7.4
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 14.15,
+              "gap": 10.75
+            },
+            "blocknote": {
+              "syncMs": 0.15,
+              "frameMs": 14.25,
+              "gap": 8.15
+            }
+          }
+        },
+        {
+          "id": "rich-2500:enter-split",
+          "label": "rich-2500:enter-split",
+          "description": "Editing workload (rich-2500:enter-split).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 10.8,
+              "gap": 7.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 10.6,
+              "gap": 6.9
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 12.1,
+              "gap": 6.9
+            },
+            "wordgard": {
+              "syncMs": 0.6,
+              "frameMs": 13.4,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 6.1,
+              "frameMs": 13,
+              "gap": 7.3
+            },
+            "tiptap": {
+              "syncMs": 9,
+              "frameMs": 14.5,
+              "gap": 9
+            },
+            "lexical-react": {
+              "syncMs": 6.7,
+              "frameMs": 13.5,
+              "gap": 7.2
+            },
+            "lexical": {
+              "syncMs": 7.4,
+              "frameMs": 13.4,
+              "gap": 7.4
+            },
+            "slate": {
+              "syncMs": 0,
+              "frameMs": 16.4,
+              "gap": 11.9
+            },
+            "blocknote": {
+              "syncMs": 8.8,
+              "frameMs": 13.4,
+              "gap": 8.9
+            }
+          }
+        },
+        {
+          "id": "rich-2500:backspace-merge",
+          "label": "rich-2500:backspace-merge",
+          "description": "Editing workload (rich-2500:backspace-merge).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.3,
+              "frameMs": 11.1,
+              "gap": 7.1
+            },
+            "platejs/dom": {
+              "syncMs": 0.3,
+              "frameMs": 12.7,
+              "gap": 6.9
+            },
+            "plate-ui": {
+              "syncMs": 0.3,
+              "frameMs": 12.6,
+              "gap": 6.7
+            },
+            "wordgard": {
+              "syncMs": 0.9,
+              "frameMs": 14.5,
+              "gap": 8.5
+            },
+            "prosemirror": {
+              "syncMs": 5.5,
+              "frameMs": 14.4,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 6,
+              "frameMs": 13.5,
+              "gap": 7.1
+            },
+            "lexical-react": {
+              "syncMs": 6.7,
+              "frameMs": 13.8,
+              "gap": 7
+            },
+            "lexical": {
+              "syncMs": 6.7,
+              "frameMs": 13.9,
+              "gap": 7.2
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 16.4,
+              "gap": 11.8
+            },
+            "blocknote": {
+              "syncMs": 0.7,
+              "frameMs": 24.9,
+              "gap": 21.4
+            }
+          }
+        },
+        {
+          "id": "rich-2500:format-bold",
+          "label": "rich-2500:format-bold",
+          "description": "Editing workload (rich-2500:format-bold).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 9.7,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 14.1,
+              "gap": 10.1
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 11.7,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 15.5,
+              "gap": 10.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 9.4
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 16.6,
+              "gap": 10.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 13.9,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 18,
+              "gap": 11.5
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 13.7,
+              "gap": 11.2
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 17,
+              "gap": 10.3
+            }
+          }
+        },
+        {
+          "id": "rich-2500:undo",
+          "label": "rich-2500:undo",
+          "description": "Editing workload (rich-2500:undo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 5.4,
+              "gap": 5.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 4,
+              "gap": 3.9
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 4.8,
+              "gap": 4.7
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 10.7,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 6.6,
+              "gap": 6.6
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 7.2,
+              "gap": 7.1
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 22.9,
+              "gap": 22.8
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 22.8,
+              "gap": 22.7
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 7.2,
+              "gap": 7.1
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 6.9,
+              "gap": 6.7
+            }
+          }
+        },
+        {
+          "id": "rich-2500:redo",
+          "label": "rich-2500:redo",
+          "description": "Editing workload (rich-2500:redo).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 8.4,
+              "gap": 6.7
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 10.7,
+              "gap": 6.6
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 13.9,
+              "gap": 8.2
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 13.3,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 9.5,
+              "gap": 7.4
+            },
+            "tiptap": {
+              "syncMs": 0,
+              "frameMs": 10,
+              "gap": 5.2
+            },
+            "lexical-react": {
+              "syncMs": 0.2,
+              "frameMs": 26.8,
+              "gap": 25.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 25.7,
+              "gap": 23.8
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 13.3,
+              "gap": 10.1
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 9.6,
+              "gap": 7.4
+            }
+          }
+        },
+        {
+          "id": "rich-2500:serialize-json",
+          "label": "rich-2500:serialize-json",
+          "description": "Editing workload (rich-2500:serialize-json).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3,
+              "frameMs": 3,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 2.7,
+              "frameMs": 2.7,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 2.7,
+              "frameMs": 2.7,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 2.3,
+              "frameMs": 2.3,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 2.2,
+              "frameMs": 2.2,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 2.2,
+              "frameMs": 2.2,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 7.5,
+              "frameMs": 7.5,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 7.3,
+              "frameMs": 7.3,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 1.2,
+              "frameMs": 1.2,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 3.1,
+              "frameMs": 3.1,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "long-paragraph-10k:type",
+          "label": "long-paragraph-10k:type",
+          "description": "Editing workload (long-paragraph-10k:type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.55,
+              "gap": 8.05
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 15.15,
+              "gap": 8.2
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 15.25,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 15.25,
+              "gap": 8.1
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.25
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15.05,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.15
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 14.95,
+              "gap": 7.95
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15.05,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 0.05,
+              "frameMs": 15.2,
+              "gap": 8.3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "table",
+      "label": "Tables",
+      "description": "Table editing, navigation, row/column mutations, and resizing.",
+      "lanes": [
+        {
+          "id": "table-20x10:mount",
+          "label": "table-20x10:mount",
+          "description": "Tables workload (table-20x10:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 4.4,
+              "frameMs": 16.8,
+              "gap": 8.8,
+              "retainedHeapBytes": 464840
+            },
+            "platejs/dom": {
+              "syncMs": 4.1,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 413048
+            },
+            "plate-ui": {
+              "syncMs": 4.3,
+              "frameMs": 16.7,
+              "gap": 8.6,
+              "retainedHeapBytes": 497796
+            },
+            "wordgard": {
+              "syncMs": 5.2,
+              "frameMs": 16.7,
+              "gap": 8.9,
+              "retainedHeapBytes": 343864
+            },
+            "prosemirror": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 244376
+            },
+            "tiptap": {
+              "syncMs": 5.8,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 475836
+            },
+            "lexical-react": {
+              "syncMs": 9.6,
+              "frameMs": 17.2,
+              "gap": 11.5,
+              "retainedHeapBytes": 669112
+            },
+            "lexical": {
+              "syncMs": 5.5,
+              "frameMs": 16.4,
+              "gap": 8.4,
+              "retainedHeapBytes": 540496
+            },
+            "slate": {
+              "syncMs": 6.8,
+              "frameMs": 16.7,
+              "gap": 9.3,
+              "retainedHeapBytes": 2172784
+            },
+            "blocknote": {
+              "syncMs": 10.7,
+              "frameMs": 16.7,
+              "gap": 12,
+              "retainedHeapBytes": 864268
+            }
+          }
+        },
+        {
+          "id": "table-50x10:mount",
+          "label": "table-50x10:mount",
+          "description": "Tables workload (table-50x10:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 7,
+              "frameMs": 16.5,
+              "gap": 9.9,
+              "retainedHeapBytes": 713276
+            },
+            "platejs/dom": {
+              "syncMs": 6.6,
+              "frameMs": 16.6,
+              "gap": 10,
+              "retainedHeapBytes": 658776
+            },
+            "plate-ui": {
+              "syncMs": 7.1,
+              "frameMs": 16.7,
+              "gap": 10.3,
+              "retainedHeapBytes": 746724
+            },
+            "wordgard": {
+              "syncMs": 9.6,
+              "frameMs": 16.2,
+              "gap": 11.3,
+              "retainedHeapBytes": 633184
+            },
+            "prosemirror": {
+              "syncMs": 2.3,
+              "frameMs": 16.6,
+              "gap": 8.4,
+              "retainedHeapBytes": 475156
+            },
+            "tiptap": {
+              "syncMs": 9.1,
+              "frameMs": 16.6,
+              "gap": 12.4,
+              "retainedHeapBytes": 747972
+            },
+            "lexical-react": {
+              "syncMs": 17.3,
+              "frameMs": 24.7,
+              "gap": 21,
+              "retainedHeapBytes": 994808
+            },
+            "lexical": {
+              "syncMs": 9.3,
+              "frameMs": 16.9,
+              "gap": 13.1,
+              "retainedHeapBytes": 758288
+            },
+            "slate": {
+              "syncMs": 13.5,
+              "frameMs": 21.1,
+              "gap": 17.4,
+              "retainedHeapBytes": 5043608
+            },
+            "blocknote": {
+              "syncMs": 14.9,
+              "frameMs": 17.7,
+              "gap": 17.3,
+              "retainedHeapBytes": 1392608
+            }
+          }
+        },
+        {
+          "id": "table-50x10:cell-type",
+          "label": "table-50x10:cell-type",
+          "description": "Tables workload (table-50x10:cell-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.8,
+              "gap": 7.4
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 14.6,
+              "gap": 8
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.6,
+              "gap": 8
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.7,
+              "gap": 8.3
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 15.2,
+              "gap": 8.2
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 14.8,
+              "gap": 8.2
+            }
+          }
+        },
+        {
+          "id": "table-50x10:insert-row",
+          "label": "table-50x10:insert-row",
+          "description": "Tables workload (table-50x10:insert-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 2.6,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "platejs/dom": {
+              "syncMs": 2.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 2.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 8.5
+            },
+            "prosemirror": {
+              "syncMs": 0.9,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 1.3,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 2.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 2.1,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.6,
+              "frameMs": 16.5,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 1.3,
+              "frameMs": 16.5,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "table-50x10:delete-row",
+          "label": "table-50x10:delete-row",
+          "description": "Tables workload (table-50x10:delete-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.1,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 1.1,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 0.9,
+              "frameMs": 16.7,
+              "gap": 8.6
+            },
+            "wordgard": {
+              "syncMs": 1.3,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0.9,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 1.3,
+              "frameMs": 16.8,
+              "gap": 8.7
+            },
+            "lexical-react": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 0.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "blocknote": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "table-50x10:insert-col",
+          "label": "table-50x10:insert-col",
+          "description": "Tables workload (table-50x10:insert-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 4.8,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "platejs/dom": {
+              "syncMs": 4.7,
+              "frameMs": 16.5,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 4.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 2.8,
+              "frameMs": 16.7,
+              "gap": 8.6
+            },
+            "prosemirror": {
+              "syncMs": 1.8,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "tiptap": {
+              "syncMs": 2.8,
+              "frameMs": 16.6,
+              "gap": 8.6
+            },
+            "lexical-react": {
+              "syncMs": 4.4,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 4.1,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "slate": {
+              "syncMs": 3.3,
+              "frameMs": 16.6,
+              "gap": 8.7
+            },
+            "blocknote": {
+              "syncMs": 3.5,
+              "frameMs": 16.6,
+              "gap": 9.6
+            }
+          }
+        },
+        {
+          "id": "table-50x10:delete-col",
+          "label": "table-50x10:delete-col",
+          "description": "Tables workload (table-50x10:delete-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3.2,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 3,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 3.1,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 2.6,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 2,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 2.4,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 3.3,
+              "frameMs": 16.5,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 3.4,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 2.1,
+              "frameMs": 16.2,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 3.1,
+              "frameMs": 16.6,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "table-50x10:multi-cell-select",
+          "label": "table-50x10:multi-cell-select",
+          "description": "Tables workload (table-50x10:multi-cell-select).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 1.6,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 1.6,
+              "frameMs": 16.8,
+              "gap": 8.6
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 1.3,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 1.4,
+              "frameMs": 15.7,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 1.7,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "blocknote": {
+              "syncMs": 1.4,
+              "frameMs": 16.7,
+              "gap": 8.5
+            }
+          }
+        },
+        {
+          "id": "table-100x10:mount",
+          "label": "table-100x10:mount",
+          "description": "Tables workload (table-100x10:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 9.9,
+              "frameMs": 17,
+              "gap": 15.6,
+              "retainedHeapBytes": 1047920
+            },
+            "platejs/dom": {
+              "syncMs": 9.5,
+              "frameMs": 16.7,
+              "gap": 15.1,
+              "retainedHeapBytes": 995188
+            },
+            "plate-ui": {
+              "syncMs": 10.1,
+              "frameMs": 17.6,
+              "gap": 15.7,
+              "retainedHeapBytes": 1081240
+            },
+            "wordgard": {
+              "syncMs": 15.3,
+              "frameMs": 24.8,
+              "gap": 18,
+              "retainedHeapBytes": 1051196
+            },
+            "prosemirror": {
+              "syncMs": 4.4,
+              "frameMs": 16.6,
+              "gap": 10.7,
+              "retainedHeapBytes": 829924
+            },
+            "tiptap": {
+              "syncMs": 13.9,
+              "frameMs": 26.1,
+              "gap": 21.1,
+              "retainedHeapBytes": 1170328
+            },
+            "lexical-react": {
+              "syncMs": 27.9,
+              "frameMs": 37.8,
+              "gap": 34.8,
+              "retainedHeapBytes": 1502204
+            },
+            "lexical": {
+              "syncMs": 14.7,
+              "frameMs": 26,
+              "gap": 22.3,
+              "retainedHeapBytes": 1091792
+            },
+            "slate": {
+              "syncMs": 24.8,
+              "frameMs": 34.7,
+              "gap": 33.4,
+              "retainedHeapBytes": 9762064
+            },
+            "blocknote": {
+              "syncMs": 21.1,
+              "frameMs": 25.8,
+              "gap": 24.4,
+              "retainedHeapBytes": 2232740
+            }
+          }
+        },
+        {
+          "id": "table-100x10:cell-type",
+          "label": "table-100x10:cell-type",
+          "description": "Tables workload (table-100x10:cell-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.8,
+              "gap": 8.1
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 14.8,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.8,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 8
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 14.7,
+              "gap": 8.1
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 14.7,
+              "gap": 8.1
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.6,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.1,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 14.5,
+              "gap": 7.8
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 8
+            }
+          }
+        },
+        {
+          "id": "table-100x10:insert-row",
+          "label": "table-100x10:insert-row",
+          "description": "Tables workload (table-100x10:insert-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 2.5,
+              "frameMs": 16.6,
+              "gap": 8.7
+            },
+            "platejs/dom": {
+              "syncMs": 2.4,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 2.7,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "wordgard": {
+              "syncMs": 1.8,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 1.2,
+              "frameMs": 16.6,
+              "gap": 8.9
+            },
+            "tiptap": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 3.1,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 2.9,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "slate": {
+              "syncMs": 0.7,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 1.6,
+              "frameMs": 16.6,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "table-100x10:delete-row",
+          "label": "table-100x10:delete-row",
+          "description": "Tables workload (table-100x10:delete-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1,
+              "frameMs": 15.7,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 1.1,
+              "frameMs": 16.3,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 1.1,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 1.6,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 1.2,
+              "frameMs": 16.6,
+              "gap": 8.8
+            },
+            "tiptap": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 1.9,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 2,
+              "frameMs": 16.8,
+              "gap": 8.5
+            },
+            "slate": {
+              "syncMs": 0.5,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 1.8,
+              "frameMs": 16.6,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "table-100x10:insert-col",
+          "label": "table-100x10:insert-col",
+          "description": "Tables workload (table-100x10:insert-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 7.5,
+              "frameMs": 16.6,
+              "gap": 11
+            },
+            "platejs/dom": {
+              "syncMs": 7.2,
+              "frameMs": 16.6,
+              "gap": 10.9
+            },
+            "plate-ui": {
+              "syncMs": 7.6,
+              "frameMs": 16.3,
+              "gap": 11.2
+            },
+            "wordgard": {
+              "syncMs": 4.5,
+              "frameMs": 16.6,
+              "gap": 9.7
+            },
+            "prosemirror": {
+              "syncMs": 2.6,
+              "frameMs": 16.7,
+              "gap": 9.6
+            },
+            "tiptap": {
+              "syncMs": 4.4,
+              "frameMs": 16.7,
+              "gap": 12.8
+            },
+            "lexical-react": {
+              "syncMs": 6.8,
+              "frameMs": 16.3,
+              "gap": 12.4
+            },
+            "lexical": {
+              "syncMs": 7.2,
+              "frameMs": 16.6,
+              "gap": 12.8
+            },
+            "slate": {
+              "syncMs": 7.4,
+              "frameMs": 21.9,
+              "gap": 17.9
+            },
+            "blocknote": {
+              "syncMs": 5.4,
+              "frameMs": 16.7,
+              "gap": 13
+            }
+          }
+        },
+        {
+          "id": "table-100x10:delete-col",
+          "label": "table-100x10:delete-col",
+          "description": "Tables workload (table-100x10:delete-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 5,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "platejs/dom": {
+              "syncMs": 5,
+              "frameMs": 16.6,
+              "gap": 8.5
+            },
+            "plate-ui": {
+              "syncMs": 5,
+              "frameMs": 16.6,
+              "gap": 8.5
+            },
+            "wordgard": {
+              "syncMs": 4.1,
+              "frameMs": 16.7,
+              "gap": 9.4
+            },
+            "prosemirror": {
+              "syncMs": 3.9,
+              "frameMs": 16.6,
+              "gap": 8.8
+            },
+            "tiptap": {
+              "syncMs": 3.8,
+              "frameMs": 16,
+              "gap": 9.5
+            },
+            "lexical-react": {
+              "syncMs": 6.7,
+              "frameMs": 16.6,
+              "gap": 12.3
+            },
+            "lexical": {
+              "syncMs": 5.9,
+              "frameMs": 16.6,
+              "gap": 11.2
+            },
+            "slate": {
+              "syncMs": 2.8,
+              "frameMs": 13.3,
+              "gap": 9
+            },
+            "blocknote": {
+              "syncMs": 5,
+              "frameMs": 16.6,
+              "gap": 10.3
+            }
+          }
+        },
+        {
+          "id": "table-100x10:multi-cell-select",
+          "label": "table-100x10:multi-cell-select",
+          "description": "Tables workload (table-100x10:multi-cell-select).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.6,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 1.5,
+              "frameMs": 16.5,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 1.5,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 1.7,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 1.1,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "tiptap": {
+              "syncMs": 1.2,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "lexical-react": {
+              "syncMs": 2.2,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "lexical": {
+              "syncMs": 2.1,
+              "frameMs": 16.7,
+              "gap": 9.1
+            },
+            "blocknote": {
+              "syncMs": 1.4,
+              "frameMs": 16.6,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "table-100x20:mount",
+          "label": "table-100x20:mount",
+          "description": "Tables workload (table-100x20:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 13.8,
+              "frameMs": 26.7,
+              "gap": 25.3,
+              "retainedHeapBytes": 1635160
+            },
+            "platejs/dom": {
+              "syncMs": 13.8,
+              "frameMs": 29,
+              "gap": 25.4,
+              "retainedHeapBytes": 1577996
+            },
+            "plate-ui": {
+              "syncMs": 14.2,
+              "frameMs": 28.6,
+              "gap": 26,
+              "retainedHeapBytes": 1668780
+            },
+            "wordgard": {
+              "syncMs": 27.3,
+              "frameMs": 34.1,
+              "gap": 32.1,
+              "retainedHeapBytes": 1890652
+            },
+            "prosemirror": {
+              "syncMs": 5.6,
+              "frameMs": 25.2,
+              "gap": 21.2,
+              "retainedHeapBytes": 1503740
+            },
+            "tiptap": {
+              "syncMs": 23.5,
+              "frameMs": 41.8,
+              "gap": 39,
+              "retainedHeapBytes": 1962196
+            },
+            "lexical-react": {
+              "syncMs": 50.8,
+              "frameMs": 67.4,
+              "gap": 63.1,
+              "retainedHeapBytes": 2453544
+            },
+            "lexical": {
+              "syncMs": 24,
+              "frameMs": 47.3,
+              "gap": 42.3,
+              "retainedHeapBytes": 1824228
+            },
+            "slate": {
+              "syncMs": 49.7,
+              "frameMs": 75,
+              "gap": 70.7,
+              "retainedHeapBytes": 18898096
+            },
+            "blocknote": {
+              "syncMs": 33,
+              "frameMs": 41.7,
+              "gap": 38.3,
+              "retainedHeapBytes": 3843868
+            }
+          }
+        },
+        {
+          "id": "table-100x20:cell-type",
+          "label": "table-100x20:cell-type",
+          "description": "Tables workload (table-100x20:cell-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.7,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 13.3,
+              "gap": 7.9
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.7,
+              "gap": 7.9
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 16.8,
+              "gap": 12.5
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 16.3,
+              "gap": 10.9
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 10.5
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 11.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.7,
+              "gap": 10.8
+            },
+            "slate": {
+              "syncMs": 0.3,
+              "frameMs": 16.3,
+              "gap": 11.1
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 7.5
+            }
+          }
+        },
+        {
+          "id": "table-100x20:insert-row",
+          "label": "table-100x20:insert-row",
+          "description": "Tables workload (table-100x20:insert-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3,
+              "frameMs": 16.6,
+              "gap": 8.6
+            },
+            "platejs/dom": {
+              "syncMs": 3.2,
+              "frameMs": 16.5,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 2.9,
+              "frameMs": 16.5,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 2.4,
+              "frameMs": 16.5,
+              "gap": 14.8
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 16.2,
+              "gap": 14
+            },
+            "tiptap": {
+              "syncMs": 1.6,
+              "frameMs": 16.6,
+              "gap": 14.9
+            },
+            "lexical-react": {
+              "syncMs": 4.1,
+              "frameMs": 17.6,
+              "gap": 17
+            },
+            "lexical": {
+              "syncMs": 4.4,
+              "frameMs": 17.3,
+              "gap": 16.9
+            },
+            "slate": {
+              "syncMs": 0.9,
+              "frameMs": 21.6,
+              "gap": 13.3
+            },
+            "blocknote": {
+              "syncMs": 1.5,
+              "frameMs": 16.9,
+              "gap": 8.5
+            }
+          }
+        },
+        {
+          "id": "table-100x20:delete-row",
+          "label": "table-100x20:delete-row",
+          "description": "Tables workload (table-100x20:delete-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.3,
+              "frameMs": 16.7,
+              "gap": 8.8
+            },
+            "platejs/dom": {
+              "syncMs": 1.2,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 1.4,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "wordgard": {
+              "syncMs": 1.9,
+              "frameMs": 16.6,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 1.6,
+              "frameMs": 16.6,
+              "gap": 12.6
+            },
+            "tiptap": {
+              "syncMs": 1.7,
+              "frameMs": 16.8,
+              "gap": 13.1
+            },
+            "lexical-react": {
+              "syncMs": 2.6,
+              "frameMs": 16.8,
+              "gap": 14
+            },
+            "lexical": {
+              "syncMs": 2.9,
+              "frameMs": 16.9,
+              "gap": 15
+            },
+            "slate": {
+              "syncMs": 0.5,
+              "frameMs": 21,
+              "gap": 12.6
+            },
+            "blocknote": {
+              "syncMs": 2.2,
+              "frameMs": 16.6,
+              "gap": 8.8
+            }
+          }
+        },
+        {
+          "id": "table-100x20:insert-col",
+          "label": "table-100x20:insert-col",
+          "description": "Tables workload (table-100x20:insert-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 9,
+              "frameMs": 16.9,
+              "gap": 14.3
+            },
+            "platejs/dom": {
+              "syncMs": 9.2,
+              "frameMs": 17.3,
+              "gap": 14.6
+            },
+            "plate-ui": {
+              "syncMs": 9.3,
+              "frameMs": 16.8,
+              "gap": 14.3
+            },
+            "wordgard": {
+              "syncMs": 10.7,
+              "frameMs": 50.9,
+              "gap": 48.9
+            },
+            "prosemirror": {
+              "syncMs": 3.5,
+              "frameMs": 50,
+              "gap": 46.8
+            },
+            "tiptap": {
+              "syncMs": 4.6,
+              "frameMs": 57.4,
+              "gap": 53.7
+            },
+            "lexical-react": {
+              "syncMs": 13.1,
+              "frameMs": 41.4,
+              "gap": 38.1
+            },
+            "lexical": {
+              "syncMs": 13.6,
+              "frameMs": 41.7,
+              "gap": 38.2
+            },
+            "slate": {
+              "syncMs": 7.3,
+              "frameMs": 42.9,
+              "gap": 27.4
+            },
+            "blocknote": {
+              "syncMs": 6.2,
+              "frameMs": 25,
+              "gap": 20
+            }
+          }
+        },
+        {
+          "id": "table-100x20:delete-col",
+          "label": "table-100x20:delete-col",
+          "description": "Tables workload (table-100x20:delete-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 6.6,
+              "frameMs": 16.6,
+              "gap": 11.2
+            },
+            "platejs/dom": {
+              "syncMs": 6.7,
+              "frameMs": 16.5,
+              "gap": 11.4
+            },
+            "plate-ui": {
+              "syncMs": 6.7,
+              "frameMs": 16.7,
+              "gap": 11.2
+            },
+            "wordgard": {
+              "syncMs": 7.8,
+              "frameMs": 50.7,
+              "gap": 46.7
+            },
+            "prosemirror": {
+              "syncMs": 6.8,
+              "frameMs": 50,
+              "gap": 44.6
+            },
+            "tiptap": {
+              "syncMs": 7.3,
+              "frameMs": 50,
+              "gap": 46
+            },
+            "lexical-react": {
+              "syncMs": 11,
+              "frameMs": 41.2,
+              "gap": 35.7
+            },
+            "lexical": {
+              "syncMs": 11.1,
+              "frameMs": 41.5,
+              "gap": 36.4
+            },
+            "slate": {
+              "syncMs": 2.8,
+              "frameMs": 30.5,
+              "gap": 15.7
+            },
+            "blocknote": {
+              "syncMs": 5.3,
+              "frameMs": 17.5,
+              "gap": 16.5
+            }
+          }
+        },
+        {
+          "id": "table-100x20:multi-cell-select",
+          "label": "table-100x20:multi-cell-select",
+          "description": "Tables workload (table-100x20:multi-cell-select).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.7,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 1.5,
+              "frameMs": 16.4,
+              "gap": 8.5
+            },
+            "plate-ui": {
+              "syncMs": 1.7,
+              "frameMs": 16.8,
+              "gap": 8.7
+            },
+            "wordgard": {
+              "syncMs": 1.9,
+              "frameMs": 17.1,
+              "gap": 8.6
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 16.6,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 1.4,
+              "frameMs": 16.7,
+              "gap": 11.3
+            },
+            "lexical-react": {
+              "syncMs": 3.4,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "lexical": {
+              "syncMs": 2.8,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "blocknote": {
+              "syncMs": 1.6,
+              "frameMs": 16.7,
+              "gap": 9.8
+            }
+          }
+        },
+        {
+          "id": "table-200x20:mount",
+          "label": "table-200x20:mount",
+          "description": "Tables workload (table-200x20:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 22.1,
+              "frameMs": 54.4,
+              "gap": 47.3,
+              "retainedHeapBytes": 2885356
+            },
+            "platejs/dom": {
+              "syncMs": 20.7,
+              "frameMs": 47.6,
+              "gap": 45.1,
+              "retainedHeapBytes": 2828052
+            },
+            "plate-ui": {
+              "syncMs": 21.6,
+              "frameMs": 50.1,
+              "gap": 44.9,
+              "retainedHeapBytes": 2918996
+            },
+            "wordgard": {
+              "syncMs": 55.9,
+              "frameMs": 67.7,
+              "gap": 64.2,
+              "retainedHeapBytes": 3503056
+            },
+            "prosemirror": {
+              "syncMs": 9,
+              "frameMs": 40.7,
+              "gap": 36.6,
+              "retainedHeapBytes": 2860312
+            },
+            "tiptap": {
+              "syncMs": 43.4,
+              "frameMs": 76.5,
+              "gap": 73.2,
+              "retainedHeapBytes": 3563432
+            },
+            "lexical-react": {
+              "syncMs": 93.8,
+              "frameMs": 116.7,
+              "gap": 110.9,
+              "retainedHeapBytes": 4296360
+            },
+            "lexical": {
+              "syncMs": 44.3,
+              "frameMs": 83.1,
+              "gap": 80.7,
+              "retainedHeapBytes": 3181508
+            },
+            "slate": {
+              "syncMs": 100.8,
+              "frameMs": 141.7,
+              "gap": 136.2,
+              "retainedHeapBytes": 37307548
+            },
+            "blocknote": {
+              "syncMs": 66.5,
+              "frameMs": 80.8,
+              "gap": 73.8,
+              "retainedHeapBytes": 7125924
+            }
+          }
+        },
+        {
+          "id": "table-200x20:cell-type",
+          "label": "table-200x20:cell-type",
+          "description": "Tables workload (table-200x20:cell-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.6,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.5,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 25.2,
+              "gap": 19.1
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 21.9,
+              "gap": 16.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 21.9,
+              "gap": 16.5
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 21.7,
+              "gap": 16
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 22.3,
+              "gap": 17
+            },
+            "slate": {
+              "syncMs": 0.5,
+              "frameMs": 27.8,
+              "gap": 17.9
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.9
+            }
+          }
+        },
+        {
+          "id": "table-200x20:insert-row",
+          "label": "table-200x20:insert-row",
+          "description": "Tables workload (table-200x20:insert-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3.7,
+              "frameMs": 16.6,
+              "gap": 10.7
+            },
+            "platejs/dom": {
+              "syncMs": 3.4,
+              "frameMs": 16.6,
+              "gap": 10.3
+            },
+            "plate-ui": {
+              "syncMs": 3.6,
+              "frameMs": 16.3,
+              "gap": 10.4
+            },
+            "wordgard": {
+              "syncMs": 3.1,
+              "frameMs": 26.2,
+              "gap": 22.8
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 24,
+              "gap": 21.1
+            },
+            "tiptap": {
+              "syncMs": 2,
+              "frameMs": 24.9,
+              "gap": 22.4
+            },
+            "lexical-react": {
+              "syncMs": 5.9,
+              "frameMs": 32.3,
+              "gap": 26.2
+            },
+            "lexical": {
+              "syncMs": 6,
+              "frameMs": 33.3,
+              "gap": 26.9
+            },
+            "slate": {
+              "syncMs": 0.7,
+              "frameMs": 33.5,
+              "gap": 22.5
+            },
+            "blocknote": {
+              "syncMs": 1.9,
+              "frameMs": 16.7,
+              "gap": 13.7
+            }
+          }
+        },
+        {
+          "id": "table-200x20:delete-row",
+          "label": "table-200x20:delete-row",
+          "description": "Tables workload (table-200x20:delete-row).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.6,
+              "frameMs": 16.4,
+              "gap": 8.4
+            },
+            "platejs/dom": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 9.4
+            },
+            "plate-ui": {
+              "syncMs": 1.6,
+              "frameMs": 16.3,
+              "gap": 9.5
+            },
+            "wordgard": {
+              "syncMs": 2.8,
+              "frameMs": 16.7,
+              "gap": 10.7
+            },
+            "prosemirror": {
+              "syncMs": 2.7,
+              "frameMs": 25.4,
+              "gap": 22.7
+            },
+            "tiptap": {
+              "syncMs": 2.5,
+              "frameMs": 24.9,
+              "gap": 20.8
+            },
+            "lexical-react": {
+              "syncMs": 4,
+              "frameMs": 24.9,
+              "gap": 23.7
+            },
+            "lexical": {
+              "syncMs": 4.1,
+              "frameMs": 25,
+              "gap": 24.9
+            },
+            "slate": {
+              "syncMs": 0.3,
+              "frameMs": 31.1,
+              "gap": 22.4
+            },
+            "blocknote": {
+              "syncMs": 3.5,
+              "frameMs": 16.5,
+              "gap": 14.7
+            }
+          }
+        },
+        {
+          "id": "table-200x20:insert-col",
+          "label": "table-200x20:insert-col",
+          "description": "Tables workload (table-200x20:insert-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 15.8,
+              "frameMs": 26.8,
+              "gap": 26.7
+            },
+            "platejs/dom": {
+              "syncMs": 16,
+              "frameMs": 26.1,
+              "gap": 26
+            },
+            "plate-ui": {
+              "syncMs": 15.1,
+              "frameMs": 25.5,
+              "gap": 25.3
+            },
+            "wordgard": {
+              "syncMs": 19.7,
+              "frameMs": 33.4,
+              "gap": 32.2
+            },
+            "prosemirror": {
+              "syncMs": 5,
+              "frameMs": 32.7,
+              "gap": 27
+            },
+            "tiptap": {
+              "syncMs": 10.1,
+              "frameMs": 41.6,
+              "gap": 37.8
+            },
+            "lexical-react": {
+              "syncMs": 24.7,
+              "frameMs": 58.2,
+              "gap": 55
+            },
+            "lexical": {
+              "syncMs": 25.9,
+              "frameMs": 58.3,
+              "gap": 56.1
+            },
+            "slate": {
+              "syncMs": 19,
+              "frameMs": 83.2,
+              "gap": 54.6
+            },
+            "blocknote": {
+              "syncMs": 11,
+              "frameMs": 25,
+              "gap": 21.7
+            }
+          }
+        },
+        {
+          "id": "table-200x20:delete-col",
+          "label": "table-200x20:delete-col",
+          "description": "Tables workload (table-200x20:delete-col).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 11.4,
+              "frameMs": 25,
+              "gap": 21.1
+            },
+            "platejs/dom": {
+              "syncMs": 10.7,
+              "frameMs": 25,
+              "gap": 21
+            },
+            "plate-ui": {
+              "syncMs": 10.9,
+              "frameMs": 25,
+              "gap": 20.1
+            },
+            "wordgard": {
+              "syncMs": 17.4,
+              "frameMs": 33.2,
+              "gap": 28.5
+            },
+            "prosemirror": {
+              "syncMs": 14.9,
+              "frameMs": 25.5,
+              "gap": 24.3
+            },
+            "tiptap": {
+              "syncMs": 16.3,
+              "frameMs": 32.8,
+              "gap": 31.4
+            },
+            "lexical-react": {
+              "syncMs": 23.1,
+              "frameMs": 58.3,
+              "gap": 52
+            },
+            "lexical": {
+              "syncMs": 21.9,
+              "frameMs": 57.8,
+              "gap": 52.2
+            },
+            "slate": {
+              "syncMs": 6.8,
+              "frameMs": 61.9,
+              "gap": 32.9
+            },
+            "blocknote": {
+              "syncMs": 9.6,
+              "frameMs": 17.4,
+              "gap": 16.6
+            }
+          }
+        },
+        {
+          "id": "table-200x20:multi-cell-select",
+          "label": "table-200x20:multi-cell-select",
+          "description": "Tables workload (table-200x20:multi-cell-select).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.5,
+              "frameMs": 16.6,
+              "gap": 8.5
+            },
+            "platejs/dom": {
+              "syncMs": 1.5,
+              "frameMs": 17,
+              "gap": 9
+            },
+            "plate-ui": {
+              "syncMs": 1.7,
+              "frameMs": 16.6,
+              "gap": 8.5
+            },
+            "wordgard": {
+              "syncMs": 1.7,
+              "frameMs": 16.7,
+              "gap": 8.5
+            },
+            "prosemirror": {
+              "syncMs": 1.3,
+              "frameMs": 16.7,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 1.3,
+              "frameMs": 16.6,
+              "gap": 14.9
+            },
+            "lexical-react": {
+              "syncMs": 4.1,
+              "frameMs": 16.6,
+              "gap": 8.7
+            },
+            "lexical": {
+              "syncMs": 4.6,
+              "frameMs": 16.7,
+              "gap": 8.7
+            },
+            "blocknote": {
+              "syncMs": 1.4,
+              "frameMs": 16.6,
+              "gap": 14.7
+            }
+          }
+        },
+        {
+          "id": "table-in-doc-2k:mount",
+          "label": "table-in-doc-2k:mount",
+          "description": "Tables workload (table-in-doc-2k:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 12,
+              "frameMs": 32.6,
+              "gap": 28.3
+            },
+            "platejs/dom": {
+              "syncMs": 11.1,
+              "frameMs": 31.8,
+              "gap": 26.9
+            },
+            "plate-ui": {
+              "syncMs": 11.5,
+              "frameMs": 32.7,
+              "gap": 26.6
+            },
+            "wordgard": {
+              "syncMs": 28.6,
+              "frameMs": 33.7,
+              "gap": 30.8
+            },
+            "prosemirror": {
+              "syncMs": 4.7,
+              "frameMs": 25,
+              "gap": 19.9
+            },
+            "tiptap": {
+              "syncMs": 23.5,
+              "frameMs": 42.5,
+              "gap": 38.8
+            },
+            "lexical-react": {
+              "syncMs": 43.6,
+              "frameMs": 54,
+              "gap": 50.2
+            },
+            "lexical": {
+              "syncMs": 20,
+              "frameMs": 41.8,
+              "gap": 38.8
+            },
+            "slate": {
+              "syncMs": 35.3,
+              "frameMs": 59.9,
+              "gap": 56.9
+            },
+            "blocknote": {
+              "syncMs": 59.4,
+              "frameMs": 68.2,
+              "gap": 66.9
+            }
+          }
+        },
+        {
+          "id": "table-in-doc-2k:cell-type",
+          "label": "table-in-doc-2k:cell-type",
+          "description": "Tables workload (table-in-doc-2k:cell-type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 13.9,
+              "gap": 7.65
+            },
+            "platejs/dom": {
+              "syncMs": 0.15,
+              "frameMs": 14.2,
+              "gap": 7.95
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 15.05,
+              "gap": 8.05
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 14.45,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.05,
+              "frameMs": 15.3,
+              "gap": 8.2
+            },
+            "tiptap": {
+              "syncMs": 0.05,
+              "frameMs": 15.15,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.35,
+              "gap": 8
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 13.95,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.15,
+              "frameMs": 14.2,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "multi-editor",
+      "label": "Multi-editor",
+      "description": "Many mounted editor instances updated in one viewport.",
+      "lanes": [
+        {
+          "id": "multi-100:mount",
+          "label": "multi-100:mount",
+          "description": "Multi-editor workload (multi-100:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 14.4,
+              "frameMs": 17.7,
+              "gap": 0,
+              "retainedHeapBytes": 3993492
+            },
+            "platejs/dom": {
+              "syncMs": 10.4,
+              "frameMs": 16.5,
+              "gap": 0,
+              "retainedHeapBytes": 2721788
+            },
+            "plate-ui": {
+              "syncMs": 14.9,
+              "frameMs": 25,
+              "gap": 0,
+              "retainedHeapBytes": 4155660
+            },
+            "wordgard": {
+              "syncMs": 45.2,
+              "frameMs": 50,
+              "gap": 0,
+              "retainedHeapBytes": 2201836
+            },
+            "prosemirror": {
+              "syncMs": 4.6,
+              "frameMs": 16.7,
+              "gap": 0,
+              "retainedHeapBytes": 890512
+            },
+            "tiptap": {
+              "syncMs": 75.3,
+              "frameMs": 83.8,
+              "gap": 0,
+              "retainedHeapBytes": 9306704
+            },
+            "lexical-react": {
+              "syncMs": 23.1,
+              "frameMs": 33.2,
+              "gap": 0,
+              "retainedHeapBytes": 9630408
+            },
+            "lexical": {
+              "syncMs": 14.7,
+              "frameMs": 24.4,
+              "gap": 0,
+              "retainedHeapBytes": 7513936
+            },
+            "slate": {
+              "syncMs": 11.2,
+              "frameMs": 16.8,
+              "gap": 0,
+              "retainedHeapBytes": 3992392
+            },
+            "blocknote": {
+              "syncMs": 278.7,
+              "frameMs": 284.3,
+              "gap": 0,
+              "retainedHeapBytes": 19603592
+            },
+            "quill": {
+              "syncMs": 30.8,
+              "frameMs": 40.1,
+              "gap": 0,
+              "retainedHeapBytes": 1676216
+            }
+          }
+        },
+        {
+          "id": "multi-100:type",
+          "label": "multi-100:type",
+          "description": "Multi-editor workload (multi-100:type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 13.7,
+              "gap": 8.2
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 15.1,
+              "gap": 8.3
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 15.4,
+              "gap": 8
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "lexical-react": {
+              "syncMs": 0.1,
+              "frameMs": 14.4,
+              "gap": 7.9
+            },
+            "lexical": {
+              "syncMs": 0.2,
+              "frameMs": 14.9,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 14.9,
+              "gap": 8.2
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 14.1,
+              "gap": 7.8
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 14.2,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "multi-300:mount",
+          "label": "multi-300:mount",
+          "description": "Multi-editor workload (multi-300:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 36.5,
+              "frameMs": 49.9,
+              "gap": 0,
+              "retainedHeapBytes": 10776664
+            },
+            "platejs/dom": {
+              "syncMs": 25.2,
+              "frameMs": 34.4,
+              "gap": 0,
+              "retainedHeapBytes": 7393684
+            },
+            "plate-ui": {
+              "syncMs": 41.4,
+              "frameMs": 58.1,
+              "gap": 0,
+              "retainedHeapBytes": 11228960
+            },
+            "wordgard": {
+              "syncMs": 340,
+              "frameMs": 352.1,
+              "gap": 0,
+              "retainedHeapBytes": 5589332
+            },
+            "prosemirror": {
+              "syncMs": 10.8,
+              "frameMs": 20.3,
+              "gap": 0,
+              "retainedHeapBytes": 2361948
+            },
+            "tiptap": {
+              "syncMs": 230.8,
+              "frameMs": 238.8,
+              "gap": 0,
+              "retainedHeapBytes": 26280816
+            },
+            "lexical-react": {
+              "syncMs": 70.6,
+              "frameMs": 82.9,
+              "gap": 0,
+              "retainedHeapBytes": 27417232
+            },
+            "lexical": {
+              "syncMs": 48,
+              "frameMs": 58.6,
+              "gap": 0,
+              "retainedHeapBytes": 21604440
+            },
+            "slate": {
+              "syncMs": 28.4,
+              "frameMs": 41.2,
+              "gap": 0,
+              "retainedHeapBytes": 11167008
+            },
+            "blocknote": {
+              "syncMs": 907.3,
+              "frameMs": 916.7,
+              "gap": 0,
+              "retainedHeapBytes": 56273356
+            },
+            "quill": {
+              "syncMs": 101.7,
+              "frameMs": 108.4,
+              "gap": 0,
+              "retainedHeapBytes": 4225544
+            }
+          }
+        },
+        {
+          "id": "multi-300:type",
+          "label": "multi-300:type",
+          "description": "Multi-editor workload (multi-300:type).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 14.9,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 14.8,
+              "gap": 8.2
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 14.6,
+              "gap": 7.7
+            },
+            "wordgard": {
+              "syncMs": 0,
+              "frameMs": 14.3,
+              "gap": 8.4
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 15.3,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 15.2,
+              "gap": 8.3
+            },
+            "lexical-react": {
+              "syncMs": 0.2,
+              "frameMs": 15,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 0.1,
+              "frameMs": 14.5,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.2,
+              "frameMs": 15,
+              "gap": 8.3
+            },
+            "blocknote": {
+              "syncMs": 0.1,
+              "frameMs": 14.3,
+              "gap": 7.9
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 15.3,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "multi-300-isolated:mount",
+          "label": "multi-300-isolated:mount",
+          "description": "Multi-editor workload (multi-300-isolated:mount).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 59.3,
+              "frameMs": 67.1,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 67.8,
+              "frameMs": 82.4,
+              "gap": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "extended",
+      "label": "Extended",
+      "description": "HTML paste, scrolling, streaming, and rich plugin workloads.",
+      "lanes": [
+        {
+          "id": "paste-html-200-blocks",
+          "label": "paste-html-200-blocks",
+          "description": "Extended workload (paste-html-200-blocks).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.7,
+              "frameMs": 22.6,
+              "gap": 20.7
+            },
+            "platejs/dom": {
+              "syncMs": 0.6,
+              "frameMs": 22.4,
+              "gap": 20.5
+            },
+            "plate-ui": {
+              "syncMs": 0.8,
+              "frameMs": 23.4,
+              "gap": 21.9
+            },
+            "wordgard": {
+              "syncMs": 0.4,
+              "frameMs": 16.4,
+              "gap": 9.3
+            },
+            "prosemirror": {
+              "syncMs": 0.2,
+              "frameMs": 13.9,
+              "gap": 12.5
+            },
+            "tiptap": {
+              "syncMs": 0.2,
+              "frameMs": 22.1,
+              "gap": 20.5
+            },
+            "lexical-react": {
+              "syncMs": 0.5,
+              "frameMs": 21.6,
+              "gap": 20.2
+            },
+            "lexical": {
+              "syncMs": 0.6,
+              "frameMs": 22.5,
+              "gap": 20.8
+            },
+            "slate": {
+              "syncMs": 0.3,
+              "frameMs": 22.7,
+              "gap": 21.6
+            },
+            "blocknote": {
+              "syncMs": 0.4,
+              "frameMs": 41.5,
+              "gap": 39.8
+            },
+            "quill": {
+              "syncMs": 0.1,
+              "frameMs": 34.5,
+              "gap": 33
+            }
+          }
+        },
+        {
+          "id": "paste-html-wrapped-200",
+          "label": "paste-html-wrapped-200",
+          "description": "Extended workload (paste-html-wrapped-200).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 12.7,
+              "gap": 11.1
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 12.5,
+              "gap": 11.3
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 12.6,
+              "gap": 11.2
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 11.5,
+              "gap": 8.3
+            },
+            "prosemirror": {
+              "syncMs": 0.1,
+              "frameMs": 12.7,
+              "gap": 7.2
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 12.8,
+              "gap": 9.7
+            },
+            "lexical-react": {
+              "syncMs": 0.2,
+              "frameMs": 12.7,
+              "gap": 11.4
+            },
+            "lexical": {
+              "syncMs": 0.3,
+              "frameMs": 12.9,
+              "gap": 11.7
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 16.7,
+              "gap": 15.9
+            },
+            "blocknote": {
+              "syncMs": 0.2,
+              "frameMs": 27.1,
+              "gap": 26
+            },
+            "quill": {
+              "syncMs": 0,
+              "frameMs": 44.5,
+              "gap": 43.4
+            }
+          }
+        },
+        {
+          "id": "paste-html-table-30x8",
+          "label": "paste-html-table-30x8",
+          "description": "Extended workload (paste-html-table-30x8).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.1,
+              "frameMs": 13.7,
+              "gap": 10.5
+            },
+            "platejs/dom": {
+              "syncMs": 0.1,
+              "frameMs": 13.5,
+              "gap": 10.2
+            },
+            "plate-ui": {
+              "syncMs": 0.1,
+              "frameMs": 13.6,
+              "gap": 10.6
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 12.9,
+              "gap": 8
+            },
+            "prosemirror": {
+              "syncMs": 0,
+              "frameMs": 13.4,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 0.1,
+              "frameMs": 13.4,
+              "gap": 10.1
+            },
+            "lexical-react": {
+              "syncMs": 0.2,
+              "frameMs": 13.7,
+              "gap": 10.2
+            },
+            "lexical": {
+              "syncMs": 0.2,
+              "frameMs": 13.9,
+              "gap": 10.3
+            }
+          }
+        },
+        {
+          "id": "range-delete-400-blocks",
+          "label": "range-delete-400-blocks",
+          "description": "Extended workload (range-delete-400-blocks).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1,
+              "frameMs": 13.1,
+              "gap": 6.9
+            },
+            "platejs/dom": {
+              "syncMs": 0.8,
+              "frameMs": 13,
+              "gap": 6.7
+            },
+            "plate-ui": {
+              "syncMs": 1,
+              "frameMs": 12.9,
+              "gap": 7
+            },
+            "wordgard": {
+              "syncMs": 1.2,
+              "frameMs": 12.9,
+              "gap": 8.1
+            },
+            "prosemirror": {
+              "syncMs": 2.2,
+              "frameMs": 13.5,
+              "gap": 8.3
+            },
+            "tiptap": {
+              "syncMs": 2.9,
+              "frameMs": 13.3,
+              "gap": 7.7
+            },
+            "lexical-react": {
+              "syncMs": 5.2,
+              "frameMs": 12.6,
+              "gap": 7.2
+            },
+            "lexical": {
+              "syncMs": 5.2,
+              "frameMs": 13,
+              "gap": 7.8
+            },
+            "slate": {
+              "syncMs": 0.3,
+              "frameMs": 13.5,
+              "gap": 12.8
+            },
+            "blocknote": {
+              "syncMs": 4.1,
+              "frameMs": 13,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 2.3,
+              "frameMs": 13.3,
+              "gap": 8.3
+            }
+          }
+        },
+        {
+          "id": "select-all-format-bold-500",
+          "label": "select-all-format-bold-500",
+          "description": "Extended workload (select-all-format-bold-500).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.3,
+              "frameMs": 18.6,
+              "gap": 17.4
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 19.5,
+              "gap": 17.7
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 20,
+              "gap": 18.2
+            },
+            "wordgard": {
+              "syncMs": 0.1,
+              "frameMs": 17.2,
+              "gap": 11.6
+            },
+            "prosemirror": {
+              "syncMs": 0.2,
+              "frameMs": 14.7,
+              "gap": 13.2
+            },
+            "tiptap": {
+              "syncMs": 0.2,
+              "frameMs": 24.6,
+              "gap": 23
+            },
+            "lexical-react": {
+              "syncMs": 0.3,
+              "frameMs": 12.5,
+              "gap": 10
+            },
+            "lexical": {
+              "syncMs": 0.2,
+              "frameMs": 13.9,
+              "gap": 10.1
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 23.5,
+              "gap": 22.3
+            },
+            "blocknote": {
+              "syncMs": 0.2,
+              "frameMs": 25.6,
+              "gap": 23.9
+            },
+            "quill": {
+              "syncMs": 0.1,
+              "frameMs": 17.1,
+              "gap": 15.4
+            }
+          }
+        },
+        {
+          "id": "select-all-delete-500",
+          "label": "select-all-delete-500",
+          "description": "Extended workload (select-all-delete-500).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.2,
+              "frameMs": 13.7,
+              "gap": 8.3
+            },
+            "platejs/dom": {
+              "syncMs": 0.2,
+              "frameMs": 13.5,
+              "gap": 8.4
+            },
+            "plate-ui": {
+              "syncMs": 0.2,
+              "frameMs": 13.5,
+              "gap": 8.3
+            },
+            "wordgard": {
+              "syncMs": 0.4,
+              "frameMs": 13.9,
+              "gap": 8.1
+            },
+            "prosemirror": {
+              "syncMs": 1.1,
+              "frameMs": 13.5,
+              "gap": 8.4
+            },
+            "tiptap": {
+              "syncMs": 2.2,
+              "frameMs": 13.7,
+              "gap": 8.4
+            },
+            "lexical-react": {
+              "syncMs": 2.9,
+              "frameMs": 13.5,
+              "gap": 8.2
+            },
+            "lexical": {
+              "syncMs": 3,
+              "frameMs": 14.4,
+              "gap": 8.3
+            },
+            "slate": {
+              "syncMs": 0.1,
+              "frameMs": 13.5,
+              "gap": 8.8
+            },
+            "blocknote": {
+              "syncMs": 1.9,
+              "frameMs": 12,
+              "gap": 8.3
+            },
+            "quill": {
+              "syncMs": 3.5,
+              "frameMs": 14.2,
+              "gap": 8.4
+            }
+          }
+        },
+        {
+          "id": "find-decorations-2500:apply",
+          "label": "find-decorations-2500:apply",
+          "description": "Extended workload (find-decorations-2500:apply).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 5.62,
+              "frameMs": 15.6,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 5.09,
+              "frameMs": 14.6,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 5.76,
+              "frameMs": 14.8,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 6.94,
+              "frameMs": 13.8,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 11.59,
+              "frameMs": 17.7,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 16.88,
+              "frameMs": 25,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "find-decorations-2500:type-active",
+          "label": "find-decorations-2500:type-active",
+          "description": "Extended workload (find-decorations-2500:type-active).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 2.17,
+              "frameMs": 8,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 2.02,
+              "frameMs": 8,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 2.22,
+              "frameMs": 8,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 2.85,
+              "frameMs": 9.6,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 3.11,
+              "frameMs": 8.1,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 3.78,
+              "frameMs": 14.2,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "find-decorations-2500:clear",
+          "label": "find-decorations-2500:clear",
+          "description": "Extended workload (find-decorations-2500:clear).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.56,
+              "frameMs": 8.9,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.58,
+              "frameMs": 9,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.58,
+              "frameMs": 8.9,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 4.76,
+              "frameMs": 11.5,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 5.24,
+              "frameMs": 11.6,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 14.21,
+              "frameMs": 22.1,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "type-burst-40-10k",
+          "label": "type-burst-40-10k",
+          "description": "Extended workload (type-burst-40-10k).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.92,
+              "frameMs": 14.7,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.83,
+              "frameMs": 14.8,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.9,
+              "frameMs": 14.55,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 2.67,
+              "frameMs": 13.55,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.92,
+              "frameMs": 9.85,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 1.32,
+              "frameMs": 10.1,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 1.29,
+              "frameMs": 14.5,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 1.2,
+              "frameMs": 14.6,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 7.98,
+              "frameMs": 22.6,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 1.82,
+              "frameMs": 14.6,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 1.03,
+              "frameMs": 10,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "continuous-scroll-10k",
+          "label": "continuous-scroll-10k",
+          "description": "Extended workload (continuous-scroll-10k).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 3.74,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 3.7,
+              "frameMs": 0.9,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 3.57,
+              "frameMs": 0.9,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 1.72,
+              "frameMs": 0.8,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 1.18,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 1.15,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 1.35,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 1.36,
+              "frameMs": 0.9,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 1.59,
+              "frameMs": 1.5,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 1.37,
+              "frameMs": 0.7,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 1.15,
+              "frameMs": 1.2,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "ai-stream-40-chunks",
+          "label": "ai-stream-40-chunks",
+          "description": "Extended workload (ai-stream-40-chunks).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.49,
+              "frameMs": 1.1,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.37,
+              "frameMs": 0.8,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.45,
+              "frameMs": 0.9,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 0.53,
+              "frameMs": 1.2,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.27,
+              "frameMs": 1.1,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 0.31,
+              "frameMs": 0.7,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 0.37,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 0.36,
+              "frameMs": 1.2,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 0.82,
+              "frameMs": 0.5,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 0.43,
+              "frameMs": 1,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 0.52,
+              "frameMs": 0.9,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "hover-chrome-sweep-10k",
+          "label": "hover-chrome-sweep-10k",
+          "description": "Extended workload (hover-chrome-sweep-10k).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 1.46,
+              "frameMs": 0.1,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 1.15,
+              "frameMs": 0.1,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 1.46,
+              "frameMs": 0.1,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 0.76,
+              "frameMs": 0.1,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.68,
+              "frameMs": 0,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 5.64,
+              "frameMs": 0.2,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "selection-sweep-500",
+          "label": "selection-sweep-500",
+          "description": "Extended workload (selection-sweep-500).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 0.32,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 0.3,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 0.33,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 0.24,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 0.21,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 0.27,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 0.21,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 0.19,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 0.14,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 0.34,
+              "frameMs": 7.8,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 0.19,
+              "frameMs": 7.8,
+              "gap": 0
+            }
+          }
+        },
+        {
+          "id": "ime-composition-500",
+          "label": "ime-composition-500",
+          "description": "Extended workload (ime-composition-500).",
+          "results": {
+            "platejs/react": {
+              "syncMs": 4.58,
+              "frameMs": 47.8,
+              "gap": 0
+            },
+            "platejs/dom": {
+              "syncMs": 4.87,
+              "frameMs": 47.5,
+              "gap": 0
+            },
+            "plate-ui": {
+              "syncMs": 5.06,
+              "frameMs": 47.5,
+              "gap": 0
+            },
+            "wordgard": {
+              "syncMs": 6.1,
+              "frameMs": 40.9,
+              "gap": 0
+            },
+            "prosemirror": {
+              "syncMs": 4.64,
+              "frameMs": 40.4,
+              "gap": 0
+            },
+            "tiptap": {
+              "syncMs": 7.47,
+              "frameMs": 40.3,
+              "gap": 0
+            },
+            "lexical-react": {
+              "syncMs": 4.6,
+              "frameMs": 46.7,
+              "gap": 0
+            },
+            "lexical": {
+              "syncMs": 3.62,
+              "frameMs": 40.2,
+              "gap": 0
+            },
+            "slate": {
+              "syncMs": 4.57,
+              "frameMs": 46.2,
+              "gap": 0
+            },
+            "blocknote": {
+              "syncMs": 9.05,
+              "frameMs": 40.7,
+              "gap": 0
+            },
+            "quill": {
+              "syncMs": 1.11,
+              "frameMs": 40.7,
+              "gap": 0
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "downloadRun": {
+    "publishedAt": "2027-01-02T09:25:45.749Z",
+    "commit": "b66f10be41968edd4ac5c061853a41540f143afb",
+    "dirty": false,
+    "bun": "1.5.0",
+    "conditions": [
+      "format: esm",
+      "minify: true",
+      "splitting: true",
+      "external: [\"react\",\"react/*\",\"react-dom\",\"react-dom/*\"]",
+      "gzipLevel: 9",
+      "css: true"
+    ]
+  },
+  "downloads": [
+    {
+      "surface": "platejs/dom",
+      "tier": "Base",
+      "gzipBytes": 62617,
+      "cssGzipBytes": 0
+    },
+    {
+      "surface": "platejs/react",
+      "tier": "Base",
+      "gzipBytes": 65294,
+      "cssGzipBytes": 0
+    },
+    {
+      "surface": "platejs/react",
+      "tier": "Rich",
+      "gzipBytes": 86008,
+      "cssGzipBytes": 0
+    },
+    {
+      "surface": "plate-ui",
+      "tier": "Full UI",
+      "gzipBytes": 107940,
+      "cssGzipBytes": 131
+    }
+  ]
+}

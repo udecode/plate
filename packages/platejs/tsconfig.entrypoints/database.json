@@ -1,0 +1,54 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/database",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/database.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/database/data.*",
+    "../src/database/decimal.*",
+    "../src/database/exact.*",
+    "../src/database/functions.*",
+    "../src/database/predicate.*",
+    "../src/database/values.*",
+    "../src/database/bases.*",
+    "../src/database/policy.*",
+    "../src/database/formula-vm.*",
+    "../src/database/react/**/*",
+    "../src/database/records/**/*",
+    "../src/database/automations/**/*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/database/**/*"],
+  "references": [
+    {
+      "path": "./core.json"
+    },
+    {
+      "path": "./database-engine.json"
+    },
+    {
+      "path": "./doc-source.json"
+    },
+    {
+      "path": "./history.json"
+    },
+    {
+      "path": "./html-engine.json"
+    },
+    {
+      "path": "./sync.json"
+    }
+  ]
+}

@@ -1,49 +1,48 @@
 ---
 title: 代码块
-docs:
-  - route: /docs/components/code-block-node
-    title: 代码块元素
+description: 渲染支持语法高亮、语言选择和自动换行的代码块。
 ---
 
-<ComponentPreview name="code-block-demo" />
+<ComponentPreview name="code-block-demo" caption="Type inside the code block, change the language selector, or toggle line wrapping from its toolbar." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性 [#features]
 
-- 代码块的语法高亮显示
+- 代码块语法高亮
 - 支持多种编程语言
 - 可自定义语言选择
-- 正确处理缩进
-- 通过 `CodeBlockRules.markdown({ on })` 支持 Markdown 代码围栏快捷输入
+- 工具栏提供独立代码块自动换行切换
+- 支持从代码围栏的 `title="..."` 元数据中解析并编辑文件名标头
+- 良好的缩进处理
+- 通过 `CodeBlockRules.markdown({ on })` 支持 Markdown 代码围栏快捷键
+- 代码块内键入的快捷字符保持字面量，且 Markdown 不会转换粘贴的纯文本
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷添加代码块功能的方式是使用 `CodeBlockKit`，它包含预配置的 `CodeBlockPlugin`、`CodeLinePlugin` 和 `CodeSyntaxPlugin`，同时带上三反引号 input rule、语法高亮和 [Plate UI](/docs/installation/plate-ui) 组件。
+添加代码块最快的方法是使用 `CodeBlockKit`。它组合了 `CodeBlockPlugin` 以及可移除的 `CodeHighlightPlugin`，并内置了三反引号输入规则和 [Plate UI](/docs/installation/plate-ui) 组件。
 
-<ComponentSource name="code-block-kit" />
+<ComponentSource name="code-block" />
 
-- [`CodeBlockElement`](/docs/components/code-block-node): 渲染代码块容器
-- [`CodeLineElement`](/docs/components/code-block-node): 渲染单行代码
-- [`CodeSyntaxLeaf`](/docs/components/code-block-node): 渲染语法高亮文本
+- [`CodeBlockElement`](#components)：渲染代码块容器。其工具栏仅针对该块切换长文本折行；传入 `defaultLineWrap` 可默认开启换行。换行状态保存在视图中，不会存储在文档里。`CodeBlockElementStatic` 则接受 `lineWrap` 参数。
 
-### 添加套件
+### 添加 Kit [#add-kit]
 
-将套件添加到你的插件中：
+将 Kit 添加到你的插件列表中：
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { CodeBlockKit } from '@/components/editor/plugins/code-block-kit';
+import { createEditor } from 'platejs';
+import { CodeBlockKit } from '@/components/editor/code-block';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ...CodeBlockKit,
   ],
 });
@@ -51,68 +50,307 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动使用
+## 语法配色 [#syntax-colors]
+
+代码块组件通过 CSS 变量为高亮 token 上色，因此同一套数值即可同时控制编辑器、CodeMirror 视图和静态输出的样式。安装 `code-block` 或 `code-block-static` 会将它们的浅色和深色变量值添加到样式表中。你可以在样式表中进行修改：
+
+```css
+:root {
+  --syntax-keyword: #d73a49;
+  --syntax-string: #032f62;
+}
+
+.dark {
+  --syntax-keyword: #ee6960;
+  --syntax-string: #3593ff;
+}
+```
+
+| 变量 | Token |
+| --- | --- |
+| `--syntax-keyword` | 关键字、类型、诸如 `this` 等语言保留名称、文档标签和模板标签 |
+| `--syntax-constant` | 数字、字面量、属性、运算符、元信息和变量 |
+| `--syntax-built-in` | 内置对象和符号 |
+| `--syntax-string` | 字符串和正则表达式 |
+| `--syntax-title` | 函数和类名 |
+| `--syntax-tag` | 标签名、选择器和引号 |
+| `--syntax-comment` | 注释和公式 |
+| `--syntax-section` | 章节标题 |
+| `--syntax-bullet` | 列表符号 |
+| `--syntax-addition`, `--syntax-addition-background` | Diff 中新增的行 |
+| `--syntax-deletion`, `--syntax-deletion-background` | Diff 中删除的行 |
+
+Word 导出功能在 `docx-export.tsx` 中使用自带的类型化样式预设（`DOCX_EXPORT_STYLES.codeBlock.syntax`）来设置代码样式，由于它无法读取应用程序的 CSS 变量，因此将浅色值硬编码为固定颜色。如果修改了浅色值，也请同步修改这部分内容。
+
+## 大规模代码块 [#high-scale-code-blocks]
+
+`CodeBlockKit` 将代码保存在原生编辑器 DOM 中。当单个代码块包含足够多的文本或语法 token 导致 DOM 开销过大时，可显式使用 `CodeBlockCodeMirrorElement`。Plate 依然负责主导标准文本、选区、历史记录、装饰和协作状态；CodeMirror 则管理该代码块挂载的 DOM、输入界面及增量语法解析器。当视图处于 Suggesting 建议模式或代码块中包含待处理建议时，`slots.externalText` 会自动回退到 `fallback` 原生渲染器；在作者预览中保持 CodeMirror 只读挂载；并在 `EditorStatic` 中渲染 `fallback` 代码块。
+
+### 原生 Plate DOM [#native-plate-dom]
+
+此预览包含 1,000 行。[打开 10,000 行压力测试](/blocks/code-block-demo)。
+
+<ComponentPreview name="code-block-demo" defaultTab="huge" id="code-block-preview" caption="Scroll and edit inside a large multi-thousand-line code block to test responsiveness." />
+
+### CodeMirror
+
+从 `platejs/react/external-text` 导入 `externalText`，并将 `features={[externalText()]}` 传递给宿主该适配器的 `PlateView` 或 `Editor`。
+
+<ComponentPreview name="code-block-demo" defaultTab="codemirror" caption="Edit inside the CodeMirror code block to test syntax highlighting, indentation, and language switching." />
+
+<ComponentSource name="code-block-codemirror" />
+
+`code-block-codemirror` 依赖于 `code-block-container` 和 `code-block-languages` 而非 `code-block`，因此安装它不会引入 `lowlight`。对于所有代码块都使用 CodeMirror 而无需 Lowlight 的编辑器，可直接使用 `createCodeBlockPlugin` 组合插件：
+
+```tsx
+import { TrailingBlockPlugin } from 'platejs';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/components/editor/basic-marks';
+import {
+  CodeBlockCodeMirrorElement,
+  resolveCodeMirrorLanguage,
+} from '@/components/editor/code-block-codemirror';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { ExitBreakKit } from '@/components/editor/exit-break';
+
+export const LargeCodeEditorKit = [
+  ...BasicBlocksKit,
+  ...BasicMarksKit,
+  createCodeBlockPlugin(CodeBlockCodeMirrorElement, {
+    normalizeLanguage: resolveCodeMirrorLanguage,
+  }),
+  ...ExitBreakKit,
+  TrailingBlockPlugin,
+];
+```
+
+如果你的应用已经安装了 `EditorKit`，可以替换代码块插件并移除 `CodeHighlightPlugin`：
+
+```tsx
+import { CodeBlockPlugin, CodeHighlightPlugin } from 'platejs';
+import {
+  CodeBlockCodeMirrorElement,
+  resolveCodeMirrorLanguage,
+} from '@/components/editor/code-block-codemirror';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { EditorKit } from '@/components/editor/plugins';
+
+const codeBlockCodeMirrorPlugin = createCodeBlockPlugin(
+  CodeBlockCodeMirrorElement,
+  { normalizeLanguage: resolveCodeMirrorLanguage }
+);
+
+const pluginKey = (plugin: unknown) =>
+  typeof plugin === 'object' && plugin && 'key' in plugin
+    ? (plugin as { readonly key?: string }).key
+    : undefined;
+
+export const LargeCodeEditorKit = EditorKit.filter(
+  (plugin) => pluginKey(plugin) !== CodeHighlightPlugin.key
+).map((plugin) =>
+  pluginKey(plugin) === CodeBlockPlugin.key ? codeBlockCodeMirrorPlugin : plugin
+);
+```
+
+从 CodeMirror 选择器中选择明确的语言。解析器按需加载；纯文本和无法识别的语言值将保持不高亮。CodeMirror 会保留中立的范围装饰（neutral range decorations），包括重叠的标注。
+
+对于同一编辑器的原生视图和 CodeMirror 视图，请为原生视图保留 `CodeHighlightPlugin`。其语法装饰携带 `data-code-block-syntax`；CodeMirror 会排除这些装饰并绘制自己的语法高亮。原生视图会保留完整的代码 DOM。
+
+<ComponentPreview name="code-block-demo" defaultTab="views" caption="Switch between code, preview, and split views on a code block without losing edits." />
+
+这一选择绝非自动进行。请勿根据字符数阈值动态切换渲染器，也不要将代码块适配器与全文档虚拟化混用。
+
+`FindKit`（`FindBar`）和 `scrollEditorIntoView` 会在可滚动且过高的 CodeMirror 代码块中滚动匹配项，使其避开粘性标头。CodeMirror 搜索（`Mod+F`）也可以在活动块内部搜索。浏览器的页面查找（Find）只能检查已挂载的视口 DOM。复制按钮和打印布局均使用完整标准代码；打印时会临时渲染所有行。
+
+该组件绑定了 CodeMirror 的代码快捷键。`Tab` 和 `Shift+Tab` 缩进/反缩进所选行。`Alt+Up` 和 `Alt+Down` 移动当前行，`Shift+Alt+Up` 和 `Shift+Alt+Down` 复制当前行。`Mod+/` 切换当前块语言的单行注释。`Shift+Mod+\` 将光标移动到匹配的括号，且 CodeMirror 会高亮光标旁的括号对。键入括号或引号会自动插入闭合符，在空括号对之间按 `Backspace` 会同时删除两者。编辑器的历史记录会记录所有这些编辑，因此可通过 `Mod+Z` 撤销。
+
+### 适配器自定义 [#adapter-customization]
+
+来自 `platejs/code-block/codemirror` 的 `createCodeMirrorAdapter` 负责 ExternalText 投影。在组件外部创建一次，并通过 `config: { language, extensions }` 传递给 `props.slots.externalText`。单块配置 `config.extensions` 可通过 CodeMirror 的 `Compartment` 就地重构配置而无需重新挂载视图（在渲染过程中保持其引用稳定）；静态共享的 `extensions` 则应配置在 `createCodeMirrorAdapter` 上。
+
+```tsx
+import { EditorView } from '@codemirror/view';
+import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+
+const adapter = createCodeMirrorAdapter({
+  extensions: [EditorView.lineWrapping],
+});
+```
+
+可选入口需要 `@codemirror/language`、`@codemirror/state` 和 `@codemirror/view`。`extensions` 配置呈现方式、自动换行（CodeMirror 的换行扩展，包括视觉行的垂直导航与列定位）、搜索和原生编辑命令。`loadLanguage(language)` 返回 CodeMirror 扩展或解析该扩展的 Promise；在配置更改或销毁后，过时的加载会被忽略。纯文本可省略此项。请保持 CodeMirror 的历史记录扩展处于禁用状态：撤销和重做统一使用编辑器的共享历史记录。
+
+Plate 发起的文本、选区、配置和装饰事务会绕过 CodeMirror 事务过滤器，因此本地扩展无法否决规范状态（canonical state）。更新监听器会在任何同步规范纠正之前先观察本地预测。它们绝不能同步派发另一个 CodeMirror 事务或修改 Plate；请使用事务过滤器来塑造当前事务，并在监听器返回后通过输入处理器或命令执行后续编辑。
+
+复制的组件在按 Tab 时使用两空格缩进，按 Enter 时使用语法感知缩进。其语言选择器、搜索面板和主题均保留在组件中。
+
+## 图表 [#diagrams]
+
+图表语言的代码块可以在源码下方渲染图表。
+
+<ComponentPreview name="code-block-demo" defaultTab="diagram" caption="Edit the diagram source code to watch the Mermaid, Graphviz, or flowchart preview update live." />
+
+添加图表包装器，并为你绘制的每个引擎添加对应的渲染器项：
+
+```bash
+npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermaid @plate/code-block-diagram-graphviz
+```
+
+<ComponentSource name="code-block-diagram" />
+
+| 项目 | 渲染器 | 语言 | 依赖包 |
+| --- | --- | --- | --- |
+| `code-block-diagram-mermaid` | `mermaidRenderer` | `mermaid`, `mmd` | `pele` |
+| `code-block-diagram-graphviz` | `graphvizRenderer` | `graphviz`, `dot` | `@viz-js/viz` |
+| `code-block-diagram-flowchart` | `flowchartRenderer` | `flowchart` | `flowchart.js` |
+| `code-block-diagram-plantuml` | `createPlantUmlRenderer({ server })` | `plantuml`, `puml` | `plantuml-encoder`, `@types/plantuml-encoder` |
+
+包装代码块组件并替换 Kit 的代码块插件：
+
+```tsx title="components/editor/diagram-editor-kit.tsx"
+import { CodeBlockPlugin } from 'platejs';
+
+import { CodeBlockElement } from '@/components/editor/code-block';
+import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
+import { withDiagrams } from '@/components/editor/code-block-diagram';
+import { graphvizRenderer } from '@/components/editor/code-block-diagram-graphviz';
+import { mermaidRenderer } from '@/components/editor/code-block-diagram-mermaid';
+import { EditorKit } from '@/components/editor/plugins';
+
+const diagramCodeBlockPlugin = createCodeBlockPlugin(
+  withDiagrams(CodeBlockElement, {
+    renderers: [mermaidRenderer, graphvizRenderer],
+  })
+);
+
+export const DiagramEditorKit = EditorKit.map((plugin) =>
+  typeof plugin === 'object' &&
+  plugin &&
+  'key' in plugin &&
+  plugin.key === CodeBlockPlugin.key
+    ? diagramCodeBlockPlugin
+    : plugin
+);
+```
+
+`withDiagrams` 以相同方式包装 `CodeBlockCodeMirrorElement`。每个渲染器都会将其标签添加到语言选择器中，当两个渲染器声明同一种语言时，`withDiagrams` 会抛出错误。Mermaid 渲染器使用 [Pele](https://pele.run/) 绘制，它读取 Mermaid 语法并以自身方式布局和为图表上色。它只绘制 Mermaid 内置的图表类型，不支持 ZenUML 或其他外部类型。无论通过 `mermaid.initialize` 还是 `%%{init}%%` 指令设置，Mermaid 主题均不生效。
+
+### PlantUML 服务器 [#plantuml-server]
+
+PlantUML 通过应用程序运行的服务器进行绘制。渲染器仅将每个块的源代码发送到该服务器（格式为 `<server>/svg/<encoded source>`），遇到重定向时直接失败而非跟随跳转。
+
+```tsx
+import { createPlantUmlRenderer } from '@/components/editor/code-block-diagram-plantuml';
+
+const plantUmlRenderer = createPlantUmlRenderer({
+  server: 'https://plantuml.example.com',
+});
+```
+
+### 视图 [#views]
+
+图表块的工具栏可在“代码”（仅源码）、“预览”（仅图表）和“两者”（源码下方显示图表）之间切换。可编辑状态的编辑器默认为“两者”，只读状态的编辑器默认为“预览”。在可编辑状态下于预览模式点击图表会切换为“两者”，以便编辑源码。视图状态存储在组件中；文档仅存储代码块的文本和语言。“导出 PNG”会将绘制的图表以白色背景保存为 `diagram.png`。
+
+当代码块靠近视口且浏览器处于空闲状态时开始绘制。每个代码块一次只执行一次渲染，且仅保留最新源码等待下一次渲染。
+
+- 图表以渲染器 SVG 的图像形式渲染在白色背景中，使深色模式页面能够保持各个引擎清晰易读，同时避免将不可信的 SVG 注入页面。“导出 PNG”会按 SVG 声明的尺寸绘制，若未声明尺寸则采用浏览器的默认尺寸。
+- 在预览模式下，隐藏的源码仍保留在内容边界内，因此全选和复制仍然包含图表源码。
+- 使用 `AuthoredPlugin` 进行修改建议时，被划线删除的内容会从渲染图表的源码中排除。
+- 渲染失败时会在源码下方显示错误信息；非 SVG 输出也会被视为错误显示。
+- 未被任何渲染器认领的语言仍保持普通代码块展示。
+- 图表块可像其他普通块一样被删除。
+
+### 插入菜单 [#insert-menu]
+
+共享的插入菜单和斜杠菜单中没有“图表”项，因为默认编辑器 Kit 未安装渲染器。需要绘制图表的应用可在其插入菜单副本中添加一项：
+
+```tsx
+import { WorkflowIcon } from 'lucide-react';
+import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
+
+const insertItem = {
+  icon: <WorkflowIcon />,
+  label: 'Diagram',
+  value: 'diagram',
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
+  },
+};
+```
+
+### 静态渲染与导出输出 [#static-and-export-output]
+
+静态渲染和 Markdown 导出不绘制图表。图表块将其源码保留为普通代码块，Markdown 则将其写入为带语言标注的代码围栏（例如 `mermaid`）。
+
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation-1]
 
 ```bash
-npm install @platejs/code-block lowlight
+npm install platejs lowlight highlight.js
 ```
 
-### 添加插件
+### 添加插件 [#add-plugins]
 
-在创建编辑器时，将代码块插件包含到 Plate 插件数组中。
+添加 `CodeBlockPlugin` 以支持代码块编辑。若需要 Lowlight 语法高亮，请额外添加 `CodeHighlightPlugin`。
 
 ```tsx
-import { CodeBlockPlugin, CodeLinePlugin, CodeSyntaxPlugin } from '@platejs/code-block/react';
-import { createPlateEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     CodeBlockPlugin,
-    CodeLinePlugin,
-    CodeSyntaxPlugin,
   ],
 });
 ```
 
-### 配置插件
+### 配置插件 [#configure-plugins]
 
-配置带有语法高亮和自定义组件的插件。
+在各自归属的插件中配置相应功能。`CodeBlockPlugin` 负责多行文本和编辑行为；`CodeHighlightPlugin` 负责高亮。
 
-**包含所有语言的基础设置：**
+**基础配置（常见语言 + 按需加载语言）：**
 
 ```tsx
-import { CodeBlockRules } from '@platejs/code-block';
-import { CodeBlockPlugin, CodeLinePlugin, CodeSyntaxPlugin } from '@platejs/code-block/react';
-import { all, createLowlight } from 'lowlight';
-import { createPlateEditor } from 'platejs/react';
-import { CodeBlockElement, CodeLineElement, CodeSyntaxLeaf } from '@/components/ui/code-block-node';
+import { CodeBlockRules, keymap } from 'platejs';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { CodeBlockElement } from '@/components/editor/code-block';
+import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
+import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
 
-// 创建包含所有语言的 lowlight 实例
-const lowlight = createLowlight(all);
+const lowlight = createCodeBlockLowlight();
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
-    CodeBlockPlugin.configure({
-      inputRules: [CodeBlockRules.markdown({ on: 'match' })],
-      node: { component: CodeBlockElement },
-      options: { lowlight },
-      shortcuts: { toggle: { keys: 'mod+alt+8' } },
+    // ...otherPlugins,
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'space',
+              }),
+              CodeBlockRules.markdown({
+                normalizeLanguage: resolveCodeBlockLanguage,
+                on: 'break',
+              }),
+            ] }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
+      initialState: { lowlight },
     }),
-    CodeLinePlugin.withComponent(CodeLineElement),
-    CodeSyntaxPlugin.withComponent(CodeSyntaxLeaf),
   ],
 });
 ```
 
-**自定义语言设置（优化包体积）：**
+**自定义语言配置（优化打包体积）：**
 
-为了优化包体积，你可以只注册特定语言：
+为优化打包体积，你可以仅注册指定语言：
 
 ```tsx
 import { createLowlight } from 'lowlight';
@@ -120,162 +358,172 @@ import css from 'highlight.js/lib/languages/css';
 import js from 'highlight.js/lib/languages/javascript';
 import ts from 'highlight.js/lib/languages/typescript';
 import html from 'highlight.js/lib/languages/xml';
+import { nodeView } from 'platejs/react';
+import { keymap } from 'platejs';
 
-// 创建 lowlight 实例
+// Create a lowlight instance
 const lowlight = createLowlight();
 
-// 只注册需要的语言
+// Register only the languages you need
 lowlight.register('html', html);
 lowlight.register('css', css);
 lowlight.register('js', js);
 lowlight.register('ts', ts);
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
-    CodeBlockPlugin.configure({
-      inputRules: [CodeBlockRules.markdown({ on: 'match' })],
-      node: { component: CodeBlockElement },
-      options: {
+    // ...otherPlugins,
+    CodeBlockPlugin.configure({ inputRules: [
+              CodeBlockRules.markdown({ on: 'space' }),
+              CodeBlockRules.markdown({ on: 'break' }),
+            ] }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
+        keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
+        CodeHighlightPlugin.configure({
+      initialState: {
         lowlight,
-        defaultLanguage: 'js', // 设置默认语言（可选）
+        defaultLanguage: 'js', // Set default language (optional)
       },
-      shortcuts: { toggle: { keys: 'mod+alt+8' } },
     }),
-    CodeLinePlugin.withComponent(CodeLineElement),
-    CodeSyntaxPlugin.withComponent(CodeSyntaxLeaf),
   ],
 });
 ```
 
-- `node.component`: 指定 [`CodeBlockElement`](/docs/components/code-block-node) 来渲染代码块容器
-- `inputRules`：注册三反引号围栏规则。`on: 'match'` 表示围栏完成时立即提交，`on: 'break'` 表示围栏完成后按 `Enter` 再提交。
-- `options.lowlight`: 用于语法高亮的 lowlight 实例
-- `options.defaultLanguage`: 未指定语言时使用的默认语言
-- `shortcuts.toggle`: 定义切换代码块的键盘[快捷键](/docs/plugin-shortcuts)
+- `CodeBlockPlugin.configure({ component })`：指定 [`CodeBlockElement`](#components) 渲染代码块容器。
+- `inputRules`：注册三反引号围栏规则。`on: 'space'` 在输入空格时提交 ```` ```ts ````（可通过 Backspace 还原），`on: 'break'` 在按 Enter 时提交 ```` ```ts ````（可通过撤销还原），`on: 'match'` 在键入闭合反引号时提交裸围栏。传入 `normalizeLanguage` 可将围栏别名（如 `ts`）映射为 `typescript`。
+- `CodeHighlightPlugin.initialState.lowlight`：用于语法高亮的 Lowlight 实例。插件读取提供的注册表而不会修改它。复制的 `createCodeBlockLowlight()` 资源预加载了 37 种常见 Highlight.js 语法及浏览器安全 Python 语法（`py`、`gyp`、`ipython`），`CodeBlockElement` 则通过 `loadCodeBlockLanguage()` 按需动态加载选择器中剩余的 37 种语法。静态渲染（`BaseCodeBlockKit` 和 `renderStaticHtml`）无客户端副作用，且非选择器中的 Highlight.js 语言（如 `nginx`、`cmake`、`http` 或 `properties`）不会延迟加载；对于同步 SSR 或非选择器语言，请向 `CodeHighlightPlugin` 传入 `createCodeBlockLowlight(all)`（配合 `import { all } from 'lowlight'`），或在 `renderStaticHtml` 之前在自己的 `lowlight` 实例上调用 `await loadCodeBlockLanguage(lowlight, language)`。
+- `CodeHighlightPlugin.initialState.defaultLanguage`：未指定语言时的默认语言。
+- `shortcuts.toggle`：定义切换代码块的键盘[快捷键](/docs/plugin-shortcuts)。
 
-完整运行时模型请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
-- `withComponent`: 为代码行和语法高亮指定组件
+普通代码块存储一个包含换行符的文本子节点；在 Suggesting 模式下，多个文本叶子节点用于承载审阅元数据。代码块设置了 `contentMarks: false`，因此格式化标记（`bold`、`italic` 以及其他内容文本属性）不会应用在代码块内部，但元数据标记（`authored`）仍然允许存在。换行符定义物理行；编辑和高亮行为根据文本偏移量推导行逻辑。
 
-### 转换为工具栏按钮
+代码块将 Markdown 围栏的语言存储为 `language`，将其信息字符串的其余部分（例如 `title="a.ts" {3-5}`）存储为 `meta`。Markdown 和 HTML 均保留这两项。围栏仅在语言之后输出 `meta`，因此 Markdown 导出时若存在 `meta` 却无 `language`，会报告 `markdown-property-omitted`。
 
-你可以将此项目添加到[转换为工具栏按钮](/docs/toolbar#turn-into-toolbar-button)中，将块转换为代码块：
+当 `meta` 包含 `title="..."` 或 `title='...'` 时，`CodeBlockElement`、`CodeBlockCodeMirrorElement` 和 `CodeBlockElementStatic` 会将该标题作为文件名标头显示在代码上方，右侧放置代码块控件。围栏 ```` ```ts title="a.ts" ```` 会渲染出 `a.ts` 标头。在可编辑视图中，点击文件名可重命名或清除，也可以点击无标题块上的添加文件名按钮来新增标题，同时保留其他 `meta` 属性（如 `{3-5}`）。为没有 `language` 的代码块添加文件名时，会将 `language` 设置为 `plaintext`，以便 Markdown 导出时保留 `meta`。无标题的代码块保持相同的标头结构，只是用添加文件名按钮替代文件名位置。
+
+代码块内部不会触发任何[输入规则](/docs/plugin-input-rules#where-rules-run)，因此 `# `、`**x**`、`->` 和 URL 均保持原样键入。Markdown 和输入规则都不会转换粘贴的纯文本。
+
+对于纯代码块，请省略 `CodeHighlightPlugin`：
 
 ```tsx
-{
-  icon: <FileCodeIcon />,
-  label: '代码',
-  value: KEYS.codeBlock,
-}
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
+
+const editor = createEditor({
+  plugins: [CodeBlockPlugin],
+});
 ```
 
-### 插入工具栏按钮
+运行时模型详见[插件输入规则](/docs/plugin-input-rules)。
 
-你可以将此项目添加到[插入工具栏按钮](/docs/toolbar#insert-toolbar-button)中，插入代码块元素：
+### 转为工具栏按钮 [#turn-into-toolbar-button]
+
+添加一个直接调用 `CodeBlockPlugin` 的结构操作。仅对具有单一均匀活动状态的连续同级选区启用该操作。
 
 ```tsx
-{
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockToggle,
+  hasPlugin,
+} from 'platejs';
+
+const turnIntoItem = {
   icon: <FileCodeIcon />,
-  label: '代码',
-  value: KEYS.codeBlock,
-}
+  label: 'Code',
+  value: PLUGINS.codeBlock,
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockToggle(editor);
+  },
+};
+```
+
+### 插入工具栏按钮 [#insert-toolbar-button]
+
+添加一个回调调用已安装代码块功能的项：
+
+```tsx
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockInsert,
+  hasPlugin,
+} from 'platejs';
+
+const insertItem = {
+  icon: <FileCodeIcon />,
+  label: 'Code',
+  value: PLUGINS.codeBlock,
+  onSelect: () => {
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
+
+    codeBlockInsert(editor, {}, { select: true });
+  },
+};
 ```
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `CodeBlockPlugin`
 
-<API name="CodeBlockPlugin">
-<APIOptions>
-  <APIItem name="defaultLanguage" type="string | null" optional>
-    未指定语言时使用的默认语言。设为 null 可默认禁用语法高亮。
-  </APIItem>
-  <APIItem name="lowlight" type="ReturnType<typeof createLowlight> | null" optional>
-    用于高亮的 lowlight 实例。如果未提供，将禁用语法高亮。
-  </APIItem>
-</APIOptions>
-</API>
+负责代码块 schema、多行编辑行为、输入规则、快捷键和命令。
 
-## API
+### `CodeHighlightPlugin`
 
-### `isCodeBlockEmpty`
+使用 Lowlight 生成瞬态语法装饰。语法 token 不会作为文本 mark 存储。可作为普通的插件数组条目引入或省略此描述符。
 
-<API name="isCodeBlockEmpty">
-<APIReturns type="boolean">
-  判断选区是否在空代码块中。
-</APIReturns>
-</API>
+**选项**
 
-### `isSelectionAtCodeBlockStart`
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `defaultLanguage` | `string \| null` *(可选)* | 未指定语言时使用的默认语言。设为 null 可默认禁用语法高亮。 |
+| `lowlight` | `ReturnType<typeof createLowlight> \| null` *(可选)* | 用于高亮的 Lowlight 实例。若未提供，将禁用语法高亮。 |
 
-<API name="isSelectionAtCodeBlockStart">
-<APIReturns type="boolean">
-  判断选区是否位于代码块第一行开头。
-</APIReturns>
-</API>
+## 命令 [#commands]
 
-### `indentCodeLine`
+安装 `CodeBlockPlugin`，然后通过其命令组修改代码块。
 
-如果选区已展开或光标左侧无非空白字符，则缩进代码行。默认缩进为 2 个空格。
+```tsx
+import {
+  codeBlockInsert,
+  codeBlockSelectAll,
+  codeBlockTab,
+  codeBlockToggle,
+  codeBlockUntab,
+} from 'platejs';
 
-<API name="indentCodeLine">
-<APIOptions type="IndentCodeLineOptions">
-  <APIItem name="codeLine" type="ElementEntry">
-    要缩进的代码行。
-  </APIItem>
-  <APIItem name="indentDepth" type="number">
-    代码行的缩进大小。
-    - **默认值:** `2`
-  </APIItem>
-</APIOptions>
-</API>
+codeBlockInsert(editor);
+codeBlockToggle(editor);
+codeBlockTab(editor);
+codeBlockUntab(editor);
+codeBlockSelectAll(editor);
+```
 
-### `insertCodeBlock`
+- `insert()` 原地转换所选的空块。对于非空或展开的选区，它会在范围结束块之后插入并选中一个段落，然后转换该段落。无选区时为无操作（no-op）。
+- `toggle()` 将所选块转换为代码块或从代码块转回，并返回是否修改了文档。在 Details 标题上，它仅转换标题本身，并将正文保留在代码块之后。当选区同时包含标题和更多块时，或者选区位于当前运行它的编辑器/视图不负责编辑的指定根节点中时，它返回 `false`。
+- `tab()` 和 `untab()` 对选中的物理行进行两空格缩进或反缩进。
+- `selectAll()` 选中包含当前内容的代码块。
 
-通过将节点设为代码行并用代码块包裹来插入代码块。如果光标不在块开头，则在代码块前插入换行。
 
-<API name="insertCodeBlock">
-<APIParameters>
-  <APIItem name="insertNodesOptions" type="Omit<InsertNodesOptions, 'match'>" optional>
-    插入节点的选项。
-  </APIItem>
-</APIParameters>
-</API>
+## 组件 [#components]
 
-### `insertCodeLine`
+安装该插件复制的 UI 组件：
 
-插入以指定缩进深度开头的代码行。
+```bash
+npx shadcn@latest add @plate/code-block
+```
 
-<API name="insertCodeLine">
-<APIParameters>
-  <APIItem name="indentDepth" type="number" optional>
-    代码行的缩进深度。
-    - **默认值:** `0`
-  </APIItem>
-</APIParameters>
-</API>
+<ComponentProps name="code-block" />
+## Pro 与 Business [#pro-and-business]
 
-### `outdentCodeLine`
+Plate Pro 提供 [`@plate-pro/vault-git`](/docs/pro/slices/vault-git)（用于原子级 Git 和 MDX pull-request 同步，保留代码围栏、语言以及 `meta` 字符串）、[`@plate-pro/mcp-apps`](/docs/pro/slices/mcp-apps)（针对 HTML、SVG 和 SEP-1865 MCP Apps 部件的跨源沙箱代理）以及 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)（用于技术文档的 `/llms.txt`、`.md` 以及 Typst 或 CSS `@page` PDF 发布）。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（用于合并前 Git/MDX 安全检查门禁、MCP Apps CSP 白名单与工具调用防火墙以及传输层脱敏），并通过 [`plate verify`](/docs/business/verify) 在 CI 中验证。详见[价格](/pricing)。
 
-减少代码行的缩进，如果存在则移除两个空白字符。
+## 已验证行为 [#verified-behavior]
 
-<API name="outdentCodeLine">
-<APIOptions type="OutdentCodeLineOptions">
-  <APIItem name="codeLine" type="ElementEntry">
-    要减少缩进的代码行。
-  </APIItem>
-  <APIItem name="codeBlock" type="ElementEntry">
-    包含要减少缩进代码行的代码块。
-  </APIItem>
-</APIOptions>
-</API>
-
-### `toggleCodeBlock`
-
-切换编辑器中的代码块。
-
-### `unwrapCodeBlock`
-
-解除编辑器中的代码块包裹。
+<SpecList spec="code-block" />

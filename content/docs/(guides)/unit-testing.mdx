@@ -1,275 +1,337 @@
 ---
 title: Unit Testing Plate
-description: Learn how to unit test Plate editor and plugins.
+description: Unit test Plate editors, transforms, and plugins with headless fixtures from platejs/test.
+docs:
+  - route: /pricing
+    title: Pro & Business
 ---
 
-This guide outlines best practices for unit testing Plate plugins and components using `@platejs/test-utils`.
+`platejs/test` ships headless editor fixtures, hyperscript JSX helpers, `createDataTransfer`, `createEditorArbitrary`, and `browserHandle` directly inside `platejs` with zero extra runtime dependencies or peer dependencies. Use it in plain Node, Bun, or Vitest without installing a second package.
 
 ## Installation
 
+`platejs/test` is included with `platejs`:
+
 ```bash
-npm install @platejs/test-utils
+npm install platejs
 ```
 
-## Setting Up Tests
+| Import | Use for |
+| --- | --- |
+| `platejs/test` | Node-safe JSX fixtures (`jsx`, `createHyperscript`), `createEditorFromFixture`, `projectTestSelectionRange`, `createDataTransfer`, `createEditorArbitrary`, `mockDOMHost`, and `browserHandle` |
+| `@testing-library/react` | Mounting `<EditorRoot>` and `<PlateView>` in React component tests |
+| `@playwright/test` | Real-browser Playwright tests paired with `browserHandle` and `BROWSER_HANDLE_KEY` from `platejs/test` (see [Browser](/docs/browser)) |
 
-Add the JSX pragma at the top of your test file:
+## Setting up tests
 
-```typescript
-/** @jsx jsx */
+Import `jsx` and `projectTestSelectionRange` from `platejs/test` to build typed editor fixtures in plain `.ts` files with Node's built-in test runner (`node:test`), Vitest, or Bun:
 
-import { jsx } from '@platejs/test-utils';
+```ts
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { type NodeJSON, isElementNode } from 'platejs';
+import {
+  jsx,
+  projectTestSelectionRange,
+  type TestEditorFixture,
+} from 'platejs/test';
 
-jsx; // so Biome doesn't remove unused imports
+const stripIds = (nodes: readonly NodeJSON[]): unknown[] =>
+  nodes.map((node) => {
+    if (!isElementNode(node)) return node;
+    const { id: _id, children, ...rest } = node;
+    return { ...rest, children: stripIds(children) };
+  });
 ```
 
-This allows you to use JSX syntax for creating editor values.
+`createEditor` assigns stable `id` values to every element, so `stripIds(valueOf(editor))` compares document structure against fixtures without hardcoding generated IDs.
 
-## Creating Test Cases
+In `.tsx` files configured for the classic JSX pragma (`/** @jsxRuntime classic */` and `/** @jsx jsx */`), you can also author the same fixtures with JSX tags (`<editor>`, `<hp>`, `<hh1>`, `<cursor />`, `<anchor />`, `<focus />`).
 
-### Editor State Representation
+## Testing React components
 
-Use JSX to represent editor states:
+Mount `<EditorRoot>` and `<PlateView>` directly with `@testing-library/react` when a test needs React component rendering:
 
-```typescript
-const input = (
-  <editor>
-    <hp>
-      Hello<cursor /> world
-    </hp>
-  </editor>
-) as any as PlateEditor;
+```tsx showLineNumbers
+import assert from 'node:assert/strict';
+import { render } from '@testing-library/react';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+const editor = createEditor({
+  initialValue: [{ children: [{ text: 'Hello' }], type: 'paragraph' }],
+  plugins: [ParagraphPlugin],
+});
+
+const { getByRole } = render(
+  <EditorRoot editor={editor}>
+    <PlateView />
+  </EditorRoot>
+);
+
+assert.equal(getByRole('textbox').textContent, 'Hello');
 ```
 
-Node elements like `<hp />`, `<hul />`, `<hli />` represent different types of nodes.
+## Creating test cases
 
-Special elements like `<cursor />`, `<anchor />`, and `<focus />` represent selection states.
+### Editor state representation
 
-### Testing Transforms
+Use `jsx` to declare editor trees and selection points:
 
-1. Create an input state
-2. Define the expected output state
-3. Use `createPlateEditor` to set up the editor
-4. Apply the transform(s) directly
-5. Assert the editor's new state
+```ts
+const input: TestEditorFixture = jsx(
+  'editor',
+  null,
+  jsx('hp', null, 'Hello', jsx('cursor'), ' world')
+);
+```
 
-Example testing bold formatting:
+Node tags such as `'hp'`, `'hh1'`..`'hh6'`, `'hheading'`, and `'htable'` represent document nodes. Special tags `'cursor'`, `'anchor'`, and `'focus'` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
 
-```typescript
-it('should apply bold formatting', () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />
-        world
-        <focus />
-      </hp>
-    </editor>
-  ) as any as PlateEditor;
+### Testing transforms
 
-  const output = (
-    <editor>
-      <hp>
-        Hello <htext bold>world</htext>
-      </hp>
-    </editor>
-  ) as any as PlateEditor;
+1. Define an input fixture and an expected output fixture.
+2. Create an editor with the plugins under test.
+3. Run the transform inside `editor.update(...)` or its direct update method.
+4. Assert `valueOf(editor)` and, when relevant, `selectionOf(editor)`.
 
-  const editor = createPlateEditor({
+```ts showLineNumbers
+import { BoldPlugin, toggleMark, valueOf } from 'platejs';
+import { createEditorFromFixture } from 'platejs/test';
+
+it('applies bold formatting', () => {
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('anchor'), 'world', jsx('focus'))
+  );
+
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'Hello ', jsx('htext', { bold: true }, 'world'))
+  );
+
+  const editor = createEditorFromFixture(input, {
     plugins: [BoldPlugin],
-    value: input.children,
-    selection: input.selection,
   });
 
-  // Apply transform directly
-  editor.tf.toggleMark('bold');
+  editor.update((tx) => {
+    toggleMark(tx, 'bold');
+  });
 
-  expect(editor.children).toEqual(output.children);
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
 });
 ```
 
-### Testing Selection
+### Testing selection
 
-Test how operations affect the editor's selection:
+Compare `projectTestSelectionRange(selectionOf(editor))` against `projectTestSelectionRange(output.selection)`:
 
-```typescript
-it('should collapse selection on backspace', () => {
-  const input = (
-    <editor>
-      <hp>
-        He<anchor />llo wor<focus />ld
-      </hp>
-    </editor>
-  ) as any as PlateEditor;
+```ts showLineNumbers
+import { deleteRange, selectionOf, valueOf } from 'platejs';
+import {
+  createEditorFromFixture,
+  projectTestSelectionRange,
+} from 'platejs/test';
 
-  const output = (
-    <editor>
-      <hp>
-        He<cursor />ld
-      </hp>
-    </editor>
-  ) as any as PlateEditor;
+it('collapses selection on backward delete', () => {
+  const input: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('anchor'), 'llo wor', jsx('focus'), 'ld')
+  );
 
-  const editor = createPlateEditor({
-    value: input.children,
-    selection: input.selection,
+  const output: TestEditorFixture = jsx(
+    'editor',
+    null,
+    jsx('hp', null, 'He', jsx('cursor'), 'ld')
+  );
+
+  const editor = createEditorFromFixture(input);
+
+  editor.update((tx) => {
+    deleteRange(tx);
   });
 
-  editor.tf.deleteBackward();
-
-  expect(editor.children).toEqual(output.children);
-  expect(editor.selection).toEqual(output.selection);
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
+  assert.deepEqual(
+    projectTestSelectionRange(selectionOf(editor)),
+    projectTestSelectionRange(output.selection)
+  );
 });
 ```
 
-## Testing Key Events
+## Testing complex scenarios
 
-When you need to test keyboard handlers directly:
+For multi-node plugins such as tables, assert both the resulting document tree and projected selection:
 
-```typescript
-it('should call the onKeyDown handler', () => {
-  const input = (
-    <editor>
-      <hp>
-        Hello <anchor />world<focus />
-      </hp>
-    </editor>
-  ) as any as PlateEditor;
+```ts showLineNumbers
+import { valueOf, createEditor, selectionOf } from 'platejs';
+import { TablePlugin, tableInsert } from 'platejs/table';
 
-  // Create a mock handler to verify it's called
-  const onKeyDownMock = jest.fn();
-
-  const editor = createPlateEditor({
-    value: input.children,
-    selection: input.selection,
-    plugins: [
-      {
-        key: 'test',
-        handlers: {
-          onKeyDown: onKeyDownMock,
-        },
-      },
-    ],
-  });
-
-  // Create the keyboard event
-  const event = new KeyboardEvent('keydown', {
-    key: 'Enter',
-  }) as any;
-
-  // Call the handler directly
-  editor.plugins.test.handlers.onKeyDown({
-    ...getEditorPlugin(editor, { key: 'test' }),
-    event,
-  });
-
-  // Verify the handler was called
-  expect(onKeyDownMock).toHaveBeenCalled();
-});
-```
-
-## Testing Complex Scenarios
-
-For complex plugins like tables, test various scenarios by directly applying transforms:
-
-```typescript
 describe('Table plugin', () => {
-  it('should insert a table', () => {
-    const input = (
-      <editor>
-        <hp>
-          Test<cursor />
-        </hp>
-      </editor>
-    ) as any as PlateEditor;
+  it('inserts a table', () => {
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test', jsx('cursor'))
+    );
 
-    const output = (
-      <editor>
-        <hp>Test</hp>
-        <htable>
-          <htr>
-            <htd>
-              <hp>
-                <cursor />
-              </hp>
-            </htd>
-            <htd>
-              <hp></hp>
-            </htd>
-          </htr>
-          <htr>
-            <htd>
-              <hp></hp>
-            </htd>
-            <htd>
-              <hp></hp>
-            </htd>
-          </htr>
-        </htable>
-      </editor>
-    ) as any as PlateEditor;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx('hp', null, 'Test'),
+      jsx(
+        'htable',
+        null,
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('cursor'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        ),
+        jsx(
+          'htr',
+          null,
+          jsx('htd', null, jsx('hp', null, jsx('htext'))),
+          jsx('htd', null, jsx('hp', null, jsx('htext')))
+        )
+      )
+    );
 
-    const editor = createPlateEditor({
-      value: input.children,
-      selection: input.selection,
+    const editor = createEditorFromFixture(input, {
       plugins: [TablePlugin],
     });
 
-    // Call transform directly
-    editor.tf.insertTable({ rows: 2, columns: 2 });
+    editor.update((tx) => {
+      tableInsert(tx, { cols: 2, rows: 2 }, { select: true });
+    });
 
-    expect(editor.children).toEqual(output.children);
-    expect(editor.selection).toEqual(output.selection);
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
+    assert.deepEqual(
+      projectTestSelectionRange(selectionOf(editor)),
+      projectTestSelectionRange(output.selection)
+    );
   });
 });
 ```
 
-## Testing Plugins with Options
+## Testing plugin state
 
-Test how different plugin options affect behavior:
+Use `createDataTransfer` from `platejs/test` when testing clipboard paste behavior with configured plugin state:
 
-```typescript
+```ts showLineNumbers
+import {
+  decodeSlice,
+  insertSlice,
+  LinkPlugin,
+  LinkRules,
+  valueOf,
+} from 'platejs';
+import { createDataTransfer, createEditorFromFixture } from 'platejs/test';
+
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
-    const input = (
-      <fragment>
-        <hp>
-          start <anchor />
-          of regular text
-          <focus />
-        </hp>
-      </fragment>
-    ) as any;
+    const input: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('anchor'),
+        'of regular text',
+        jsx('focus')
+      )
+    );
 
-    const output = (
-      <fragment>
-        <hp>
-          start <ha url="https://google.com">https://google.com</ha>
-          <htext />
-        </hp>
-      </fragment>
-    ) as any;
+    const output: TestEditorFixture = jsx(
+      'editor',
+      null,
+      jsx(
+        'hp',
+        null,
+        'start ',
+        jsx('ha', { url: 'https://google.com' }, 'https://google.com'),
+        jsx('htext')
+      )
+    );
 
-    const editor = createPlateEditor({
+    const editor = createEditorFromFixture(input, {
       plugins: [
         LinkPlugin.configure({
-          options: {
+          inputRules: [LinkRules.autolink({ variant: 'paste' })],
+          initialState: {
             keepSelectedTextOnPaste: false,
           },
         }),
       ],
-      value: input,
     });
 
-    editor.tf.insertData({
-      getData: (type: string) => (type === 'text/plain' ? 'https://google.com' : ''),
-    } as any);
+    const dt = createDataTransfer(
+      new Map([['text/plain', 'https://google.com']])
+    );
+    const decoded = decodeSlice(
+      editor,
+      new Map([['text/plain', dt.getData('text/plain')]])
+    );
+    if (decoded) {
+      editor.update((tx) => {
+        insertSlice(tx, decoded);
+      });
+    }
 
-    expect(input.children).toEqual(output.children);
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
   });
 });
 ```
 
-## Mocking vs. Real Transforms
+## Mocking vs. real transforms
 
-While mocking can be useful for isolating specific behaviors, Plate tests often assess actual editor children and selection after transforms. This approach ensures that plugins work correctly with the entire editor state.
+Mocking helps isolate callbacks, but Plate tests primarily assert real editor children and selection after transforms. Running real transactions verifies that plugins compose cleanly with schema rules and the full editor state.
+
+## Custom fixture vocabulary
+
+Use `createHyperscript` from `platejs/test` for a domain-specific fixture factory. It creates ordinary node values and selection markers; keep it in tests and fixtures.
+
+```ts
+import { createHyperscript } from 'platejs/test';
+
+const h = createHyperscript({
+  elements: { paragraph: { type: 'paragraph' } },
+});
+
+const paragraph = h('paragraph', {}, 'Hello');
+```
+
+The built-in `editor`, `fragment`, `element`, and `text` tags construct nodes; `cursor`, `anchor`, and `focus` place selection endpoints. The `selection` tag constructs a range.
+
+## Schema-derived document generation
+
+Use `createEditorArbitrary` from `platejs/test` with a compiled `EditorSchemaContract` from `@platejs/cli/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
+
+```ts showLineNumbers
+import { BoldPlugin, ParagraphPlugin, createEditor } from 'platejs';
+import { compileEditor } from '@platejs/cli/compiler';
+import { createEditorArbitrary } from 'platejs/test';
+
+const plugins = [ParagraphPlugin, BoldPlugin] as const;
+const { schema } = compileEditor({ plugins });
+const arbitrary = createEditorArbitrary(schema, {
+  maxChildren: 4,
+  maxDepth: 3,
+});
+
+const editor = createEditor({ plugins });
+const value = arbitrary.generate(42);
+
+const errors = editor.state.schema.validate({ children: value });
+assert.deepEqual(errors, []);
+```
+
+Pass `propertyValues` in options when a custom plugin declares a required property with a runtime `validate` function that cannot be inferred from the JSON contract alone. Call `arbitrary.next(random)` to draw from a custom PRNG, or compose with `fast-check` using `fc.integer().map(arbitrary.generate)`.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite), a customer-runnable Playwright browser proof suite covering typing, IME composition, slash commands, table navigation, two-tab sync, Ink strokes, and mobile viewports. Plate Business adds [`plate verify`](/docs/business/verify) CI for property-based editor fuzzing, adversarial breach probes across up to 37 available security checks, shrunk counterexamples, and zero-PII PR verification. See [Pricing](/pricing).

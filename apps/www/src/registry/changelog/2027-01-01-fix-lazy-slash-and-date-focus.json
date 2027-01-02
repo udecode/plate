@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-fix-lazy-slash-and-date-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-fix-lazy-slash-and-date-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix lazy slash prompt typing, StrictMode image dialog, and Radix date picker focus",
+  "targets": [
+    {
+      "name": "slash",
+      "files": [
+        "apps/www/src/registry/components/editor/slash-commands.tsx",
+        "apps/www/src/registry/components/editor/slash-kit.tsx",
+        "apps/www/src/registry/components/editor/slash.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lazy-component",
+      "files": ["apps/www/src/registry/components/editor/lazy-component.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-date-calendar",
+      "files": [
+        "apps/www/src/registry/bases/base/date-calendar.tsx",
+        "apps/www/src/registry/bases/radix/date-calendar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/date-calendar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-slash-fix-lazy-prompt-typing-39dc84c0",
+      "kind": "fix",
+      "summary": "Fix lazy slash prompt typing, StrictMode image dialog, and Radix date picker focus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash", "lazy-component", "editor-date-calendar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-fix-lazy-slash-and-date-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

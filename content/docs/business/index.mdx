@@ -1,0 +1,68 @@
+---
+title: Plate Business
+description: Add 4 self-hosted security packs to Plate Pro and run up to 37 available security checks in CI with the plate verify CLI.
+---
+
+<TierCallout tier="business" />
+
+- **Everything in [Plate Pro](/docs/pro).** Templates ship baseline security. Business adds 4 standalone packs for your own apps.
+- **`plate verify` in your CI.** Run up to 37 available security checks without sending documents to Plate.
+- **Upgrade smoothly.** Use the `plate-upgrade` skill and follow the [release notes](/docs/releases).
+
+## Security packs
+
+| Pack | What it does |
+| --- | --- |
+| [Security Kernel](/docs/business/security-kernel) | Enforce sharing permissions, redact content on the wire, and keep a write-once (WORM) audit log. |
+| [Agent Security](/docs/business/agent-security) | Limit what agents can read, change, and send to tools. |
+| [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions, and metadata from signed PDF exports. |
+| [Records Security](/docs/business/records-security) | Restrict access to rows, fields, portals, and linked records. |
+
+Start with Security Kernel. The other three depend on it alone. This command installs all 4 in `src/server/plate-security/`:
+
+```bash
+npx @platejs/cli sync \
+  @plate-business/security-kernel \
+  @plate-business/agent-security \
+  @plate-business/records-security \
+  @plate-business/compliance-pdf
+```
+
+[Installation](/docs/pro/installation) covers the API key, the registry, and the `plate-security-hardening` skill.
+
+## What the verifier checks
+
+[See a failing PR and SARIF alert on GitHub](https://github.com/udecode/plate-verify-demo/pull/1)
+
+| Boundary | What it checks |
+| --- | --- |
+| Data access | Hidden blocks, comments, rows, and fields stay private on the wire. |
+| AI and embedded apps | Agents and MCP widgets stay within propose-only and CSP permissions. |
+| Approvals and audit | Reviews pin the exact revision and audit records resist tampering. |
+| Imports and exports | Untrusted files stay isolated. Compliance PDFs omit redacted bytes and reject 1-byte tampering. |
+
+Each run reports the checks it ran and skipped. See the [complete coverage table](/docs/business/verify#complete-37-check-coverage-table).
+
+## Run it in CI
+
+```bash
+env \
+  PLATE_VERIFY_KEY=$PLATE_API_KEY \
+  npx @platejs/cli verify \
+  --suite auto
+```
+
+To post PR summaries and upload SARIF results, copy the [full GitHub Actions workflow](/docs/business/verify#quickstart).
+
+## Security and procurement
+
+| Need | Where |
+| --- | --- |
+| Invoice or PO | [Request a prepaid annual invoice](/pricing?from=docs&tier=business#business-invoice). Access starts when payment clears. |
+| Security review | [Security & Procurement Sheet](/security). Self-hosted packs never phone home, and `plate verify` runs for up to 72h on a cached license. |
+| Terms | [Terms](/terms), [License](/docs/license), and [Privacy](/privacy), including the 14-day documented supported-stack guarantee and 30-day written notice-and-cure period. |
+| Net-30, MSA, or OEM | [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev). Quotes run by email, with an optional 15-min diligence call. |
+
+These tools support your internal security controls and testing. They are not legal advice, a HIPAA BAA, or regulatory certification.
+
+Compare plans on [Pricing](/pricing?from=docs&tier=business) or manage keys and developers in [Account](/account).

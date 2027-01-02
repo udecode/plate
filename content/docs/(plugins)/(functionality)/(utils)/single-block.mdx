@@ -2,105 +2,136 @@
 title: Single Block
 description: Restrict an editor to one root block or one line of text.
 docs:
-  - route: /docs/examples/single-block
-    title: Demo
-  - route: /docs/trailing-block
+  - route: /docs/editing-behavior
     title: Trailing Block
 ---
 
-Single Block provides two input constraints: one root block with soft breaks, or one line with no breaks. Both plugins disable `TrailingBlockPlugin` while enabled and collapse extra root blocks during normalization.
+Single Block provides two input constraints: one root block with soft breaks, or
+one line with no breaks. Each constraint is an independent plugin.
 
-<ComponentPreview name="single-block-demo" />
+<ComponentPreview name="single-block-demo" caption="Paste a 3-line draft or press Enter to compare SingleLinePlugin in Title and SingleBlockPlugin in Message." />
 
 <PackageInfo>
 
 ## Features
 
-- `SingleBlockPlugin` keeps one root block and converts Enter to a soft break.
-- `SingleLinePlugin` keeps one root block and removes all line break characters.
-- Root normalization merges extra blocks into the first block.
-- Both plugins disable `TrailingBlockPlugin`.
-- Demo toggle for switching between single-block and single-line behavior.
+- `SingleBlockPlugin` keeps one root block and converts Enter to a soft break (`\n`).
+- `SingleLinePlugin` keeps one root block, blocks Enter and Shift+Enter, and joins pasted lines with spaces.
+- Root collapse preserves line breaks in `SingleBlockPlugin`, removes line separators in `SingleLinePlugin`, and keeps the caret at the end of pasted text.
+- Both plugins coexist with `TrailingBlockPlugin` without appending a second root block.
+- Side-by-side push notification demo pairing `SingleLinePlugin` (Title) and `SingleBlockPlugin` (Message).
 
 </PackageInfo>
 
-## Fast Path
+## Usage
 
 Use `SingleBlockPlugin` when the field may contain line breaks.
 
 ```tsx
-import { SingleBlockPlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+import { SingleBlockPlugin } from "platejs";
+import { createEditor } from "platejs";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [SingleBlockPlugin],
 });
 ```
 
-Use `SingleLinePlugin` when the field must be plain one-line text.
+Use `SingleLinePlugin` when the field must contain one line. Marks and inline
+elements remain part of that line.
 
 ```tsx
-import { SingleLinePlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+import { SingleLinePlugin } from "platejs";
+import { createEditor } from "platejs";
 
-export const editor = createPlateEditor({
+export const editor = createEditor({
   plugins: [SingleLinePlugin],
 });
 ```
 
+## Compose with a broad editor kit
+
+`SingleBlockPlugin` weakly disables an installed `TrailingBlockPlugin`, so the
+package remains correct even when it cannot control the consumer's broad kit:
+
+```tsx
+import { SingleBlockPlugin } from "platejs";
+import { createEditor } from "platejs";
+
+import { EditorKit } from "@/components/editor/plugins";
+
+export const editor = createEditor({
+  plugins: [...EditorKit, SingleBlockPlugin],
+});
+```
+
+Use `SingleLinePlugin` in the same shape for a one-line field.
+
+The weak peer applies only when Trailing Block is installed. It never installs
+the target, and a missing target is a no-op. Required dependencies still reject
+disablement.
+
 ## Ownership
 
-| Layer | Owner | What It Does |
-|-------|-------|--------------|
-| `SingleBlockPlugin` | `platejs` / `@platejs/utils` | Keeps one root block and preserves line breaks as text. |
-| `SingleLinePlugin` | `platejs` / `@platejs/utils` | Keeps one root block and strips line break characters. |
-| `TrailingBlockPlugin` | `@platejs/utils` | Disabled by both plugins through `override.enabled`. |
-| `single-block-demo` | Registry example | Lets users toggle between single-block and single-line mode. |
+| Layer                 | Owner                        | What It Does                                                     |
+| --------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `SingleBlockPlugin`   | `platejs`             | Keeps one root block and preserves line breaks as text.          |
+| `SingleLinePlugin`    | `platejs`             | Keeps one root block and strips line break characters.           |
+| `TrailingBlockPlugin` | `platejs`             | Provides trailing-block normalization when enabled.              |
+| `single-block-demo`   | Registry example             | Pairs `SingleLinePlugin` (Title) and `SingleBlockPlugin` (Message) with a live notification preview. |
 
-These plugins are editor constraints, not schema validation. They rewrite editor content during normalization.
+These plugins are editor constraints, not schema validation. Their commit normalizers rewrite invalid root content into one root block.
 
 ## Behavior
 
-| Plugin | Enter | Soft Break | Extra Root Blocks | Existing Text Breaks |
-|--------|-------|------------|-------------------|----------------------|
-| `SingleBlockPlugin` | Calls `editor.tf.insertSoftBreak()`. | Preserved as `\n`. | Merged into the first block with `\n` separators. | Preserved. |
-| `SingleLinePlugin` | No-op. | No-op. | Merged into the first block with no separator. | Removes `\r`, `\n`, `\r\n`, `\u2028`, and `\u2029`. |
+| Plugin              | Enter                          | Soft Break         | Extra Root Blocks                                         | Existing Text Breaks                                |
+| ------------------- | ------------------------------ | ------------------ | --------------------------------------------------------- | --------------------------------------------------- |
+| `SingleBlockPlugin` | Inserts `\n` in the block.     | Preserved as `\n`. | Joined into the first block with `\n` separators.         | Preserved.                                          |
+| `SingleLinePlugin`  | No-op.                         | No-op.             | Joined into the first block separated by single spaces.   | Replaces `\r`, `\n`, `\r\n`, `\u2028`, and `\u2029` with spaces. |
 
-Use single-block mode for descriptions, comments, or titles that may wrap across lines. Use single-line mode for labels, slugs, short titles, and command inputs.
+Use single-block mode for descriptions, comments, or notification bodies that may wrap across lines. Use single-line mode for labels, slugs, short titles, and command inputs.
 
 ## Normalization
 
-Both plugins override `normalizeNode`.
+Both behavior plugins normalize root commits after multi-block insertions or pastes and merge their repair into the active history entry so undo reverts the paste and collapse in one step.
 
-| Case | Result |
-|------|--------|
-| Root has one block | Leaves the value alone. |
-| Root has multiple blocks with `SingleBlockPlugin` | Inserts `\n` at the start of each next block, then merges it into the first block. |
-| Root has multiple blocks with `SingleLinePlugin` | Merges each next block into the first block without a separator. |
-| Text node contains line separators with `SingleLinePlugin` | Replaces the text with the filtered one-line string. |
+| Case                                                         | Result                                                                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Root has one block                                           | Leaves the value alone (in `SingleLinePlugin`, still replaces embedded line separators with spaces).    |
+| Root has multiple blocks with `SingleBlockPlugin`            | Joins each extra block into the first block separated by `\n` and moves the caret to the inserted end.  |
+| Root has multiple blocks with `SingleLinePlugin`             | Joins non-empty extra blocks into the first block separated by single spaces and moves the caret.       |
+| Text node contains line separators with `SingleLinePlugin`   | Replaces line break runs (`\r`, `\n`, `\u2028`, `\u2029`) with spaces.                                  |
 
-The merge happens inside `editor.tf.withoutNormalizing`, so the root collapse finishes as one normalization pass.
+## Side-by-side fields
 
-## Demo Toggle
-
-The registry example switches plugins from a checkbox.
+`single-block-demo` runs both plugins on the same screen inside a push notification composer so pasting a 3-line draft shows both rules at once:
 
 ```tsx
-import { SingleBlockPlugin, SingleLinePlugin } from 'platejs';
+import {
+  SingleBlockPlugin,
+  SingleLinePlugin,
+  TrailingBlockPlugin,
+} from "platejs";
+import { useCreateEditor } from "platejs/react";
 
-const plugins = [
-  isSingleBlock ? SingleBlockPlugin : SingleLinePlugin,
-];
+import { BasicBlocksKit } from "@/components/editor/basic-blocks";
+
+const titleEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleLinePlugin],
+});
+
+const messageEditor = useCreateEditor({
+  plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleBlockPlugin],
+});
 ```
 
-`Single Block Mode` keeps pasted lines as `\n`. Turning it off switches to single-line mode and removes line breaks.
+Title collapses pasted line breaks into one space-separated row, while Message keeps every break inside one root block.
 
 ## API Reference
 
-| API | Package | Use |
-|-----|---------|-----|
-| `SingleBlockPlugin` | `platejs` / `@platejs/utils` | One root block with soft breaks preserved. |
-| `SingleLinePlugin` | `platejs` / `@platejs/utils` | One root block with all line breaks removed. |
-| `KEYS.singleBlock` | `platejs` / `@platejs/utils` | Plugin key for `SingleBlockPlugin`. |
-| `KEYS.singleLine` | `platejs` / `@platejs/utils` | Plugin key for `SingleLinePlugin`. |
-| `override.enabled.trailingBlock` | Plugin override | Set to `false` by both plugins. |
+| API                                                 | Package                      | Use                                                                         |
+| --------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `SingleBlockPlugin`                    | `platejs` | One root block with soft breaks preserved.                                |
+| `SingleLinePlugin`                     | `platejs` | One root block with all line breaks removed.                              |
+| `PLUGINS.singleBlock`                  | `platejs` | Plugin name for `SingleBlockPlugin`.                                      |
+| `PLUGINS.singleLine`                   | `platejs` | Plugin name for `SingleLinePlugin`.                                       |
+| `override[PLUGINS.trailingBlock]`         | `platejs`          | Package-owned weak peer that disables Trailing Block only when installed. |

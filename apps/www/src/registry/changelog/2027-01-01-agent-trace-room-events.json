@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-agent-trace-room-events",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-agent-trace-room-events.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Show live room traces in the agent trace drawer",
+  "targets": [
+    {
+      "name": "agent-trace-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-trace-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-agent-trace-room-events-drawer",
+      "kind": "fix",
+      "summary": "Fix tool traces broadcast by a document room, which the drawer ignored.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-trace-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-agent-trace-room-events",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

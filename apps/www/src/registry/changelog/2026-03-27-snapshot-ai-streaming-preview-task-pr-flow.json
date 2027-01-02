@@ -45,21 +45,24 @@
   "targets": [
     {
       "name": "ai-kit",
-      "files": ["apps/www/src/registry/components/editor/plugins/ai-kit.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-kits.ts"],
-      "diagnostics": []
-    },
-    {
-      "name": "ai-demo",
       "files": [],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "definitionFiles": [],
       "diagnostics": [
         {
           "severity": "warning",
           "code": "registry-file-missing",
-          "message": "No exact registry source file found for ai-demo."
+          "message": "No exact registry source file found for ai-kit."
         }
       ]
+    },
+    {
+      "name": "ai-demo",
+      "files": [
+        "apps/www/src/registry/examples/ai-demo.tsx",
+        "apps/www/src/registry/examples/values/ai-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
     }
   ],
   "entries": [
@@ -71,7 +74,7 @@
       "migrationNotes": [],
       "targets": ["ai-kit"],
       "source": {
-        "line": 13,
+        "line": 50,
         "row": 1,
         "legacyRelease": {
           "date": "2026-03-27",
@@ -88,7 +91,7 @@
       "migrationNotes": [],
       "targets": ["ai-demo"],
       "source": {
-        "line": 15,
+        "line": 52,
         "row": 2,
         "legacyRelease": {
           "date": "2026-03-27",

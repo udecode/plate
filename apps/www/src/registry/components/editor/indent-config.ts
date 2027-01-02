@@ -1,0 +1,28 @@
+import { IndentPlugin, PLUGINS } from 'platejs';
+
+export const indentConfig = {
+  initialState: {
+    offset: 24,
+  },
+  targetPlugins: [
+    PLUGINS.heading,
+    PLUGINS.paragraph,
+    PLUGINS.blockquote,
+    PLUGINS.codeBlock,
+    PLUGINS.details,
+    PLUGINS.image,
+    PLUGINS.audio,
+    PLUGINS.callout,
+    PLUGINS.columnGroup,
+    PLUGINS.equation,
+    PLUGINS.board,
+    PLUGINS.file,
+    PLUGINS.horizontalRule,
+    PLUGINS.mediaEmbed,
+    PLUGINS.toc,
+    PLUGINS.upload,
+    PLUGINS.video,
+  ],
+};
+
+export const BaseIndentKit = [IndentPlugin.configure(indentConfig)];

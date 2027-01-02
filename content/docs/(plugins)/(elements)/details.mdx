@@ -1,0 +1,362 @@
+---
+title: Details
+description: Add collapsible disclosure blocks with editable summary headers.
+docs:
+  - route: /docs/components/details-toolbar-button
+    title: Details Toolbar Button
+---
+
+<ComponentPreview name="details-demo" caption="Click the disclosure arrow to collapse or expand the details body and edit the summary inline." />
+
+Details adds semantic disclosure blocks with one editable Summary and any number of direct body blocks. Open state belongs to each view of the editor, not to the document, so HTML, Markdown, saved values, collaboration, and undo keep only document content.
+
+<PackageInfo>
+
+## Features
+
+- Native `details` and `summary` HTML serialization.
+- Nested Details with direct block children.
+- Transient open state keyed by node identity, kept per view.
+- Wrap, unwrap, toggle, and insert transforms.
+- Keyboard behavior for entering, exiting, and unwrapping Details.
+
+</PackageInfo>
+
+## Document model
+
+A Details node always starts with exactly one Summary. Every following child is a direct body block:
+
+```tsx
+const value = [
+  {
+    type: 'details',
+    children: [
+      { type: 'summary', children: [{ text: 'Shipping details' }] },
+      { type: 'paragraph', children: [{ text: 'Ships in 2–3 days.' }] },
+    ],
+  },
+];
+```
+
+The Details schema enforces this shape. Turning a title into Quote, Callout or Columns, or typing three dashes in it, changes nothing. Code and List still convert a title and remove its Details. When Enter, paste or Duplicate creates a block after the title, that block is a body paragraph. A value with a Summary out of place, or with two, fails to load.
+
+`open` and `name` are not document properties. Use the [open state](#open-state) API when the application needs to expand or collapse a Details node.
+
+## Heading titles
+
+Set `level` from `1` to `6` on a Summary to render it as a heading. Omit `level` for a plain title. The Summary stays the first child; the heading commands below never move its text into the body.
+
+With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. `SlashKit` includes `Toggle heading 1` through `Toggle heading 4` insert and `Turn into` commands whenever `DetailsPlugin` and `HeadingPlugin` enable those levels (see the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)). Text in the same menus removes the level. The headless equivalent is:
+
+```tsx
+import { headingSetLevel, setBlock } from 'platejs';
+
+headingSetLevel(editor, 2);
+editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
+```
+
+`setLevel` gives every selected block the level: a Summary keeps its type and other blocks become headings. It returns `false` and changes nothing when the schema refuses any of them. `reset` with `unset: ['level']` turns each selected block into its parent's default, so a title stays a title without its level. `toggle({ level })` removes the level when a selected block already has it and sets it otherwise. Use these operations instead of changing a Summary's `type` directly.
+
+## Kit usage
+
+### Convert a title to another block
+
+Heading and Text choices keep the Details structure. List choices turn the selected title into a list item and put its body one level deeper under it. Tab, Shift+Tab, drag and Cut move that item together with its body. The Code Block command turns the title into a code block and leaves the body as the blocks after it. Both conversions remove only the selected Details layer and keep an enclosing Details.
+
+With the Code Block kit installed, use `mod+alt+digit8` for the code conversion. Turn into disables Code when the selection holds the title and more blocks. Undo restores the Details and its disclosure state. A list conversion changes nothing when a body block cannot take an indent. Other selected blocks stay unchanged too. `IndentKit` lists the block types that can, so a custom setup adds its body block types to Indent's `targetPlugins`.
+
+When the inserting view shows a Details closed, a block inserted from its title lands after the whole Details, whether it comes from the slash menu, an insert command, a pasted file or AI. From an open title it lands at the start of the body. Heading and Text slash choices format the existing title instead.
+
+<Steps>
+
+### Installation
+
+Install the copied `DetailsKit`, React elements, and toolbar button with the Plate CLI:
+
+<ComponentSource name="details" />
+
+The kit contains `DetailsPlugin`, `DetailsSummaryPlugin`, `DetailsElement`, and `DetailsSummaryElement`.
+
+### Add kit
+
+Add `DetailsKit` to the editor plugins:
+
+```tsx title="editor.tsx"
+import { createEditor } from 'platejs';
+import { DetailsKit } from '@/components/editor/details';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...DetailsKit,
+  ],
+});
+```
+
+</Steps>
+
+## Manual usage
+
+<Steps>
+
+### Installation
+
+```bash
+npm install platejs
+```
+
+### Add plugins
+
+Configure both node components. `DetailsPlugin` owns the container behavior; `DetailsSummaryPlugin` owns the editable first child.
+
+```tsx title="editor.tsx"
+import {
+  DetailsPlugin,
+  DetailsSummaryPlugin,
+} from 'platejs';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import {
+  DetailsElement,
+  DetailsSummaryElement,
+} from '@/components/editor/details';
+
+const editor = createEditor({
+  plugins: [
+    // ...otherPlugins,
+    DetailsSummaryPlugin,
+    nodeView({ component: DetailsSummaryElement, type: DetailsSummaryPlugin.key }),
+    DetailsPlugin,
+    nodeView({ component: DetailsElement, type: DetailsPlugin.key }),
+    ],
+});
+```
+
+### Add headless support
+
+Server transforms and serialization only need `DetailsPlugin`:
+
+```ts
+import { createEditor, DetailsPlugin } from 'platejs';
+
+const editor = createEditor({
+  plugins: [DetailsPlugin],
+});
+```
+
+</Steps>
+
+## Transforms
+
+Import standalone details helpers from `platejs`.
+
+### `detailsInsert`
+
+Insert a Details node with an empty Summary and body paragraph after the
+current block. The new node is open in the view that inserts it and closed in
+every other view. Pass `select: true` to place the selection in the Summary and
+`replaceEmpty: true` to replace an empty source in the same history step.
+An explicit `at` keeps node-insertion placement; `after` identifies the source block.
+
+```tsx
+import { detailsInsert } from 'platejs';
+
+detailsInsert(editor, {}, { select: true });
+```
+
+### `detailsWrap`
+
+Wrap selected sibling blocks and return `true` when applied, or `false` with no mutation when the schema or a lock refuses the wrap (such as targeting a Summary). The first text block becomes the Summary; structural first blocks get an empty Summary before them. The new Details is open in the view that wraps it.
+
+```tsx
+import { detailsWrap } from 'platejs';
+
+detailsWrap(editor);
+```
+
+### `detailsUnwrap`
+
+Unwrap the selected Details nodes and return `true` when applied, or `false` with no mutation when refused. A heading Summary becomes a Heading of the same level when the Heading plugin is installed. Other summaries become Paragraphs before the body blocks.
+
+```tsx
+import { detailsUnwrap } from 'platejs';
+
+detailsUnwrap(editor);
+```
+
+### `detailsToggle`
+
+Unwrap when every selected block is inside a Details node; otherwise wrap the selected blocks in a Details node. Returns `true` when applied and `false` otherwise.
+
+```tsx
+import { detailsToggle } from 'platejs';
+
+detailsToggle(editor);
+```
+
+## Open state
+
+Each view keeps its own open state. Opening or closing a Details node in one view leaves every other view as it is. The state lives in the plugin's [view store](/docs/plugin-context#view-state) and uses `NodeKey`, not a serialized element property.
+
+Every `EditorRoot` is one view. The `PlateView` areas inside one `EditorRoot` share its view, so they share one caret and one open state. Two `EditorRoot`s on one editor are two views, each with its own caret and its own open sections.
+
+Read and update the open state through the view editor that `useEditor()` returns:
+
+```tsx
+import {
+  detailsIsOpen,
+  detailsReveal,
+  detailsSetOpen,
+  type NodeKey,
+  type Point,
+} from 'platejs';
+
+export function openAndRevealDetails(
+  detailsKey: NodeKey,
+  target: Point | NodeKey
+) {
+  detailsSetOpen(editor, detailsKey, true);
+  const open = detailsIsOpen(editor, detailsKey);
+  void open;
+
+  // Open every closed ancestor Details holding a target location or NodeKey in this view.
+  return detailsReveal(editor, target);
+}
+```
+
+`detailsReveal(editor, target)` opens every closed ancestor Details whose body holds `target` (`Location | NodeKey`) in the calling view only, following named-root owners (such as a footnote or nested root inside a closed Details). It leaves a Summary's own Details closed, works in read-only views, and returns `true` only when at least one Details opened. `TocKit` and `FindKit` call `detailsReveal` before scrolling to headings or search matches inside closed sections.
+
+A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
+
+```tsx title="details-toggle.tsx" showLineNumbers
+import { DetailsPlugin, detailsSetOpen } from 'platejs';
+import { useEditor, useNodeKey, useViewStore } from 'platejs/react';
+
+export function DetailsToggle() {
+  const editor = useEditor();
+  const detailsKey = useNodeKey();
+  const open = useViewStore(
+    DetailsPlugin,
+    (state) => state.openKeys instanceof Set && state.openKeys.has(detailsKey)
+  );
+
+  return (
+    <button
+      aria-expanded={open}
+      type="button"
+      onClick={() => detailsSetOpen(editor, detailsKey, !open)}
+    >
+      {open ? 'Collapse' : 'Expand'}
+    </button>
+  );
+}
+```
+
+Enter, Backspace, Delete, and blocks inserted from a title follow the open state of the view they run in. A heading jump from the table of contents opens the sections around the heading only in the view that jumped.
+
+Closing a Details node moves the caret out of its body to the end of its Summary when the closing view is writable and holds the caret, or when no view holds it. A close never moves a caret that another view holds. A read-only view's close leaves the selection where it is. Undo restores a removed Details node with its open state.
+
+The base editor, the editor that `createEditor` or `useCreateEditor` returns, is not a view. It keeps its own open state, which no mounted view shows. A section opened in a view reads closed through the base editor and through `detailsIsOpen(editor, key)` called on it, and `detailsSetOpen(editor, key, open)` on the base editor changes no view. In React, call these helpers on the editor that `useEditor()` returns. In headless code with no views, the base editor's state is the only open state.
+
+## Serialization
+
+HTML uses fixed `<details>` and `<summary>` tags. Markdown uses the same registered tags, including for nested Details:
+
+```md
+<details>
+
+<summary>Title</summary>
+
+Body text.
+
+</details>
+```
+
+Decoding ignores `open` and `name`, and encoding never writes them.
+
+A heading title uses `<summary><h2>Title</h2></summary>` in both HTML and Markdown, the form GitHub renders, and keeps its inline formatting. Both read the level only when the heading is the summary's only content. Markdown also reads a `level` attribute, as in `<summary level="2">Title</summary>`.
+
+HTML follows the browser's rule for the title. The first `<summary>` child is the title wherever it sits, and each later `<summary>` becomes a body block that keeps its formatting: a paragraph, or the heading it holds. Markdown moves the first `<summary>` child to index 0 wherever it appears and converts each extra `<summary>` into a body paragraph with a warning diagnostic.
+
+## Toolbar
+
+Use [`DetailsToolbarButton`](/docs/components/details-toolbar-button) to wrap the current blocks or unwrap the active Details node.
+
+## Inline tabs
+
+Use `@plate/inline-tabs` (`InlineTabsKit`) when a page needs tabbed block sections instead of stacked disclosures, and `@plate/inline-tabs-static` (`InlineTabsStaticKit`) for zero-JS server rendering. Like `DetailsPlugin`, the active tab lives in each view's store (`BaseInlineTabGroupPlugin`), so two collaborators can inspect different tabs without mutating document state or undo history. See the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo).
+
+```bash
+npx shadcn@latest add @plate/inline-tabs
+```
+
+```tsx title="editor.tsx"
+import { useCreateEditor } from 'platejs/react';
+
+import { InlineTabsKit } from '@/components/editor/inline-tabs';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...InlineTabsKit,
+  ],
+});
+```
+
+- **Commands and limits:** `SlashKit` registers `/Inline tabs`. `BaseInlineTabGroupPlugin.update` exposes `insert`, `addTab`, `removeTab`, `renameTab`, `reorderTab`, and `unwrap`. Groups cap at `12` tabs (`INLINE_TABS_MAX_COUNT`), removing the last tab unwraps the group while keeping its content, and nested tab groups flatten automatically on paste or normalization.
+- **Reveal on search and review:** `BaseInlineTabGroupPlugin.api.reveal(target)` switches any inactive ancestor tab that holds a target location or `NodeKey` in the calling view. `FindKit` and `SuggestionReviewBar` call `reveal` before jumping to hidden matches or suggestions.
+- **Static rendering and codecs:** `InlineTabsStaticKit` stacks every tab under its title for SSR and export, with symmetric HTML (`data-inline-tabs`, `data-inline-tab-title`) and Markdown codecs.
+
+## Plugins
+
+### `DetailsPlugin`
+
+Headless schema, format mappings, per-view open state, transforms, and Enter, Backspace, and Delete behavior for `details` nodes.
+
+### `DetailsSummaryPlugin`
+
+Headless text-block schema and format mappings for the persisted `summary` node type.
+
+### `DetailsPlugin`
+
+React adapter for Details rendering.
+
+### `DetailsSummaryPlugin`
+
+React adapter for Summary rendering.
+
+## Types
+
+```ts
+import type {
+  BaseDetailsViewState,
+  DetailsElement,
+  DetailsSummaryElement,
+} from 'platejs';
+```
+
+`BaseDetailsViewState` is one view's open state. Its `openKeys` field is the `Set<NodeKey>` of open Details nodes.
+
+## Exports
+
+<ApiReference entrypoint="platejs" runtimeOnly />
+
+<ApiReference entrypoint="platejs" runtimeOnly />
+
+## Verified behavior
+
+<SpecList spec="details" />
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/details
+```
+
+<ComponentProps name="details" />
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/governance`](/docs/pro/slices/governance) for collapsible procedure branches combining `DetailsKit`, `CalloutKit`, and `FieldKit` with canonical SHA-256 revision pinning and Stop-Step DAG enforcement. See [Pricing](/pricing).

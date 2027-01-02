@@ -1,0 +1,104 @@
+---
+title: "Document Changes"
+description: "Inspect commit receipts, subscribe to document edits, and fit external slices."
+---
+
+Every committed `editor.update(...)` publishes one `Receipt` containing the canonical `Change` entries and `Step` payloads applied to the primary document, secondary roots, records, and selection.
+
+```typescript
+import { type Editor, hasEdits, valueOf } from "platejs";
+
+export function watchDocumentEdits(
+  editor: Editor,
+  onSave: (value: ReturnType<typeof valueOf>) => void
+) {
+  return editor.subscribe((receipt) => {
+    if (!hasEdits(receipt)) return;
+    onSave(valueOf(editor));
+  });
+}
+```
+
+## Receipts and steps
+
+A `Receipt` reports:
+
+- `changes`: The ordered `readonly Change[]` applied in the commit (empty when a sync room checkpoint replaces the document).
+- `tags`: Semantic commit tags supplied via `UpdateMeta`.
+- `hasEdits(receipt)`: Returns `true` when at least one step changed document content, roots, or records (ignoring selection-only and stored-mark commits).
+
+```typescript
+import { type Editor, hasEdits, insertText } from "platejs";
+
+export function insertAndCheck(editor: Editor, text: string) {
+  const receipt = editor.update(
+    (tx) => {
+      insertText(tx, text);
+    },
+    { tags: ["user-input"] }
+  );
+
+  return {
+    changed: receipt !== null && hasEdits(receipt),
+    stepCount: receipt
+      ? receipt.changes.reduce((sum, change) => sum + change.steps.length, 0)
+      : 0,
+  };
+}
+```
+
+## Anchors across changes
+
+Pin a `Point` or `Span` across edits, undo/redo, or sync commits using `doc.anchor(target)` and `doc.locate(anchor)`:
+
+```typescript
+import { type Editor, type Span } from "platejs";
+
+export function trackRangeAcrossEdits(editor: Editor, range: Span) {
+  const anchor = editor.doc.anchor(range);
+  return () => editor.doc.locate(anchor);
+}
+```
+
+## Fit external content
+
+Parsing, paste, and import boundaries carry open content as a `Slice`. Build a slice with `sliceOf(children, openStart?, openEnd?)` and insert it through `insertSlice` or the overridable `InsertSlice` command:
+
+```typescript
+import {
+  type Editor,
+  type NodeJSON,
+  InsertSlice,
+  sliceOf,
+} from "platejs";
+
+export function insertParsedSlice(
+  editor: Editor,
+  parsedContent: readonly NodeJSON[]
+) {
+  const slice = sliceOf(parsedContent, 1, 1);
+
+  editor.update((tx) => {
+    tx.run(InsertSlice, slice);
+  });
+}
+```
+
+For closed blocks that should not merge with surrounding text blocks, omit `openStart` and `openEnd` (both default to `0`):
+
+```typescript
+import { InsertSlice, sliceOf } from "platejs";
+
+editor.update((tx) => {
+  tx.run(
+    InsertSlice,
+    sliceOf([{ type: "paragraph", children: [{ text: "Closed content" }] }])
+  );
+});
+```
+
+Encode and decode slices across clipboard or wire boundaries with `encodeSlice`, `decodeSlice`, `parseSlice`, and `copySlice`.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['hasEdits', 'sliceOf', 'insertSlice', 'InsertSlice', 'encodeSlice', 'decodeSlice', 'parseSlice', 'copySlice']} />

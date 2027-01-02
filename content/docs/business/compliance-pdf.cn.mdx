@@ -1,0 +1,79 @@
+---
+title: 合规 PDF
+description: 在您自有的基础设施中渲染经过不可逆脱敏、零网络请求、已清理元数据且具备加密证明的 PDF。
+---
+
+<BusinessModuleInfo name="compliance-pdf" />
+
+`@plate-business/compliance-pdf` 会将一个源码自持（copy-owned）的 PDF 导出 Worker 安装到 `src/server/plate-security/compliance-pdf/`。它替代了转发 Cookie 的无头浏览器打印路由和 CSS 黑盒遮罩方案，采用不可逆的 AST 脱敏、零出站浏览器流量以及可验证的加密凭据。
+
+## 强制执行的安全规范 [#what-it-enforces]
+
+- **渲染前不可逆的 AST 脱敏：** 在生成 HTML 或 Typst 输出之前，从文档树中剥离受限块、分节、标签页、评论以及作者建议，确保隐藏文本绝不会进入 PDF 文件。
+- **零网络浏览器与 Typst 渲染器：** 提供适用于 Cloudflare Browser Rendering 和 Playwright 的离线且禁用 JavaScript 的适配器；同时提供无需浏览器的 Typst 渲染器，支持 PDF/A-2b、PDF/A-2u、PDF/A-3b 和 PDF/UA-1，并具备字节级 PDF 检查能力。
+- **字节级光栅图像区域脱敏：** 使用纯 TypeScript 解码 PNG，将声明的归一化脱敏选区不可逆地写入像素字节，剥离 EXIF、`tEXt`、`iTXt`、`zTXt` 和 ICC 元数据块，并重新编码为干净的 PNG；无法写入的格式或无效边界将以 Fail-closed（故障闭锁）方式直接剥离。
+- **防 SSRF 强化的媒体内嵌：** 通过您自有的存储回调（如 R2 或 S3）或显式允许列表解析私有图像，拦截回环地址和云元数据地址，并在渲染前拒绝 SVG 等非光栅格式。
+- **取证水印、元数据清理与签名证明：** 压印接收者与文档哈希水印，就地清理 `/Info` 和 `/ID` 等 PDF 元数据，将导出记录记入仅追加的 `AuditStore`，并返回可通过 `verifyCompliancePdfAttestation` 验证的 Ed25519 或 HMAC-SHA256 证明。
+
+**客观的适用范围限制：** `renderCompliancePdf` 会在导出时强制执行您配置的 `RedactionPolicy` 和 `MediaInlineOptions`。请提供您的应用程序 `plugins`（即传递给 `createEditor` 的相同基础插件套件），以确保自定义块能够准确序列化。
+
+## 快速上手 [#quickstart]
+
+从已安装的 `@/server/plate-security/compliance-pdf` 源码副本中导入 `createPlaywrightRenderer` 和 `renderCompliancePdf`，并传入您应用程序的 `kernel`、`syncServer` 以及基础 `plugins`：
+
+```ts
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import type { SyncGrant } from 'platejs/sync';
+
+import {
+  createPlaywrightRenderer,
+  type PlaywrightBrowserLike,
+  renderCompliancePdf,
+} from '@/server/plate-security/compliance-pdf';
+import type {
+  AuditStore,
+  RedactionPolicy,
+  SyncServerDocumentReader,
+} from '@/server/plate-security/security-kernel';
+
+const editorPlugins = [ParagraphPlugin, HeadingPlugin, BoldPlugin] as const;
+
+export async function exportContractPdf(params: {
+  readonly browser: PlaywrightBrowserLike;
+  readonly grant: SyncGrant;
+  readonly kernel: {
+    readonly auditStore: AuditStore;
+    readonly profile: { readonly policyVersion: string };
+    readonly redactionPolicy?: RedactionPolicy;
+  };
+  readonly syncServer: SyncServerDocumentReader;
+}) {
+  return renderCompliancePdf({
+    attestationKey: {
+      algorithm: 'hmac-sha256',
+      secret: process.env.PDF_SIGNING_SECRET!,
+    },
+    auditStore: params.kernel.auditStore,
+    grant: params.grant,
+    plugins: editorPlugins,
+    policyVersion: params.kernel.profile.policyVersion,
+    redaction: params.kernel.redactionPolicy ?? {},
+    renderer: createPlaywrightRenderer({ browser: params.browser }),
+    room: 'contract-42',
+    server: params.syncServer,
+    watermark: { recipient: 'auditor@acme.com' },
+  });
+}
+```
+
+## 包含私有参考文档 [#private-reference-included]
+
+运行 `npx @platejs/cli sync @plate-business/compliance-pdf` 还会将 `src/server/plate-security/compliance-pdf/README.md` 复制到您的代码仓库中。该私有手册详细记录了每个渲染器适配器、SSRF 与媒体内嵌选项、仅追加导出日志记录、PDF 元数据清理细节以及 `plate-security-hardening` 技能说明。
+
+## 相关内容 [#related]
+
+- [Plate Business](/docs/business)
+- [安全内核](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro 版安装](/docs/pro/installation)
+- [定价](/pricing)

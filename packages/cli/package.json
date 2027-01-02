@@ -1,0 +1,75 @@
+{
+  "name": "@platejs/cli",
+  "version": "54.0.0",
+  "description": "Plate CLI for runtime-first workflows: codemods, three-way UI sync, skills sync, security CI, dependency updates, document migrations, and optional schema contracts.",
+  "keywords": [
+    "codegen",
+    "editor",
+    "plate",
+    "schema",
+    "typescript"
+  ],
+  "homepage": "https://platejs.org",
+  "bugs": {
+    "url": "https://github.com/udecode/plate/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/udecode/plate.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "plate": "./dist/bin.js"
+  },
+  "files": [
+    "dist/**/*",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./compiler": {
+      "types": "./dist/compiler/index.d.ts",
+      "import": "./dist/compiler/index.js",
+      "default": "./dist/compiler/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "brl": "echo 'No barrels to generate'",
+    "build": "bun build.mjs",
+    "clean": "rimraf dist",
+    "lint": "node ../../tooling/scripts/plate-pkg.cjs p:lint",
+    "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
+    "test": "GOMAXPROCS=2 bun test --parallel=6 --max-concurrency=8 src test",
+    "typecheck": "node ../../tooling/scripts/typecheck.mjs @platejs/cli"
+  },
+  "dependencies": {
+    "@antfu/ni": "24.3.0",
+    "@babel/parser": "7.29.0",
+    "commander": "14.0.1",
+    "esbuild": "0.28.2",
+    "kleur": "4.1.5",
+    "ora": "8.2.0",
+    "prompts": "2.4.2",
+    "typescript": "7.1.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/prompts": "2.4.9",
+    "platejs": "workspace:^"
+  },
+  "peerDependencies": {
+    "platejs": ">=54.0.0"
+  },
+  "peerDependenciesMeta": {
+    "platejs": {
+      "optional": true
+    }
+  }
+}

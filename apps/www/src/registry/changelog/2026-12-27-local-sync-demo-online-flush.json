@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-local-sync-demo-online-flush",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-local-sync-demo-online-flush.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix online sync status and reconnect flushing in local-sync demo",
+  "targets": [
+    {
+      "name": "e2ee-room-console",
+      "files": [
+        "apps/www/src/registry/components/editor/e2ee-room-console.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "local-sync-demo",
+      "files": [
+        "apps/www/src/registry/examples/local-sync-demo.tsx",
+        "apps/www/src/registry/examples/values/local-sync-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-e2ee-room-console-fix-online-sync-status-2cc49d59",
+      "kind": "fix",
+      "summary": "Fix online sync status and reconnect flushing in local-sync demo",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["e2ee-room-console", "local-sync-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-local-sync-demo-online-flush",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

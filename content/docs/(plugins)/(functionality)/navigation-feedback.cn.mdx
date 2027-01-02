@@ -1,276 +1,196 @@
 ---
-title: 导航反馈
-description: 在 TOC、脚注、搜索或自定义跳转之后高亮落点目标。
+title: Navigation Feedback
+description: 高亮显示目录、脚注、搜索或自定义导航跳转的目标位置。
 ---
+
+<ComponentPreview name="toc-demo" caption="Click a heading in the table of contents to scroll smoothly and briefly highlight the destination block." />
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- 在导航跳转后短暂高亮落点节点
-- 确定性替换上一次高亮，而不是叠加计时器
-- 为纯高亮和带选择的导航流提供编辑器方法
-- 注入 `data-nav-*` 属性，便于自定义渲染层样式
+- 在调用的已挂载视图（包括只读视图）中闪烁显示实时元素或行内文本范围。
+- 当目标元素或文本片段在文档中的位置发生变化时，保持高亮效果跟随。
+- 重复触发时替换之前的闪烁，并在目标消失或视图卸载时清除反馈。
+- 在调用时传入整元素或行内装饰的类名、样式以及安全的属性。
 
 </PackageInfo>
 
-导航反馈是一个小型核心插件，用来表达“你跳到了这里”。
+Navigation Feedback 负责临时的视觉呈现。执行跳转的功能负责选择、聚焦和滚动。有关完整的脚注导航，请参阅 [Footnote API](/docs/footnote#navigate-between-reference-and-definition)。
 
-它适合：
+## 用法 [#usage]
 
-- 目录跳转
-- 脚注导航
-- 搜索与查找跳转
-- 自定义锚点或大纲导航
+### React 插件 [#react-plugin]
 
-## 手动使用
-
-<Steps>
-
-### 核心插件
-
-`NavigationFeedbackPlugin` 属于 Plate 核心插件的一部分。
-
-如果你使用 `createPlateEditor` 创建编辑器，它会自动启用。你不需要
-为了默认行为单独把它加入 `plugins` 数组。
-
-### 配置时长
-
-如果你想调整高亮时长，可以通过根插件配置这个核心插件：
+`NavigationFeedbackPlugin` 已包含在 React 编辑器的默认配置中。要修改默认持续时间，请在 `plugins` 中配置该插件。配置后的插件将替换默认插件：
 
 ```tsx
-import { createPlateEditor, NavigationFeedbackPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
 
-const editor = createPlateEditor({
-  rootPlugin: (plugin) =>
-    plugin.configurePlugin(NavigationFeedbackPlugin, {
-      options: {
-        duration: 1200,
-      },
-    }),
+const editor = createEditor({
+  plugins: [
+    NavigationFeedbackPlugin.configure({ initialState: { duration: 1200 } }),
+  ],
 });
 ```
 
-- `options.duration`：默认高亮时长，单位为毫秒
-  - **默认值：** `800`
+默认持续时间为 `1600` 毫秒。传入 `NavigationFeedbackPlugin.configure({ enabled: false })` 可禁用该插件。
 
-### 仅高亮目标
+### 闪烁高亮目标 [#flash-a-target]
 
-如果跳转本身已经完成，只需要落点确认，用
-`editor.tf.navigation.flashTarget(...)`：
+在 `useEditor()` 返回的已挂载编辑器上调用来自 `platejs/react` 的 `navigationFeedbackFlashTarget(editor, options)`。解析该视图中元素的 `NodeKey` 并传入本次操作的呈现样式：
 
-```tsx
-editor.tf.navigation.flashTarget({
-  target: {
-    path: [12],
-    type: 'node',
-  },
-});
+```tsx title="flash-first-block.tsx" showLineNumbers
+import { firstBlock, hasPlugin } from 'platejs';
+import {
+  NavigationFeedbackPlugin,
+  navigationFeedbackFlashTarget,
+  useEditor,
+} from 'platejs/react';
+
+export function FlashFirstBlock() {
+  const editor = useEditor();
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
+
+        const key = firstBlock(editor)?.key;
+        if (!key) return;
+
+        navigationFeedbackFlashTarget(editor, {
+          attributes: { className: 'rounded-md bg-yellow-100' },
+          duration: 1200,
+          key,
+        });
+      }}
+    >
+      Highlight first block
+    </button>
+  );
+}
 ```
 
-也可以为单次调用覆盖时长或高亮变体：
+当插件可能被禁用时（包括通过其他插件的弱覆盖），请检查 `hasPlugin(editor, NavigationFeedbackPlugin)`。
 
-```tsx
-editor.tf.navigation.flashTarget({
-  duration: 1500,
-  target: {
-    path: [12],
-    type: 'node',
-  },
-  variant: 'navigated',
-});
-```
+要高亮特定的行内引用而不是整个块，请传入调用视图上的非折叠 `Range`：
 
-### 在一次调用中导航并高亮
+```tsx title="flash-inline-range.tsx" showLineNumbers
+import { rangeOf, selectionOf } from 'platejs';
+import { navigationFeedbackFlashTarget } from 'platejs/react';
 
-如果同一个动作应该同时：
+const range = rangeOf(selectionOf(editor));
 
-- 修改选择
-- 聚焦编辑器
-- 滚动到目标
-- 高亮目标
-
-那就使用 `editor.tf.navigation.navigate(...)`：
-
-```tsx
-editor.tf.navigation.navigate({
-  select: {
-    anchor: { offset: 0, path: [12, 0] },
-    focus: { offset: 0, path: [12, 0] },
-  },
-  target: {
-    path: [12],
-    type: 'node',
-  },
-});
-```
-
-也可以细调：
-
-```tsx
-editor.tf.navigation.navigate({
-  flash: {
+if (range) {
+  navigationFeedbackFlashTarget(editor, {
     duration: 1200,
-    variant: 'navigated',
-  },
-  focus: true,
-  scroll: true,
-  scrollTarget: { offset: 0, path: [12, 0] },
-  select: { offset: 0, path: [12, 0] },
-  target: {
-    path: [12],
-    type: 'node',
-  },
-});
-```
-
-- `flash`：当前调用的高亮配置。设为 `false` 可跳过视觉反馈
-- `focus`：导航后聚焦编辑器
-  - **默认值：** `true`
-- `scroll`：将目标滚动到可视区域
-  - **默认值：** `true`
-- `scrollTarget`：显式指定滚动点
-- `select`：高亮前应用的点或范围
-
-### 自定义落点样式
-
-插件会在激活节点上注入这些临时属性：
-
-- `data-nav-highlight`
-- `data-nav-cycle`
-- `data-nav-pulse`
-- `data-nav-target`
-
-还会注入这个 CSS 变量：
-
-- `--plate-nav-feedback-duration`
-
-Plate 文档站在自己的 `globals.css` 中为这些属性提供了默认样式。你也可以在任意编辑器外壳中自定义：
-
-```css
-.slate-editor [data-nav-highlight] {
-  border-radius: 0.375rem;
-}
-
-.slate-editor [data-nav-highlight][data-nav-cycle='0'] {
-  animation: plate-nav-highlight-a var(--plate-nav-feedback-duration, 900ms)
-    ease-out;
-}
-
-.slate-editor [data-nav-highlight][data-nav-cycle='1'] {
-  animation: plate-nav-highlight-b var(--plate-nav-feedback-duration, 900ms)
-    ease-out;
+    range,
+  });
 }
 ```
 
-</Steps>
+闪烁高亮不会改变文档、选区、焦点、滚动位置或历史记录。每个已挂载的视图都有自己的目标和计时器，即使多个视图显示同一个文档也是如此。没有挂载视图的基础编辑器会返回 `false`；它不会选择另一个视图。
 
-## 插件
+对于已删除的 key、文本节点 key、折叠或越界的范围、来自其他编辑器或内容根节点的目标、不支持的范围装饰属性或未挂载的视图，该 API 会返回 `false`。无效的目标会保持当前的闪烁状态不变。传入负数、`NaN` 或非有限数值的 `duration` 会抛出 `RangeError`。
+
+### 设置目标样式 [#style-the-target]
+
+对于元素目标（`key`），`attributes` 接收渲染安全的整元素呈现属性（`ViewElementAttributes`），包括 `className`、`style`（包含 CSS 自定义属性 `--*`）、`placeholder` 以及 `data-*` 或 `aria-*` 属性。对于行内范围目标（`range`），`attributes` 接收 `className`、`style`（包含 `--*`）以及 `data-*` 或 `aria-*`。两者均排除了事件处理函数、ref 和 HTML 注入。插件会在每次闪烁时复制这些属性和样式对象。
+
+活动目标还会接收以下由插件自管理的生命周期标记：
+
+| 属性 | 值 |
+| --- | --- |
+| `data-nav-target` | 目标处于活动状态时为 `"true"`。 |
+| `data-nav-target-kind` | 行内范围装饰上为 `"range"`（整元素上省略）。 |
+| `data-nav-cycle` | `"0"` 或 `"1"`，每次闪烁交替变换。 |
+| `data-nav-pulse` | 已挂载视图的递增脉冲计数器。 |
+| `--editor-nav-feedback-duration` | CSS 持续时间，如 `"1200ms"`。 |
+
+这些标记优先于在 `attributes` 中传入的值。对于动画，可以使用 `data-nav-cycle` 在两个动画名称之间交替切换，以便重复闪烁时可以重新开始动画。将相应的样式放置在请求反馈的复制代码特性中。
+
+标准的 `EditorElement` 会在其根节点上接收这些属性。要高亮嵌套的控件，可以通过其元素上的中性标记来设置样式：
+
+```tsx showLineNumbers
+import {
+  EditorElement,
+  type EditorElementProps,
+} from 'platejs/react';
+
+export function FootnoteReferenceElement(props: EditorElementProps) {
+  return (
+    <EditorElement {...props} as="sup" className="group/footnote">
+      <button
+        className="group-data-[nav-target=true]/footnote:bg-yellow-100"
+        contentEditable={false}
+        type="button"
+      >
+        [{String(props.element.ref ?? '')}]
+      </button>
+      {props.children}
+    </EditorElement>
+  );
+}
+```
+
+### 清除反馈 [#clear-feedback]
+
+```tsx
+import { navigationFeedbackClear } from 'platejs/react';
+
+navigationFeedbackClear(editor);
+```
+
+清除操作会取消计时器，并返回此视图此前是否存在活动目标。
+
+## 插件 [#plugins]
 
 ### `NavigationFeedbackPlugin`
 
-用于成功导航后短暂“落点高亮”的核心插件。
+**选项**
 
-<API name="NavigationFeedbackPlugin">
-<APIOptions>
-  <APIItem name="duration" type="number" optional>
-    默认高亮时长，单位为毫秒。
-    - **默认值：** `800`
-  </APIItem>
-</APIOptions>
-</API>
+- `initialState.duration` (`number` *(可选)*): 默认反馈持续时间（以毫秒为单位）。**默认值：** `1600`。
 
-## API
+## API 参考 [#api-reference]
 
-### `api.navigation.activeTarget`
+从 `platejs/react` 导入独立的导航反馈辅助函数。
 
-获取当前高亮目标。
+### `navigationFeedbackFlashTarget`
 
-<API name="activeTarget">
-<APIReturns>
-  <APIItem name="return" type="NavigationFeedbackActiveTarget | null">
-    当前导航目标元数据；如果没有激活高亮则返回 `null`。
-  </APIItem>
-</APIReturns>
-</API>
+调用 `navigationFeedbackFlashTarget(editor, options)` 在调用的已挂载视图中闪烁显示一个实时元素或非折叠行内范围。替换该视图的当前目标并重置其计时器。
 
-### `api.navigation.clear`
+**参数** (`NavigationFlashTargetOptions`)
 
-立即清除当前导航高亮目标。
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor` | 调用的已挂载编辑器视图。 |
+| `key` | `NodeKey` | 调用的已挂载视图中的目标元素 key（与 `range` 互斥）。 |
+| `range` | `Range` | 调用的已挂载视图中的非折叠行内文本范围（与 `key` 互斥）。 |
+| `attributes` | `ViewElementAttributes \| Record<string, unknown>` *(可选)* | 渲染安全的 `className`、`style`（包含 `--*` 自定义属性）、`data-*` 或 `aria-*` 属性（`placeholder` 仅适用于元素目标）。 |
+| `duration` | `number` *(可选)* | 覆盖持续时间（以毫秒为单位，必须为有限非负数；否则抛出 `RangeError`）。 |
 
-<API name="clear" />
+**返回值**
 
-### `api.navigation.isTarget`
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 已挂载的视图是否接受了该目标。 |
 
-判断某个路径是否就是当前高亮目标。
+### `navigationFeedbackClear`
 
-<API name="isTarget">
-<APIParameters>
-  <APIItem name="path" type="Path">
-    要比较的路径。
-  </APIItem>
-</APIParameters>
-</API>
+调用 `navigationFeedbackClear(editor)` 取消活动计时器并清除调用的已挂载视图的反馈。
 
-## Transforms
+**返回值**
 
-### `tf.navigation.clear`
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `return` | `boolean` | 该已挂载视图此前是否存在需要清除的活动目标。 |
 
-立即清除当前高亮目标。
+## 相关文档 [#related-docs]
 
-<API name="clear" />
-
-### `tf.navigation.flashTarget`
-
-只高亮目标节点，不修改选择、焦点或滚动。
-
-<API name="flashTarget">
-<APIParameters>
-  <APIItem name="target" type="{ path: Path; type: 'node' }">
-    需要高亮的节点目标。
-  </APIItem>
-  <APIItem name="duration" type="number" optional>
-    覆盖本次调用的默认时长。
-  </APIItem>
-  <APIItem name="variant" type="string" optional>
-    写入 `data-nav-highlight` 的高亮变体。
-    - **默认值：** `navigated`
-  </APIItem>
-</APIParameters>
-</API>
-
-### `tf.navigation.navigate`
-
-在一次调用中完成选择、聚焦、滚动与高亮。
-
-<API name="navigate">
-<APIParameters>
-  <APIItem name="target" type="{ path: Path; type: 'node' }">
-    需要导航到的节点目标。
-  </APIItem>
-  <APIItem name="select" type="Point | Range" optional>
-    在滚动和高亮前应用的点或范围。
-  </APIItem>
-  <APIItem name="focus" type="boolean" optional>
-    导航后聚焦编辑器。
-    - **默认值：** `true`
-  </APIItem>
-  <APIItem name="scroll" type="boolean" optional>
-    将目标滚动到可视区域。
-    - **默认值：** `true`
-  </APIItem>
-  <APIItem name="scrollTarget" type="Point" optional>
-    显式指定滚动点。
-  </APIItem>
-  <APIItem name="flash" type="false | { duration?: number; variant?: string }" optional>
-    本次导航调用的高亮配置。
-  </APIItem>
-</APIParameters>
-</API>
-
-## 相关文档
-
-- [目录](/docs/toc)
-- [脚注](/docs/footnote)
-- [编辑器方法](/docs/editor-methods)
-- [插件配置](/docs/plugin)
+- [Table of Contents](/docs/toc)
+- [Footnote](/docs/footnote)
+- [Editor Methods](/docs/editor-methods)
+- [Plugin Configuration](/docs/plugin)

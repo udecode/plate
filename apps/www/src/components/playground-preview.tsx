@@ -1,10 +1,5 @@
 'use client';
 
-import type { ComponentProps } from 'react';
-import * as React from 'react';
-
-import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
-
 import {
   Check,
   Fullscreen,
@@ -16,6 +11,8 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import type { ComponentProps } from 'react';
+import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -23,6 +20,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { useLocale } from '@/hooks/useLocale';
+import type { PlaygroundPreviewData } from '@/lib/playground-preview-data';
 import {
   getRegistryClipboardInstallCommand,
   getRegistryInstallCommand,
@@ -43,12 +41,12 @@ const HOME_PREVIEW_WIDTHS = {
 };
 
 const LazyPlaygroundDemo = dynamic(
-  () => import('@/registry/examples/playground-demo'),
+  () => import('@/components/playground-demo'),
   {
     loading: () => (
       <div
         aria-hidden
-        className="pointer-events-none size-full select-none bg-background"
+        className="pointer-events-none size-full bg-background select-none"
         data-home-playground-placeholder
       />
     ),
@@ -76,14 +74,16 @@ function HomePlaygroundToolbar({
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const installCommand = getRegistryInstallCommand(item.name);
   const clipboardInstallCommand = getRegistryClipboardInstallCommand(item.name);
-  const previewUrl = `/view/${item.name}`;
+  const previewUrl = `/view/${item.name}` as const;
 
   return (
     <div className="flex w-full items-center gap-2 px-2">
       <Tabs
         className="hidden sm:flex"
         value={view}
-        onValueChange={(value) => setView(value as 'code' | 'preview')}
+        onValueChange={(value) => {
+          setView(value as 'code' | 'preview');
+        }}
       >
         <TabsList className="grid h-8! grid-cols-2 items-center rounded-lg p-1 *:data-[slot=tabs-trigger]:h-6 *:data-[slot=tabs-trigger]:rounded-sm *:data-[slot=tabs-trigger]:px-2 *:data-[slot=tabs-trigger]:text-xs">
           <TabsTrigger value="preview">Preview</TabsTrigger>
@@ -94,7 +94,7 @@ function HomePlaygroundToolbar({
       <Separator orientation="vertical" className="mx-2 hidden h-4! sm:flex" />
 
       <Link
-        className="font-medium text-sm underline-offset-2 hover:underline"
+        className="text-sm font-medium underline-offset-2 hover:underline"
         href={previewUrl}
         target="_blank"
       >
@@ -142,7 +142,9 @@ function HomePlaygroundToolbar({
               variant="ghost"
               className="size-6 rounded-sm p-0"
               title="Refresh Preview"
-              onClick={() => setIframeKey((key) => key + 1)}
+              onClick={() => {
+                setIframeKey((key) => key + 1);
+              }}
             >
               <RotateCw />
               <span className="sr-only">Refresh Preview</span>
@@ -205,7 +207,7 @@ export function PlaygroundPreview({
   tree,
 }: ComponentProps<'div'> & PlaygroundPreviewData) {
   const locale = useLocale();
-  const content = i18n[locale as keyof typeof i18n];
+  const content = i18n[locale];
   const [previewWidth, setPreviewWidth] =
     React.useState<keyof typeof HOME_PREVIEW_WIDTHS>('100');
   const previewItem = React.useMemo(
@@ -225,7 +227,7 @@ export function PlaygroundPreview({
       <BlockViewerProvider
         dependencies={dependencies}
         highlightedFiles={highlightedFiles as any}
-        item={previewItem as any}
+        item={previewItem}
         tree={tree}
       >
         <HomePlaygroundToolbar

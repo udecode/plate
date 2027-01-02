@@ -1,0 +1,332 @@
+---
+title: 分页
+description: 在精确测量的页面上渲染 Plate 编辑器，支持无缝切换无分页与分页模式，无需重新挂载。
+---
+
+`PaginationPlugin` 利用原生浏览器 CSS 布局在经测量的页面上渲染常规 `PlateView`（或复写的 `Editor`）。插件元素、Mark、列表、复选框、Callout、表格、处理函数、快捷键及 Slot 均保持正常的 DOM 流、选区和排版。编辑器值（editor value）保持无页面概念，页面几何属性属于派生的视图状态。
+
+<ComponentPreview name="pagination-demo" defaultTab="pages" caption="Toggle between Pageless and Paged modes and type across page boundaries to see live reflow." />
+
+## 安装 [#installation]
+
+`PaginationPlugin` 随 `platejs/pagination/react` 提供，无需额外的文本排版依赖项：
+
+```bash
+npm install platejs
+```
+
+## 渲染分页编辑器 [#render-a-paged-editor]
+
+在 `useCreateEditor` 中引入来自 `platejs/pagination/react` 的 `PaginationPlugin`，并渲染常规的 `<PlateView />` 或 `<Editor />`。可在 `<EditorRoot>` 内的任意位置使用 `usePageLayout()` 读取页数，并通过 `paginationToggle(editor)` 在无分页（Pageless）与分页（Paged）模式之间切换，而无需卸载可编辑宿主元素。
+
+```tsx title="document-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  PaginationPlugin,
+  paginationToggle,
+  usePageLayout,
+} from 'platejs/pagination/react';
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
+
+function PageModeButton() {
+  const editor = useEditor();
+  const layout = usePageLayout();
+
+  return (
+    <button
+      data-editor-keep-selection-visible=""
+      onClick={() => paginationToggle(editor)}
+      onMouseDown={(event) => event.preventDefault()}
+      type="button"
+    >
+      {layout ? `Paged (${layout.pageCount})` : 'Pageless'}
+    </button>
+  );
+}
+
+export function DocumentEditor() {
+  const editor = useCreateEditor({
+    initialValue: value,
+    plugins: [
+      PaginationPlugin.configure({
+        initialState: {
+          enabled: true,
+          page: { margins: 72, preset: 'letter' },
+          pageGap: 24,
+        },
+      }),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PageModeButton />
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+在工具栏切换按钮上保留 `onMouseDown={(event) => event.preventDefault()}` 和 `data-editor-keep-selection-visible=""`，以便在无分页与分页模式之间切换点击时保持编辑器的焦点和光标位置。
+
+## 自定义页面外框 (Page Chrome) [#customize-page-chrome]
+
+将 `PaginationContent` 提供给 `slotFacet` 以自定义页面纸张、页眉和页脚：
+
+```tsx title="pagination-kit.tsx" showLineNumbers
+import { PaginationContent, PaginationPlugin } from 'platejs/pagination/react';
+import { provide, slotFacet } from 'platejs';
+import type { SlotProps } from 'platejs/react';
+
+export const PaginationKit = [
+  PaginationPlugin,
+  provide(slotFacet, (props: SlotProps) => (
+    <PaginationContent
+      {...props}
+      renderFooter={({ page, pageCount, sectionIndex, sectionPageIndex }) => (
+        <div className="flex h-full items-center justify-end px-12 text-xs text-muted-foreground">
+          Section {sectionIndex + 1} (p. {sectionPageIndex + 1}) - Page{' '}
+          {page.index + 1} of {pageCount}
+        </div>
+      )}
+      renderPage={() => (
+        <div className="h-full w-full rounded-sm bg-background shadow-sm ring-1 ring-border" />
+      )}
+    />
+  )),
+];
+```
+
+`renderPage`、`renderHeader` 和 `renderFooter` 接收 `PaginationRenderPageProps`：`{ page, pageCount, section, sectionIndex, sectionPageIndex, settings }`。配置节（section）时，`section` 包含当前生效的 `PageSectionSettings`，`sectionIndex` 为从 0 开始的分节索引，`sectionPageIndex` 为该节内从 0 开始的页码索引。页面外框在非交互式的覆盖层中渲染；编辑器内容仍保持在一个连续的可编辑 DOM 树中。
+
+如需开箱即用的页面外框套件（包含分节符指示条、动态页眉与页脚、题注、交叉引用、题注目录和打印 CSS），可安装复制的 `@plate/page-chrome` 注册表组件（在线预览见 [Page Chrome Demo](/blocks/pagination-demo)）：
+
+```bash
+npx shadcn@latest add @plate/page-chrome @plate/page-chrome-static
+```
+
+在交互式编辑器中挂载来自 `@/components/editor/page-chrome` 的 `PageChromeKit`（用于渲染 `PageChromeContent`、`PageNumbersDialog` 和 `PageSetupPopover`，并通过 `pageChromeSectionBreaksIndex` 增量派生分节符），或在无需 JS 的静态或服务端渲染页面外框中使用来自 `@/components/editor/page-chrome-static` 的 `PageChromeStatic`。如需在页面画布上方添加可交互的页边距与段落缩进拖动控制柄，可添加 `@plate/page-ruler`（`PageRuler`）。
+
+页面外框的 headless 部分位于 `platejs/page-chrome`：水印、行号、题注、交叉引用、分节符及其打印 CSS。仅引入 `platejs/pagination` 或 `platejs/pagination/react` 的应用不会加载此部分。
+
+## 页面设置与持久化 [#page-settings-and-persistence]
+
+`PaginationPlugin` 使用来自 `platejs/pagination` 的 `pageSettingsCodec` 将 `page`（`preset`、`margins`、`orientation`，包含 `position`、`showOnFirstPage` 和 `startAt` 的 `pageNumbering`，以及可选的每节 `sections`）持久化在共享且支持撤销的 `layout.page` 状态字段中。内置预设为 `"letter"` 和 `"a4"`；`margins` 接受统一的像素数值或 `{ top, right, bottom, left }`。
+
+`page.sections` 中的每一项（`PageSectionSettings`）都可以覆盖 `orientation`（`"portrait"` 或 `"landscape"`）、`margins`、`preset` 或 `size`、`columns`、`differentFirstPage`、`headerRoots`、`footerRoots`、`afterBlockIndex` 以及 `breakType`（`"nextPage"`、`"continuous"`、`"oddPage"` 或 `"evenPage"`）：
+
+```ts
+import { paginationSetPage } from 'platejs/pagination';
+
+paginationSetPage(editor, {
+  margins: 72,
+  preset: 'letter',
+  sections: [
+    { orientation: 'portrait' },
+    {
+      afterBlockIndex: 4,
+      breakType: 'nextPage',
+      margins: { bottom: 56, left: 64, right: 64, top: 56 },
+      orientation: 'landscape',
+    },
+  ],
+});
+```
+
+- `paginationSetPage(editor, page)` 更新共享的 `layout.page` 状态字段（支持撤销/重做跟踪）。
+- `paginationToggle(editor)`、`paginationSetEnabled(editor, bool)` 和 `paginationSetPageGap(editor, px)` 更新视图本地的表现状态，而不修改文档内容。
+- `<PaginationContent page={settings} />` 显示自定义的页面设置，以替代文档中的设置。
+
+`usePageLayout()` 返回组件周围页面或最近 `<EditorRoot>` 内编辑器的 `PageLayoutSnapshot`。在编辑器未显示页面时返回 `null`。
+
+当两节具有相同的页面尺寸、页边距和分栏设置时，`"continuous"` 类型的分节会在上一节结束的位置继续排列；若这些属性不同，则从下一页开始。
+
+## 分页与断页规则 [#page-breaks]
+
+块元素在 DOM 中保持完整。当页面在段落内截断时，其余行会移至下一页，但该段落仍然是同一个 DOM 元素，因此选区、撤销和输入法均可跨页工作。段落的末尾和开头至少保留两行在一起（孤行控制）。
+
+来自 `platejs/react` 的 `PageFlowPlugin` 将块的排版流动规则存储为属性。`LineHeightKit` 和 `PageChromeKit` 均包含它：
+
+| 属性 | 效果 |
+| --- | --- |
+| `pageBreakBefore` | 该块从新的一页开始。 |
+| `columnBreakBefore` | 该块从下一栏开始，若位于最后一栏后则从下一页开始。 |
+| `keepWithNext` | 该块与其紧随其后的块保持在同一页。标题默认启用此项，除非显式设为 `false`。 |
+| `keepLinesTogether` | 若该块可容纳在一页内，则不进行跨页拆分。 |
+| `widowControl` | 设为 `false` 时允许块中的单个孤行单独成页。 |
+
+该插件还支持这些属性在 HTML 和 DOCX 之间的往返转换。
+
+### 分栏 [#columns]
+
+`page.columns` 和 `page.sections[i].columns` 接受 `{ count, spacePx, separator }`：
+
+- `count`: 介于 `1` 到 `12` 之间的整数。
+- `spacePx`: 栏间距（以 CSS 像素为单位，默认为 `24`）。
+- `separator`: 在分栏之间绘制分割线。
+
+文本从左到右填充各栏。每个 `PageLayoutPage` 均列出了其 `columns` 和 `columnSeparators`。
+
+### 表格 [#tables]
+
+表格会在行之间进行拆分，而高度超过一页的单行会在其单元格的各行文本之间拆分。带有 `<thead>` 或在 `<table>` 上设置了 `data-editor-repeat-header-rows` 的表格，会在其延伸至的每一页顶部重复显示表头行。高度超过半页的表头不会重复。重复的表头行只是真实表头的绘制副本，独立于文档内容和剪贴板之外。它们能实时同步表头的每次编辑，点击副本可聚焦到底层对应的文本。
+
+分页起始行内部会带有页面底部的预留间隙。此时 `<tr>` 会携带两个可用于自定义单元格样式的值：
+
+- `--page-space`: 该间距的高度。它默认不继承，因此单元格需要通过 `--page-space: inherit` 读取。
+- `data-page-top`: 位于重复表头下方时为 `"head"`，无表头时为 `"bare"`。
+
+使用伪元素绘制边框或背景填充的单元格应从该间距下方开始绘制：
+
+```tsx title="table-cell.tsx"
+<td className="relative group-data-page-top/row:[--page-space:inherit] before:absolute before:inset-x-0 before:top-(--page-space) before:bottom-0 before:border-b" />
+```
+
+来自 `@plate/table` 复制的 `TableElement` 已经内置了此处理逻辑。
+
+### 脚注 [#footnotes]
+
+配合 `FootnotePlugin`，每个脚注定义都会放置在引用它的页面底部。当前页放不下的脚注会延续到下一页底部。未被任何地方引用的定义则保留在文档中的原始位置。
+
+### 文档内的页码 [#page-numbers-in-the-document]
+
+`useLayoutIntrospector()` 返回用于获取块、点和页面所在位置的工具方法：`getPageOfBlock(key)`、`pageOfPoint(point)`、`rectOf(pageIndex)`、`getDisplayPageNumber(pageIndex)` 以及 `getRunningMarker(pageIndex, kind)`。当组件仅需要单一查询结果时，可使用 `usePageOfBlock(key)` 或 `usePageOfPoint(point)`：仅在该结果发生变化时才会重新渲染。
+
+### 打印 [#printing]
+
+添加 `pagedPrint()` 可将屏幕上的页面直接输出到纸张上，并保持完全一致的分页、页眉、页脚、分栏和脚注：
+
+```ts
+import { pagedPrint, PaginationPlugin } from 'platejs/pagination/react';
+
+export const PrintablePagesKit = [PaginationPlugin, pagedPrint()];
+```
+
+若不配置，浏览器将自行分页，采用相同尺寸的纸张，且不包含页眉、页脚和分栏。`PageChromeKit` 已内置 `pagedPrint()`。
+
+页面之上的覆盖层内容（如批注印迹）会一同打印。在 `PaginationContent` 内的自定义元素上添加 `data-page-print`，即可使其在所覆盖的每一页上被打印。若要打印放大或缩小的页面，可在承载打印页面的 `[data-paper]` 上设置 `zoom`。纸张大小仍保持一致：
+
+```css
+[data-paper] {
+  zoom: 0.8;
+}
+```
+
+### 双页并排 (跨页显示) [#pages-side-by-side]
+
+在 `PaginationContent` 上设置 `spread` 可将两页并排显示。搭配使用或在分栏中使用时，将 `spreadKeys()` 添加到插件列表中，这样向上和向下键即可从当前页的最后一行移动到相邻页或栏的第一行。`PageChromeKit` 已内置此插件。
+
+当设置 `spread="cover"` 时，第一页如同书籍封面一样单独置于右侧，第 2 页与第 3 页左右对开。两页均支持点击、拖动及打字操作。
+
+## 大规模长分页文档扩展 [#scaling-long-paged-documents]
+
+对于 500 到 2,000+ 个块的长分页文档，请结合使用 Plate 的全部四个扩展维度，而不是为每个块挂载急切渲染（eager）的 React 组件：
+
+1. **宿主 (Host)：** 单个完整分页文档编辑器使用 `<EditorRoot>`（仅在 100+ 轻量级非分页表格单元格或信息流场景中才使用裸 `<Plate><PlateView /></Plate>` 或 `platejs/dom` 的 `mountEditor`）。
+2. **节点渲染 (Node rendering)：** 基础块（`paragraph`、`heading`、`blockquote`）保持在第 1 层级 `nodeView({ type, spec })`（0 个 React fiber），较重的块放在第 2 层级 `nodeView({ type, component, spec, hydrate: 'viewport' | 'interact' })`，并仅为常驻交互的微件保留 `hydrate: 'eager'`（参见[选择渲染层级](/docs/plugin-components#choose-a-rendering-tier)）。
+3. **DOM 虚拟窗口化 (DOM windowing)：** 对于 500 个块以上的分页文档，将来自 `platejs/pagination/react` 的 `virtual={pagedRows()}` 传给 `<PlateView>` 或复制的 Plate UI `<Editor>`，这样只有视口可见页面中的块才会存在于 DOM 中。`pagedRows` 接受与 `platejs/dom` 的 `virtual` 相同的选项（参见[虚拟化渲染](/docs/virtualized-rendering#4-axis-scaling-architecture)）。建议在组件外部创建一次即可。
+4. **作用域订阅 (Scoped subscriptions)：** 在页面外框和工具栏控件上的 `useEditorSelector` 中传入 `{ dependsOn }`。
+
+```tsx title="large-paged-editor.tsx" showLineNumbers
+'use client';
+
+import {
+  type DocumentJSON,
+  ParagraphPlugin,
+  domElementSpecFacet,
+  draw,
+  provide,
+} from 'platejs';
+import { pagedRows, PaginationPlugin } from 'platejs/pagination/react';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+const VISIBLE_ROWS = pagedRows();
+
+export function LargePagedEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [
+      ParagraphPlugin,
+      provide(domElementSpecFacet, {
+        renderer: () => draw({ className: 'my-1 leading-7', tag: 'p' }),
+        type: ParagraphPlugin.key,
+      }),
+      PaginationPlugin.configure({
+        initialState: {
+          enabled: true,
+          page: { margins: 72, preset: 'letter' },
+          pageGap: 24,
+        },
+      }),
+    ],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView
+        style={{ height: 720, overflowY: 'auto' }}
+        virtual={VISIBLE_ROWS}
+      />
+    </EditorRoot>
+  );
+}
+```
+
+## 嵌套根节点与 SSR [#nested-roots-and-ssr]
+
+`PaginationContent` 仅将文档的主根节点（main root）进行分页排版。其他根节点（如评论、画板或弹出框）保持原样。可传入 `matchRoot` 来指定其他根节点。
+
+服务端渲染会输出不含测量分页的编辑器内容；水合完成后在客户端激活尺寸测量，且无需替换可编辑 DOM 节点。
+
+## API
+
+### `platejs/pagination`
+
+无需 React 或 DOM 即可运行，适用于服务端及 DOCX 流水线。
+
+- `PaginationPlugin`: `layout.page` 状态字段以及 `header:*` 和 `footer:*` 根节点。
+- `pageSettingsCodec`、`paginationPageField`、`PAGE_SETTINGS_FIELD_KEY`、`DEFAULT_PAGE_SETTINGS`、`PAGE_PRESETS`: 页面设置、其状态字段及默认值。
+- `paginationGetPage`、`paginationSetPage`: 读取与写入编辑器的页面设置。
+- `normalizePageMargins`、`normalizePageNumbering`、`resolvePageNumberDisplay`: 规范化页边距及解析打印页码。
+- `formatCssPageSize`、`formatPaginationPrintCss`: 页面设置对应的 `@page` CSS 规则。
+- `PageBreakPlugin`、`pageBreakInsert`: 用于在此处终止当前页的块。
+
+### `platejs/pagination/react`
+
+- `PaginationPlugin`: 负责屏幕分页呈现的 headless 插件，以及包裹在可编辑区域周围的 `PaginationContent`。
+- `paginationIsEnabled`、`paginationSetEnabled`、`paginationToggle`、`paginationSetPageGap`: 读取和更改视图显示状态。
+- `PaginationContent`: 页面容器组件。接受 `renderPage`、`renderHeader`、`renderFooter`、`page`、`matchRoot`、`enabled`、`fitToContainer`、`spread`、`className` 和 `style`。`fitToContainer` 会在页面宽度超过容器时进行缩放以自适应容器。`spread` 支持两页并排显示，`'cover'` 则将第一页旁边留空（封面模式）。
+- `pagedPrint()`: 插件列表项，用于打印屏幕上的分页内容。
+- `spreadKeys()`: 插件列表项，用于在并排的页面与栏之间使用上下方向键导航。
+- `pagedRows(options?)`: 一个 `virtual` 配置值，仅将可见页面内的块保留在 DOM 中。
+- `usePageLayout()`: 获取 `PageLayoutSnapshot`，包含 `pages`、`pageCount`、`pageOfPoint(point)` 和 `rectOf(pageIndex)`。尺寸为缩放前的 CSS 像素。
+- `useLayoutIntrospector()`、`usePageOfBlock(key)`、`usePageOfPoint(point)`: 获取块与点所在的位置。
+- `useVisiblePageNumber(options?)`: 获取占据屏幕大部分区域的页面的打印页码。
+- `useIsInsidePagination()`: 组件是否渲染在页面内部（如页眉）。
+- `usePageBox(options?)`: 获取屏幕像素单位的页面及其文本区域矩形，支持获取占据屏幕主体区域的页面（`'visible'`）、包含选区的页面（`'active'`）或指定页码索引的页面。即使在编辑器未启用分页时也可工作。
+- `PageOverlay`: 在页面上覆盖一个与屏幕尺寸相适应的元素，无论缩放比例为何。`anchor` 可选 `'page'`（默认）、`'content'`、`'visible-page'` 或 `'visible-content'`。
+- `usePaginationZoom(options?)`: 页面缩放功能，提供应用缩放所需的 ref 和样式对象（`zoom`、`setZoom`、`fitZoom`、`effectiveZoom`、`canvasRef`、`contentRef`、`contentStyle`、`sizerStyle`）。
+
+### `platejs/page-chrome`
+
+针对水印、行号、题注、交叉引用和分节符的类型、规范化器（normalizers）及打印 CSS。
+
+## Pro 与 Business [#pro-and-business]
+
+<TemplateSpotlight id="pagination" />
+
+Plate Pro 提供 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)，用于匹配分页文档布局的 CSS `@page` 打印样式表以及 Typst PDF worker。Plate Business 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，用于零网络依赖的脱敏 PDF 渲染，支持 `preferCSSPageSize`、取证水印及 SHA-256 签名认证。详见[定价页面](/pricing)。

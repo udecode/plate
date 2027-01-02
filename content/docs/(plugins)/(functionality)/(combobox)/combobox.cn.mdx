@@ -1,320 +1,236 @@
 ---
-title: 组合框(Combobox)
+title: 组合框 (Combobox)
+description: 构建用于提及、表情符号和斜杠命令的行内触发菜单。
 docs:
   - route: /docs/components/inline-combobox
-    title: 内联组合框
+    title: 行内组合框 (Inline Combobox)
 ---
 
 <Cards>
 
-<Card icon="mention" title="提及功能" href="/docs/mention">
-使用`@`插入用户、页面或任何参考的提及
+<Card icon="mention" title="提及 (Mention)" href="/docs/mention">
+使用 `@` 插入对用户、页面或任何引用的提及
 </Card>
 
-<Card icon="slash-command" title="斜杠命令" href="/docs/slash-command">
-通过`/`快速访问编辑器命令和块
+<Card icon="slash-command" title="斜杠命令 (Slash Command)" href="/docs/slash-command">
+使用 `/` 快速访问编辑器命令和块
 </Card>
 
-<Card icon="emoji" title="表情符号" href="/docs/emoji">
-使用`:`自动补全插入表情符号
+<Card icon="emoji" title="表情符号 (Emoji)" href="/docs/emoji">
+使用 `:` 通过自动补全插入表情符号
 </Card>
 
 </Cards>
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- 创建基于触发器的组合框功能的实用工具
-- 可配置的触发字符和模式
-- 键盘导航和选择处理
+- 基于普通编辑器文本的自动补全，触发符和查询词均输入在文档中。
+- 仅在用户于当前编辑器中输入触发符时打开弹窗。
+- 在单个撤销步骤中替换触发符和查询词，以便撤销时恢复键入的文本。
+- 在输入法 (IME) 预编辑期间过滤选项，而不会直接选中某一项。
+- 按 `Escape` 关闭弹窗并保留键入的文本。
 
 </PackageInfo>
 
-## 创建组合框插件
+## 创建组合框插件 [#create-a-combobox-plugin]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
 ```bash
-npm install @platejs/combobox
+npm install platejs
+npx shadcn@latest add @plate/inline-combobox
 ```
 
-### 创建输入插件
+### 创建插件 [#create-the-plugin]
 
-首先创建一个输入插件，当触发器激活时将被插入：
+在插件 schema 中保留插入的节点：
 
-```tsx
-import { createSlatePlugin } from 'platejs';
+```tsx title="hashtag-plugin.tsx" showLineNumbers
+import { definePlugin, schemaContribution } from 'platejs';
 
-const TagInputPlugin = createSlatePlugin({
-  key: 'tag_input',
-  editOnly: true,
-  node: {
-    isElement: true,
-    isInline: true,
-    isVoid: true,
-  },
-});
-```
-
-### 创建主插件
-
-使用`withTriggerCombobox`创建主插件：
-
-```tsx
-import { createTSlatePlugin, type PluginConfig } from 'platejs';
-import { 
-  type TriggerComboboxPluginOptions, 
-  withTriggerCombobox 
-} from '@platejs/combobox';
-
-type TagConfig = PluginConfig<'tag', TriggerComboboxPluginOptions>;
-
-export const TagPlugin = createTSlatePlugin<TagConfig>({
-  key: 'tag',
-  node: { isElement: true, isInline: true, isVoid: true },
-  options: {
-    trigger: '#',
-    triggerPreviousCharPattern: /^\s?$/,
-    createComboboxInput: () => ({
-      children: [{ text: '' }],
-      type: 'tag_input',
-    }),
-  },
-  plugins: [TagInputPlugin],
-}).overrideEditor(withTriggerCombobox);
-```
-
-- `node.isElement`: 定义此为元素节点(非文本)
-- `node.isInline`: 使标签元素内联(非块级)
-- `node.isVoid`: 防止在标签元素内编辑
-- `options.trigger`: 触发组合框的字符(本例为`#`)
-- `options.triggerPreviousCharPattern`: 必须匹配触发器前字符的正则表达式。`/^\s?$/`允许在行首或空白后触发
-- `options.createComboboxInput`: 触发器激活时创建输入元素节点的函数
-
-### 创建组件
-
-使用`InlineCombobox`创建输入元素组件：
-
-```tsx
-import { PlateElement, useFocused, useReadOnly, useSelected } from 'platejs/react';
-import {
-  InlineCombobox,
-  InlineComboboxContent,
-  InlineComboboxEmpty,
-  InlineComboboxInput,
-  InlineComboboxItem,
-} from '@/components/ui/inline-combobox';
-import { cn } from '@/lib/utils';
-
-const tags = [
-  { id: 'frontend', name: '前端', color: 'blue' },
-  { id: 'backend', name: '后端', color: 'green' },
-  { id: 'design', name: '设计', color: 'purple' },
-  { id: 'urgent', name: '紧急', color: 'red' },
-];
-
-export function TagInputElement({ element, ...props }) {
-  return (
-    <PlateElement as="span" {...props}>
-      <InlineCombobox element={element} trigger="#">
-        <InlineComboboxInput />
-        
-        <InlineComboboxContent>
-          <InlineComboboxEmpty>未找到标签</InlineComboboxEmpty>
-          
-          {tags.map((tag) => (
-            <InlineComboboxItem
-              key={tag.id}
-              value={tag.name}
-              onClick={() => {
-                // 插入实际标签元素
-                editor.tf.insertNodes({
-                  type: 'tag',
-                  tagId: tag.id,
-                  children: [{ text: tag.name }],
-                });
-              }}
-            >
-              <span 
-                className={`w-3 h-3 rounded-full bg-${tag.color}-500 mr-2`}
-              />
-              #{tag.name}
-            </InlineComboboxItem>
-          ))}
-        </InlineComboboxContent>
-      </InlineCombobox>
-      
-      {props.children}
-    </PlateElement>
-  );
-}
-
-export function TagElement({ element, ...props }) {
-  const selected = useSelected();
-  const focused = useFocused();
-  const readOnly = useReadOnly();
-
-  return (
-    <PlateElement
-      {...props}
-      className={cn(
-        'inline-block rounded-md bg-primary/10 px-1.5 py-0.5 align-baseline text-sm font-medium text-primary',
-        !readOnly && 'cursor-pointer',
-        selected && focused && 'ring-2 ring-ring'
-      )}
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-slate-value': element.value,
-      }}
-    >
-      #{element.value}
-      {props.children}
-    </PlateElement>
-  );
-}
-```
-
-### 添加到编辑器
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { TagPlugin, TagInputPlugin } from './tag-plugin';
-import { TagElement, TagInputElement } from './tag-components';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件
-    TagPlugin.configure({
-      options: {
-        triggerQuery: (editor) => {
-          // 在代码块中禁用
-          return !editor.api.some({ match: { type: 'code_block' } });
+export const HashtagPlugin = definePlugin({
+  key: 'hashtag',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: { value: { kind: 'string', required: true } },
+          type: 'hashtag',
+          void: true,
         },
       },
-    }).withComponent(TagElement),
-    TagInputPlugin.withComponent(TagInputElement),
+      'hashtag'
+    ),
   ],
 });
 ```
 
-- `options.triggerQuery`: 根据编辑器状态有条件启用/禁用触发器的可选函数
+### 创建弹窗 [#create-the-popup]
+
+弹窗在编辑器旁边渲染，并控制触发策略。将它们放在同一个模块中（或从 `hashtag-plugin.tsx` 导入 `HashtagPlugin`）。其内容读取在触发符后输入的查询词，并使用 `rankOptions` 对标签进行排序，最佳匹配排在最前面：
+
+```tsx title="hashtag-components.tsx" showLineNumbers
+import { blockOf, insertBlocks } from 'platejs';
+import {
+  type SlotProps,
+  type EditorElementProps,
+  EditorElement,
+} from 'platejs/react';
+import {
+  InlineCombobox,
+  InlineComboboxContent,
+  InlineComboboxEmpty,
+  InlineComboboxItem,
+  rankOptions,
+  useInlineComboboxQuery,
+} from '@/components/editor/inline-combobox';
+
+const tags = ['Frontend', 'Backend', 'Design', 'Urgent'].map((label) => ({
+  label,
+}));
+
+const HASHTAG_QUERY_PATTERN = /^[\p{L}\p{N}_-]$/u;
+
+export function HashtagCombobox({ mounted }: SlotProps) {
+  const editableRef = React.useRef<HTMLDivElement | null>(null);
+  editableRef.current =
+    mounted?.host instanceof HTMLDivElement ? mounted.host : null;
+
+  return (
+    <InlineCombobox
+      editableRef={editableRef}
+      maxQueryLength={50}
+      queryPattern={HASHTAG_QUERY_PATTERN}
+      trigger="#"
+    >
+      <HashtagComboboxContent />
+    </InlineCombobox>
+  );
+}
+
+function HashtagComboboxContent() {
+  const query = useInlineComboboxQuery();
+
+  return (
+    <InlineComboboxContent>
+      <InlineComboboxEmpty>No tags found</InlineComboboxEmpty>
+      {rankOptions(tags, query).map(({ label }) => (
+        <InlineComboboxItem
+          key={label}
+          onSelect={(tx) => {
+            const block = blockOf(tx);
+            if (!block) return;
+            insertBlocks(
+              tx,
+              [
+                {
+                  children: [{ text: '' }],
+                  type: HashtagPlugin.key,
+                  value: label,
+                },
+              ],
+              block.key
+            );
+          }}
+        >
+          #{label}
+        </InlineComboboxItem>
+      ))}
+    </InlineComboboxContent>
+  );
+}
+
+export function HashtagElement(props: EditorElementProps) {
+  return (
+    <EditorElement
+      {...props}
+      as="span"
+      className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 align-baseline font-medium text-primary text-sm"
+    >
+      #{String(props.element.value ?? '')}
+      {props.children}
+    </EditorElement>
+  );
+}
+```
+
+### 添加到编辑器 [#add-to-editor]
+
+将弹窗挂载到 `afterEditable` 插槽中，该插槽接收 `SlotProps` (`{ editor, mounted, children }`)：
+
+```tsx showLineNumbers
+import { createEditor } from 'platejs';
+import { nodeView, slotView } from 'platejs/react';
+
+const editor = createEditor({
+  plugins: [
+    HashtagPlugin,
+    nodeView({ component: HashtagElement, type: HashtagPlugin.key }),
+    slotView('afterEditable', HashtagCombobox),
+  ],
+});
+```
 
 </Steps>
 
-## 示例
+## 示例 [#examples]
 
-<ComponentPreview name="mention-demo" />
-<ComponentPreview name="slash-command-demo" />
-<ComponentPreview name="emoji-demo" />
+<ComponentPreview name="mention-demo" caption="Type @ to filter people from the inline combobox and press Enter to insert a mention chip." />
+<ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
+<ComponentPreview name="emoji-demo" caption="Type : followed by a keyword to filter and insert an emoji from the inline combobox." />
 
-## 配置选项
+## 交互行为 [#behavior]
 
-### TriggerComboboxPluginOptions
+- 弹窗在用户输入触发符时打开。将光标移动到已存在的触发符文本后、撤销、粘贴以及远程编辑均不会打开弹窗。
+- 声明了 `inputRuleVeto` 的元素和标记（例如代码块和行内代码）会将键入的触发符保留为纯文本。跨越 veto 标记的触发符永远不会打开，将打开的查询转换为 veto 块会关闭弹窗并拒绝补全。
+- 查询词是从触发符到光标位置的文本，可以跨越标记，但限制在单个块内。当光标移动到触发符之前或超出键入文本、字符未通过 `queryPattern` 测试、以空白开头，或长度超出 `maxQueryLength` 时，查询结束。
+- `Escape` 关闭弹窗并保留键入的文本。继续输入不会重新打开它；再次键入触发符才会。
+- 补全会在单次事务中删除触发符和查询词并执行你的插入操作。撤销可恢复键入的文本。
+- 输入法 (IME) 进行输入合成时，查询词会预览可见的预编辑文本。`Enter` 确认输入法合成内容，绝不会选中选项。
 
-基于触发器的组合框插件的配置选项。
+## Hooks
 
-<API name="TriggerComboboxPluginOptions">
-<APIOptions>
-  <APIItem name="createComboboxInput" type="(trigger: string) => TElement">
-    触发器激活时创建输入节点的函数。
-  </APIItem>
-  <APIItem name="trigger" type="RegExp | string[] | string">
-    触发组合框的字符。可以是：
-    - 单个字符(如'@')
-    - 字符数组
-    - 正则表达式
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>
-    匹配触发器前字符的模式。
-    - **示例:** `/^\s?$/` 匹配行首或空格
-  </APIItem>
-  <APIItem name="triggerQuery" type="(editor: SlateEditor) => boolean" optional>
-    控制触发器何时激活的自定义查询函数。
-  </APIItem>
-</APIOptions>
-</API>
+### useCombobox
 
-## 钩子函数
+将弹窗连接到一个编辑器。从 `platejs/react` 导入并在 `afterEditable` 插槽组件内部调用。
 
-### useComboboxInput
+当键入的触发符查询处于打开状态时，编辑器将自身声明为 combobox。它会获得 `role="combobox"`、`aria-haspopup="listbox"`、`aria-autocomplete="list"`、`aria-expanded`，在编辑器没有无障碍名称时获得回退 `aria-label`，并移除 `aria-multiline`。当查询关闭时，它会恢复自己的属性。
 
-管理组合框输入行为和键盘交互的钩子。
+**参数**
 
-<API name="useComboboxInput">
-<APIOptions>
-  <APIItem name="ref" type="RefObject<HTMLElement>">
-    输入元素的引用。
-  </APIItem>
-  <APIItem name="autoFocus" type="boolean" optional>
-    挂载时自动聚焦输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cancelInputOnArrowLeftRight" type="boolean" optional>
-    方向键取消输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cancelInputOnBackspace" type="boolean" optional>
-    起始位置退格键取消输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cancelInputOnBlur" type="boolean" optional>
-    失去焦点时取消输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cancelInputOnDeselect" type="boolean" optional>
-    取消选择时取消输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cancelInputOnEscape" type="boolean" optional>
-    Escape键取消输入。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="cursorState" type="ComboboxInputCursorState" optional>
-    当前光标位置状态。
-  </APIItem>
-  <APIItem name="forwardUndoRedoToEditor" type="boolean" optional>
-    将撤销/重做转发给编辑器。
-    - **默认:** `true`
-  </APIItem>
-  <APIItem name="onCancelInput" type="(cause: CancelComboboxInputCause) => void" optional>
-    输入取消时的回调函数。
-  </APIItem>
-</APIOptions>
+- `editableRef` (`React.RefObject<HTMLDivElement | null>`): 弹窗所服务的编辑器，由插槽传入。
+- `trigger` (`string | readonly string[]`): 键入时打开弹窗的文本或等效触发符变体，例如 `'@'`、`'/'`、`'[^'` 或 `['$', '¥', '￥', '＄']`。
+- `triggerPreviousCharPattern` (`RegExp | null` *(可选)*): 针对触发符前一个字符（或文本开头的 `''`）进行测试。`null` 允许任何字符。**默认值：** `/^\s?$/`。
+- `triggerQuery` (`((editor: Editor) => boolean) | null` *(可选)*): 在 `inputRuleVeto` 之后测试的额外应用层否决检查（代码块、行内代码以及自定义 veto 元素或标记始终跳过）。返回 `false` 将键入的触发符保留为纯文本。**默认值：** `null`。
+- `queryPattern` (`RegExp | null` *(可选)*): 针对每个查询字符进行测试；首次失败即关闭弹窗。`null` 允许除换行符以外的任何字符。**默认值：** `null`。
+- `maxQueryLength` (`number` *(可选)*): 查询长度超过此计数后关闭弹窗。**默认值：** `75`。
+- `label` (`string` *(可选)*): 当 `role="combobox"` 处于激活状态且既未设置 `aria-label` 也未设置 `aria-labelledby` 时，写入编辑器根节点的回退 `aria-label`。**默认值：** `'Autocomplete'`。
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(可选)*): 在弹窗打开且未处于 IME 合成状态时，在编辑器快捷键之前接收未修改的 `Enter`、`Tab`、`ArrowUp`、`ArrowDown`、`ArrowLeft`、`ArrowRight`、`Backspace` 和 `Escape`。已处理时返回 `true`。未处理的 `Escape` 会关闭弹窗。
 
-<APIReturns>
-  <APIItem name="cancelInput" type="(cause?: CancelComboboxInputCause, focusEditor?: boolean) => void">
-    取消输入的函数。
-  </APIItem>
-  <APIItem name="props" type="object">
-    输入元素的属性。
-  </APIItem>
-  <APIItem name="removeInput" type="(focusEditor?: boolean) => void">
-    移除输入节点的函数。
-  </APIItem>
-</APIReturns>
-</API>
+**返回值**
 
-### useHTMLInputCursorState
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `match` | `ComboboxMatch \| null` | 打开的查询，关闭时为 `null`。包含 `match.trigger`、`match.query`（触发符之后的文本）、`match.range`（触发符和查询词）以及 `match.composing`（在 IME 预编辑期间为 true）。 |
+| `listboxId` | `string` | 弹窗列表框的 ID，镜像为编辑器的 `aria-controls`。 |
+| `complete` | `(match: ComboboxMatch, callback: ComboboxCompletion) => boolean` | 通过单次同步事务替换触发符和查询词。传入提供该选项的 match。回调可返回 `true` 或 `false`；仅 `false` 会拒绝并保留查询。返回 Promise 或 thenable 会抛出 `TypeError`。来自较早查询、较新查询、处于激活状态的合成或被拒绝回调的 match 不会产生任何更改并返回 `false`；抛出异常的回调会回滚所有操作。 |
+| `dismiss` | `() => void` | 关闭弹窗并保留键入的文本。 |
+| `syncPopup` | `(state: ComboboxPopupState) => void` | 在 layout effect 中向编辑器 ARIA 写入器汇报可选的 `open`（默认 `true`）和 `activeOptionId` 补丁字段，而无需重新传入 `useCombobox`。按键、`aria-controls` 和 `aria-activedescendant` 仅在 `open` 为 `true` 时附加，`aria-expanded` 与其保持同步。 |
 
-跟踪HTML输入元素中光标位置的钩子。
+## Registry UI
 
-<API name="useHTMLInputCursorState">
-<APIParameters>
-  <APIItem name="ref" type="RefObject<HTMLInputElement>">
-    要跟踪的输入元素的引用。
-  </APIItem>
-</APIParameters>
+复制的 `inline-combobox` 组件使用列表框包裹 `useCombobox`。它负责处理当前激活选项、视口裁剪以及触发符处的弹窗定位。默认情况下，当非合成、非加载的查询以空白结尾且匹配到零个选项时，弹窗会自动关闭并保留键入的文本。
 
-<APIReturns>
-  <APIItem name="atStart" type="boolean">
-    光标是否在输入起始位置。
-  </APIItem>
-  <APIItem name="atEnd" type="boolean">
-    光标是否在输入结束位置。
-  </APIItem>
-</APIReturns>
-</API>
+- **`InlineCombobox`**: 接收 `useCombobox` 选项加上 `hideWhenNoValue`（在打开之前等待非空查询）、`loading`（在加载选项时阻止 `Enter` 和 `Tab` 完成补全，并暂停尾随空格自动关闭）以及 `onKeyDown`（在默认列表按键之前运行；返回 `true` 处理该键，例如用 `Escape` 弹出子菜单）。
+- **`InlineComboboxContent`**: 渲染 portal 挂载的列表框，接收 `footer`、`placement`（默认 `'bottom-start'`）和 `sideOffset`（默认 `4`），并转发 `aria-busy`，以便子组件可以在保持键盘导航完整的同时指示异步搜索状态。
+- **`InlineComboboxPortalRoot`**: 用于自定义 portal 容器（如变换后的画布）的 context provider；传入 `null` 会保持菜单直到容器挂载。
+- **`InlineComboboxGroup`** 与 **`InlineComboboxGroupLabel`**: 在无障碍标签下对选项进行分组，隐藏空分组，并仅在可见分组之间绘制分割线。
+- **`InlineComboboxItem`**: 在 `onSelect` 中使用其推断的事务插入补全内容（返回 `false` 拒绝并保留查询）。传入 `complete={false}` 用于子菜单深入或延迟操作（运行 `onClick` 而不删除触发符），传入 `focusEditor={false}` 可在补全后将焦点保留在编辑器外部。
+- **Context hooks 与排序**: 在弹窗内调用 `useInlineComboboxQuery()`、`useInlineComboboxMatch()` 和 `useInlineComboboxDismiss()`。将 `RankedOption` 项 (`{ label, group?, keywords? }`) 和查询词传入 `rankOptions(options, query)`，优先排序精确的标签或关键词匹配，然后是标签前缀、后续单词前缀，以及关键词或分组匹配；相同匹配程度保留其输入顺序，空白查询保留所有选项。
+
+<ComponentSource name="inline-combobox" />

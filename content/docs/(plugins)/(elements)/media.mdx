@@ -1,35 +1,20 @@
 ---
 title: Media
+description: Embed and manage images, videos, audio, files, and external embeds.
 docs:
-  - route: https://pro.platejs.org/docs/examples/media
-    title: Plus
-  - route: /docs/components/media-image-node
-    title: Image Element
-  - route: /docs/components/media-video-node
-    title: Video Element
-  - route: /docs/components/media-audio-node
-    title: Audio Element
-  - route: /docs/components/media-file-node
-    title: File Element
-  - route: /docs/components/media-embed-node
-    title: Media Embed Element
-  - route: /docs/components/media-toolbar
-    title: Media Popover
-  - route: /docs/components/media-placeholder-node
-    title: Media Placeholder Element
-  - route: /docs/components/media-upload-toast
-    title: Media Upload Toast
+  - route: /docs/upload
+    title: Upload Files
   - route: /docs/components/media-toolbar-button
     title: Media Toolbar Button
 ---
 
-<ComponentPreview name="media-demo" />
+<ComponentPreview name="media-demo" caption="Insert, resize, caption, or align images, videos, audio, files, and external embeds." />
 
 <PackageInfo>
 
 ## Features
 
-### Media Support
+### Media support
 - **File types**: 
   - Image
   - Video
@@ -38,13 +23,18 @@ docs:
 - **Video providers**:
   - Local video files
   - YouTube, Vimeo, Dailymotion, Youku, Coub
-- **Embed providers**: 
-  - Tweets
+- **Embed providers**:
+  - YouTube, Vimeo (including unlisted `h` hash links), Dailymotion, Youku, Coub
+  - X (Twitter) posts
+  - Other `http` or `https` URLs in a sandboxed iframe
 
-### Media Features
-- Editable captions
+### Media features
+- Editable captions and inline image alt-text editing
 - Resizable elements
-- Embed URLs are normalized into `url`, `provider`, and `id` props, with an optional `sourceUrl` preserved for reversible editing.
+- Image text wrapping (`left`, `right`) with configurable `wrapMargin`
+- Non-destructive image cropping (`crop` inset percentages) that keeps the original image `url` intact
+- Embed URLs are normalized into `url` and `provider`, with an optional `sourceUrl` preserved for reversible editing.
+- Paste a provider link or web image URL alone on an empty line to insert it above that line in its own undo step.
 
 ### Upload
 - **Multiple upload methods**:
@@ -55,75 +45,75 @@ docs:
 - **Upload experience**:
   - Real-time progress tracking
   - Preview during upload
-  - Automatically converts the placeholder to the appropriate media element (image, video, audio, file) once the upload or embed is submitted
+  - Replaces each keyed draft slot with the completed image, video, audio, or file
   - Error handling
   - File size validation
   - Type validation
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add comprehensive media support is with the `MediaKit`, which includes pre-configured `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `PlaceholderPlugin`, and `CaptionPlugin` with their [Plate UI](/docs/installation/plate-ui) components.
+The fastest way to add full media support is with the `MediaKit`,
+which includes pre-configured `ImagePlugin`, `VideoPlugin`, `AudioPlugin`,
+`FilePlugin`, and `MediaEmbedPlugin` with their
+[Plate UI](/docs/installation/plate-ui) components.
+Add `UploadKit` when the editor accepts local files. It owns the draft renderer
+and upload controls; `MediaKit` owns completed media.
 
-<ComponentSource name="media-kit" />
+<ComponentSource name="media" />
+<ComponentSource name="upload" />
 
-- [`ImageElement`](/docs/components/media-image-node): Renders image elements.
-- [`VideoElement`](/docs/components/media-video-node): Renders video elements.
-- [`AudioElement`](/docs/components/media-audio-node): Renders audio elements.
-- [`FileElement`](/docs/components/media-file-node): Renders file elements.
-- [`MediaEmbedElement`](/docs/components/media-embed-node): Renders embedded media.
-- [`PlaceholderElement`](/docs/components/media-placeholder-node): Renders upload placeholders.
-- [`MediaUploadToast`](/docs/components/media-upload-toast): Shows upload progress notifications.
-- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): Provides media preview functionality.
+- [`ImageElement`](#components): Renders image elements.
+- [`VideoElement`](#components): Renders video elements.
+- [`AudioElement`](#components): Renders audio elements.
+- [`FileElement`](#components): Renders file elements.
+- [`MediaEmbedElement`](#components): Renders embedded media.
+- [`UploadElement`](/docs/upload): Renders UploadKit's unbound, uploading, and failed draft slots.
+- [`MediaPreviewDialog`](#components): Provides view-scoped full-screen image preview (`MediaPreviewPlugin`).
+- `MediaUrlDialog`: Provides view-scoped URL insertion (`MediaUrlPlugin`) for toolbar buttons and slash commands.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { MediaKit } from '@/components/editor/plugins/media-kit';
+import { createEditor } from 'platejs';
+import { MediaKit } from '@/components/editor/media';
+import { UploadKit } from '@/components/editor/upload';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...MediaKit,
+    ...UploadKit,
   ],
 });
 ```
 
-### Add API Routes
+### Configure uploads
 
-<ComponentInstallation name="media-uploadthing-api" inline />
-
-The provided upload middleware permits local development only. Before enabling uploads in production, replace its development check with your application's session and permission checks. Choose file types, size limits, and per-user quotas for your application.
-
-### Environment Setup
-
-Get your secret key from [UploadThing](https://uploadthing.com/dashboard/settings) and add it to `.env`:
-
-```bash title=".env"
-UPLOADTHING_TOKEN=xxx
-```
+Install a provider recipe or supply your own `upload` handler on `UploadKit` that
+uploads a `File` and resolves to a durable URL. See [Upload files](/docs/upload)
+for the handler, Files SDK recipes, access policy, and environment setup.
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/media
+npm install platejs
 ```
 
-### Add Plugins
+### Add plugins
 
 Include the media plugins in your Plate plugins array when creating the editor.
 
@@ -133,12 +123,11 @@ import {
   FilePlugin,
   ImagePlugin,
   MediaEmbedPlugin,
-  PlaceholderPlugin,
   VideoPlugin,
-} from '@platejs/media/react';
-import { createPlateEditor } from 'platejs/react';
+} from 'platejs/media';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ImagePlugin,
@@ -146,14 +135,13 @@ const editor = createPlateEditor({
     AudioPlugin,
     FilePlugin,
     MediaEmbedPlugin,
-    PlaceholderPlugin,
   ],
 });
 ```
 
-### Configure Plugins
+### Configure plugins
 
-Configure the plugins with custom components and upload settings.
+Configure the media plugins with custom renderers.
 
 ```tsx
 import {
@@ -161,794 +149,597 @@ import {
   FilePlugin,
   ImagePlugin,
   MediaEmbedPlugin,
-  PlaceholderPlugin,
   VideoPlugin,
-} from '@platejs/media/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-import { 
-  AudioElement, 
-  FileElement, 
-  ImageElement, 
-  MediaEmbedElement, 
-  PlaceholderElement, 
-  VideoElement 
-} from '@/components/ui/media-nodes';
-import { MediaUploadToast } from '@/components/ui/media-upload-toast';
+} from 'platejs/media';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { AudioElement } from '@/components/editor/media-audio';
+import { FileElement } from '@/components/editor/media-file';
+import { ImageElement } from '@/components/editor/media-image';
+import { MediaEmbedElement } from '@/components/editor/media-embed';
+import { VideoElement } from '@/components/editor/media-video';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ImagePlugin.withComponent(ImageElement),
-    VideoPlugin.withComponent(VideoElement),
-    AudioPlugin.withComponent(AudioElement),
-    FilePlugin.withComponent(FileElement),
-    MediaEmbedPlugin.withComponent(MediaEmbedElement),
-    PlaceholderPlugin.configure({
-      options: { disableEmptyPlaceholder: true },
-      render: { afterEditable: MediaUploadToast, node: PlaceholderElement },
-    }),
-  ],
+    ImagePlugin,
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    VideoPlugin,
+    nodeView({ component: VideoElement, type: VideoPlugin.key }),
+    AudioPlugin,
+    nodeView({ component: AudioElement, type: AudioPlugin.key }),
+    FilePlugin,
+    nodeView({ component: FileElement, type: FilePlugin.key }),
+    MediaEmbedPlugin,
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
+    ],
 });
 ```
 
-- `withComponent`: Assigns custom components to render each media type.
-- `options.disableEmptyPlaceholder`: Prevents showing placeholder when no file is uploading.
-- `render.afterEditable`: Renders upload progress toast outside the editor.
+- `component`: Assigns custom components to render each media type.
+
+For local file uploads, add `UploadPlugin` separately as shown in
+[Upload files](/docs/upload).
 
 <Callout type="info">
-  **Note:** When serialized to Markdown or MDX, embeds persist the canonical `url`, `provider`, and `id`, plus an optional `sourceUrl` so edits remain reversible. Allowlisted provider snippets (e.g. YouTube, Tweet) are reduced to canonical URLs on paste. Raw `<script>` or custom embed chrome is out of scope — add your own rules if you need to preserve it.
+  **Note:** In Markdown, an image with only `url`, `alt`, and `title` is written as `![alt](url "title")`. An image with other properties, such as `width`, `wrap`, `wrapMargin`, or `crop`, uses `<img src="…" />`, and a captioned image uses `<figure>` with `<img />` and `<figcaption>`. Video, audio, file, and embed use their own tags, such as `<video src="…">Caption</video>`; embeds keep the canonical `src` and `provider`, plus an optional `sourceUrl` so edits remain reversible. A caption must be one Markdown paragraph. `update.insert` takes the `src` out of an `<iframe>` snippet, and a provider link pasted alone on an empty line embeds through [`MediaEmbedRules`](#input-rules). Raw `<script>` and custom embed chrome are out of scope. Add your own rules to keep them.
 </Callout>
 
-### Caption Support
+### Input rules
 
-To enable media captions, add the [Caption Plugin](/docs/caption):
+`MediaKit` enables the paste rules for embeds and image URLs. To enable them on your own plugins:
 
 ```tsx
-import { CaptionPlugin } from '@platejs/caption/react';
+import { ImageRules, MediaEmbedRules } from 'platejs/media';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { MediaEmbedElement } from '@/components/editor/media-embed';
+import { ImageElement } from '@/components/editor/media-image';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    // ...media plugins,
-    CaptionPlugin.configure({
-      options: {
-        query: {
-          allow: [KEYS.img, KEYS.video, KEYS.audio, KEYS.file, KEYS.mediaEmbed],
-        },
-      },
-    }),
+    ImagePlugin.configure({ inputRules: [ImageRules.autoImage({ variant: 'paste' })] }),
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
+    ],
+});
+```
+
+- `MediaEmbedRules.autoEmbed({ variant: 'paste' })`: Embeds a YouTube, Vimeo, Dailymotion, Youku, Coub or X (Twitter) link pasted alone into an empty paragraph. The paste lands first, as a link under the link plugin's paste rule or as plain text without it. Then, as its own undo step, the embed goes in above that paragraph, which stays empty and keeps the caret. One undo gives back what the paste landed, and a second gives the empty line.
+- `ImageRules.autoImage({ variant: 'paste' })`: Turns a bare `http` or `https` web image URL (`.apng`, `.avif`, `.bmp`, `.gif`, `.ico`, `.jfif`, `.jpeg`, `.jpg`, `.png`, `.svg`, `.webp`) pasted alone into an empty paragraph into an image above that paragraph, with the same two-step undo behavior even when `LinkRules.autolink({ variant: 'paste' })` runs first.
+
+The paste stays as it landed, a link or plain text, when:
+
+- other text shares the line, or a line break follows the link;
+- the paragraph is not bare, such as a list item, heading, indented or aligned paragraph, toggle title or caption, or the caret is in a code block;
+- the paste replaces a selected range, or the clipboard holds an exact Plate slice or no plain text;
+- the view proposes changes, as in Suggesting mode;
+- in `EditorKit`, a space or tab sits before or after the link, because the kit's Markdown or HTML paste then replaces the line. A leading tab or four leading spaces land a code block.
+
+When the clipboard's HTML holds only the link, as an anchor with no attribute but
+`href` and no text but the URL, the HTML paste drops the space or tab around it,
+and the link embeds.
+An empty paragraph inside a quote, table cell, column or details body embeds.
+In another root, the paste embeds when it goes through a view of that root,
+made with `createEditor(editor, { root })`. A paste through the main
+editor into another root stays a link.
+
+### Captions
+
+Every image, audio, video, file, and embed is a non-void object element.
+The object role makes the asset selectable, meaningful even with an empty
+caption, and structurally isolating. Its direct inline children are the caption; the
+media plugin owns the schema and behavior, with no separate caption plugin,
+node type, or content root.
+
+Configure only the media plugin and its renderer:
+
+```tsx
+import { ImagePlugin } from 'platejs/media';
+import { ImageElement } from '@/components/editor/media-image';
+import { nodeView } from 'platejs/react';
+
+export const MediaKit = [
+  ImagePlugin,
+  nodeView({ component: ImageElement, type: ImagePlugin.key }),
+];
+```
+
+Keep the asset DOM non-editable and render the media element's ordinary child
+slot as the caption:
+
+```tsx
+import type * as React from 'react';
+
+export function MediaFrame(props: { children: React.ReactNode }) {
+  return (
+    <figure>
+      <div contentEditable={false}>{/* media chrome */}</div>
+      <figcaption>{props.children}</figcaption>
+    </figure>
+  );
+}
+```
+
+Pass a string or inline children through the construction-only `caption` field:
+
+```tsx
+import { imageInsert } from 'platejs/media';
+
+imageInsert(editor, {
+  url: 'https://example.com/image.png',
+  caption: 'Plain caption',
+});
+
+imageInsert(editor, {
+  url: 'https://example.com/diagram.png',
+  caption: [
+    { text: 'Rich ' },
+    { text: 'caption', bold: true },
   ],
 });
 ```
 
-### Custom Upload Implementation
-
-For custom upload implementations, create an upload hook that matches this interface:
-
-```ts
-interface UseUploadFileProps {
-  onUploadComplete?: (file: UploadedFile) => void;
-  onUploadError?: (error: unknown) => void;
-  headers?: Record<string, string>;
-  onUploadBegin?: (fileName: string) => void;
-  onUploadProgress?: (progress: { progress: number }) => void;
-  skipPolling?: boolean;
-}
-
-interface UploadedFile {
-  key: string;    // Unique identifier
-  url: string;    // Public URL of the uploaded file
-  name: string;   // Original filename
-  size: number;   // File size in bytes
-  type: string;   // MIME type
-}
-```
-
-Example implementation with S3 presigned URLs:
+The insert command compiles `caption` into direct children. Persist only the
+resulting media element:
 
 ```ts
-export function useUploadFile({ 
-  onUploadComplete, 
-  onUploadError, 
-  onUploadProgress 
-}: UseUploadFileProps = {}) {
-  const [uploadedFile, setUploadedFile] = useState<UploadedFile>();
-  const [uploadingFile, setUploadingFile] = useState<File>();
-  const [progress, setProgress] = useState(0);
-  const [isUploading, setIsUploading] = useState(false);
-
-  async function uploadFile(file: File) {
-    setIsUploading(true);
-    setUploadingFile(file);
-
-    try {
-      // Get presigned URL and final URL from your backend
-      const { presignedUrl, fileUrl, fileKey } = await fetch('/api/upload', {
-        method: 'POST',
-        body: JSON.stringify({
-          filename: file.name,
-          contentType: file.type,
-        }),
-      }).then(r => r.json());
-
-      // Upload to S3 using presigned URL
-      await axios.put(presignedUrl, file, {
-        headers: { 'Content-Type': file.type },
-        onUploadProgress: (progressEvent) => {
-          const progress = (progressEvent.loaded / progressEvent.total) * 100;
-          setProgress(progress);
-          onUploadProgress?.({ progress });
-        },
-      });
-
-      const uploadedFile = {
-        key: fileKey,
-        url: fileUrl,
-        name: file.name,
-        size: file.size,
-        type: file.type,
-      };
-
-      setUploadedFile(uploadedFile);
-      onUploadComplete?.(uploadedFile);
-      
-      return uploadedFile;
-    } catch (error) {
-      onUploadError?.(error);
-      throw error;
-    } finally {
-      setProgress(0);
-      setIsUploading(false);
-      setUploadingFile(undefined);
-    }
-  }
-
-  return {
-    isUploading,
-    progress,
-    uploadFile,
-    uploadedFile,
-    uploadingFile,
-  };
-}
+const imageNode = {
+  type: 'image',
+  url: 'https://example.com/image.png',
+  children: [{ text: 'Plain caption' }],
+};
 ```
 
-Then integrate your custom upload hook with the media components:
+An empty text child is the canonical absent-caption state:
+
+```ts
+const emptyCaptionImageNode = {
+  type: 'image',
+  url: 'https://example.com/image.png',
+  children: [{ text: '' }],
+};
+```
+
+The renderer keeps that empty caption hidden until the caret enters it, so
+selecting the asset does not shift the page.
+Placeholder visibility is UI state and does not change the persisted element.
+Shared media nodes persist `url`, optional rendered `width`, and direct caption children. Only `FileElement` adds optional `name`; Image, Audio, Video, and Media Embed do not inherit filename metadata.
+
+Asset focus and caption editing are separate selection states:
+
+| Selection | Behavior |
+| --- | --- |
+| Object `Selection` at the media path, from clicking or arrowing onto the asset or focusing its native controls | Focuses the asset and shows its selection ring and media toolbar while an empty caption stays hidden, lets the forward arrow or `ArrowDown` enter a caption the page shows, and lets Delete remove the media node. |
+| Block `Selection` holding the media, from a marquee drag, the drag handle, Block Menu or block arrow keys | Paints the shared blue block highlight with no ring or toolbar; arrow keys move past the media instead of entering its caption. |
+| Plate `Selection` inside the media children | Edits the caption; the backward arrow or `ArrowUp` at its start returns focus to the asset. |
+
+In left-to-right text, `ArrowRight` from the text before a media block selects
+the asset before the next press enters its caption. Moving back visits the
+caption, then the selected asset, then the preceding text. The stock caption
+hides an empty caption, so arrow keys skip it, and the media toolbar's Caption
+button puts the caret in it. Left and right follow the direction of the block that
+holds the caret, or of the selected media, so they reverse in a right-to-left
+paragraph even inside a left-to-right editor.
+
+Arrow keys stop only on caption text the page draws. When your UI hides a caption, `ArrowUp` from the block below or from a
+selected media below selects the media. The forward arrow or `ArrowDown` from
+the selected asset moves past the hidden caption to the next block. When your
+UI shows an empty caption, `ArrowUp` from below enters it.
+
+Copying or cutting the media `Selection` transfers the asset and caption
+together. Selecting only caption text transfers that text without the asset.
+Enter in a caption moves its unselected suffix into a fresh block after the
+media element: the block the media's container declares there, a paragraph in
+most editors. This also applies when the selection extends into the next
+paragraph; the media asset keeps its identity.
+
+### Image wrapping and cropping
+
+`ImagePlugin` supports optional text-wrapping layout and non-destructive crop properties directly on image elements:
+
+- `wrap`: `'left' | 'right'` (`ImageWrap`). Omitting `wrap` keeps standard block image flow and clears preceding floats. `'left'` or `'right'` floats the image to that side so neighboring paragraphs flow beside it without coupling to `TextAlignPlugin`.
+- `wrapMargin`: Non-negative finite pixel spacing applied when `wrap` is set. Defaults to `12` px when omitted.
+- `crop`: Non-destructive `{ top, right, bottom, left }` inset percentages (`0` to `< 100`, with `top + bottom < 100` and `left + right < 100`). The source `url` stays unchanged, so crops remain reversible across undo/redo and re-editable later.
 
 ```tsx
-import { useUploadFile } from '@/hooks/use-upload-file'; // Your custom hook
+import { ImagePlugin, imageInsert } from 'platejs/media';
 
-// In your PlaceholderElement component
-export function PlaceholderElement({ className, children, element, ...props }) {
-  const { uploadFile, isUploading, progress } = useUploadFile({
-    onUploadComplete: (uploadedFile) => {
-      // Replace placeholder with actual media element
-      const { url, type } = uploadedFile;
-      
-      // Transform placeholder to appropriate media type
-      editor.tf.replace.placeholder({
-        id: element.id,
-        url,
-        type: getMediaType(type), // image, video, audio, file
-      });
-    },
-    onUploadError: (error) => {
-      console.error('Upload failed:', error);
-      // Handle upload error, maybe show toast
-    },
-  });
-
-  // Use uploadFile when files are dropped or selected
-  // This integrates with the PlaceholderPlugin's file handling
-}
+imageInsert(editor, {
+  crop: { bottom: 15, left: 10, right: 10, top: 5 },
+  url: 'https://example.com/photo.png',
+  width: 320,
+  wrap: 'left',
+  wrapMargin: 16,
+});
 ```
 
-### Add Toolbar Button
+HTML serialization preserves `wrap` (`data-editor-html-wrap`, falling back to CSS `float: left | right` on decode), `wrapMargin` (`data-editor-html-wrap-margin`), and `crop` (`data-editor-html-crop` plus `clip-path: inset(...)` on `<img>`), along with computed float styles on `<figure class="editor-image">`. DOCX import and export currently encode images as inline drawings without `wrap` or `crop` round-trip.
+
+### Upload local files
+
+[`UploadPlugin`](/docs/upload) uploads local files through an application-supplied
+`upload` handler (`(file, { onProgress, signal }) => Promise<string>`). It validates
+a batch, authors keyed draft slots, and starts requests after the document
+transaction commits. A completed slot becomes an image, video, audio, or file node
+through the installed media plugin.
+
+Use `uploadSubmit(editor, files)` for a new batch,
+`{ slot: key }` for an existing draft, `{ kind }` to require a specific upload kind,
+or block placement options such as `{ after: key }`. Retry a failed live task in place
+with `uploadRetry(editor, key)` and cancel one task with
+`uploadCancel(editor, key)`. Failed live tasks retain their local
+`File` for an explicit retry. Reloaded drafts have no local file and need a new
+selection. See [Upload files](/docs/upload) for setup, rules, task progress, and
+provider recipes.
+
+### Add toolbar button
 
 You can add [`MediaToolbarButton`](/docs/components/media-toolbar-button) to your [Toolbar](/docs/toolbar) to upload and insert media.
 
-### Insert Toolbar Button
+### Insert toolbar button
 
 You can add these items to the [Insert Toolbar Button](/docs/toolbar#insert-toolbar-button) to insert media elements:
 
 ```tsx
-{
+import { ImageIcon } from 'lucide-react';
+import { PLUGINS } from 'platejs';
+
+export const imageInsertItem = {
   icon: <ImageIcon />,
   label: 'Image',
-  value: KEYS.img,
-}
+  value: PLUGINS.image,
+};
 ```
 
 </Steps>
-
-## Plate Plus
-
-<ComponentPreviewPro name="media-pro" />
 
 ## Plugins
 
 ### `ImagePlugin`
 
-Plugin for void image elements.
+Plugin for non-void object image elements whose direct
+inline children store captions.
 
-<API name="ImagePlugin">
-<APIOptions type="ImagePluginOptions">
-  <APIItem name="uploadImage" type="(dataUrl: string | ArrayBuffer) => Promise<string | ArrayBuffer> | string | ArrayBuffer" optional>
-    Function to upload image to a server. Receives:
-    - Data URL (string) from `FileReader.readAsDataURL`
-    - ArrayBuffer from clipboard data
-    Returns:
-    - URL string to uploaded image
-    - Original data URL/ArrayBuffer if no upload needed
-    - **Default:** Returns original input
-  </APIItem>
-  <APIItem name="disableUploadInsert" type="boolean" optional>
-    Disables file upload on data insertion.
-    - **Default:** `false`
-  </APIItem>
-  <APIItem name="disableEmbedInsert" type="boolean" optional>
-    Disables URL embed on data insertion.
-    - **Default:** `false`
-  </APIItem>
-  <APIItem name="isUrl" type="function" optional>
-    A function to check whether a text string is a URL.
-  </APIItem>
-  <APIItem name="transformUrl" type="function" optional>
-    A function to transform the URL.
-  </APIItem>
-</APIOptions>
-</API>
+**Options** (`MediaPluginState`)
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `isUrl` | `((text: string) => boolean) \| null` *(optional)* | A function to check whether a text string is a valid URL. |
+| `transformUrl` | `((url: string) => string) \| null` *(optional)* | A function to transform the URL before validation and insertion. |
+
+`UploadPlugin` handles pasted image files. To convert pasted image URLs into image blocks on empty lines, add [`ImageRules.autoImage({ variant: 'paste' })`](#imagerulesautoimage) to `ImagePlugin`'s `inputRules` (enabled by default in `MediaKit`).
 
 ### `VideoPlugin`
 
-Plugin for void video elements. Extends `MediaPluginOptions`.
+Plugin for non-void object video elements whose direct
+inline children store captions. Extends `MediaPluginState`.
 
 ### `AudioPlugin`
 
-Plugin for void audio elements. Extends `MediaPluginOptions`.
+Plugin for non-void object audio elements whose direct
+inline children store captions. Extends `MediaPluginState`.
+
+Video and audio serialize to HTML as `<figure class="editor-video">` or
+`<figure class="editor-audio">`, holding a native `<video controls>` or
+`<audio controls>` and a `<figcaption>` for the caption. Pasted HTML also
+accepts a bare `<video>` or `<audio>`, reading `src` or its first `<source>`;
+browser fallback text is not kept as a caption.
 
 ### `FilePlugin`
 
-Plugin for void file elements. Extends `MediaPluginOptions`.
+Plugin for non-void object file elements whose direct
+inline children store captions. Extends `MediaPluginState`.
 
 ### `MediaEmbedPlugin`
 
-Plugin for void media embed elements. Extends `MediaPluginOptions`.
+Plugin for non-void object media embed elements whose
+direct inline children store captions. Extends `MediaPluginState`.
+Its paste rule, [`MediaEmbedRules.autoEmbed`](#mediaembedrulesautoembed), ships
+from `platejs/media`.
 
-### `PlaceholderPlugin`
+### `UploadPlugin`
 
-Plugin for managing media placeholders during upload. Handles file uploads, drag & drop, and clipboard paste events.
+Plugin for persisted media draft slots and editor-owned upload tasks. The
+headless `UploadPlugin` from `platejs` owns the same state machine;
+the React plugin also lands dropped files through the block-drag landing rules.
 
-<API name="PlaceholderPlugin">
-<APIOptions type="object">
-  <APIItem name="uploadConfig" type="Partial<Record<AllowedFileType, MediaItemConfig>>" optional>
-Configuration for different file types. Default configuration:
-```ts
-{
-  audio: {
-    maxFileCount: 1,
-    maxFileSize: '8MB',
-    mediaType: KEYS.audio,
-    minFileCount: 1,
-  },
-  blob: {
-    maxFileCount: 1,
-    maxFileSize: '8MB',
-    mediaType: KEYS.file,
-    minFileCount: 1,
-  },
-  image: {
-    maxFileCount: 3,
-    maxFileSize: '4MB',
-    mediaType: KEYS.image,
-    minFileCount: 1,
-  },
-  pdf: {
-    maxFileCount: 1,
-    maxFileSize: '4MB',
-    mediaType: KEYS.file,
-    minFileCount: 1,
-  },
-  text: {
-    maxFileCount: 1,
-    maxFileSize: '64KB',
-    mediaType: KEYS.file,
-    minFileCount: 1,
-  },
-  video: {
-    maxFileCount: 1,
-    maxFileSize: '16MB',
-    mediaType: KEYS.video,
-    minFileCount: 1,
-  },
-}
-```
-Supported file types: `'image' | 'video' | 'audio' | 'pdf' | 'text' | 'blob'`
-<APISubList>
-  <APISubListItem parent="uploadConfig" name="mediaType" type="MediaKeys">
-    The media plugin keys that this config is for: `'audio' | 'file' | 'image' | 'video'`
-  </APISubListItem>
-  <APISubListItem parent="uploadConfig" name="maxFileCount" type="number" optional>
-    The maximum number of files of this type that can be uploaded.
-  </APISubListItem>
-  <APISubListItem parent="uploadConfig" name="maxFileSize" type="FileSize" optional>
-    The maximum file size for a file of this type. Format: `${1|2|4|8|16|32|64|128|256|512|1024}${B|KB|MB|GB}`
-  </APISubListItem>
-  <APISubListItem parent="uploadConfig" name="minFileCount" type="number" optional>
-    The minimum number of files of this type that must be uploaded.
-  </APISubListItem>
-</APISubList>
-</APIItem>
-<APIItem name="disableEmptyPlaceholder" type="boolean" optional>
-Disable empty placeholder when no file is uploading.
-- **Default:** `false`
-</APIItem>
-<APIItem name="disableFileDrop" type="boolean" optional>
-Disable drag and drop file upload functionality.
-- **Default:** `false`
-</APIItem>
-<APIItem name="maxFileCount" type="number" optional>
-Maximum number of files that can be uploaded at once, if not specified by `uploadConfig`.
-- **Default:** `5`
-</APIItem>
-<APIItem name="multiple" type="boolean" optional>
-Allow multiple files of the same type to be uploaded.
-- **Default:** `true`
-</APIItem>
-</APIOptions>
-</API>
+**Options** (`UploadPluginState`)
 
-## API
+| Name | Type | Description |
+| --- | --- | --- |
+| `upload` | `UploadHandler \| null` | Uploads one browser `File` with `{ onProgress, signal }` and resolves to its durable URL. **Default:** `null`. |
+| `rules` | `UploadRules` | Keyed by `audio \| file \| image \| video`, with optional `accept`, `maxFiles`, and `maxBytes` limits per kind. Omitting a kind disables uploading it. |
+| `maxFiles` | `number` | Maximum files in one submitted batch. **Default:** `Number.POSITIVE_INFINITY`. |
+| `onError` | `((failure: UploadFailure) => void) \| null` | Receives each rejected batch or failed task once. **Default:** `null`. |
 
-### `api.placeholder.addUploadingFile`
+The React `UploadPlugin` lands dropped files at the block edge under the pointer,
+through the same landing rules as a [block drag](/docs/dnd). A refused drop
+inserts nothing. An editor with only `UploadPlugin` treats a dropped file
+like a pasted one, without landing rules or vetoes.
 
-Tracks a file that is currently being uploaded.
+## API Reference
 
-<API name="addUploadingFile">
-<APIParameters>
-  <APIItem name="id" type="string">
-    Unique identifier for the placeholder element.
-  </APIItem>
-  <APIItem name="file" type="File">
-    The file being uploaded.
-  </APIItem>
-</APIParameters>
-</API>
+### `MediaEmbedRules.autoEmbed`
 
-### `api.placeholder.getUploadingFile`
+Returns a [follow-up paste rule](/docs/plugin-input-rules#follow-up-paste-rules)
+for `MediaEmbedPlugin`'s `inputRules`.
 
-Gets a file that is currently being uploaded.
+**Parameters**
 
-<API name="getUploadingFile">
-<APIParameters>
-  <APIItem name="id" type="string">
-    Unique identifier for the placeholder element.
-  </APIItem>
-</APIParameters>
+| Name | Type | Description |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | Embeds a provider link pasted alone into an empty paragraph, as [Input rules](#input-rules) describes. |
+| `options.enabled` | `(context) => boolean` *(optional)* | Policy gate, evaluated before the rule matches. |
+| `options.priority` | `number` *(optional)* | Sort order among the editor's paste rules. |
 
-<APIReturns>
-  <APIItem type="File | undefined">
-    The uploading file if found, undefined otherwise.
-  </APIItem>
-</APIReturns>
-</API>
+The rule reads one `http` or `https` link with only spaces or tabs around it.
+The embed stores the provider's name in `provider`, its player URL in `url` and
+its canonical link in `sourceUrl`. X stores `twitter` as its `provider` and its
+canonical link as its `url`:
 
-### `api.placeholder.removeUploadingFile`
+| Provider | Accepted links | `url` | `sourceUrl` |
+| --- | --- | --- | --- |
+| YouTube | `youtube.com/watch?v=<id>`, `/shorts/<id>`, `/embed/<id>` and `/live/<id>`, and `youtu.be/<id>` | `https://www.youtube.com/embed/<id>` | `https://www.youtube.com/watch?v=<id>` |
+| Vimeo | `vimeo.com/<id>`, `vimeo.com/<id>/<hash>`, `player.vimeo.com/video/<id>`, and `player.vimeo.com/video/<id>?h=<hash>` | `https://player.vimeo.com/video/<id>` (with `?h=<hash>` when present) | `https://vimeo.com/<id>` (with `/<hash>` when present) |
+| Dailymotion | `dailymotion.com/video/<id>` and `dai.ly/<id>` | `https://www.dailymotion.com/embed/video/<id>` | `https://www.dailymotion.com/video/<id>` |
+| Youku | `v.youku.com/v_show/id_<id>.html` | `https://player.youku.com/embed/<id>` | `https://v.youku.com/v_show/id_<id>.html` |
+| Coub | `coub.com/view/<id>` and `coub.com/embed/<id>` | `https://coub.com/embed/<id>` | `https://coub.com/view/<id>` |
+| X (Twitter) | `/<user>/status/<id>` and `/i/web/status/<id>` on `x.com` and `twitter.com`, with an optional `/photo/<n>` or `/video/<n>` | `https://x.com/i/status/<id>` | none |
 
-Removes a file from the uploading tracking state after upload completes or fails.
+Links on `youtube.com`, `vimeo.com`, `dailymotion.com`, `coub.com`, `x.com` and
+`twitter.com` also match with `www.`, `m.` or `mobile.`. A YouTube `t` or
+`start` time in the query, or a `t` time in the fragment, goes on `sourceUrl` as
+`&t=` with its value as given. When that value reads as a positive number of
+seconds, such as `90` or `1m30s`, `url` also gets `?start=` with those seconds.
 
-<API name="removeUploadingFile">
-<APIParameters>
-  <APIItem name="id" type="string">
-    Unique identifier for the placeholder element to remove.
-  </APIItem>
-</APIParameters>
-</API>
+A YouTube playlist, a Vimeo `showcase`, `channels`, `album` or `groups` link, and a link with
+more path after its id stay links.
+
+### `ImageRules.autoImage`
+
+Returns a [follow-up paste rule](/docs/plugin-input-rules#follow-up-paste-rules)
+for `ImagePlugin`'s `inputRules`.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options.variant` | `'paste'` | Converts a bare `http` or `https` web image URL pasted alone into an empty paragraph into an image block above that paragraph, in its own undo step. |
+| `options.enabled` | `(context) => boolean` *(optional)* | Policy gate, evaluated before the rule matches. |
+| `options.priority` | `number` *(optional)* | Sort order among the editor's paste rules. |
+
+The rule recognizes URLs whose pathname ends in `.apng`, `.avif`, `.bmp`, `.gif`,
+`.ico`, `.jfif`, `.jpeg`, `.jpg`, `.png`, `.svg`, or `.webp`, and runs the
+installed `ImagePlugin`'s `isUrl` and `transformUrl` state before inserting.
+
+### Upload tasks
+
+| Operation | Contract |
+| --- | --- |
+| `uploadSubmit(editor, files, options)` | Validates and inserts one complete batch, then starts its upload requests after commit. |
+| `uploadRetry(editor, key)` | Retries a failed live task on `key` in place without re-running batch admission; reuses the uploaded URL on `completion-error`. |
+| `uploadCancel(editor, key)` | Aborts the task owned by that live draft key. |
+| `uploadAccept(editor, kind)` | Returns effective HTML `accept` tokens for `kind`, or `null` when `rules` omits that kind. |
+| `uploadTask(editor, key)` | Returns `UploadTask` or `undefined`; its `file`, `getSnapshot`, and `subscribe` support progress and retry UI. |
+
+A task remains authoritative while its `NodeKey`, draft type, and `kind`
+remain live. Moving the draft preserves authority. Removal, retagging,
+whole-document replacement, retry, or plugin cleanup aborts it. Read-only mode
+and an authored preview block new submissions. Neither cancels a request that
+already committed, and the task completes in the authored intent that admitted it.
+
+`UploadFailure` distinguishes admission, configuration, placement, upload, and
+URL-result failures. Upload failures retain the thrown error as `unknown`; an
+invalid resolved URL produces `invalid-url`. `completion-error` means the editor
+threw, refused, or dropped the write of the uploaded URL, keeping the draft and
+retaining `url` for retry. The task snapshot reports `UploadProgress` (`loaded`,
+`total`, `fraction`) rather than a percent value.
 
 ## Transforms
 
-### `tf.insert.media`
+Import upload helpers from `platejs` and media helpers from `platejs/media`.
 
-Inserts media files into the editor with upload placeholders.
+### `uploadSubmit`
 
-<API name="insertMedia">
-<APIParameters>
-  <APIItem name="files" type="FileList">
-    Files to upload. Validates against configured file types and limits.
-  </APIItem>
-  <APIItem name="options" type="object" optional>
-    Options for the insert nodes transform.
-  </APIItem>
-</APIParameters>
+**Parameters**
 
-<APIOptions type="object">
-  <APIItem name="at" type="Path" optional>
-    Location to insert the media. Defaults to current selection.
-  </APIItem>
-  <APIItem name="nextBlock" type="boolean" optional>
-    Whether to insert a new block after the media.
-    - **Default:** `true`
-  </APIItem>
-</APIOptions>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `files` | `File[] \| FileList` | The complete batch to validate and upload. |
+| `options` | `UploadSubmitOptions` *(optional)* | Pass `{ slot: NodeKey }` to fill one existing draft. Otherwise pass `BlockInsertOptions` (`at`, `before`, `after`, `replaceEmpty`, `select`) and an optional `kind` (`'audio' \| 'file' \| 'image' \| 'video'`). Slot and insertion options are mutually exclusive. |
 
-Validates files against configured limits (size, count, type), creates placeholder elements for each file, handles multiple file uploads sequentially, maintains upload history for undo/redo operations, and triggers error handling if validation fails.
+Slot mode reuses the first draft and inserts any additional files next to it.
+The first file must resolve to the slot's `kind`. Every mode validates the
+whole batch before changing the document. When the drafts do not fit where
+they would land, such as in a parent at its child limit, the batch inserts
+nothing and `onError` gets a `does-not-fit` placement failure.
 
-Error codes:
-```ts
-enum UploadErrorCode {
-  INVALID_FILE_TYPE = 400,
-  TOO_MANY_FILES = 402,
-  INVALID_FILE_SIZE = 403,
-  TOO_LESS_FILES = 405,
-  TOO_LARGE = 413,
-}
-```
-
-### `tf.insert.imagePlaceholder`
-
-Inserts a placeholder that converts to an image element when completed.
-
-### `tf.insert.videoPlaceholder`
-
-Inserts a placeholder that converts to a video element when completed.
-
-### `tf.insert.audioPlaceholder`
-
-Inserts a placeholder that converts to an audio element when completed.
-
-### `tf.insert.filePlaceholder`
-
-Inserts a placeholder that converts to a file element when completed.
-
-### `tf.insert.image`
+### `imageInsert`
 
 Inserts an image element into the editor.
 
-<API name="insertImage">
-<APIParameters>
-  <APIItem name="url" type="string | ArrayBuffer">
-    The URL or ArrayBuffer of the image.
-  </APIItem>
-  <APIItem name="options" type="InsertNodesOptions" optional>
-    Additional options for inserting the image element.
-  </APIItem>
-</APIParameters>
+**Parameters**
 
-<APIOptions type="InsertImageOptions">
-  <APIItem name="nextBlock" type="boolean" optional>
-    If true, the image will be inserted in the next block.
-  </APIItem>
-</APIOptions>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `input` | `ImageInsertInput` | Object containing `url` plus optional `alt`, `caption`, `crop`, `naturalHeight`, `naturalWidth`, `textAlign`, `title`, `width`, `wrap`, and `wrapMargin`. |
+| `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
-### `tf.insert.mediaEmbed`
+### `mediaEmbedInsert`
 
-Inserts a media embed element at the current selection.
+Transforms and normalizes a URL or `<iframe>` snippet, then inserts a media embed.
 
-<API name="insertMediaEmbed">
-<APIOptions type="InsertMediaEmbedOptions">
-  <APIItem name="url" type="string" optional>
-    The URL of the media embed.
-    - **Default:** `''`
-  </APIItem>
-  <APIItem name="key" type="string" optional>
-    The key of the media embed element.
-    - **Default:** `KEYS.mediaEmbed`
-  </APIItem>
-  <APIItem name="insertNodesOptions" type="InsertNodesOptions" optional>
-    Additional options for inserting nodes.
-  </APIItem>
-</APIOptions>
-</API>
+**Parameters**
 
-## Hooks
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
+| `input` | `ProviderMediaInsertInput` | Object containing `url` plus optional `caption`, `textAlign`, and `width`. |
+| `options` | `BlockInsertOptions` *(optional)* | Placement (`at`, `before`, `after`, `replaceEmpty`) and `select` options. |
 
-### `useResizable`
+Every media family (`image`, `mediaEmbed`, `audio`, `video`, and `file`) also
+exports `<family>Set(editor, input, options)` and `<family>SetUrl(editor, { element, url })`
+from `platejs/media`. When `fileInsert` omits `name`, it derives a default
+filename from the URL pathname.
 
-Handles the resizable properties of a media element.
+### `imageInsertUrl` (and `*InsertUrl` helpers)
 
-<API name="useResizable">
-<APIState>
-  <APIItem name="align" type="'left' | 'center' | 'right'">
-    The alignment of the content within the resizable element.
-  </APIItem>
-  <APIItem name="minWidth" type="ResizeLength">
-    The minimum width that the resizable element can be adjusted to.
-  </APIItem>
-  <APIItem name="maxWidth" type="ResizeLength">
-    The maximum width that the resizable element can be adjusted to.
-  </APIItem>
-  <APIItem name="setNodeWidth" type="(width: number | string) => void">
-    Function to set the width of the node when resizing.
-  </APIItem>
-  <APIItem name="setWidth" type="(width: number | string) => void">
-    Function to set the width of the resizable element directly.
-  </APIItem>
-  <APIItem name="width" type="Property.Width<string | number> | undefined">
-    The current width of the resizable element (percentage, 'auto', or pixels).
-  </APIItem>
-</APIState>
+Each media family (`imageInsertUrl`, `mediaEmbedInsertUrl`, `audioInsertUrl`,
+`videoInsertUrl`, `fileInsertUrl`) captures the insertion target and runs a
+structural `editor.can` preflight before calling `getUrl`. If the editor is
+read-only, locked, or refuses a media block at that target, it returns `false`
+without opening the prompt. Once `getUrl` resolves, the operation calls the
+corresponding insert helper, including URL validation and application overrides.
+It returns `false` for cancelled or invalid input or a removed target. A rejected
+resolver promise propagates to the caller.
 
-<APIReturns type="object">
-  <APIItem name="wrapperRef" type="React.RefObject<HTMLDivElement>">
-    React reference to the outermost wrapper div.
-  </APIItem>
-  <APIItem name="wrapperProps.style" type="CSSProperties">
-    CSS styles for the wrapper div.
-  </APIItem>
-  <APIItem name="props.style" type="CSSProperties">
-    CSS styles for the resizable element.
-  </APIItem>
-  <APIItem name="context.onResize" type="() => void">
-    Callback function called when the element is resized.
-  </APIItem>
-</APIReturns>
-</API>
+```tsx
+import { imageInsertUrl } from 'platejs/media';
 
-### `useMediaState`
+export async function insertImageFromDialog(
+  getUrlFromDialog: () => Promise<string | null>
+) {
+  return imageInsertUrl(editor, getUrlFromDialog, {
+    caption: 'An optional caption',
+    select: true,
+  });
+}
+```
 
-A state hook for a media element.
+`getUrlFromDialog` is an application function returning a URL, `null`, or a promise
+of either. Options take `caption`, `select` and one placement: an insertion
+`at` location, an `after` source block or a `before` block. `replaceEmpty`
+works only with `after` or no placement. With `replaceEmpty: true`, the captured
+source is replaced only if it is still empty when the URL resolves. Moves and
+intervening text edits preserve the source identity and content.
+The application owns the URL dialog and selects the media plugin.
 
-<API name="useMediaState">
-<APIParameters>
-  <APIItem name="options.urlParsers" type="EmbedUrlParser[]" optional>
-    Array of URL parsers to parse the media element URL.
-  
-    - **`EmbedUrlParser`:** `(url: string) => EmbedUrlData | undefined`
-  </APIItem>
-</APIParameters>
+## Registry media UI
 
-<APIReturns type="object">
-  <APIItem name="align" type="string">
-    The alignment of the media element.
-  </APIItem>
-  <APIItem name="focus" type="boolean">
-    Whether the media element is currently focused.
-  </APIItem>
-  <APIItem name="selected" type="boolean">
-    Whether the media element is currently selected.
-  </APIItem>
-  <APIItem name="readOnly" type="boolean">
-    Whether the editor is in read-only mode.
-  </APIItem>
-  <APIItem name="embed" type="EmbedUrlData">
-    The parsed embed data of the media element.
-  </APIItem>
-  <APIItem name="isTweet" type="boolean">
-    Whether the media element is a tweet.
-  </APIItem>
-  <APIItem name="isVideo" type="boolean">
-    Whether the media element is a video.
-  </APIItem>
-  <APIItem name="isYoutube" type="boolean">
-    Whether the media element is a YouTube video.
-  </APIItem>
-</APIReturns>
-</API>
+`media-toolbar` owns shared media controls (URL editing, optional inline field editing via `inlineEdit`, caption focus, deletion, focus restore, and `LockPlugin` lock gating) and accepts `actions`, `footer`, `override`, and `keepOpen` slots. Each copied media node reads its typed element and primitive editor state directly. `media-image` composes `Alt text`, **Crop**, and its layout bar (`Block`, `Wrap left`, `Wrap right`, plus a `0` to `64` px margin stepper in `4` px steps while wrapped) into `media-toolbar`, renders non-destructive crops from **Crop** (eight edge and corner handles clamped to a `10%` minimum visible span, `Enter` or **Apply** to commit, `Escape` or **Cancel** to discard, and **Reset crop** to clear), and opens `media-preview-dialog` on double-click or **Preview** (`MediaPreviewPlugin`, using view-local `initialViewState`), which owns preview navigation, scale, translation, and download behavior. `media-image-static` renders the same wrap layout and crop insets in static output. `media-url-dialog` (`MediaUrlPlugin`, using view-local `initialViewState`) hosts the URL insertion dialog shared by `insert-toolbar-button`, `media-toolbar-button`, and `slash` (`/embed` plus URL fallback when `UploadPlugin` omits a kind).
 
-### `useMediaToolbarButton`
+`media-embed` renders recognized providers via `parseMediaEmbedUrl`, frames
+other cross-origin `http` or `https` URLs in a sandboxed `<iframe>`
+(`allow-scripts allow-presentation`), and shows same-origin URLs as an external
+link card. `media-video` renders YouTube videos via `LiteYouTubeEmbed`, other
+recognized video providers in a sandboxed `<iframe>`, and direct video files in
+a native `<video controls>`.
 
-A behavior hook for a media toolbar button.
+In an editable editor, a click on `media-file` selects the file and a
+double-click opens it in a new tab. A read-only editor opens the file on a
+click. While an image, file, audio or video node is selected, `media-toolbar`
+shows a Preview button beside its Edit link, Alt text (images), Caption and
+delete buttons. Preview opens `media-preview-dialog` for an image and opens the
+file in a new tab for the other media.
 
-<API name="useMediaToolbarButton">
-<APIParameters>
-  <APIItem name="options.nodeType" type="string" optional>
-    The type of media node to insert.
-  </APIItem>
-</APIParameters>
+<ComponentSource name="media-toolbar" />
+<ComponentSource name="media-image" />
+<ComponentSource name="media-preview-dialog" />
+<ComponentSource name="media-url-dialog" />
 
-<APIReturns type="object">
-  <APIItem name="props.onClick" type="() => void">
-    Callback function that inserts the media node and focuses the editor.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useFloatingMediaEditButton`
-
-Handles the floating media edit button.
-
-<API name="useFloatingMediaEditButton">
-<APIReturns type="object">
-  <APIItem name="props.onClick" type="() => void">
-    Callback function to handle the button click.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useFloatingMediaUrlInput`
-
-Handles the URL input field for media elements.
-
-<API name="useFloatingMediaUrlInput">
-<APIProps>
-  <APIItem name="defaultValue" type="string">
-    The default value for the URL input field.
-  </APIItem>
-</APIProps>
-
-<APIReturns type="object">
-  <APIItem name="props.onChange" type="() => void">
-    Callback function to handle input changes.
-  </APIItem>
-  <APIItem name="props.autoFocus" type="boolean">
-    Whether the URL input field should be focused on mount.
-  </APIItem>
-  <APIItem name="props.defaultValue" type="string">
-    The default value for the URL input field.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `useImage`
-
-A hook for image elements.
-
-<API name="useImage">
-<APIReturns type="object">
-  <APIItem name="props.src" type="string">
-    The URL of the media element.
-  </APIItem>
-  <APIItem name="props.alt" type="string">
-    The caption string for the image.
-  </APIItem>
-  <APIItem name="props.draggable" type="boolean">
-    Whether the image is draggable.
-  </APIItem>
-</APIReturns>
-</API>
+For resizable media, compose the direct `Resizable` and `ResizeHandle`
+components from [`platejs/react`](/docs/api/utils#resizable). The media renderer
+commits the final width through its scoped plugin update.
 
 ## Utilities
 
-### `parseMediaUrl`
+### `parseMediaEmbedUrl`
 
-Parses a media URL for plugin-specific handling.
+Parses a video or X (Twitter) URL into a normalized provider embed result.
 
-<API name="parseMediaUrl">
-<APIParameters>
-  <APIItem name="options.pluginKey" type="string">
-    The key of the media plugin.
-  </APIItem>
-  <APIItem name="options.url" type="string" optional>
-    The URL of the media to be parsed.
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `parseVideoUrl`
-
-Parses a video URL and extracts the video ID and provider-specific embed URL.
-
-<API name="parseVideoUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The video URL to parse.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="EmbedUrlData | undefined">
-  An object containing the video ID and provider if parsing is successful, undefined if URL is invalid or unsupported.
-</APIReturns>
-</API>
-
-### `parseTwitterUrl`
-
-Parses a Twitter URL and extracts the tweet ID.
-
-<API name="parseTwitterUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The Twitter URL.
-  </APIItem>
-</APIParameters>
-
-<APIReturns>
-  <APIItem type="EmbedUrlData | undefined">
-    An object containing the tweet ID and provider if the parsing is successful.
-    Returns undefined if the URL is not valid or does not match any supported video providers.
-  </APIItem>
-</APIReturns>
-</API>
-
-### `parseIframeUrl`
-
-Parses the URL of an iframe embed.
-
-<API name="parseIframeUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The URL or embed code of the iframe.
-  </APIItem>
-</APIParameters>
-</API>
-
-### `isImageUrl`
-
-Checks if a URL is a valid image URL.
-
-<API name="isImageUrl">
-<APIParameters>
-  <APIItem name="url" type="string">
-    The URL to check.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="boolean">
-  Whether the URL is a valid image URL.
-</APIReturns>
-</API>
-
-### `submitFloatingMedia`
-
-Submits a floating media element.
-
-<API name="submitFloatingMedia">
-<APIParameters>
-  <APIItem name="options.element" type="TMediaElement">
-    The floating media element to be submitted.
-  </APIItem>
-  <APIItem name="options.pluginKey" type="string" optional>
-    The key of the media plugin.
-  </APIItem>
-</APIParameters>
-</API>
-
-### `withImageUpload`
-
-Enhances the editor instance with image upload functionality.
-
-<API name="withImageUpload">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    The plate plugin.
-  </APIItem>
-</APIParameters>
-</API>
-
-### `withImageEmbed`
-
-Enhances the editor instance with image-related functionality.
-
-<API name="withImageEmbed">
-<APIParameters>
-  <APIItem name="plugin" type="PlatePlugin">
-    The plate plugin.
-  </APIItem>
-</APIParameters>
-</API>
+| Name | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The media URL to parse. |
 
 ## Types
 
-### `TMediaElement`
+### Media element types
 
 ```tsx
-export interface TMediaElement extends TElement {
-  url: string;
-  id?: string;
-  align?: 'center' | 'left' | 'right';
-  isUpload?: boolean;
-  name?: string;
-  placeholderId?: string;
-}
+import type {
+  AudioElement,
+  FileElement,
+  ImageCrop,
+  ImageElement,
+  ImageWrap,
+  MediaEmbedElement,
+  VideoElement,
+} from 'platejs/media';
 ```
 
-### `TPlaceholderElement`
+Each alias is derived from its owning plugin schema. `Element.children` stores
+the caption's direct inline content. Use
+`[{ text: '' }]` when the caption is absent.
+
+### `UploadElement`
 
 ```tsx
-export interface TPlaceholderElement extends TElement {
-  mediaType: string;
-}
+import type { UploadElement } from 'platejs/upload';
 ```
 
-### `EmbedUrlData`
+`UploadElement` is derived from `UploadPlugin` and requires a
+strict `kind`: `'audio' | 'file' | 'image' | 'video'`.
+
+### `ParsedMediaEmbed` and `MediaEmbedProvider`
 
 ```tsx
-export interface EmbedUrlData {
-  url?: string;
-  provider?: string;
-  id?: string;
-  component?: React.FC<EmbedUrlData>;
-}
+export type MediaEmbedProvider =
+  | 'coub'
+  | 'dailymotion'
+  | 'twitter'
+  | 'vimeo'
+  | 'youku'
+  | 'youtube';
+
+export type ParsedMediaEmbed =
+  | {
+      id: string;
+      kind: 'tweet';
+      provider: 'twitter';
+      sourceUrl?: string;
+      url: string;
+    }
+  | {
+      id: string;
+      kind: 'video';
+      provider: Exclude<MediaEmbedProvider, 'twitter'>;
+      sourceUrl?: string;
+      url: string;
+    };
 ```
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/media @plate/media-audio @plate/media-embed @plate/media-file @plate/media-image @plate/media-preview-dialog @plate/media-toolbar @plate/media-video
+```
+
+<ComponentProps name="media" />
+
+<ComponentProps name="media-audio" />
+
+<ComponentProps name="media-embed" />
+
+<ComponentProps name="media-file" />
+
+<ComponentProps name="media-image" />
+
+<ComponentProps name="media-preview-dialog" />
+
+<ComponentProps name="media-toolbar" />
+
+<ComponentProps name="media-video" />
+## Pro and Business
+
+Plate Pro includes Cloudflare R2 media uploads in the `Plate Space` and `Paper` flagship templates, the [`@plate-pro/doc-voice`](/docs/pro/slices/doc-voice) Worker for audience-isolated document audio overviews and WebVTT sync, and the `plate-deploy-cloudflare` skill. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf), [`@plate-business/security-kernel`](/docs/business/security-kernel) (including SSRF-hardened media guards and raster image redaction), and [`plate verify --suite auto`](/docs/business/verify). See [Pricing](/pricing).

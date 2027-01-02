@@ -1,0 +1,229 @@
+---
+title: "Editor API"
+description: "Use the core editor runtime for reads, transactions, roots, state, schema, and plugin APIs."
+---
+
+Plate editors expose pure read helpers, atomic `editor.update(...)` transactions, commit subscriptions, and plugin stores. Import `createEditor` from `platejs` for headless work or from `platejs/react` for React editors.
+
+The [Editor reference](/docs/api/core/plate-editor) covers React hooks and editor configuration. This page covers core document operations shared by headless and mounted editors.
+
+## Creating an editor
+
+#### `createEditor(options?) => Editor`
+
+Create an editor with plugins and optional initial document content.
+
+```ts
+import { createEditor, ParagraphPlugin } from "platejs";
+
+const editor = createEditor({
+  initialValue: [{ type: "paragraph", children: [{ text: "Body" }] }],
+  plugins: [ParagraphPlugin],
+});
+```
+
+## Reading state
+
+Pass `editor`, `editor.state`, or a transaction `tx` to pure read functions from `platejs`:
+
+```typescript
+import {
+  type Editor,
+  blockOf,
+  blocksIn,
+  ends,
+  firstBlock,
+  isCollapsed,
+  marksAt,
+  rangeOf,
+  selectionOf,
+  textOf,
+  valueOf,
+} from "platejs";
+
+export function inspectEditor(editor: Editor) {
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+  const block = blockOf(editor);
+  const first = firstBlock(editor);
+  const collapsed = range ? isCollapsed(range) : false;
+  const marks = range ? marksAt(editor.state, range.focus) : {};
+  const text = block ? textOf(editor, block.key) : "";
+  const blocks = blocksIn(editor);
+  const json = valueOf(editor);
+
+  return {
+    block,
+    blocks,
+    collapsed,
+    edges: range ? ends(range) : null,
+    first,
+    json,
+    marks,
+    selection,
+    text,
+  };
+}
+```
+
+### Core read helpers
+
+| Helper | Description |
+| --- | --- |
+| `valueOf(reader)` | Serialize the document (`DocumentJSON`). |
+| `selectionOf(reader)` | Read the active `Selection \| null`. |
+| `rangeOf(selection)` | Extract the primary text `Span \| null`. |
+| `blockOf(reader, at?)` | Resolve the text block at the selection focus, a `Point`, or a `NodeKey`. |
+| `firstBlock(reader, root?)` | Read the first text block in the document or a named root, stopping at the first match or returning `null`. |
+| `lastBlock(reader, root?)` | Read the last text block in the document or a named root, stopping at the last match or returning `null`. |
+| `blocksIn(reader, range?)` | List text blocks covered by `range` or the current selection. Pass `span(0, editor.doc.size(root), root)` for a full root. |
+| `visitBlocks(reader, range, fn)` | Visit text blocks in an explicit `Span` without allocating a list; return `false` to stop early. |
+| `elementOf(reader, key)` | Resolve a `Block` by `NodeKey`. |
+| `nodeOf(reader, key)` | Read the `NodeJSON` for a `NodeKey`, or `null`. |
+| `byId(reader, id, root?)` | Find the `NodeKey` of an element with matching `id`. |
+| `chainAt(reader, at)` | List ancestor blocks enclosing `Point`, outermost first. |
+| `textOf(reader, target?)` | Extract plain text of a `NodeKey`, `Span`, or current block. |
+| `marksAt(state, at)` | Read active text marks at a `Point`. |
+| `hasMark(reader, name)` | Check whether mark `name` covers the active selection. |
+| `isInline(state, node)` | Check whether `node` is text or an inline element in `state.schema`. |
+| `isTextblock(state, type)` | Check whether `type` is a text block in `state.schema`. |
+
+## Locating nodes
+
+`editor.doc` maps between flat integer positions, tree paths, and stable `NodeKey` handles:
+
+```typescript
+import { type Editor, byId, elementOf, span } from "platejs";
+
+export function locateHeading(editor: Editor, id: string) {
+  const key = byId(editor, id);
+  if (!key) return null;
+
+  const block = elementOf(editor, key);
+  const startPoint = editor.doc.point([0, 0], 0);
+  const entries = [...editor.doc.nodes(span(0, editor.doc.size()))];
+
+  return { block, entries, startPoint };
+}
+```
+
+## Updating state
+
+#### `editor.update(fn, meta?) => Receipt`
+
+Run one atomic transaction. Inside `fn(tx)`, read draft state through `tx` and mutate through direct verbs or `tx.run(Command, input)`.
+
+```typescript
+import {
+  InsertBreak,
+  InsertText,
+  insertBlocks,
+  setBlock,
+  toggleMark,
+} from "platejs";
+
+editor.update((tx) => {
+  setBlock(tx, { level: 2, type: "heading" });
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+  toggleMark(tx, "bold");
+});
+```
+
+Pass `UpdateMeta` to tag commits or control undo batching:
+
+```typescript
+import { insertText } from "platejs";
+
+editor.update(
+  (tx) => {
+    insertText(tx, "Imported");
+  },
+  { group: "import", save: false, tags: ["paste"] }
+);
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `tags` | `readonly string[]` | Semantic tags attached to the commit receipt. |
+| `group` | `string` | Consecutive commits sharing a group merge into one undo step. |
+| `save` | `boolean` | Pass `false` to exclude the commit from undo history. |
+| `merge` | `boolean` | Pass `true` to join the previous undo step, `false` to force a new batch. |
+
+Check whether a commit changed the document (not just selection or stored marks) with `hasEdits(receipt)`:
+
+```typescript
+import { hasEdits, insertText } from "platejs";
+
+const receipt = editor.update((tx) => {
+  insertText(tx, "Saved");
+});
+
+if (receipt && hasEdits(receipt)) {
+  // Persist document
+}
+```
+
+## Subscriptions and history
+
+Subscribe to committed updates with `editor.subscribe(listener)`:
+
+```typescript
+import { hasEdits, valueOf } from "platejs";
+
+declare function saveDraft(doc: ReturnType<typeof valueOf>): void;
+
+const unsubscribe = editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  saveDraft(valueOf(editor));
+});
+```
+
+Access undo/redo state through `historyOf(editor)`:
+
+```typescript
+import { historyOf } from "platejs";
+
+const history = historyOf(editor);
+if (history?.canUndo) history.undo();
+if (history?.canRedo) history.redo();
+```
+
+## Roots and records
+
+Read and update secondary roots or rootless records inside transactions:
+
+```typescript
+import {
+  hasRoot,
+  recordDelete,
+  recordGet,
+  recordSet,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+} from "platejs";
+
+editor.update((tx) => {
+  if (!hasRoot(tx, "header")) {
+    rootsCreate(tx, "header", [
+      { type: "paragraph", children: [{ text: "Header" }] },
+    ]);
+  }
+  rootsReplace(tx, "header", [
+    { type: "paragraph", children: [{ text: "Updated header" }] },
+  ]);
+  recordSet(tx, "meta", "doc", { status: "draft" });
+});
+
+const meta = recordGet(editor, "meta", "doc");
+
+editor.update((tx) => {
+  recordDelete(tx, "meta", "doc");
+  rootsDelete(tx, "header");
+});
+```
+
+## Schema behavior
+
+Read plugin state with `getPluginStore(editor, plugin)` and check plugin presence with `hasPlugin(editor, plugin)`. Read compiled node and mark definitions from `editor.state.schema`, and check element roles with `isInline(editor.state, node)`, `isTextblock(editor.state, type)`, `isTextOnly(editor.state, type)`, and `allowsMark(editor.state, type, name)`.

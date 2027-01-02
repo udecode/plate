@@ -1,0 +1,41 @@
+---
+title: Vault & GitSync
+description: Self-host a 16-tool multi-vault MCP server and ACP bridge, diff-minimal Git/MDX sync for GitHub and GitLab, a multi-doc branch review inbox, and zero-knowledge E2EE vault backups.
+---
+
+<ProSliceInfo name="vault-git" />
+
+Builds on the MIT [`platejs/labs/workspace`](/docs/workspace) and [`platejs/labs/e2ee-vault`](/docs/local-sync) packages.
+
+## What it includes
+
+- **Multi-vault MCP, ACP & memory router:** 16-tool MCP server, ACP client bridge, `CloudSafe`-aware FTS5/BM25 cross-vault memory search, hardened Node and browser OPFS filesystem adapters, automatic Git snapshots, and a D1 Worker.
+- **Git/MDX bidirectional sync:** Source-span `.md` and `.mdx` diff-minimal patcher, GitHub App and GitLab provider adapters, raw-body webhook verification, 3-way conflict detection, and Worker/D1 sync handler.
+- **Branch review inbox & MCP hooks:** D1-persisted multi-document branch review inbox, cross-document comment triage, an MCP coding-agent review loop, and hook snippets for coding agents.
+- **Sovereign E2EE vault backup & CLI:** Zero-knowledge Cloudflare D1/R2 backup Worker for encrypted `.platevault.enc` archives, blinded SAS/QR device pairing mailboxes, M-of-N trustee recovery escrow slots, and an offline recovery CLI built on `platejs/labs/e2ee-vault` and Node built-ins.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/vault-git
+npx @platejs/cli sync @plate-pro/vault-git
+```
+
+Deploy on Cloudflare Workers with `deploy-vault-git-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/vault-git/README.md` with the installed file map, Worker route prefixes (Vault MCP, GitSync, Branch Review, and E2EE Vault), dependencies, and the `deploy-vault-git-worker.mjs --check` command.
+
+## Pairing Business pack
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): `e2ee-blobs` envelope and chunk opacity verification, monotonic key-epoch anti-rollback, tenant blob ACLs, upload quarantine, and WORM-safe GC holds.
+
+## Related
+
+- [Workspace](/docs/workspace)
+- [Local Sync](/docs/local-sync)
+- [Markdown](/docs/markdown)
+- [Diff & Merge](/docs/diff)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

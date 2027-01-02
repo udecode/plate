@@ -1,23 +1,24 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const mentionValue: any = (
+export const mentionValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Mention</hh2>
+    <hheading level={2}>Mention</hheading>
     <hp>
       Mention and reference other users or entities within your text using
       @-mentions.
     </hp>
     <hp>
       Try mentioning{' '}
-      <hmention key="mention_id_1" value="BB-8">
+      <hmention label="BB-8" ref="mention_id_1">
         <htext />
       </hmention>{' '}
       or{' '}
-      <hmention key="mention_id_2" value="Boba Fett">
+      <hmention label="Boba Fett" ref="mention_id_2">
         <htext />
       </hmention>
       .

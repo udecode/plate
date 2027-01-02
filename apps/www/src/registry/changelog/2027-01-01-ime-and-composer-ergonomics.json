@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-ime-and-composer-ergonomics",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-ime-and-composer-ergonomics.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix IME Escape, wrapped mention caret, iPad Shift+Enter, and inline-code paste in composers",
+  "targets": [
+    {
+      "name": "comment",
+      "files": [
+        "apps/www/src/registry/components/editor/comment-composer.tsx",
+        "apps/www/src/registry/components/editor/comment.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "comment-thread",
+      "files": ["apps/www/src/registry/components/editor/comment-thread.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "citation",
+      "files": [
+        "apps/www/src/registry/components/editor/citation-plugin.ts",
+        "apps/www/src/registry/components/editor/citation-shell.tsx",
+        "apps/www/src/registry/components/editor/citation.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-sheet.tsx",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": [
+        "apps/www/src/registry/components/editor/mention-sources.tsx",
+        "apps/www/src/registry/components/editor/mention.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite-dom.ts",
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-composer-attachments.ts",
+        "apps/www/src/registry/components/editor/prompt-composer-state.ts",
+        "apps/www/src/registry/components/editor/prompt-editor-chips.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-source-menus.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor-types.ts",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx",
+        "apps/www/src/registry/components/editor/prompt-token-chip.tsx",
+        "apps/www/src/registry/components/editor/use-prompt-async-search.ts",
+        "apps/www/src/registry/components/editor/use-prompt-composer.ts",
+        "apps/www/src/registry/components/editor/use-prompt-editor-controller.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-comment-fix-ime-escape-wrapped-b8b40108",
+      "kind": "fix",
+      "summary": "Fix IME Escape, wrapped mention caret, iPad Shift+Enter, inline-code paste, and mobile discussion badge alignment",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "comment",
+        "comment-thread",
+        "citation",
+        "discussion",
+        "mention",
+        "prompt-editor"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-ime-and-composer-ergonomics",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

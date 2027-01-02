@@ -3,261 +3,476 @@ title: Plugin Shortcuts
 description: Configure keyboard shortcuts on Plate plugins.
 ---
 
-Plugin shortcuts map key combinations to plugin methods or explicit handlers. Plate resolves shortcuts during plugin setup, stores them on `editor.meta.shortcuts`, and renders them through `EditorHotkeysEffect` inside the editable. This guide covers linked methods, custom handlers, overrides, priorities, and default shortcut ownership.
+Plugin shortcuts map key combinations to handlers contributed through `keymap(...)` in `definePlugin({ build })`. This guide covers binding shortcuts, overrides, priorities, read-only opt-in, and UI shortcut labels.
 
-## How Shortcuts Resolve
+## Document edit shortcuts
 
-Each plugin owns a `shortcuts` object. At resolution time Plate namespaces every shortcut as `${plugin.key}.${shortcutName}`.
-
-When a shortcut has no `handler`, Plate looks for a matching plugin-specific method in this order:
-
-1. `editor.tf[plugin.key][shortcutName]`
-2. `editor.api[plugin.key][shortcutName]`
-
-If neither method exists and no `handler` is provided, the shortcut is ignored by `EditorHotkeysEffect`.
-
-| Field | Meaning |
-| --- | --- |
-| `keys` | Key combination passed to `useHotkeys`. Use a string like `'mod+b'` or arrays like `[[Key.Mod, 'b']]`. |
-| `handler` | Explicit callback receiving `{ editor, event, eventDetails }`. |
-| `priority` | Shortcut priority. Defaults to the parent plugin priority. |
-| `preventDefault` | Passed through to `useHotkeys`. When omitted, Plate calls `event.preventDefault()` and `event.stopPropagation()` after handled shortcuts. |
-| `null` | Removes that named shortcut from the plugin. |
-
-## Linked Transform Shortcuts
-
-Use a linked transform when the shortcut name and plugin transform name are the same.
+Declare shortcuts with `keymap` inside `build()` and run document edits in the handler:
 
 ```tsx title="plugins/signature-plugin.tsx" showLineNumbers
-import { Key, createPlatePlugin } from 'platejs/react';
+import { definePlugin, keymap, insertText } from 'platejs';
 
-export const SignaturePlugin = createPlatePlugin({
+export const SignaturePlugin = definePlugin({
   key: 'signature',
-})
-  .extendTransforms(({ editor }) => ({
-    insertSignature: () => {
-      editor.tf.insertText(' - Plate');
-    },
-  }))
-  .extend({
-    shortcuts: {
+  build: () => [
+    keymap('signature', {
       insertSignature: {
-        keys: [[Key.Mod, Key.Shift, 's']],
+        handler: ({ editor }) => {
+          editor.update((tx) => {
+            insertText(tx, ' - Signed');
+          });
+          return true;
+        },
+        keys: 'mod+shift+s',
       },
-    },
-  });
-```
-
-Pressing `Mod+Shift+S` calls `editor.tf.signature.insertSignature()`.
-
-## Linked API Shortcuts
-
-If there is no matching transform, Plate falls back to the plugin-specific API method.
-
-```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
-import { Key, createPlatePlugin } from 'platejs/react';
-
-export const InspectPlugin = createPlatePlugin({
-  key: 'inspect',
-})
-  .extendApi(({ editor }) => ({
-    logText: () => {
-      editor.api.debug.info('Editor text', editor.api.string([]));
-    },
-  }))
-  .extend({
-    shortcuts: {
-      logText: {
-        keys: [[Key.Mod, Key.Alt, 'l']],
-      },
-    },
-  });
-```
-
-Pressing `Mod+Alt+L` calls `editor.api.inspect.logText()`.
-
-<Callout type="info" title="Transforms win">
-  If a transform and an API method share the same shortcut name, Plate uses the
-  transform. Pick distinct names when you need both actions.
-</Callout>
-
-## Custom Handlers
-
-Use a `handler` when the shortcut needs the keyboard event, custom branching, or work that should not live as a plugin API/transform method.
-
-```tsx title="plugins/draft-plugin.tsx" showLineNumbers
-import { Key, createPlatePlugin } from 'platejs/react';
-
-export const DraftPlugin = createPlatePlugin({
-  key: 'draft',
-}).extend({
-  shortcuts: {
-    saveDraft: {
-      keys: [[Key.Mod, 's']],
-      handler: ({ editor }) => {
-        const text = editor.api.string([]);
-
-        if (text.trim().length === 0) return false;
-
-        editor.api.debug.info('Draft text', text);
-
-        return true;
-      },
-    },
-  },
+    }),
+  ],
 });
 ```
 
-Returning `false` means "not handled"; Plate will not call `preventDefault()` for that key press. Returning `true` or `undefined` means handled when `preventDefault` is omitted.
+Pressing `Mod+Shift+S` runs `insertSignature`, which edits the document through `editor.update(...)`.
 
-## Prevent Default
+## How shortcuts resolve
 
-Plate has two layers of default-prevention behavior:
+Plate compiles one immutable, ordered table during plugin setup and installs one dispatcher per editable root. Contribute key bindings from `build()` with `keymap(pluginKey, shortcuts)`. At resolution time Plate namespaces every shortcut as `${pluginKey}.${shortcutName}`.
 
-| Configuration | Behavior |
+| Field | Meaning |
 | --- | --- |
-| `preventDefault` omitted and handler returns anything except `false` | Plate calls `event.preventDefault()` and `event.stopPropagation()`. |
-| Handler returns `false` | Plate leaves the event alone. |
-| `preventDefault` is set | Plate passes the option to `useHotkeys` and skips its own `preventDefault()` call. |
+| `keys` | Key combination compiled by Plate's realm-aware matcher. Use a string like `'mod+b'`, or an array like `['mod+b', 'ctrl+b']` for several combinations. Set `null` to clear a named binding's keys. |
+| `handler` | Callback receiving `{ editor, event, options, state, store, viewStore }`. |
+| `priority` | Shortcut-local priority. Defaults to `0`. |
+| `readOnly` | Optional boolean allowing a shortcut to run in read-only, block-read-only, and authored preview views. Defaults to `false`. |
+| `null` | Removes that named shortcut from the plugin. |
 
-Use the default omission for normal editor commands. Set `preventDefault` only when you intentionally want `useHotkeys` to own that behavior.
+Plate runs no shortcut for a key event that reports `isComposing` or carries keyCode `229`, the code WebKit sends for the Enter that confirms an IME composition. Plugin `on.keyDown` handlers still receive the event.
 
-## Configure Existing Shortcuts
+A single digit bound with `mod` matches that digit's key on a US layout,
+whatever character Shift or the layout gives it. So `mod+shift+0` fires on
+Windows, where Shift makes the key report `)`, and `mod+1` fires on a French
+keyboard, where the key reports `&`. On Windows and Linux, where `mod` is
+Control, a binding that adds `alt` matches only when the key types the digit.
+Windows reads Control with Alt as AltGr, which types characters on many
+layouts. On Apple platforms, `Cmd+Option+<letter>` and `Ctrl+Option+<letter>`
+fall back to the physical key code when Option produces a diacritic or symbol;
+plain `Cmd+<letter>` and bare `Option+<letter>` never fall back, so AZERTY and
+QWERTZ layouts stay collision-free. To bind a key by its physical position
+whatever it types, write its code, such as `mod+alt+digit1` or `mod+alt+keyc`.
+
+## Read-only helper shortcuts
+
+Call standalone read or inspection helpers directly inside a `keymap` handler, and set `readOnly: true` when the shortcut should run in read-only views.
+
+```tsx title="plugins/inspect-plugin.tsx" showLineNumbers
+import {
+  type Editor,
+  definePlugin,
+  keymap,
+  span,
+  textOf,
+} from 'platejs';
+
+export const logEditorText = (editor: Editor) => {
+  console.info('Editor text:', textOf(editor, span(0, editor.doc.size())));
+};
+
+export const InspectPlugin = definePlugin({
+  key: 'inspect',
+  build: () => [
+    keymap('inspect', {
+      logText: {
+        handler: ({ editor }) => {
+          logEditorText(editor);
+        },
+        keys: 'mod+alt+l',
+        readOnly: true,
+      },
+    }),
+  ],
+});
+```
+
+Pressing `Mod+Alt+L` calls `logEditorText(editor)`.
+
+<Callout type="info" title="Reuse standalone helpers">
+  Export standalone functions (such as `logEditorText(editor)`) and call them
+  directly from `keymap` handlers and toolbar buttons.
+</Callout>
+
+## Custom handlers
+
+Return `false` from a handler when the shortcut does not apply to the current selection or editor state, so Plate tries the next matching binding or lets the browser handle the key.
+
+```tsx title="plugins/draft-plugin.tsx" showLineNumbers
+import { definePlugin, keymap, span, textOf } from 'platejs';
+
+export const DraftPlugin = definePlugin({
+  key: 'draft',
+  build: () => [
+    keymap('draft', {
+      saveDraft: {
+        handler: ({ editor }) => {
+          const text = textOf(editor, span(0, editor.doc.size()));
+
+          if (text.trim().length === 0) return false;
+
+          console.info('Draft text:', text);
+
+          return true;
+        },
+        keys: 'mod+s',
+      },
+    }),
+  ],
+});
+```
+
+| Handler returns | Behavior |
+| --- | --- |
+| `false` | Not handled. Plate leaves the event alone and tries the next matching shortcut. |
+| Anything else | Handled. Plate calls `event.preventDefault()` and `event.stopPropagation()`, so the key reaches no other key handler. |
+
+Plate runs shortcuts on keydown. In a plugin `keyFacet` `keyDown` handler, calling
+`event.preventDefault()` stops built-in editor keyboard actions even when the
+handler returns `undefined`; explicitly return `false` when later handlers and
+built-in keyboard actions should still run after `event.preventDefault()`.
+
+## Let the browser handle a key
+
+A handled shortcut always prevents the browser's own action, and the first
+matching shortcut whose handler does not return `false` takes the key. Every
+plugin that binds the key must let it through. To keep the browser's action on every key press, disable that shortcut with
+`null` via `keymap(Plugin.key, { tab: null })`. To keep it only in some
+places, override the shortcut handler and return `false` when the browser
+should handle the key:
+
+```tsx title="plugins/indent-plugin.tsx" showLineNumbers
+import {
+  IndentPlugin,
+  blockOf,
+  definePlugin,
+  indentIncrease,
+  keymap,
+} from 'platejs';
+
+export const AppIndentPlugin = definePlugin({
+  key: 'appIndent',
+  requires: [IndentPlugin],
+  build: () => [
+    keymap(IndentPlugin.key, {
+      tab: {
+        keys: 'tab',
+        handler: ({ editor }) => {
+          const block = blockOf(editor);
+
+          if (block?.at === 0) return false;
+
+          return indentIncrease(editor);
+        },
+      },
+    }),
+  ],
+});
+```
+
+With `IndentPlugin` as the only Tab owner, Tab in the first block is left to
+the browser, and Tab in any other block indents it. Other plugins bind Tab too,
+such as `ListPlugin`, `TablePlugin`, and `CodeBlockPlugin`, so wrap their Tab
+shortcuts the same way when they are installed.
+
+## Read-only and viewer shortcuts
+
+Plugin shortcuts do not run in read-only, block-read-only, or authored preview views by default. Set `readOnly: true` on a shortcut for viewer-safe actions such as commenting or copying a link.
+
+```tsx title="plugins/viewer-comment-plugin.tsx" showLineNumbers
+import { definePlugin, keymap } from 'platejs';
+import { CommentsPlugin } from 'platejs/comments';
+
+export const ViewerCommentsPlugin = definePlugin({
+  key: 'viewerComments',
+  requires: [CommentsPlugin],
+  build: () => [
+    keymap(CommentsPlugin.key, {
+      comment: {
+        keys: 'mod+shift+m',
+        readOnly: true,
+      },
+    }),
+  ],
+});
+```
+
+- Remapping `keys` or `priority` with `keymap(Plugin.key, ...)` preserves `readOnly: true`; replacing `handler` resets `readOnly` unless you set `readOnly: true` again.
+- Disabled editors (`<PlateView disabled />`) block all shortcuts and keydown handlers, including `readOnly: true`.
+- Non-disabled read-only editors dispatch viewer shortcuts both when the editor root is focused and when the browser selection sits inside the read-only editor while focus is outside interactive controls.
+
+## Configure existing shortcuts
 
 Configure a named shortcut to change its keys.
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { BoldPlugin } from '@platejs/basic-nodes/react';
-import { Key } from 'platejs/react';
+import { BoldPlugin, definePlugin, keymap } from 'platejs';
 
-export const AppBoldPlugin = BoldPlugin.configure({
-  shortcuts: {
-    toggle: {
-      keys: [[Key.Mod, Key.Shift, 'b']],
-    },
-  },
+export const AppBoldPlugin = definePlugin({
+  key: 'appBold',
+  requires: [BoldPlugin],
+  build: () => [
+    keymap(BoldPlugin.key, {
+      toggle: {
+        keys: 'mod+shift+b',
+      },
+    }),
+  ],
 });
 ```
+
+A configured shortcut keeps each field you leave out.
 
 Set a shortcut to `null` to remove it.
 
 ```tsx title="plugins/basic-marks.tsx" showLineNumbers
-import { ItalicPlugin } from '@platejs/basic-nodes/react';
+import { ItalicPlugin, definePlugin, keymap } from 'platejs';
 
-export const AppItalicPlugin = ItalicPlugin.configure({
-  shortcuts: {
-    toggle: null,
-  },
+export const AppItalicPlugin = definePlugin({
+  key: 'appItalic',
+  requires: [ItalicPlugin],
+  build: () => [
+    keymap(ItalicPlugin.key, {
+      toggle: null,
+    }),
+  ],
 });
 ```
 
-The `null` value removes `italic.toggle` from `editor.meta.shortcuts`.
+The `null` value removes `italic.toggle` from the compiled shortcut set.
 
-## Multiple Shortcuts
+## Show a shortcut in UI
+
+Read a plugin's keys from `pluginShortcuts(editor, plugin)` instead of writing
+them again, so a rebound shortcut changes its label and a removed one shows
+none.
+
+In copied Plate UI components, pass the resolved keys to `useShortcutProps` from
+`@/hooks/use-shortcut-props`. It computes `aria-keyshortcuts`,
+formats Apple modifier glyphs (`⇧⌘X`) or `Ctrl+...` labels, and appends the
+shortcut to the tooltip after mount:
+
+```tsx title="components/clear-formatting-button.tsx" showLineNumbers
+'use client';
+
+import { hasPlugin, pluginShortcuts } from 'platejs';
+import {
+  FormattingPlugin,
+  formattingClear,
+} from 'platejs';
+import {
+  useEditor,
+  useEditorReadOnly,
+} from 'platejs/react';
+
+import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
+import { ToolbarButton } from '@/components/editor/toolbar';
+
+export function ClearFormattingButton() {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const disabled = readOnly || !hasPlugin(editor, FormattingPlugin);
+  const tooltipProps = { tooltip: 'Clear formatting' };
+  const clearKeys = disabled
+    ? undefined
+    : pluginShortcuts(editor, FormattingPlugin).find((s) => s.name === 'clear')
+        ?.keys;
+  const shortcutProps = useShortcutProps(tooltipProps, clearKeys);
+
+  return (
+    <ToolbarButton
+      {...tooltipProps}
+      {...shortcutProps}
+      disabled={disabled}
+      onClick={() => formattingClear(editor)}
+    >
+      Clear
+    </ToolbarButton>
+  );
+}
+```
+
+For headless buttons or custom event handlers, import `ariaKeyShortcuts`,
+`usesAppleDOMHotkeys`, and `isHotkey` from `platejs/dom`. `ariaKeyShortcuts`
+turns the keys into an ARIA `aria-keyshortcuts` value such as
+`Control+Shift+X`. `isHotkey(spec, event)` checks a keyboard event with the
+same realm-aware, AltGr-safe matcher that plugin shortcuts use:
+
+```tsx title="components/bold-button.tsx" showLineNumbers
+'use client';
+
+import { hasPlugin, pluginShortcuts } from 'platejs';
+import { ariaKeyShortcuts, isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
+import { BoldPlugin, boldToggle } from 'platejs';
+import { useEditor } from 'platejs/react';
+import * as React from 'react';
+
+export function BoldButton() {
+  const editor = useEditor();
+  const keys = hasPlugin(editor, BoldPlugin)
+    ? pluginShortcuts(editor, BoldPlugin).find((s) => s.name === 'toggle')?.keys
+    : undefined;
+  const [platform, setPlatform] = React.useState<'apple' | 'standard'>();
+
+  React.useEffect(() => {
+    setPlatform(usesAppleDOMHotkeys(window) ? 'apple' : 'standard');
+  }, []);
+
+  const shortcuts =
+    keys && platform ? ariaKeyShortcuts(keys, { platform }) : undefined;
+
+  return (
+    <button
+      type="button"
+      aria-keyshortcuts={shortcuts}
+      disabled={!hasPlugin(editor, BoldPlugin)}
+      title={shortcuts ? `Bold (${shortcuts})` : 'Bold'}
+      onClick={() => boldToggle(editor)}
+      onKeyDown={(event) => {
+        if (keys && isHotkey(keys, event)) {
+          event.preventDefault();
+          boldToggle(editor);
+        }
+      }}
+    >
+      B
+    </button>
+  );
+}
+```
+
+Gate UI shortcut reads on `hasPlugin(editor, plugin)` so uninstalled plugins
+show disabled controls and no shortcut hint (`pluginShortcuts` returns `{}` for
+an uninstalled plugin). The server has no platform, so the label waits for the
+first render in the browser. [`MarkToolbarButton`](/docs/components/mark-toolbar-button)
+uses `useShortcutProps` for every mark button and shows the keys as `⇧⌘X` on Apple devices.
+
+## Multiple shortcuts
 
 A plugin can declare multiple shortcut names. Keep each name aligned with the method it should call.
 
 ```tsx title="plugins/review-plugin.tsx" showLineNumbers
-import { Key, createPlatePlugin } from 'platejs/react';
+import { definePlugin, keymap } from 'platejs';
 
-export const ReviewPlugin = createPlatePlugin({
+export const ReviewPlugin = definePlugin({
   key: 'review',
-})
-  .extendTransforms(({ editor }) => ({
-    accept: () => editor.tf.insertText('Accepted'),
-    reject: () => editor.tf.insertText('Rejected'),
-  }))
-  .extend({
-    shortcuts: {
+  build: () => [
+    keymap('review', {
       accept: {
-        keys: [[Key.Mod, Key.Alt, 'a']],
+        handler: () => true,
+        keys: 'mod+alt+a',
       },
       reject: {
-        keys: [[Key.Mod, Key.Alt, 'r']],
+        handler: () => true,
+        keys: 'mod+alt+r',
       },
-    },
-  });
+    }),
+  ],
+});
 ```
 
-This creates `review.accept` and `review.reject` in `editor.meta.shortcuts`.
+This creates the compiled shortcut IDs `review.accept` and `review.reject`.
 
 ## Priority
 
-Shortcut priority defaults to the parent plugin priority. Set `priority` on a shortcut when two handlers use the same key combination and one should win.
+Shortcut priority defaults to `0`. Set it on a shortcut when two handlers use
+the same key combination and one should win.
 
 ```tsx title="plugins/priority-plugin.tsx" showLineNumbers
-import { createPlatePlugin } from 'platejs/react';
+import { definePlugin, keymap } from 'platejs';
 
-export const PriorityPlugin = createPlatePlugin({
-  key: 'priority',
-  priority: 20,
-}).extend({
-  shortcuts: {
-    openCommandMenu: {
-      keys: 'mod+k',
-      priority: 200,
-      handler: ({ editor }) => {
-        editor.api.debug.info('Open command menu');
+export const PriorityPlugin = definePlugin({
+  key: 'commandMenu',
+  build: () => [
+    keymap('commandMenu', {
+      openCommandMenu: {
+        handler: () => {
+          console.info('Open command menu');
 
-        return true;
+          return true;
+        },
+        keys: 'mod+k',
+        priority: 200,
       },
-    },
-  },
+    }),
+  ],
 });
 ```
 
-Plate stores the resolved priority with the shortcut and passes it to `useHotkeys`.
+Plate orders the compiled table by shortcut priority, plugin application order, then
+declaration order. Bindings that match the typed character (`event.key`) or an
+explicit code run before digit-position or Apple Option fallbacks, so on a
+French keyboard `mod+-` wins over `mod+6` when Control with the 6 key reports `-`.
 
-## Editor-Level Shortcuts
+## Editor-level shortcuts
 
-`createPlateEditor({ shortcuts })` attaches shortcuts to the root plugin. Use it for editor-wide commands that do not belong to one feature plugin.
+An editor-wide command that belongs to no feature plugin goes in a small app plugin.
 
 ```tsx title="editor.ts" showLineNumbers
-import { createPlateEditor } from 'platejs/react';
+import { createEditor, definePlugin, keymap, span, textOf } from 'platejs';
 
-export const editor = createPlateEditor({
-  shortcuts: {
-    reportWordCount: {
-      keys: 'mod+shift+w',
-      handler: ({ editor }) => {
-        const words = editor.api.string([]).trim().split(/\s+/).filter(Boolean);
+const WordCountPlugin = definePlugin({
+  key: 'wordCount',
+  build: () => [
+    keymap('wordCount', {
+      reportWordCount: {
+        handler: ({ editor }) => {
+          const words = textOf(editor, span(0, editor.doc.size()))
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
 
-        editor.api.debug.info('Word count', words.length);
+          console.info('Word count:', words.length);
 
-        return true;
+          return true;
+        },
+        keys: 'mod+shift+c',
       },
-    },
-  },
+    }),
+  ],
 });
+
+export const editor = createEditor({ plugins: [WordCountPlugin] });
 ```
 
-Internally this becomes a root shortcut, so plugin-owned shortcuts are still the better fit for feature-owned behavior.
+This creates the compiled shortcut ID `wordCount.reportWordCount`.
 
-## Default Shortcuts
+## Default shortcuts
 
-| Plugin | Shortcut name | Keys |
-| --- | --- | --- |
-| `BoldPlugin` | `toggle` | `Mod+B` |
-| `ItalicPlugin` | `toggle` | `Mod+I` |
-| `UnderlinePlugin` | `toggle` | `Mod+U` |
-| `ParagraphPlugin` | `toggleParagraph` | `Mod+Alt+0`, `Mod+Shift+0` |
-| `CopilotPlugin` | `accept` | `Tab` |
-| `CopilotPlugin` | `reject` | `Escape` |
+| Plugin | Shortcut name | Keys | Read-only |
+| --- | --- | --- | --- |
+| `BoldPlugin` | `toggle` | `mod+b` | No |
+| `ItalicPlugin` | `toggle` | `mod+i` | No |
+| `UnderlinePlugin` | `toggle` | `mod+u` | No |
+| `FormattingPlugin` | `clear` | `mod+\` | No |
+| `FormatPainterPlugin` | `copy` / `disarm` / `paste` | `mod+alt+keyc`, `escape`, `mod+alt+keyv` | `copy` and `disarm` |
+| `ParagraphPlugin` | `toggle` | `mod+alt+digit0`, `mod+shift+digit0` | No |
+| `NonPrintingPlugin` | `toggle` | `mod+shift+p`, `mod+shift+8` | Yes |
+| `CommentsPlugin` | `comment` | `mod+shift+m` | Yes |
+| `CopilotPlugin` | `accept` | `tab` | No |
+| `CopilotPlugin` | `reject` | `escape` | No |
 
 Other plugins often expose `toggle`, `insert`, or feature-specific transforms without default keys. Add shortcuts in your app when those commands should be keyboard-accessible.
 
+## Pro and Business
+
+For teams enforcing viewer-only and suggestion-only boundaries in CI, Plate Business ships [`plate verify`](/docs/business/verify) (`plate verify --suite editor`), which probes installed plugin APIs, transactions, and `readOnly: true` shortcuts against `readOnly`, `proposeOnly`, and `accepted` preview views to catch accidental document mutations. See [Pricing](/pricing).
+
 ## API Reference
 
-```ts title="Shortcut type"
-type Shortcut = HotkeysOptions & {
-  keys?: Keys | null;
-  priority?: number;
-  handler?: (ctx: {
-    editor: PlateEditor;
-    event: KeyboardEvent;
-    eventDetails: HotkeysEvent;
-  }) => boolean | void;
-};
+```ts title="PluginShortcutSpec type"
+
+
+interface KeymapShortcutSpec {
+  readonly handler?: (context: { editor: Editor; event: KeyboardEvent }) => boolean | void;
+  readonly keys?: string | readonly string[] | null;
+  readonly priority?: number;
+  readonly readOnly?: boolean;
+}
 ```
 
-Done. Name shortcuts after plugin-specific transforms or API methods by default, and use handlers only when the keyboard event is part of the behavior.
+Pass either a shortcut spec object, a bare handler function keyed by combo string (for example `{ Tab: ({ editor }) => ... }`), or `null` to remove a binding.

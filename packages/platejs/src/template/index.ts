@@ -1,0 +1,48 @@
+export {
+  DEFAULT_TEMPLATE_LIMITS,
+  type DocumentTemplate,
+  evaluateTemplateCondition,
+  formatTemplateValue,
+  instantiateTemplate,
+  isSafeTemplatePath,
+  isSafeTemplateSegment,
+  isTemplateClauseRule,
+  isTemplateCondition,
+  type ResolvedTemplateLimits,
+  type TemplateClauseRule,
+  type TemplateCondition,
+  type TemplateConditionOp,
+  type TemplateConditionTest,
+  type TemplateDocumentInput,
+  type TemplateLimits,
+  type TemplateMissingPolicy,
+  type TemplateProjectionMode,
+  type TemplateValueKind,
+} from './template-core';
+export {
+  DEFAULT_TEMPLATE_NODE_TYPES,
+  type TemplateBatchMergeResult,
+  type TemplateCompileInput,
+  type TemplateCompileOptions,
+  type TemplateCompileProblem,
+  type TemplateCompileProblemCode,
+  type TemplateCompileResult,
+  type TemplateCompileStats,
+  type TemplateFieldSubmission,
+  type TemplateFieldSummary,
+  type TemplateFieldValue,
+  type TemplateMergeOptions,
+  type TemplateMergePacketResult,
+  type TemplateMergeRow,
+  type TemplateNodeTypes,
+  type TemplateRepeatSummary,
+  type TemplateSchemaSummary,
+} from './fields';
+export { extractTemplateSchema } from './schema';
+export { compileTemplate } from './compile';
+export {
+  exportMergeSummaryCsv,
+  extractBoilerplateSkeleton,
+  runBatchMailMerge,
+  sanitizeTemplateCsvCell,
+} from './mail-merge';

@@ -1,0 +1,267 @@
+'use client';
+
+import { cn } from 'cn';
+import type { EditorAI } from 'platejs/ai';
+import { useAICaret } from 'platejs/ai/react';
+import { useEditor } from 'platejs/react';
+import { useSyncPeers, useSyncStatus } from 'platejs/sync/react';
+import * as React from 'react';
+
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { useUser } from '@/registry/components/editor/user-directory';
+import { observeResize } from '@/registry/lib/resize-observer';
+
+const AI_STATE_LABELS: Readonly<Record<string, string>> = {
+  idle: 'Online',
+  reading: 'Reading',
+  thinking: 'Thinking',
+  writing: 'Writing',
+};
+
+const LABEL_INSET = 4;
+const NOOP_SUBSCRIBE = () => () => {};
+const GET_NULL = () => null;
+
+/**
+ * Renders a live AI caret and activity status pill for an `EditorAI` in a
+ * solo editor without requiring `SyncPlugin`. Automatically suppresses itself
+ * only when the same actor is actively bridged to a connected sync cursor.
+ */
+export function AiCaret({
+  agent,
+  authorId,
+  className,
+  editableRef,
+}: {
+  readonly agent: EditorAI | null | undefined;
+  readonly authorId?: string;
+  readonly className?: string;
+  readonly editableRef: React.RefObject<HTMLElement | null>;
+}) {
+  const editor = useEditor();
+  const activity = agent?.activity ?? null;
+  const presence = React.useSyncExternalStore(
+    activity?.subscribe ?? NOOP_SUBSCRIBE,
+    activity?.get ?? GET_NULL,
+    GET_NULL
+  );
+  const geometry = useAICaret(activity, { editableRef });
+  const actor = authorId ?? 'ai';
+  const user = useUser(authorId);
+  const labelRef = React.useRef<HTMLSpanElement>(null);
+  const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
+  const [editableRect, setEditableRect] = React.useState<Readonly<{
+    left: number;
+    top: number;
+    width: number;
+  }> | null>(null);
+
+  const syncState = useSyncStatus(editor);
+  const syncPeers = useSyncPeers(editor);
+  const syncedCursorActive =
+    Boolean(authorId) &&
+    syncState.connection === 'live' &&
+    syncPeers.some((peer) => peer.user === authorId);
+
+  const name = user?.name?.trim() || authorId || 'AI';
+  const rawLabel =
+    typeof presence?.label === 'string' && presence.label.trim().length > 0
+      ? presence.label.trim()
+      : undefined;
+  const statusLabel =
+    rawLabel ?? (presence ? AI_STATE_LABELS[presence.state] : undefined);
+  const iconState =
+    presence?.state === 'writing'
+      ? 'writing'
+      : presence?.state === 'thinking' || presence?.state === 'reading'
+        ? 'thinking'
+        : 'idle';
+
+  const clipRect =
+    presence?.selection && geometry?.visible?.focusRect
+      ? geometry.clipRect
+      : null;
+
+  React.useLayoutEffect(() => {
+    const label = labelRef.current;
+
+    if (!label) return undefined;
+
+    const measure = () => {
+      const { height, width } = label.getBoundingClientRect();
+
+      setLabelSize((current) =>
+        current.height === height && current.width === width
+          ? current
+          : { height, width }
+      );
+    };
+
+    measure();
+
+    return observeResize(label, measure);
+  }, [name, statusLabel, clipRect?.width]);
+
+  React.useLayoutEffect(() => {
+    const element = editableRef.current;
+
+    if (
+      !element ||
+      !presence ||
+      presence.selection !== null ||
+      syncedCursorActive
+    ) {
+      return undefined;
+    }
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+
+      if (rect.width <= 0 || rect.height <= 0) {
+        setEditableRect(null);
+
+        return;
+      }
+
+      setEditableRect((current) =>
+        current &&
+        current.left === rect.left &&
+        current.top === rect.top &&
+        current.width === rect.width
+          ? current
+          : { left: rect.left, top: rect.top, width: rect.width }
+      );
+    };
+
+    const ownerWindow = element.ownerDocument.defaultView ?? window;
+
+    measure();
+    const stopResize = observeResize(element, measure);
+    ownerWindow.addEventListener('resize', measure);
+    ownerWindow.addEventListener('scroll', measure, {
+      capture: true,
+      passive: true,
+    });
+
+    return () => {
+      stopResize();
+      ownerWindow.removeEventListener('resize', measure);
+      ownerWindow.removeEventListener('scroll', measure, true);
+    };
+  }, [editableRef, presence, syncedCursorActive]);
+
+  if (!presence || syncedCursorActive) return null;
+
+  if (presence.selection === null) {
+    if (!editableRect) return null;
+
+    return (
+      <div
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none fixed flex justify-end p-2',
+          className
+        )}
+        data-ai-caret-overlay=""
+        data-slot="ai-caret-overlay"
+        style={{
+          left: editableRect.left,
+          top: editableRect.top,
+          width: editableRect.width,
+        }}
+      >
+        <span
+          className="inline-flex items-center gap-1 rounded-full border border-editor-primary/30 bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,var(--background))] px-2 py-0.5 text-xs font-medium text-foreground shadow-xs"
+          data-ai-actor={actor}
+          data-ai-caret-pill=""
+          data-ai-state={presence.state}
+          data-slot="ai-caret-pill"
+        >
+          <PlateAiIcon
+            aria-hidden
+            className="size-3 shrink-0"
+            state={iconState}
+          />
+          <span className="truncate">{name}</span>
+          {statusLabel && (
+            <span className="shrink-0" data-ai-caret-status="">
+              · {statusLabel}
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  }
+
+  if (!clipRect || !geometry?.focusRect) return null;
+
+  const { focusRect } = geometry;
+  const caretTop = focusRect.top - clipRect.top;
+  const caretLeft = focusRect.left - clipRect.left;
+  const caretHeight = Math.max(focusRect.height, 16);
+  const labelAbove = caretTop >= labelSize.height;
+  const labelLeft = Math.min(
+    Math.max(caretLeft, LABEL_INSET),
+    Math.max(LABEL_INSET, clipRect.width - labelSize.width - LABEL_INSET)
+  );
+
+  return (
+    <div
+      aria-hidden="true"
+      className={cn('pointer-events-none fixed overflow-hidden', className)}
+      data-ai-caret-overlay=""
+      data-slot="ai-caret-overlay"
+      style={{
+        height: clipRect.height,
+        left: clipRect.left,
+        top: clipRect.top,
+        width: clipRect.width,
+      }}
+    >
+      <span
+        className="absolute w-0.5 bg-editor-primary"
+        data-ai-actor={actor}
+        data-ai-caret=""
+        data-ai-state={presence.state}
+        data-slot="ai-caret"
+        style={{
+          height: caretHeight,
+          left: caretLeft,
+          top: caretTop,
+        }}
+      />
+      <span
+        ref={labelRef}
+        className={cn(
+          'absolute inline-flex items-center gap-1 truncate border border-editor-primary/30 bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,var(--background))] px-1.5 py-0.5 text-xs font-medium text-foreground',
+          labelAbove
+            ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
+            : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
+        )}
+        data-ai-actor={actor}
+        data-ai-caret-label=""
+        data-ai-state={presence.state}
+        data-slot="ai-caret-label"
+        style={{
+          left: labelLeft,
+          maxWidth: clipRect.width - 2 * LABEL_INSET,
+          top: labelAbove
+            ? caretTop - labelSize.height
+            : caretTop + caretHeight,
+        }}
+      >
+        <PlateAiIcon
+          aria-hidden
+          className="size-3 shrink-0"
+          state={iconState}
+        />
+        <span className="truncate">{name}</span>
+        {statusLabel && (
+          <span className="shrink-0" data-ai-caret-status="">
+            · {statusLabel}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}

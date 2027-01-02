@@ -1,0 +1,140 @@
+---
+title: MCP 服务器
+description: 通过 MCP 将编码智能体连接到 Plate shadcn 注册表。
+---
+
+配合 `@plate` 注册表使用 shadcn MCP 服务器，让你的编码工具能够访问编辑器模板、插件套件以及复制的 UI 组件。
+
+## MCP 提供的功能 [#what-mcp-provides]
+
+shadcn MCP 服务器会读取项目 `components.json` 中配置的注册表，并公开用于列出、搜索、检查和安装 `@plate` 项及示例的工具。
+
+该注册表提供组件和示例，而非文档。每个 `platejs` 版本都在 `node_modules/platejs/dist/docs/` 中附带了版本匹配的 Markdown 文档，因此你的编码智能体可以读取所安装的确切 API，而无需臃肿的远程文档 MCP 工具。参见 [Agents](/docs/agents) 配置 `AGENTS.md` 和 `plate` 技能。
+
+## 配置 `@plate` 注册表 [#configure-the-plate-registry]
+
+对于现有的 shadcn 项目，将 `@plate` 注册表添加到 `components.json`：
+
+```json
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json"
+  }
+}
+```
+
+然后添加 markdown 编辑器：
+
+```bash
+npx shadcn@latest add @plate/editor-markdown
+```
+
+对于新项目，可直接基于入门模板构建：
+
+```bash
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk --template next
+```
+
+### 经过身份验证的 Pro 和 Business 注册表 [#authenticated-pro-and-business-registries]
+
+使用 [Plate Pro](/docs/pro) 或 [Plate Business](/docs/business) 的团队可以将需要 Bearer 身份验证的 `@plate-pro` 和 `@plate-business` 注册表添加到 `components.json`，以便 shadcn MCP 服务器使用 `PLATE_API_KEY` 检查并安装付费组件切片：
+
+```json
+{
+  "registries": {
+    "@plate": "https://platejs.org/r/{style}/{name}.json",
+    "@plate-pro": {
+      "url": "https://api.platejs.org/r/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    },
+    "@plate-business": {
+      "url": "https://api.platejs.org/r/business/{name}.json",
+      "headers": {
+        "Authorization": "Bearer ${PLATE_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+有关 API 密钥设置，请参阅 [Pro 安装](/docs/pro/installation)；有关方案详情，请参阅 [定价](/pricing)。
+
+## 配置你的编码工具 [#configure-your-coding-tool]
+
+为你的客户端运行 shadcn MCP 初始化程序，或手动添加配置：
+
+```bash
+npx shadcn@latest mcp init --client cursor
+```
+
+将 `claude`、`cursor`、`vscode`、`codex` 或 `opencode` 传递给 `--client`。对于 Cursor，还可以使用一键安装链接：[将 Plate MCP 添加到 Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=plate&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyJzaGFkY25AbGF0ZXN0IiwibWNwIl19)。
+
+### Cursor
+
+添加到 `.cursor/mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "plate": {
+      "description": "Plate editors, plugins and components",
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### VS Code
+
+添加到 `.vscode/mcp.json`：
+
+```json
+{
+  "servers": {
+    "plate": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+添加到 `.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "plate": {
+      "description": "Plate editors, plugins and components",
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@latest", "mcp"]
+    }
+  }
+}
+```
+
+### Codex
+
+添加到 `~/.codex/config.toml` 并重启 Codex：
+
+```toml
+[mcp_servers.plate]
+command = "npx"
+args = ["shadcn@latest", "mcp"]
+```
+
+## 提示词示例 [#example-prompts]
+
+```text
+Set up a Plate editor with basic formatting and table support
+Add AI commands to my editor
+Sync my copied Plate UI components with the latest registry changelog
+```

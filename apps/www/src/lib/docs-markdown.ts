@@ -1,0 +1,387 @@
+import {
+  BUSINESS_MODULES,
+  getBusinessModuleInstallCommand,
+  getProSliceInstallCommand,
+  getProSliceSyncCommand,
+  PRO_SLICES,
+} from '../app/(app)/account/account-catalog.ts';
+import releaseIndexData from '../generated/release-index.json' with { type: 'json' };
+import {
+  maskFences,
+  maskInlineCode,
+  proseChunks,
+  readTagAttribute,
+  readTagBooleanAttribute,
+  readTagStringArrayAttribute,
+  unmaskTokens,
+} from './docs-markdown-tokens.ts';
+import { DOCS_OWNERSHIP_LAYERS } from './docs-ownership.ts';
+import {
+  DOCS_TIER_ACTIONS,
+  DOCS_TIER_SCOPE,
+  DOCS_TIERS,
+  getDocsTier,
+} from './pricing.ts';
+import { renderReleaseIndexMarkdown } from './releases.ts';
+import {
+  buildSetupPrompt,
+  QUICKSTART_MIGRATE_SOURCES,
+  QUICKSTART_MODES,
+} from './setup-prompts.ts';
+import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
+
+export { proseChunks, type MarkdownChunk } from './docs-markdown-tokens.ts';
+
+export type ComponentTagKind = 'Installation' | 'Preview' | 'Source';
+
+export type ComponentTagMatch = {
+  attributes: string;
+  caption?: string;
+  kind: ComponentTagKind;
+  name?: string;
+  src?: string;
+};
+
+export type ReferenceTagKind = 'ApiReference' | 'ComponentProps' | 'SpecList';
+
+export type ReferenceTagMatch = {
+  attributes: string;
+  entrypoint?: string;
+  kind: ReferenceTagKind;
+  name?: string;
+  prefix?: string;
+  runtimeOnly?: boolean;
+  spec?: string;
+  symbolKind?: string;
+  symbols?: string[];
+};
+
+export type MdxPrimitiveRenderers = {
+  toolbarButtonsCatalog?: () => string;
+};
+
+const COMPONENT_TAG_REGEX =
+  /<Component(Preview|Source|Installation)\b([\s\S]*?)\/>/g;
+const REFERENCE_TAG_REGEX =
+  /<(ApiReference|ComponentProps|SpecList)\b([\s\S]*?)\/>/g;
+const QUICKSTART_PROMPT_TAG_REGEX = /<QuickstartPrompt\b([^>]*)\/>/g;
+const DEVELOPMENT_ONLY_TAG_REGEX =
+  /<DevelopmentOnly\b[^>]*>[\s\S]*?<\/DevelopmentOnly>/g;
+const STEPS_TAG_REGEX = /<Steps\b[^>]*>([\s\S]*?)<\/Steps>/g;
+const PACKAGE_INFO_TAG_REGEX = /<PackageInfo\b[^>]*>([\s\S]*?)<\/PackageInfo>/g;
+const CALLOUT_TAG_REGEX = /<Callout\b([^>]*)>([\s\S]*?)<\/Callout>/g;
+const CARDS_TAG_REGEX = /<Cards\b[^>]*>([\s\S]*?)<\/Cards>/g;
+const CARD_SELF_CLOSING_TAG_REGEX = /<Card\b((?:[^>"']|"[^"]*"|'[^']*')*?)\/>/g;
+const CARD_BLOCK_TAG_REGEX =
+  /<Card\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>([\s\S]*?)<\/Card>/g;
+const KEY_TABLE_TAG_REGEX = /<KeyTable\b[^>]*>([\s\S]*?)<\/KeyTable>/g;
+const KEY_TABLE_ITEM_REGEX =
+  /<KeyTableItem\b([^>]*)>([\s\S]*?)<\/KeyTableItem>/g;
+const CODE_BLOCK_COMMAND_REGEX = /<CodeBlockCommand\b([\s\S]*?)\/>/g;
+const RELEASE_INDEX_TAG_REGEX = /<ReleaseIndex\b[^>]*\/>/g;
+const TOOLBAR_BUTTONS_CATALOG_TAG_REGEX = /<ToolbarButtonsCatalog\b[^>]*\/>/g;
+const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
+const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
+const OWNERSHIP_TABLE_TAG_REGEX = /<OwnershipTable\s*\/>/g;
+const TIER_CALLOUT_TAG_REGEX = /<TierCallout\b([^>]*?)\/>/g;
+const TIER_TABLE_TAG_REGEX = /<TierTable\s*\/>/g;
+const TEMPLATE_SPOTLIGHT_TAG_REGEX = /<TemplateSpotlight\b([^>]*?)\/>/g;
+const RAW_JSX_TAG_REGEX = /<\/?([A-Z][A-Za-z0-9]*)\b[^>]*>/g;
+
+function renderQuickstartPromptMarkdown(attributes: string) {
+  const defaultMode = readTagAttribute(attributes, 'defaultMode') ?? 'new';
+  const defaultFrom = readTagAttribute(attributes, 'defaultFrom') ?? 'v53';
+  const mode = QUICKSTART_MODES.find(({ id }) => id === defaultMode)?.id;
+  const from = QUICKSTART_MIGRATE_SOURCES.find(
+    ({ id }) => id === defaultFrom
+  )?.id;
+
+  if (!mode) {
+    throw new Error(`Invalid QuickstartPrompt defaultMode: ${defaultMode}`);
+  }
+  if (!from) {
+    throw new Error(`Invalid QuickstartPrompt defaultFrom: ${defaultFrom}`);
+  }
+
+  const prompt = buildSetupPrompt({
+    channel: 'stable',
+    framework: 'next',
+    from,
+    mode,
+    setup: 'plate-ui',
+  });
+
+  return `\`\`\`text\n${prompt}\n\`\`\``;
+}
+
+export function replaceComponentTags(
+  markdown: string,
+  render: (tag: ComponentTagMatch) => string
+) {
+  return proseChunks(markdown)
+    .map(({ prose, text }) =>
+      prose
+        ? text
+            .replace(
+              COMPONENT_TAG_REGEX,
+              (_match, kind: ComponentTagKind, attributes: string) =>
+                render({
+                  attributes,
+                  caption: readTagAttribute(attributes, 'caption'),
+                  kind,
+                  name: readTagAttribute(attributes, 'name'),
+                  src: readTagAttribute(attributes, 'src'),
+                })
+            )
+            .replace(
+              QUICKSTART_PROMPT_TAG_REGEX,
+              (_match, attributes: string) =>
+                renderQuickstartPromptMarkdown(attributes)
+            )
+        : text
+    )
+    .join('\n');
+}
+
+export function replaceReferenceTags(
+  markdown: string,
+  render: (tag: ReferenceTagMatch) => string
+) {
+  return proseChunks(markdown)
+    .map(({ prose, text }) =>
+      prose
+        ? text.replace(
+            REFERENCE_TAG_REGEX,
+            (_match, kind: ReferenceTagKind, attributes: string) =>
+              render({
+                attributes,
+                entrypoint: readTagAttribute(attributes, 'entrypoint'),
+                kind,
+                name: readTagAttribute(attributes, 'name'),
+                prefix: readTagAttribute(attributes, 'prefix'),
+                runtimeOnly: readTagBooleanAttribute(attributes, 'runtimeOnly'),
+                spec: readTagAttribute(attributes, 'spec'),
+                symbolKind: readTagAttribute(attributes, 'kind'),
+                symbols: readTagStringArrayAttribute(attributes, 'symbols'),
+              })
+          )
+        : text
+    )
+    .join('\n');
+}
+
+function renderCardMarkdown(attributes: string, inner?: string) {
+  const title = readTagAttribute(attributes, 'title') ?? '';
+  const href = readTagAttribute(attributes, 'href');
+  const description = (
+    readTagAttribute(attributes, 'description') ??
+    inner ??
+    ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const label = href ? `[${title || href}](${href})` : `**${title}**`;
+
+  return description ? `- ${label}: ${description}` : `- ${label}`;
+}
+
+function renderKeyTableMarkdown(inner: string) {
+  const rows: string[] = [];
+
+  for (const match of inner.matchAll(KEY_TABLE_ITEM_REGEX)) {
+    const hotkey = readTagAttribute(match[1], 'hotkey') ?? '';
+    const action = match[2].replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|');
+    rows.push(`| \`${hotkey.replace(/\|/g, '\\|')}\` | ${action} |`);
+  }
+
+  if (rows.length === 0) return '';
+
+  return ['| Shortcut | Action |', '| --- | --- |', ...rows].join('\n');
+}
+
+function renderProSliceInfoMarkdown(name: string | undefined) {
+  const slice = PRO_SLICES.find((item) => item.name === name);
+
+  if (!slice) return '';
+
+  const deps =
+    slice.registryDependencies.length > 0
+      ? slice.registryDependencies.map((dep) => `\`${dep}\``).join(', ')
+      : 'None (standalone)';
+  const files = slice.files.map((file) => `\`${file}\``).join(', ');
+
+  return [
+    `- **Package:** \`@plate-pro/${slice.name}\` (Plate Pro)`,
+    `- **Infrastructure:** ${slice.infra}`,
+    `- **Registry dependencies:** ${deps}`,
+    `- **Installed files:** ${files}`,
+    `- **Install:** \`${getProSliceInstallCommand(slice.name)}\``,
+    `- **3-way upgrade:** \`${getProSliceSyncCommand(slice.name)}\``,
+    '- **Setup & pricing:** [Pro Installation](/docs/pro/installation), [Pricing](/pricing), [Account](/account)',
+  ].join('\n');
+}
+
+function renderBusinessModuleInfoMarkdown(name: string | undefined) {
+  const mod = BUSINESS_MODULES.find((item) => item.name === name);
+
+  if (!mod) return '';
+
+  const deps =
+    mod.registryDependencies.length > 0
+      ? mod.registryDependencies.map((dep) => `\`${dep}\``).join(', ')
+      : 'None (standalone)';
+  const files = mod.files.map((file) => `\`${file}\``).join(', ');
+
+  return [
+    `- **Module:** \`@plate-business/${mod.name}\` (Plate Business)`,
+    `- **Infrastructure:** ${mod.infra}`,
+    `- **Registry dependencies:** ${deps}`,
+    `- **Installed files:** ${files}`,
+    `- **Install / sync:** \`${getBusinessModuleInstallCommand(mod.name)}\``,
+    '- **Setup & pricing:** [Pro Installation](/docs/pro/installation), [Pricing](/pricing), [Account](/account)',
+  ].join('\n');
+}
+
+function renderTemplateSpotlightMarkdown(id: string | undefined) {
+  const item = getTemplateSpotlight(id);
+
+  if (!item) return '';
+
+  const template = TEMPLATE_DEMOS[item.app];
+
+  return [
+    `**${item.title}** (${template.name}, Plate Pro)`,
+    '',
+    item.description,
+    '',
+    `- [Try live demo](${item.demoHref})`,
+    '- [Pro templates](/docs/pro/templates) · [Pricing](/pricing)',
+  ].join('\n');
+}
+
+export function replaceMdxPrimitives(
+  markdown: string,
+  renderers?: MdxPrimitiveRenderers
+) {
+  const { fences, masked: fenceMasked } = maskFences(markdown);
+  const { codes, masked: codeMasked } = maskInlineCode(fenceMasked);
+
+  const transformed = codeMasked
+    .replace(DEVELOPMENT_ONLY_TAG_REGEX, '')
+    .replace(STEPS_TAG_REGEX, (_match, inner: string) => inner.trim())
+    .replace(PACKAGE_INFO_TAG_REGEX, (_match, inner: string) => inner.trim())
+    .replace(CALLOUT_TAG_REGEX, (_match, attributes: string, inner: string) => {
+      const title = readTagAttribute(attributes, 'title');
+      const type = readTagAttribute(attributes, 'type');
+      const body = unmaskTokens(inner.trim(), 'FENCE', fences);
+      const header = title
+        ? `**${title}**`
+        : type === 'warning'
+          ? '**Warning**'
+          : undefined;
+      const lines = body.split('\n').map((line) => (line ? `> ${line}` : '>'));
+
+      return header ? `> ${header}\n>\n${lines.join('\n')}` : lines.join('\n');
+    })
+    .replace(CARDS_TAG_REGEX, (_match, inner: string) => {
+      const cards = inner
+        .replace(CARD_SELF_CLOSING_TAG_REGEX, (_cardMatch, attrs: string) =>
+          renderCardMarkdown(attrs)
+        )
+        .replace(
+          CARD_BLOCK_TAG_REGEX,
+          (_cardMatch, attrs: string, cardInner: string) =>
+            renderCardMarkdown(attrs, cardInner)
+        )
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      return cards.join('\n');
+    })
+    .replace(CARD_SELF_CLOSING_TAG_REGEX, (_match, attrs: string) =>
+      renderCardMarkdown(attrs)
+    )
+    .replace(CARD_BLOCK_TAG_REGEX, (_match, attrs: string, cardInner: string) =>
+      renderCardMarkdown(attrs, cardInner)
+    )
+    .replace(KEY_TABLE_TAG_REGEX, (_match, inner: string) =>
+      renderKeyTableMarkdown(inner)
+    )
+    .replace(CODE_BLOCK_COMMAND_REGEX, (_match, attrs: string) => {
+      const command =
+        readTagAttribute(attrs, '__pnpmCommand__') ??
+        readTagAttribute(attrs, '__npmCommand__') ??
+        readTagAttribute(attrs, '__bunCommand__') ??
+        readTagAttribute(attrs, '__yarnCommand__');
+
+      return command ? `\`\`\`bash\n${command}\n\`\`\`` : '';
+    })
+    .replace(RELEASE_INDEX_TAG_REGEX, () =>
+      renderReleaseIndexMarkdown(releaseIndexData)
+    )
+    .replace(
+      TOOLBAR_BUTTONS_CATALOG_TAG_REGEX,
+      () => renderers?.toolbarButtonsCatalog?.() ?? ''
+    )
+    .replace(TIER_CALLOUT_TAG_REGEX, (_match, attributes: string) => {
+      const tier = readTagAttribute(attributes, 'tier');
+      if (tier !== 'business' && tier !== 'pro') {
+        throw new Error(`Invalid TierCallout tier: ${tier}`);
+      }
+      const { checkout, monthly, name, price } = getDocsTier(tier);
+      return [
+        `**${name}** ${price} (~$${monthly}/mo equiv, no monthly plan, excl. VAT). ${checkout}.`,
+        DOCS_TIER_SCOPE,
+        'Non-refundable once provisioned, with [two exceptions](/docs/license#delivery-refunds-and-revocation).',
+        DOCS_TIER_ACTIONS[tier]
+          .map(({ href, label }) => `[${label}](${href})`)
+          .join(' · '),
+      ].join('\n\n');
+    })
+    .replace(OWNERSHIP_TABLE_TAG_REGEX, () =>
+      [
+        '| Layer | What it owns | Start here |',
+        '| --- | --- | --- |',
+        ...DOCS_OWNERSHIP_LAYERS.map(
+          ({ href, layer, owns, startHere }) =>
+            `| ${layer.replace(/platejs(?:\/\*)?/u, (match) => `\`${match}\``)} | ${owns} | [${startHere}](${href}) |`
+        ),
+      ].join('\n')
+    )
+    .replace(TIER_TABLE_TAG_REGEX, () =>
+      [
+        '| Plan | Price | Included |',
+        '| --- | --- | --- |',
+        ...DOCS_TIERS.map(
+          ({ href, includes, name, price }) =>
+            `| [${name}](${href}) | ${price} | ${includes} |`
+        ),
+      ].join('\n')
+    )
+    .replace(PRO_SLICE_INFO_TAG_REGEX, (_match, attributes: string) =>
+      renderProSliceInfoMarkdown(readTagAttribute(attributes, 'name'))
+    )
+    .replace(BUSINESS_MODULE_INFO_TAG_REGEX, (_match, attributes: string) =>
+      renderBusinessModuleInfoMarkdown(readTagAttribute(attributes, 'name'))
+    )
+    .replace(TEMPLATE_SPOTLIGHT_TAG_REGEX, (_match, attributes: string) =>
+      renderTemplateSpotlightMarkdown(readTagAttribute(attributes, 'id'))
+    )
+    .replace(/\n{3,}/g, '\n\n');
+
+  const unmaskedCodes = unmaskTokens(transformed, 'CODE', codes);
+  return unmaskTokens(unmaskedCodes, 'FENCE', fences);
+}
+
+export function findRawJsxTags(markdown: string): string[] {
+  const { masked: fenceMasked } = maskFences(markdown);
+  const { masked: codeMasked } = maskInlineCode(fenceMasked);
+  const found = new Set<string>();
+
+  for (const match of codeMasked.matchAll(RAW_JSX_TAG_REGEX)) {
+    if (match[1]) found.add(match[1]);
+  }
+
+  return [...found].sort();
+}

@@ -1,0 +1,163 @@
+---
+title: 清除格式
+description: 清除选区中的文本和块级样式。
+docs:
+  - route: /docs/components/clear-formatting-toolbar-button
+    title: 清除格式工具栏按钮
+---
+
+`FormattingPlugin` 用于移除选区内的文本样式，以及被选区完全覆盖的块级元素的块级样式。标题、列表、链接和引用块将保留其原有的结构形态。
+
+<ComponentPreview name="clear-formatting-demo" caption="Select formatted text and click Clear Formatting to strip inline marks while keeping the block text." />
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 在单个撤销步骤中移除选区内的所有文本样式，如粗体、颜色和高亮。
+- 重置被选区完全覆盖的块级元素上的对齐方式、行高、段落间距、缩进、分页流标志以及段落边框和底纹。
+- 保留列表层级、标题级别、链接、评论和建议。
+- 在光标处清除后续键入文本将获得的样式。
+- 提供 `Mod+\` 快捷键和独立的 `formattingClear` 辅助函数。
+- 提供用于处理其他插件所添加块级样式的 `formatting` 插件扩展点。
+
+</PackageInfo>
+
+## Kit 用法 [#kit-usage]
+
+<Steps>
+
+### 添加 Kit [#add-the-kit]
+
+`FormattingKit` 会添加带有 `Mod+\` 快捷键的 `FormattingPlugin`。它用于清除编辑器中其他样式 kit 所添加的格式，因此请将其与其他样式 kit 放在一起。
+
+<ComponentSource name="formatting" />
+
+```tsx
+import { createEditor } from "platejs";
+
+import { FormattingKit } from "@/components/editor/formatting";
+
+export const editor = createEditor({
+  plugins: [...FormattingKit],
+});
+```
+
+### 添加工具栏按钮 [#add-the-toolbar-button]
+
+当编辑器需要工具栏控制项时，安装 `ClearFormattingToolbarButton`。
+
+```bash
+npx shadcn@latest add @plate/clear-formatting-toolbar-button
+```
+
+```tsx
+import { ClearFormattingToolbarButton } from "@/components/editor/clear-formatting-toolbar-button";
+
+export function FormattingControls() {
+  return <ClearFormattingToolbarButton />;
+}
+```
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装依赖包 [#install-package]
+
+```bash
+npm install platejs
+```
+
+### 添加插件 [#add-the-plugin]
+
+```tsx
+import { createEditor, FormattingPlugin } from "platejs";
+
+export const editor = createEditor({
+  plugins: [FormattingPlugin],
+});
+```
+
+`platejs` 中的 `FormattingPlugin` 是没有快捷键的同一插件，适用于 headless 编辑器。
+
+### 清除格式 [#clear-formatting]
+
+`clear` 可作用于当前选区，或通过 `at` 传入的目标范围。
+
+```tsx
+import { formattingClear, span } from "platejs";
+
+formattingClear(editor);
+formattingClear(editor, {
+  at: span(1, 6),
+});
+```
+
+</Steps>
+
+## 行为机制 [#behavior]
+
+| 选区 | 效果 |
+| --- | --- |
+| 块的部分内容 | 移除所选文本的文本样式。块级样式保持不变。 |
+| 整个块 | 还会从每个被完全覆盖的块中移除 `textAlign`、`lineHeight`、`spaceBefore`、`spaceAfter`、`indent`、`indentStart`、`indentEnd`、`firstLineIndent`、`keepWithNext`、`keepLinesTogether`、`widowControl`、`paragraphBorder` 和 `paragraphShading`（保留 `pageBreakBefore`）。仅被部分选中的块将保留其块级样式。 |
+| 列表项 | 保留 `indent`，因为它是列表深度。延续列表项的段落也会保留。 |
+| 标题、引用、代码块 | 保留其类型。标题仍保持原有级别的标题。 |
+| 链接 | 保留链接及其 `url`。其内部的文本样式会被移除。 |
+| 行内 void 元素 | mention（提及）会失去其文本样式。不接受文本样式的行内 void 元素（如日期）则保留其存储的内容。 |
+| 块级选区 | 清除每个被选中的块，如同选中了其全部文本。 |
+| 光标位置（Caret） | 移除待输入的样式，使后续键入的文本为纯文本。文档内容不会更改，也不会增加撤销步骤。 |
+| 建议模式 | 将移除的样式记录为建议。 |
+
+无论清除多少内容，单次清除操作都仅计为一个撤销步骤。
+
+[格式刷](/docs/format-painter)使用相同的规则将一段文本的外观复制到另一段文本上。
+
+文本样式是指 schema role 为 `content` 的任意文本属性。评论、建议以及其他 `metadata` 属性不是样式，因此会被保留。
+
+## 来自其他插件的块级样式 [#block-styles-from-other-plugins]
+
+插件可以通过 `formatting` 插件扩展点添加自定义的块级样式。`block` 列出清除格式时要从完全覆盖的块中移除的元素属性。当某个属性在特定块中代表结构信息时，`keeps` 允许该块保留该属性。
+
+```tsx
+import { definePlugin } from "platejs";
+
+
+export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
+```
+
+行高、文本对齐和缩进插件都是通过这种方式提供其属性键的。列表插件则在列表项上保留 `indent`。
+
+## 归属 [#ownership]
+
+| 接口 | 归属 | 功能描述 |
+| --- | --- | --- |
+| `FormattingPlugin` | `platejs` | 与 `formattingClear` 配套使用的 Headless 格式化插件。 |
+| `FormattingPlugin` | `platejs/react` | 带有 `Mod+\` 快捷键的 React 插件。 |
+| `formatting` | `platejs` | 用于块级样式及需保留样式的块的插件扩展点。 |
+| `FormattingKit` | Registry kit | 添加 `FormattingPlugin`。 |
+| `ClearFormattingToolbarButton` | Registry UI | 调用 `formattingClear(editor)` 并显示快捷键的工具栏按钮。 |
+
+## API 参考 [#api-reference]
+
+| API | 包 | 用途 |
+| --- | --- | --- |
+| `FormattingPlugin` | `platejs/react` | React 清除格式插件。 |
+| `FormattingPlugin` | `platejs` | Headless 清除格式插件。 |
+| `formattingClear(editor, options?)` | `platejs` | 清除选区或 `options.at` 中的格式（接受 `editor` 或 `tx`）。 |
+| `formatting.of(contribution)` | `platejs` | 由插件提供 `block` 键和 `keeps` 断言函数。 |
+
+## 选项 [#options]
+
+| 选项 | 适用接口 | 用途 |
+| --- | --- | --- |
+| `at` | `formattingClear` | 要清除格式的范围。默认为当前选区。 |
+| `block` | `formatting.of` | 从完全覆盖的块中移除的元素属性。 |
+| `keeps` | `formatting.of` | 针对每个属性的断言函数，接收 `{ index, node, path, siblings }`，返回 true 时在对应的块上保留该属性。 |
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `Mod+\` | 清除格式。 |

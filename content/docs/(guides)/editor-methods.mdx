@@ -3,35 +3,37 @@ title: Editor Methods
 description: Read, mutate, and configure a Plate editor instance.
 ---
 
-The Plate editor exposes two main method surfaces: `editor.api` for reads and
-helpers, and `editor.tf` for transforms that change editor state. In React, pick
-the editor hook by how often the component should re-render.
+Plate splits editor operations into four clear surfaces: standalone query
+functions (`selectionOf`, `blockOf`, `textOf`) for state queries,
+standalone feature and DOM helpers (`focusEditor`, `boldToggle`) for runtime
+services, `editor.can(fn)` for dry-run preflight checks, and `editor.update(fn)`
+for transactional mutations. In React, pick the editor hook by how often the
+component should re-render.
 
-## Access the Editor
+## Access the editor
 
 | Need | Use |
 | --- | --- |
-| Read the editor inside callbacks without re-rendering. | `useEditorRef()` |
-| Re-render from one derived value. | `useEditorSelector(selector, deps)` |
-| Re-render on every editor change. | `useEditorState()` |
-| Reach the active editor from outside a `<Plate>` subtree. | `<PlateController>` plus the same hooks. |
+| Read the required editor inside callbacks. | `useEditor()` |
+| Re-render from an editor-derived value. | `useEditorSelector(selector, options?)` |
+| Render while a controller may have no editor. | `useOptionalEditor()` and handle `null`. |
 
 ```tsx title="components/bold-button.tsx" showLineNumbers
-import { useEditorRef, useEditorSelector } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
+import { selectionOf, toggleMark } from 'platejs';
 
 export function BoldButton() {
-  const editor = useEditorRef();
-  const hasSelection = useEditorSelector(
-    (editor) => Boolean(editor.selection),
-    []
+  const editor = useEditor();
+  const hasSelection = useEditorSelector((editor) =>
+    Boolean(selectionOf(editor))
   );
 
   return (
     <Button
       disabled={!hasSelection}
-      onClick={() => editor.tf.toggleMark('bold')}
+      onClick={() => editor.update((tx) => toggleMark(tx, 'bold'))}
     >
       Bold
     </Button>
@@ -39,188 +41,258 @@ export function BoldButton() {
 }
 ```
 
-### `useEditorRef`
+### `useEditor`
 
-`useEditorRef` returns the stable editor object. Use it for event handlers,
-effects, commands, and reads that should not cause a render.
+`useEditor` returns the required stable editor object. Use it for event
+handlers, effects, commands, and reads that should not cause a render. It
+throws when no matching editor is active.
 
 ```tsx title="components/insert-paragraph-button.tsx"
-const editor = useEditorRef();
+import { blockOf, insertBlocks } from 'platejs';
+import { useEditor } from 'platejs/react';
 
-editor.tf.insertNodes({
-  children: [{ text: 'Inserted paragraph' }],
-  type: 'p',
+const editor = useEditor();
+
+editor.update((tx) => {
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'Inserted paragraph' }], type: 'paragraph' }],
+    block.key
+  );
 });
 ```
 
 ### `useEditorSelector`
 
-`useEditorSelector` subscribes to a derived value. Return a primitive or provide
-`equalityFn` when the selected value needs custom comparison.
+`useEditorSelector` subscribes to a derived value from the active editor or an
+explicit editor instance (`useEditorSelector(editor, selector, options?)`). The
+selector receives the immutable editor state snapshot. When the call passes no
+`equalityFn`, the hook compares each result with the earlier one by value, so a
+selector may return an object or a list.
+[Selector results](/docs/api/react-hooks#selector-results) gives the limits of
+that comparison and how `equalityFn` replaces it.
 
 ```tsx title="components/selection-state.tsx"
+import { isCollapsed, rangeOf, selectionOf } from 'platejs';
+import { useEditorSelector } from 'platejs/react';
+
 const isSelectionExpanded = useEditorSelector(
-  (editor) => editor.api.isExpanded(),
-  []
+  (editor) => {
+    const range = rangeOf(selectionOf(editor));
+    return !!range && !isCollapsed(range);
+  },
+  { dependsOn: 'selection' }
 );
-```
-
-### `useEditorState`
-
-`useEditorState` subscribes to the whole editor state. Use it only when the UI
-really needs to update on every editor change.
-
-```tsx title="components/selection-debug.tsx"
-const editor = useEditorState();
-
-return <pre>{JSON.stringify(editor.selection, null, 2)}</pre>;
 ```
 
 ## Outside Plate
 
-Wrap shared UI in `PlateController` when a toolbar, side panel, or inspector
-lives outside a single `<Plate>` tree.
+Wrap shared UI in `EditorRoot` when a toolbar, side panel, or inspector
+lives outside a single `<EditorRoot>` tree.
 
 ```tsx title="components/editor-shell.tsx" showLineNumbers
 import type React from 'react';
 
-import { PlateController, useEditorMounted, useEditorRef } from 'platejs/react';
+import { EditorRoot, useOptionalEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
+import { focusEditor } from 'platejs/dom';
 
 export function EditorShell({ children }: { children: React.ReactNode }) {
   return (
-    <PlateController>
+    <EditorRoot>
       <ActiveEditorToolbar />
       {children}
-    </PlateController>
+    </EditorRoot>
   );
 }
 
 function ActiveEditorToolbar() {
-  const editor = useEditorRef();
-  const mounted = useEditorMounted();
+  const editor = useOptionalEditor();
 
-  if (!mounted || editor.meta.isFallback) return null;
+  if (!editor) return null;
 
   return (
-    <Button onClick={() => editor.tf.focus({ edge: 'end' })}>
-      Focus editor
-    </Button>
+    <Button onClick={() => focusEditor(editor)}>Focus editor</Button>
   );
 }
 ```
 
-`PlateController` resolves an editor by explicit `id`, focused editor, then
-primary editors. If a controller exists but no editor store is ready, hooks
-return a fallback editor; check `useEditorMounted()` or
-`!editor.meta.isFallback` before running transforms.
+`EditorRoot` resolves the focused editor, then primary editors.
+`useOptionalEditor()` returns `null` while none is active. Components that
+require an editor should use `useEditor()` and fail fast.
 
-## Editor API and Transforms
+## Editor API and commands
 
-Use `editor.api` for queries and DOM/editor helpers. Use `editor.tf` for
-operations that change the document, selection, history, focus, or plugin state.
-`editor.transforms` is an alias for `editor.tf`.
+Use flat query helpers (`selectionOf`, `textOf`, `blockOf`, `marksAt`)
+for snapshot-bound reads, standalone DOM/feature helpers (`focusEditor`,
+`boldToggle`) for services and feature operations, `editor.can(fn)` for
+side-effect-free admission checks, and `editor.update(fn)` with direct verbs or
+`tx.run(Command)` for mutations.
 
 ```ts title="editor-methods.ts" showLineNumbers
-const selectedText = editor.selection
-  ? editor.api.string(editor.selection)
-  : '';
+import {
+  InsertBreak,
+  blockOf,
+  boldIsActive,
+  boldToggle,
+  insertBlocks,
+  rangeOf,
+  selectionOf,
+  textOf,
+  toggleMark,
+} from 'platejs';
 
-const currentBlock = editor.api.block();
+const range = rangeOf(selectionOf(editor));
+const selectedText = range ? textOf(editor, range) : '';
 
-if (selectedText && !editor.api.hasMark('bold')) {
-  editor.tf.toggleMark('bold');
+const currentBlock = blockOf(editor);
+const canBreak = editor.can((tx) => tx.run(InsertBreak, { soft: false }));
+const canBold = editor.can((tx) => {
+  toggleMark(tx, 'bold');
+});
+
+if (selectedText && canBold && !boldIsActive(editor)) {
+  boldToggle(editor);
 }
 
-editor.tf.insertNodes({
-  children: [{ text: 'New paragraph' }],
-  type: 'p',
+editor.update((tx) => {
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'New paragraph' }], type: 'paragraph' }],
+    block.key
+  );
 });
 ```
 
-| Surface | Examples | Use for |
+| Group | Examples | Use for |
 | --- | --- | --- |
-| `editor.api` | `string`, `block`, `findPath`, `hasMark`, `isExpanded` | Reading editor state, resolving paths, checking selection. |
-| `editor.tf` | `insertNodes`, `setNodes`, `toggleMark`, `focus`, `reset` | Mutating document or editor state. |
-| `editor.transforms` | Same as `editor.tf` | Compatibility alias. Prefer `editor.tf` in new code. |
+| Queries | `textOf`, `blockOf`, `marksAt`, `isCollapsed` | Reading the current immutable editor state. |
+| Feature & DOM helpers | `focusEditor`, `boldIsActive`, `boldToggle` | DOM/runtime services and standalone plugin APIs. |
+| `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | Testing whether a transaction or command is admitted without mutating state. |
+| `editor.update` & verbs | `insertBlocks`, `setProps`, `toggleMark`, `select`, `tx.run(Command)` | Mutating document or editor state. |
 
-## Plugin Methods
+### Preflight edits with `editor.can`
 
-Plugin helpers let TypeScript infer APIs and transforms from the plugin you
-pass in.
+`editor.can(fn)` runs an isolated dry run through corrections, schema admission,
+locks, fields, Suggesting, and sync opening without committing, mutating live
+state, or notifying listeners. It works inside `useEditorSelector(...)` and
+never joins an active update.
 
-```ts title="table-methods.ts" showLineNumbers
-import { TablePlugin } from '@platejs/table/react';
+- Returning `false` from `editor.can(fn)` returns `false`.
+- Returning `true` returns `true` when admission passes, even if the dry run
+  makes no change.
+- Returning `void` returns `true` only when admission passes and the dry run
+  produces a net change. For example, `toggleMark(tx, 'bold')` returns `false`
+  inside a code block where the schema disallows `bold`.
+- `editor.can((tx) => tx.run(Command, input))` returns `true` when a handler or
+  default applies and admission passes, and `false` on a no-op or refusal.
 
-const api = editor.getApi(TablePlugin);
-const tf = editor.getTransforms(TablePlugin);
+`editor.can` always evaluates against the last committed state (never joining an
+active update) and returns `false` while the view is read-only. It catches only
+editor refusals (read-only state, schema admission, locks, fields, Suggesting,
+and sync opening). Programming errors such as `TypeError` still throw. Pass pure
+transaction callbacks only, because changes to external JavaScript state cannot
+be rolled back.
 
-const cell = api.create.tableCell();
+## Plugin inspection and helpers
 
-tf.insert.tableRow();
+Query installed plugins and their compiled metadata through standalone helpers
+from `platejs`, and call feature operations through standalone exported
+functions or command tokens.
+
+```ts title="html-methods.ts" showLineNumbers
+import { boldToggle } from 'platejs';
+
+boldToggle(editor);
 ```
 
-| Method | Use for |
+| Helper | Use for |
 | --- | --- |
-| `editor.getApi(plugin)` | Typed plugin APIs merged onto `editor.api`. |
-| `editor.getTransforms(plugin)` | Typed plugin transforms merged onto `editor.tf`. |
-| `editor.getPlugin(plugin)` | The resolved plugin instance for a key or plugin object. |
-| `editor.getType(pluginKey)` | The node type registered for a plugin key. |
-| `editor.getInjectProps(plugin)` | Resolved injected node props for a plugin. |
+| `hasPlugin(editor, plugin)` | Check whether a plugin is installed and enabled. |
+| `pluginOptions(editor, plugin)` | Read resolved options for an installed plugin. |
+| `pluginElementType(editor, ElementPlugin)` | Read the resolved persisted element type. |
+| `facet(editor, injectFacet)` | Read compiled facet contributions across installed plugins. |
+| `getPluginStore(editor, plugin)` | Open the plugin's per-editor reactive store. |
 
-## Plugin Options
+Check `hasPlugin(editor, plugin)` before calling optional feature helpers when a
+plugin may not be installed in the current editor.
 
-Use editor option methods when imperative code needs to read or write plugin
-configuration. Use `usePluginOption` or `usePluginOptions` when React UI needs
-to re-render from option state.
+## Plugin store
 
-```tsx title="components/find-replace-control.tsx" showLineNumbers
-import { FindReplacePlugin } from '@platejs/find-replace';
-import { useEditorRef, usePluginOption } from 'platejs/react';
+Use `getPluginStore(editor, plugin)` when imperative code needs to read or write
+editor-local plugin state. Use `usePluginStore` when React UI needs to re-render
+from that state.
 
-export function FindReplaceControl() {
-  const editor = useEditorRef();
-  const search = usePluginOption(FindReplacePlugin, 'search');
+```tsx title="components/panel-control.tsx" showLineNumbers
+import { getPluginStore, pluginStoreFacet, provide } from 'platejs';
+import { definePlugin } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
+
+type PanelState = { open: boolean };
+
+const PanelPlugin = definePlugin({
+  key: 'panel',
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: 'panel',
+      initialState: (): PanelState => ({ open: false }),
+    }),
+  ],
+});
+
+export function PanelControl() {
+  const editor = useEditor();
+  const open = usePluginStore(PanelPlugin, 'open');
 
   return (
-    <input
-      value={search}
-      onChange={(event) => {
-        editor.setOption(FindReplacePlugin, 'search', event.target.value);
+    <button
+      type="button"
+      onClick={() => {
+        getPluginStore(editor, PanelPlugin).set({ open: !open });
       }}
-    />
+    >
+      {open ? 'Close panel' : 'Open panel'}
+    </button>
   );
 }
 ```
 
-```ts title="plugin-options.ts"
-const options = editor.getOptions(FindReplacePlugin);
+```ts title="plugin-store.ts"
+import { getPluginStore } from 'platejs';
 
-editor.setOptions(FindReplacePlugin, {
-  search: 'Plate',
+const state = getPluginStore(editor, PanelPlugin).get();
+
+getPluginStore(editor, PanelPlugin).set({
+  open: true,
 });
 
-editor.setOptions(FindReplacePlugin, (draft) => {
-  draft.search = draft.search.trim();
-});
+getPluginStore(editor, PanelPlugin).set((draft) => ({
+  open: !draft.open,
+}));
 ```
 
 | Method | Use for |
 | --- | --- |
-| `editor.getOption(plugin, key, ...args)` | One option or selector value. |
-| `editor.getOptions(plugin)` | Current option state for a plugin. |
-| `editor.setOption(plugin, key, value)` | One option update. |
-| `editor.setOptions(plugin, partial)` | Merge multiple option fields. |
-| `editor.setOptions(plugin, updater)` | Mutate option state through a draft updater. |
-| `editor.getOptionsStore(plugin)` | Low-level access to the plugin options store. |
+| `getPluginStore(editor, plugin).get(key)` | One state field from the plugin store. |
+| `getPluginStore(editor, plugin).get()` | Complete current plugin state snapshot. |
+| `getPluginStore(editor, plugin).set(partial)` | Merge state fields. |
+| `getPluginStore(editor, plugin).set(updater)` | Return a partial state update from the current snapshot. |
 
-## Next Steps
+## Transactions
+
+Every call to `editor.update((tx) => ...)` runs inside one atomic transaction. All node, mark, selection, root, and meta writes accumulate into canonical `Change` records, run schema corrections before commit, and publish a single commit event (`editor.subscribeCommit`). If the callback throws before returning, the transaction rolls back without mutating the committed document or emitting a commit.
+
+## Next steps
 
 | Task | Guide |
 | --- | --- |
 | Configure editor creation. | [Editor Configuration](/docs/editor) |
-| Add plugin APIs and transforms. | [Plugin Methods](/docs/plugin-methods) |
+| Add plugin APIs and transaction commands. | [Plugin Methods](/docs/plugin-methods) |
 | Read plugin context inside components. | [Plugin Context](/docs/plugin-context) |
-| Browse editor query contracts. | [Editor API](/docs/api/slate/editor-api) |
-| Browse editor transform contracts. | [Editor Transforms](/docs/api/slate/editor-transforms) |
+| Browse editor query contracts. | [Editor API](/docs/api/editor-api) |
+| Browse editor transaction contracts. | [Editor Transactions](/docs/api/editor-transforms) |

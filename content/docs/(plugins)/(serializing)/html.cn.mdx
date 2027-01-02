@@ -1,423 +1,281 @@
 ---
 title: HTML
-description: 将Plate内容转换为HTML及反向转换。
-toc: true
+description: 将语义化 HTML 解析为 Plate 文档或片段，并将 Plate 文档序列化为 HTML。
 ---
 
-本指南涵盖将Plate编辑器内容转换为HTML（`serializeHtml`）以及将HTML解析回Plate格式（`editor.api.html.deserialize`）的操作。
+HTML 转换主要承担两项职责：
 
-<ComponentPreview name="html-demo" />
+- 将语义化 HTML 解析为完整的 `DocumentJSON` 或闭合的插入 `Slice`。
+- 将符合模式（schema）规范的 Plate 文档序列化为语义化 HTML。
 
-## 套件使用
+在浏览器、Node.js 和 Worker 中均可使用 `platejs/html`。浏览器构建版本会将 `platejs/html` 解析为原生的非活动（inert）`DOMParser` / `<template>`，因此浏览器打包产物中不包含 `parse5`；Node.js 和 Worker 构建版本则将 `platejs/html` 解析为 `parse5`，并附带解析器恢复诊断信息以及 UTF-16 代码单元源位置。静态 React 渲染则是一项单独的展示工作，由 [`platejs/static`](/docs/static) 负责。
 
-<Steps>
+## 解析 HTML [#parse-html]
 
-### 安装
+### 已安装的编辑器 [#installed-editor]
 
-启用HTML序列化的最快方式是使用`BaseEditorKit`，它包含预配置的基础插件，支持大多数常见元素和标记的HTML转换。
-
-<ComponentSource name="editor-base-kit" />
-
-### 添加套件
-
-```tsx
-import { createSlateEditor } from 'platejs';
-import { serializeHtml } from 'platejs/static';
-import { BaseEditorKit } from '@/components/editor/editor-base-kit';
-
-const editor = createSlateEditor({
-  plugins: BaseEditorKit,
-  value: [
-    { type: 'h1', children: [{ text: 'Hello World' }] },
-    { type: 'p', children: [{ text: '此内容将被序列化为HTML。' }] },
-  ],
-});
-
-// 序列化为HTML
-const html = await serializeHtml(editor);
-```
-
-### 示例
-
-查看完整的服务端HTML生成示例：
-
-<ComponentSource name="slate-to-html" />
-
-</Steps>
-
-## Plate转HTML
-
-将Plate编辑器内容（Plate节点）转换为HTML字符串。这通常在服务端完成。
-
-[查看服务端示例](/docs/examples/slate-to-html)
-
-<Callout type="warning" title="关键服务端限制">
-  在服务端环境（Node.js, RSC）中使用`serializeHtml`或其他Plate工具时，**不得**从任何`platejs*`包的`/react`子路径导入。始终使用基础导入（例如使用`@platejs/basic-nodes`而非`@platejs/basic-nodes/react`）。
-
-  这意味着服务端编辑器实例应使用`platejs`中的`createSlateEditor`，而非`platejs/react`中的`usePlateEditor`或`createPlateEditor`。
-</Callout>
-
-<Steps>
-
-### 基础用法
-
-提供服务端编辑器实例并在编辑器创建时配置Plate组件。
-
-```tsx title="lib/generate-html.ts"
-import { createSlateEditor } from 'platejs';
-import { serializeHtml } from 'platejs/static'; // 静态导入
-// 导入基础插件（不从/react路径导入）
-import { BaseHeadingPlugin } from '@platejs/basic-nodes';
-// 导入用于渲染的静态组件
-import { ParagraphElementStatic } from '@/components/ui/paragraph-node-static';
-import { HeadingElementStatic } from '@/components/ui/heading-node-static';
-// 对于带样式的静态输出，可以使用像EditorStatic这样的包装器
-import { EditorStatic } from '@/components/ui/editor-static';
-
-// 将插件键映射到其静态渲染组件
-const components = {
-  p: ParagraphElementStatic, // 'p'是段落的默认键
-  h1: HeadingElementStatic,
-  // ... 为所有元素和标记添加映射
-};
-
-// 创建带组件的服务端编辑器实例
-const editor = createSlateEditor({
-  plugins: [
-    BaseHeadingPlugin,   // 标题基础插件
-    // ... 添加与内容相关的所有其他基础插件
-  ],
-  components,
-});
-
-async function getMyHtml() {
-  // 示例：在服务端编辑器上设置内容
-  editor.children = [
-    { type: 'h1', children: [{text: '我的标题'}] },
-    { type: 'p', children: [{text: '我的内容。'}] }
-  ];
-
-  const html = await serializeHtml(editor, {
-    // 可选：使用像EditorStatic这样的自定义包装器进行样式设置
-    // editorComponent: EditorStatic,
-    // props: { variant: 'none', className: 'p-4 m-4 border' },
-  });
-
-  return html;
-}
-```
-
-### 序列化HTML的样式设置
-
-`serializeHtml`仅返回编辑器内容本身的HTML。如果使用带样式的组件（如`EditorStatic`或具有特定类的自定义静态组件），必须确保最终显示HTML的上下文中包含必要的CSS。
-
-这通常意味着将序列化的HTML包装在包含样式表的完整HTML文档中：
-
-```tsx title="lib/generate-full-html-document.ts"
-// ...（来自generate-html.ts的先前设置）
-
-async function getFullHtmlDocument() {
-  const editorHtmlContent = await getMyHtml(); // 来自之前的示例
-
-  const fullHtml = `<!DOCTYPE html>
-  <html>
-    <head>
-      <meta charset="UTF-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <link rel="stylesheet" href="/path/to/your-global-styles.css" />
-      <link rel="stylesheet" href="/path/to/tailwind-or-component-styles.css" />
-      <title>序列化内容</title>
-    </head>
-    <body>
-      <div class="my-document-wrapper prose dark:prose-invert">
-        ${editorHtmlContent}
-      </div>
-    </body>
-  </html>`;
-  return fullHtml;
-}
-```
-
-<Callout type="info" title="仅静态输出">
-  序列化过程将Plate节点转换为静态HTML。交互功能（React事件处理程序、客户端钩子）或依赖浏览器API的组件在序列化输出中将无法工作。
-</Callout>
-
-### 使用静态组件
-
-对于服务端序列化，**必须**使用组件的静态版本（无仅客户端代码，无React钩子如`useEffect`或`useState`）。
-
-参考[静态渲染指南](/docs/static)获取为Plate元素和标记创建服务端安全静态组件的详细说明。
-
-```tsx title="components/ui/paragraph-node-static.tsx"
-import React from 'react';
-import type { SlateElementProps } from 'platejs/static';
-
-// 示例静态段落组件
-export function ParagraphElementStatic(props: SlateElementProps) {
-  return (
-    <SlateElement {...props} className={cn('m-0 px-0 py-1')}>
-      {props.children}
-    </SlateElement>
-  );
-}
-```
-
-</Steps>
-
----
-
-## HTML转Plate
-
-HTML反序列化器允许将HTML内容（字符串或DOM元素）转换回Plate格式。这支持往返转换，在存在对应插件规则的情况下保留结构、格式和属性。
-
-<Steps>
-
-### 基础用法
-
-在客户端Plate编辑器上下文中使用`editor.api.html.deserialize`。
-
-```tsx title="components/my-html-importer.tsx"
-import { PlateEditor, usePlateEditor } from 'platejs/react'; // 客户端专用的React导入
-// 导入表示HTML内容所需的所有Plate插件
-import { HeadingPlugin } from '@platejs/basic-nodes/react';
-// ... 以及粗体、斜体、表格、列表等的插件
-
-function MyHtmlImporter({ htmlString }: { htmlString: string }) {
-  const editor = usePlateEditor({
-    plugins: [
-      HeadingPlugin,     // 用于<h1>, <h2>等
-      // ... 包含与预期解析的HTML对应的所有插件
-    ],
-  });
-
-  const handleImport = () => {
-    const slateValue = editor.api.html.deserialize(htmlString);
-    editor.tf.setValue(slateValue);
-  };
-
-  // ... 渲染编辑器及触发handleImport的按钮 ...
-  return <button onClick={handleImport}>导入HTML</button>;
-}
-```
-
-<Callout type="warning" title="客户端操作">
-  使用`editor.api.html.deserialize`的HTML反序列化通常是客户端操作，因为它与配置了React组件和插件的实时Plate编辑器实例交互。
-</Callout>
-
-### 插件反序列化规则概览
-
-每个Plate插件可以定义规则，说明在反序列化期间如何解释特定的HTML标签、样式和属性。下表是常见HTML结构及通常负责它们的Plate插件的摘要。
-
-| HTML元素/样式                                       | Plate插件（典型）  | 备注                                                                    |
-| :--------------------------------------------------------- | :---------------------- | :----------------------------------------------------------------------- |
-| `<strong>`, `<b>`, `font-weight: 600,700,bold`          | [`BoldPlugin`](/docs/bold)            | 转换为`bold: true`标记。                                           |
-| `<em>`, `<i>`, `font-style: italic`                      | [`ItalicPlugin`](/docs/italic)          | 转换为`italic: true`标记。                                         |
-| `<u>`, `text-decoration: underline`                       | [`UnderlinePlugin`](/docs/underline)       | 转换为`underline: true`标记。                                      |
-| `<s>`, `<del>`, `<strike>`, `text-decoration: line-through` | [`StrikethroughPlugin`](/docs/strikethrough)   | 转换为`strikethrough: true`标记。                                  |
-| `<sub>`, `vertical-align: sub`                            | [`SubscriptPlugin`](/docs/subscript)       | 转换为`subscript: true`标记。                                      |
-| `<sup>`, `vertical-align: super`                           | [`SuperscriptPlugin`](/docs/superscript)     | 转换为`superscript: true`标记。                                    |
-| `<code>` (不在`<pre>`中), `font-family: Consolas`         | [`CodePlugin`](/docs/code)            | 转换为`code: true`标记（内联代码）。                             |
-| `<kbd>`                                                    | [`KbdPlugin`](/docs/kbd)             | 转换为`kbd: true`标记。                                            |
-| `<p>`                                                      | [`ParagraphPlugin`](/docs/basic-blocks)       | 转换为段落元素。                                           |
-| `<h1>` - `<h6>`                                            | [`HeadingPlugin`](/docs/heading)         | 转换为对应的标题元素（`h1` - `h6`）。                |
-| `<ul>`                                                     | [`ListPlugin` (经典)](/docs/list-classic)            | 转换为无序列表（`ul`类型）。项目变为`li`。               |
-| `<ol>`                                                     | [`ListPlugin` (经典)](/docs/list-classic)            | 转换为有序列表（`ol`类型）。项目变为`li`。                 |
-| `<li>` (在`<ul>`或`<ol>`中)                           | [`ListPlugin` (经典)](/docs/list-classic)            | 转换为列表项（`li`类型），带有`lic`（列表项内容）子项。 |
-| `<li>` (带`aria-level`缩进)                      | [`ListPlugin`](/docs/list)      | 转换为带`indent`和`listStyleType`属性的段落。           |
-| `<blockquote>`                                             | [`BlockquotePlugin`](/docs/blockquote)      | 转换为blockquote元素。                                          |
-| `<pre>` (通常内部有`<code>`)                       | [`CodeBlockPlugin`](/docs/code-block)       | 转换为`code_block`元素。内容分割为`code_line`。        |
-| `<hr>`                                                     | [`HorizontalRulePlugin`](/docs/horizontal-rule)  | 转换为水平线元素。                                     |
-| `<a>`                                                      | [`LinkPlugin`](/docs/link)            | 转换为链接元素（`a`类型）带`url`属性。                 |
-| `<img>`                                                    | [`ImagePlugin`](/docs/media)           | 转换为图像元素（`img`类型）带`url`属性。              |
-| `<iframe>`                                                 | [`MediaEmbedPlugin`](/docs/media)      | 转换为媒体嵌入元素，尝试解析URL。                |
-| `<table>`                                                  | [`TablePlugin`](/docs/table)           | 转换为`table`元素。                                             |
-| `<tr>`                                                     | [`TablePlugin`](/docs/table)           | 转换为`tr`（表格行）元素。                                    |
-| `<td>`                                                     | [`TablePlugin`](/docs/table)           | 转换为`td`（表格单元格）元素。                                   |
-| `<th>`                                                     | [`TablePlugin`](/docs/table)           | 转换为`th`（表格标题单元格）元素。                            |
-| `style="background-color: ..."`                          | [`FontColorPlugin`](/docs/font)    | 转换为`backgroundColor`标记。（插件名称可能看似相反） |
-| `style="color: ..."`                                     | [`FontColorPlugin`](/docs/font)       | 转换为`color`标记。                                                |
-| `style="font-family: ..."`                               | [`FontFamilyPlugin`](/docs/font)      | 转换为`fontFamily`标记。                                           |
-| `style="font-size: ..."`                                 | [`FontSizePlugin`](/docs/font)        | 转换为`fontSize`标记。                                             |
-| `style="font-weight: ..."` (非粗体值)      | [`FontWeightPlugin`](/docs/font)      | 为非标准粗体值转换为`fontWeight`标记。              |
-| `<mark>`                                                   | [`HighlightPlugin`](/docs/highlight)       | 转换为`highlight: true`标记。                                      |
-| `style="text-align: ..."`                                | [`TextAlignPlugin`](/docs/text-align)           | 在块元素上设置`align`属性。                                 |
-| `style="line-height: ..."`                               | [`LineHeightPlugin`](/docs/line-height)      | 在块元素上设置`lineHeight`属性。                            |
-
-<Callout type="note" title="插件配置">
-  确切的Plate类型（例如`ParagraphPlugin.key`与`'p'`）取决于插件的配置方式。表格显示典型关联。确保编辑器包含对应的Plate插件以使这些规则生效。
-</Callout>
-
-### 插件中的反序列化属性
-
-插件可以在其`parsers.html.deserializer`配置中定义如何处理HTML反序列化：
-
--   **`parse`**: 函数`({ editor, element, getOptions, ... }) => Partial<SlateNode>`，接收HTML元素并返回部分Plate节点。这是主要转换逻辑所在。
--   **`query`**: 可选函数`({ element, getOptions }) => boolean`，确定是否应考虑当前HTML元素的反序列化规则。
--   **`rules`**: 规则对象数组，每个定义匹配HTML元素的条件：
-    -   `validNodeName`: 字符串或字符串数组，用于匹配HTML标签名（例如`'P'`, `['STRONG', 'B']`）。
-    -   `validAttribute`: 对象或对象数组，指定必需的属性名和/或值（例如`{ align: ['left', 'center'] }`）。
-    -   `validClassName`: 字符串或字符串数组，用于匹配CSS类名。
-    -   `validStyle`: 对象或对象数组，指定必需的CSS样式属性和/或值（例如`{ fontWeight: ['600', '700', 'bold'] }`）。
--   **`isElement`**: 布尔值，`true`表示插件将HTML元素反序列化为Plate Element节点。
--   **`isLeaf`**: 布尔值，`true`表示插件将HTML元素或样式反序列化为Text节点上的Plate Leaf（标记）。
--   **`attributeNames`**: HTML属性名数组，其值应保留在结果Plate节点的`node.attributes`属性上。
--   **`withoutChildren`**: 布尔值，如果`true`，HTML元素的子节点不会被`convertHtmlAttributes`处理。
-
-### 自定义反序列化行为
-
-可以扩展插件以修改其HTML解析逻辑。这对于支持非标准HTML属性或结构非常有用。
-
-```tsx title="lib/custom-code-block-plugin.ts"
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-import { CodeLinePlugin } from '@platejs/code-block'; // 如果需要基础
-
-const MyCustomCodeBlockPlugin = CodeBlockPlugin.configure({
-  parsers: {
-    html: {
-      deserializer: {
-        // 继承大多数规则和属性，然后覆盖或添加
-        ...CodeBlockPlugin.parsers.html.deserializer,
-        parse: ({ element, editor }) => { // 可能需要editor用于getType
-          const language = element.getAttribute('data-custom-lang') || element.className.match(/language-(?<lang>[^\s]+)/)?.groups?.lang;
-          const textContent = element.textContent || '';
-          const lines = textContent.split('\n');
-
-          return {
-            type: CodeBlockPlugin.key, // 或editor.getType(CodeBlockPlugin.key)
-            lang: language,
-            code: textContent, // 示例：存储完整代码字符串
-            children: lines.map((line) => ({
-              type: editor.getType(CodeLinePlugin.key),
-              children: [{ text: line }],
-            })),
-          };
-        },
-        rules: [
-          // 如果需要，继承现有规则
-          ...(CodeBlockPlugin.parsers.html.deserializer.rules || []),
-          // 添加基于自定义属性的新规则
-          { validAttribute: { 'data-custom-lang': true } },
-        ],
-      },
-    },
-  },
-});
-
-// 然后在编辑器配置中使用MyCustomCodeBlockPlugin。
-```
-此示例自定义`CodeBlockPlugin`以查找`data-custom-lang`属性或`language-*`类来确定代码语言。
-
-### 高级反序列化示例（`ListPlugin`）
-
-`ListPlugin`展示了一个更复杂的反序列化场景，它将HTML列表结构（`<li>`元素）转换为Plate中的缩进段落，使用`aria-level`确定缩进。
-
-以下是其反序列化逻辑的概念性展示：
+安装 `HtmlPlugin` 以复用编辑器已编译的插件、模式和插件状态。
 
 ```ts
-// 来自ListPlugin的简化概念
-export const ListPluginConfig = {
-  // ... 其他配置 ...
-  parsers: {
-    html: {
-      deserializer: {
-        isElement: true,
-        // query: ({ element }) => hasListAncestor(element), // 示例条件
-        parse: ({ editor, element }) => ({
-          type: 'p', // 将<li>转换为<p>
-          indent: Number(element.getAttribute('aria-level') || '1'),
-          listStyleType: element.style.listStyleType || undefined,
-          // 子节点在此节点创建后由Plate的默认反序列化器处理
-        }),
-        rules: [
-          { validNodeName: 'LI' }, // 仅适用于<li>元素
-        ],
-      },
-    },
-  },
-};
+import {
+  BoldPlugin,
+  ParagraphPlugin,
+  createEditor,
+  rootsReplace,
+} from 'platejs';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
+});
+
+const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
+
+if (!result.ok) throw new Error(result.diagnostics[0].message);
+
+editor.update((tx) =>
+  rootsReplace(tx, undefined, result.document.children)
+);
 ```
-这展示了插件如何完全将HTML结构重新解释为不同的Plate表示。
 
-</Steps>
+`parseHtml` 默认读取一个完整的 HTML 文档。如果源内容包含一个 `[data-editor="true"]` 元素，则其子元素即为文档主体。若没有标记，Plate 会读取 HTML 的 `body`。存在多个标记则会报错。
 
-## API 参考
+传入 `{ slice: true }` 用于执行插入操作。它会返回一个闭合的 `Slice`，并且不会将编辑器标记视为完整文档的权威边界。该片段仅针对映射中解码了[内容根节点（content root）](#content-roots)的元素携带 `roots`。
 
-### `serializeHtml(editor, options)`
+```ts
+import { insertSlice } from 'platejs';
+import { parseHtml } from 'platejs/html';
 
-将 `editor.children`（或提供的 `value`）中的 Plate 节点转换为 HTML 字符串。此函数通常在服务端使用。
+const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
 
-<API name="serializeHtml">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    通过 `createSlateEditor` 创建的服务端 Plate 编辑器实例，已配置组件。
-  </APIItem>
-  <APIItem name="options" type="SerializeHtmlOptions">
-    序列化选项。
-  </APIItem>
-</APIParameters>
-<APIOptions type="SerializeHtmlOptions<P = PlateStaticProps>">
-  <APIItem name="editorComponent" type="React.ComponentType<P>" optional>
-    用于在静态渲染期间包装整个编辑器内容的 React 组件。默认为 `PlateStatic`。
-    该组件接收 `editor`、`value` 以及此处传递的任何 `props`。
-  </APIItem>
-  <APIItem name="props" type="Partial<P>" optional>
-    传递给 `editorComponent` 的 props。`P` 默认为 `PlateStaticProps`。
-  </APIItem>
-  <APIItem name="value" type="Descendant[]" optional>
-    要序列化的 Plate 节点。如果未提供，将使用 `editor.children`。
-  </APIItem>
-  <APIItem name="preserveClassNames" type="string[] | null" optional>
-    如果 `stripClassNames` 为 true，则保留的类名前缀数组。如果 `stripClassNames` 为 true，`null` 将保留所有类名。默认值：`['slate-', 'line-clamp']`。
-  </APIItem>
-  <APIItem name="stripClassNames" type="boolean" optional>
-    如果为 `true`，则从输出 HTML 中删除所有类名，但保留 `preserveClassNames` 中列出的前缀的类名。默认值：`true`。
-  </APIItem>
-  <APIItem name="stripDataAttributes" type="boolean" optional>
-    如果为 `true`，则从输出 HTML 中删除所有 `data-*` 属性。默认值：`true`。
-  </APIItem>
-</APIOptions>
-<APIReturns>
-  <APIItem type="Promise<string>">
-    解析为序列化 HTML 字符串的 Promise。
-  </APIItem>
-</APIReturns>
-</API>
+if (result.ok) {
+  editor.update((tx) => {
+    insertSlice(tx, result.slice);
+  });
+  console.warn(result.diagnostics);
+}
+```
 
----
+目标插入上下文会在目标位置就绪后适配该片段。直接解析 HTML 不会凭空构造开放边界（open edges）。
 
-### `api.html.deserialize(options)`
+### 独立转换 [#detached-conversion]
 
-将 HTML 字符串或 `HTMLElement` 解析为 Plate `Value`（`Descendant` 节点数组）。这通常在客户端与完全配置的 Plate 编辑器一起使用。
+当没有已配置的编辑器接管该操作时，可脱离编辑器直接使用 `parseHtml`。请传入定义了文档模式和 HTML 映射规则的插件列表。
 
-<API name="deserializeHtml">
-<APIParameters>
-  <APIItem name="editor" type="PlateEditor">
-    客户端 Plate 编辑器实例。
-  </APIItem>
-  <APIItem name="options" type="DeserializeHtmlOptions">
-    反序列化选项。
-  </APIItem>
-</APIParameters>
-<APIOptions type="DeserializeHtmlOptions">
-  <APIItem name="element" type="HTMLElement | string">
-    要反序列化的 HTML 字符串或 `HTMLElement`。
-  </APIItem>
-  <APIItem name="collapseWhiteSpace" type="boolean" optional>
-    如果为 `true`（默认值），则像浏览器处理 HTML 中的空白一样折叠文本节点中的空白。设置为 `false` 以保留所有空白。默认值：`true`。
-  </APIItem>
-  <APIItem name="stripWhitespace" type="boolean" optional>
-    **已弃用。** 使用 `collapseWhiteSpace`。如果为 `true`，则修剪前导/尾随空白并折叠空白序列。默认值：`true`。
-  </APIItem>
-</APIOptions>
-<APIReturns>
-  <APIItem type="Descendant[]">
-    反序列化的 Plate `Value`。
-  </APIItem>
-</APIReturns>
-</API>
+```ts
+import { parseHtml } from 'platejs/html';
 
-## 下一步
+import { EditorKit } from '@/components/editor/plugins';
 
--   探索[静态渲染指南](/docs/static)以创建服务端安全的组件。
--   查看各个插件文档以了解特定的 HTML 序列化/反序列化功能和默认规则。
--   查看[服务端 HTML 生成示例](/docs/examples/slate-to-html)。
+const source = '<p>Hello <strong>world</strong>.</p>';
+const documentResult = parseHtml(source, {
+  plugins: EditorKit,
+});
+```
+
+独立调用会针对当前调用编译传入的声明，并在调用结束后丢弃临时目标。它们不会激活插件的处理程序、副作用（effects）或 React Hook。
+
+### Node.js
+
+Node.js 的解析和序列化使用 `parse5` 搭配 Plate 内置的极简文档适配器，通过完全相同的 `platejs/html` 入口导入：
+
+```ts
+import { BoldPlugin, ParagraphPlugin } from 'platejs';
+import { parseHtml, serializeHtml } from 'platejs/html';
+
+const result = parseHtml(source, {
+  plugins: [ParagraphPlugin, BoldPlugin],
+});
+
+if (result.ok) {
+  const output = serializeHtml(result.document, {
+    plugins: [ParagraphPlugin, BoldPlugin],
+  });
+}
+```
+
+当 Node 进程需要解析 HTML 时，请安装可选的 `parse5` 对等依赖（peer dependency）：
+
+```bash
+npm install platejs parse5
+```
+
+浏览器和服务端解析均是非活动的（inert）。Plate 会在内联安全的 `<style>` 规则的同时，杜绝执行脚本、挂载 DOM 树、加载外部资源或安装 DOM 全局对象。安全检查机制会在功能映射运行前，剔除或移除可执行元素、事件属性、不安全 URL、外部资源属性、CSS 资源加载和不安全的外来内容。
+
+## 序列化 HTML [#serialize-html]
+
+### 已安装的编辑器 [#installed-editor-1]
+
+```ts
+import { serializeHtml } from 'platejs/html';
+
+const result = serializeHtml(editor, {
+  projection: 'proposed',
+});
+
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
+```
+
+传入 `document` 可通过已安装的目标序列化捕获的文档：
+
+```ts
+import { valueOf } from 'platejs';
+import { serializeHtml } from 'platejs/html';
+
+const document = valueOf(editor);
+const result = serializeHtml(editor, { document, projection: 'accepted' });
+```
+
+### 独立转换 [#detached-conversion-1]
+
+```ts
+import { serializeHtml } from 'platejs/html';
+
+const result = serializeHtml(document, {
+  plugins: EditorKit,
+  projection: 'accepted',
+});
+```
+
+序列化操作会对输入文档和选定的编写投影进行断言检查。无效的模型数据会直接抛出异常，因为这属于开发者逻辑错误或持久化边界故障。而预期的表现形式缺失则会返回包含诊断信息的结果。
+
+`lossPolicy` 默认为 `'reject'`。在该策略下，不支持的可见内容将返回 `{ ok: false, diagnostics }` 且不包含 `data`。仅在调用方允许已记录诊断的丢弃、替换或拆解展开（unwrap）时，才使用 `lossPolicy: 'allow'`。
+
+## 编写内容 [#authored-content]
+
+语义化 HTML 支持可见的 `accepted` 和 `proposed` 投影。它不会在 HTML 中嵌入隐藏的 Plate 文档，也不会从 HTML 中恢复审阅状态。
+
+包含待处理建议的文档必须指定 `projection: 'accepted'` 或 `'proposed'`。如果缺少该配置，`serializeHtml` 会抛出 `TypeError`。若文档中没有待处理建议，省略 `projection` 时将按原样序列化。传入任何其他 `projection` 值都会抛出 `TypeError`。
+
+```ts
+const proposed = serializeHtml(editor, { projection: 'proposed' });
+const accepted = serializeHtml(editor, { projection: 'accepted' });
+```
+
+若需持久化精确的建议提案、决议、根节点及元数据，请使用编写时的 JSON 格式。当需要 Word 修订记录时，请使用 DOCX 审阅导出。详见[编写变更（Authored Changes）](/docs/authored-changes#export-explicit-projections)。
+
+## 定义 HTML 映射规则 [#define-html-mappings]
+
+在拥有节点或标记（mark）的插件内部，使用 `build()` 中的 `htmlRule`（`formatFacet`）声明功能映射。映射回调函数会接收冻结的操作状态、注册表与模式视图，以及特定格式的 `report` 函数；它们不会接收活动的编辑器实例或 store。
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          properties: { variant: { kind: 'string' } },
+        },
+      },
+      'note'
+    ),
+  ],
+});
+```
+
+- `match` 用于匹配源元素，`priority` 决定重叠规则的执行顺序（数值越高越先执行）。`decode` 返回元素的属性，并可选地返回其 `children`。返回 `undefined` 表示拒绝该元素，从而继续执行下一个映射规则。返回 `null` 则表示忽略该元素。
+- `encode` 返回一个节点规范：`tag`、`attributes`、`style` 和 `children`，其中 `content` 用于放置节点的子项。返回 `null` 表示忽略该元素。设置 `decodeOnly: true` 并省略 `encode` 可创建仅用于解析的规则。
+- `preserve(...keys)` 声明返回的输出携带映射目标的这些属性。该声明仅在 `encode` 返回输出时生效。仅读取属性不构成保留声明。
+- `decode` 接收 `preserve(...names)`，用于声明它从 `element` 中读取的属性，例如 `preserve('data-editor-html-indent')`。该声明仅在 `decode` 返回结果时生效。
+- 标记（mark）的映射会接收其 `value`，并返回包装器（如 `{ tag: 'strong' }`）或补丁（如 `{ style: { color: value } }`），Plate 会将其写入 `<span>` 上。
+- 元素属性的映射会接收其 `value`，并为元素自身的标签返回一个补丁（如 `{ style: { textAlign: value } }`）。如果该插件声明了多个属性，补丁也可以携带其他属性，并通过 `preserve` 进行声明。
+- 写入属性值的输出即代表呈现了该属性。返回 `null` 则表示其未被呈现。
+- 同时代表块级元素的元素属性映射需要设置 `createsElement: true`。Plate 会将匹配元素的子节点读取为块级元素。如果第一个块是段落，则由它接收解码出的属性；否则，将由一个空段落或解码出的 `type` 对应的空块接收这些属性并置于最前。可选的 `continuation({ block, element, preserve })` 回调函数可为后续每个支持缩进类型的块返回属性。这种映射仅用于读取。请设置 `decodeOnly: true`，并通过针对同一键名的第二个 `htmlRule` 写入该属性。
+
+序列化过程中，如果存在任何映射均未呈现的内容属性，都会被报告为 `kind: 'attribute'` 且附带 `model.property` 的 `html-unsupported-content`。丢失的标记遵循 `lossPolicy`。而在任何策略下，元素属性的丢失均作为警告处理。
+
+在 `definePlugin({ build })` 中使用来自 `platejs` 的 `htmlRule(key, codec, isMark?)` 注册 HTML 编解码规则。MIME 类型协商不属于 `htmlRule` 的处理范畴。
+
+针对来自 Word、Excel、Google Docs、Sheets 或 Notion 的粘贴内容，请在编辑器中添加来自 `platejs/docx/paste` 的 `WordPastePlugin`。该插件依赖 `HtmlPlugin`。`DataTransferFormat.decode` 的可选第三个参数包含了所有剪贴板格式，因此 HTML 解码器也可以读取 `text/rtf`。
+
+如果某种浏览器传输格式独占了完整的 `text/html` 有效载荷，可通过 `dataTransferFormats` 注册一个 `DataTransferFormat`。该所有者可以检查并预处理整个有效载荷，然后使用 `parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })` 进行读取。返回结果中的 `slice` 即可认领该粘贴操作，返回 `null` 则允许下一个格式尝试处理。详见[剪贴板（Clipboard）](/docs/clipboard#custom-datatransfer-formats)。
+
+### 内容根节点 [#content-roots]
+
+拥有[内容根节点（content root）](/docs/roots#content-roots)的元素使用 `contentRoot(slot)` 放置该根节点的块，并通过 `decode` 结果的 `contentRoots` 将其读回。
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
+        },
+      },
+      'aside'
+    ),
+  ],
+});
+```
+
+对于 `body` 根节点包含一个段落的 aside 元素，该映射会输出 `<aside><p>One</p></aside>`。
+
+- `contentRoot(slot)` 返回一个令牌（token），用于在节点上渲染指定 `slot` 名称根节点中的块；当节点没有该插槽的根节点时返回 `null`。每个令牌必须精确放置一次。即使是在子节点渲染为空的 void 元素上，`content` 仍需放置一次。
+- `contentRoots` 将每个插槽映射到包含该根节点块的 HTML 元素。Plate 不会将该容器读取为元素自身的子项。未包含的插槽不会生成根节点。
+- 每个解码出的根节点都会获得一个新名称。`parse` 将其块返回到文档的 `roots` 中，而 `parseSlice` 则返回到片段的 `roots` 中。
+- 序列化过程中，任何未被映射放置的命名根节点都会报告为 `html-unsupported-root` 警告。
+
+## 结果与诊断信息 [#results-and-diagnostics]
+
+解析成功的结果包含警告诊断信息以及恰好一个载体：
+
+```ts
+import type {
+  HtmlDiagnostic,
+  HtmlDocumentParseResult,
+  HtmlSliceParseResult,
+} from 'platejs/html';
+
+type DocumentResult = HtmlDocumentParseResult;
+type SliceResult = HtmlSliceParseResult;
+type Diagnostic = HtmlDiagnostic;
+```
+
+序列化成功的结果包含 `data`；失败则不包含。配置错误、映射逻辑 bug 和无效的模型输入会直接抛出异常。而源内容错误、资源限制、模式恢复、安全操作以及预期的格式丢失则作为诊断信息返回。
+
+系统会检查每个 URL 的用途：`href` 必须可安全打开，`img` 的 `src` 和 `poster` 必须是图片，`iframe` 的 `src` 必须是绝对网页路径，其他 `src` 值必须是媒体资源。安全移除操作会报告带有 `impact` 的 `html-unsafe-content`。被移除的链接目标会保留其文本标签（`action: 'unwrapped'`）并在任何策略下均发出警告；仅当目标可能执行脚本（例如 `javascript:` 或 `data:`）时，其影响才为 `lossless`。没有可用 `src` 的 `img` 会被替换为其 alt 文本。移除元数据、脚本、样式表、事件处理程序、脚本资源 URL 或 `aria-hidden="true"` 子树内的图形（例如 SVG 图标）属于 `lossless`。而在未安装公式插件的编辑器中移除其他 SVG、MathML，以及移除嵌入式对象、无法加载的媒体源、内联框架文档或引入资源的样式，均属于 `lossy`。在安装了公式插件的编辑器中，从 `math` 元素内部移除并非 MathML 的元素遵循相同的规则，因此移除 `mtext` 内部的链接属于 `lossy`。移除 `semantics` 元素第一个子项之后的元素（例如 LaTeXML 在其 TeX 旁编写的 Content MathML）属于 `lossless`，因为浏览器仅会绘制第一个子项。
+序列化也会从输出中移除不安全的属性或 CSS 值，并以相同的方式报告。
+
+任何未被已安装映射接管的嵌入式媒体（`img`、`video`、`audio`、`iframe`、`canvas`）都会报告 `html-unsupported-content`，即便其回退（fallback）内容已被保留。所有的 `html-unsupported-content` 报告其影响均为 `impact: 'lossy'`，因为没有任何已安装的映射能够呈现该内容。丢失的元素属性（`kind: 'attribute'` 或 `'style'`）在所有策略下均作为警告处理。在默认的 `lossPolicy: 'reject'` 策略下，有损移除、丢失元素和丢失标记均视为错误。序列化会在 `model.property` 中指明丢失的属性或标记。`html-parser-recovery` 警告携带 `impact: 'lossless'`；`html-unsupported-metadata` 和 `html-unsupported-root` 警告携带 `impact: 'lossy'`。
+
+解析出的内容需符合模式规范。模式不允许出现在对应块上的属性（例如引用块上的缩进）会被忽略，并附带在 `model.property` 中指明该属性的 `html-unsupported-content` 警告。
+
+`html-malformed-text` 会报告不成对的 UTF-16 代理对（surrogate pair），并由 U+FFFD 替换。在 `'reject'` 策略下视为错误，在 `'allow'` 策略下视为警告。
+
+解析操作会报告 Plate 保留的 `data-editor-html-*` 命名空间中（如 `data-editor-html-list-type` 或 `data-editor-html-media-provider`），未被该元素上任何已安装映射声明保留的所有属性。该报告为 `kind: 'attribute'` 的 `html-unsupported-content`，并在 `source.attribute` 中指明该属性名称；在所有策略下均作为警告处理。已被报告丢失的元素不会重复报告其属性。该报告仅针对 `data-editor-html-*` 属性：其他标记（如 `class`、`style` 或 `id`）以及自定义映射自身的 `data-*` 属性不会被报告。读取 Plate 属性的自定义解码器应使用 `preserve` 声明认领该属性。
+
+解析默认遵循以下限制：
+
+| 限制项 | 默认值 |
+| --- | --- |
+| UTF-8 源码字节大小 | `5 * 1024 * 1024` |
+| DOM 树节点数 | `100_000` |
+| DOM 树深度 | `256` |
+
+可通过 `limits` 覆盖这些配置。每个覆盖项必须是正安全整数；无效值会抛出 `TypeError`。Plate 在解析前就会强制执行字节大小限制。Node 和 Worker 构建版本在 `parse5` 构建树的过程中强制执行节点数和深度限制；浏览器构建版本则在非活动 DOM 树构建完成后通过后续遍历进行限制检查。
+
+## API 参考 [#api-reference]
+
+| API | 导入路径 | 用途 |
+| --- | --- | --- |
+| `HtmlPlugin` | `platejs/html` | 注册 HTML 剪贴板和编辑器转换端口。 |
+| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | 在浏览器、Node.js 或 Worker 中解析 HTML 文档（使用 `{ slice: true }` 可解析为 `Slice`）。 |
+| `serializeHtml(source, options?)` | `platejs/html` | 将编辑器、文档或节点列表序列化为语义化 HTML。 |
+
+直接调用解析选项必须提供 `plugins`，并支持配置 `schema`、`limits`、`lossPolicy` 和 `collapseWhitespace`。直接调用序列化选项必须提供 `plugins`，并支持配置 `schema`、`projection` 和 `lossPolicy`。已安装的编辑器方法中可省略 `plugins` 和 `schema`，因为插件会自动从编辑器中获取这些配置。
+
+## Pro 与 Business [#pro-and-business]
+
+欢迎在在线 [Export 演示](/blocks/export-demo) 中体验语义化 HTML 导出和复制功能。Plate Pro 提供了用于 CSS `@page` 打印样式表、自托管 PDF worker 以及单一数据源 Web、RSS 和邮件客户端 HTML 通讯的 [`@plate-pro/docs-press`](/docs/pro/slices/docs-press)；用于批量 HTML 及 Notion/Confluence 工作区导入的 [`@plate-pro/connectors`](/docs/pro/slices/connectors)；以及用于面向特定读者导出整洁 HTML 的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)。Plate Business 则进一步提供了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，支持零网络依赖、经 AST 脱敏的 HTML 转 PDF 渲染，并附带数字取证水印和 SHA-256 签名证明；此外还包含用于 HTML 转换安全性、迁移隔离区和脱敏证明的 [`plate verify`](/docs/business/verify) CI 套件。详见[定价页面](/pricing)。

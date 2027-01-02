@@ -1,37 +1,10 @@
 const { config } = require('dotenv');
-const {
-  getInfo,
-  getInfoFromPullRequest,
-} = require('@changesets/get-github-info');
+const { getInfo } = require('@changesets/get-github-info');
 
 config();
 
-const PR_REGEX = /^\s*(?:pr|pull|pull\s+request):\s*#?(\d+)/im;
-const COMMIT_REGEX = /^\s*commit:\s*([^\s]+)/im;
-const USER_REGEX = /^\s*(?:author|user):\s*@?([^\s]+)/gim;
-
-const createFallbackLinks = ({ commit, pull, repo }) => ({
-  commit: commit
-    ? `[\`${commit}\`](https://github.com/${repo}/commit/${commit})`
-    : null,
-  pull: pull ? `[#${pull}](https://github.com/${repo}/pull/${pull})` : null,
-  user: null,
-});
-
-const readGithubLinks = async (readLinks, fallbackLinks) => {
-  try {
-    return await readLinks();
-  } catch (error) {
-    console.warn(
-      `[changeset changelog] Falling back without GitHub metadata: ${error.message}`
-    );
-
-    return fallbackLinks;
-  }
-};
-
 module.exports = {
-  getDependencyReleaseLine: async () => '',
+  getDependencyReleaseLine: () => '',
   getReleaseLine: async (changeset, _type, options) => {
     if (!options || !options.repo) {
       throw new Error(
@@ -39,72 +12,31 @@ module.exports = {
       );
     }
 
-    let prFromSummary;
-    let commitFromSummary;
-    const usersFromSummary = [];
-
-    const replacedChangelog = changeset.summary
-      .replace(PR_REGEX, (_, pr) => {
-        const num = Number(pr);
-        if (!Number.isNaN(num)) prFromSummary = num;
-        return '';
-      })
-      .replace(COMMIT_REGEX, (_, commit) => {
-        commitFromSummary = commit;
-        return '';
-      })
-      .replace(USER_REGEX, (_, user) => {
-        usersFromSummary.push(user);
-        return '';
-      })
-      .trim();
+    const replacedChangelog = changeset.summary.trim();
 
     const [firstLine, ...futureLines] = replacedChangelog
       .split('\n')
       .map((l) => l.trimEnd());
 
     const links = await (async () => {
-      if (prFromSummary !== undefined) {
-        let links = await readGithubLinks(
-          async () => {
-            const info = await getInfoFromPullRequest({
-              repo: options.repo,
-              pull: prFromSummary,
-            });
-
-            return info.links;
-          },
-          createFallbackLinks({
-            commit: commitFromSummary,
-            pull: prFromSummary,
+      if (changeset.commit) {
+        try {
+          const { links: innerLinks } = await getInfo({
             repo: options.repo,
-          })
-        );
+            commit: changeset.commit,
+          });
+          return innerLinks;
+        } catch (error) {
+          console.warn(
+            `[changeset changelog] Falling back without GitHub metadata: ${error.message}`
+          );
 
-        if (commitFromSummary) {
-          links = {
-            ...links,
-            commit: `[\`${commitFromSummary}\`](https://github.com/${options.repo}/commit/${commitFromSummary})`,
+          return {
+            commit: `[\`${changeset.commit}\`](https://github.com/${options.repo}/commit/${changeset.commit})`,
+            pull: null,
+            user: null,
           };
         }
-        return links;
-      }
-      const commitToFetchFrom = commitFromSummary || changeset.commit;
-      if (commitToFetchFrom) {
-        return readGithubLinks(
-          async () => {
-            const info = await getInfo({
-              repo: options.repo,
-              commit: commitToFetchFrom,
-            });
-
-            return info.links;
-          },
-          createFallbackLinks({
-            commit: commitToFetchFrom,
-            repo: options.repo,
-          })
-        );
       }
       return {
         commit: null,
@@ -113,21 +45,14 @@ module.exports = {
       };
     })();
 
-    const users = usersFromSummary.length
-      ? usersFromSummary
-          .map(
-            (userFromSummary) =>
-              `[@${userFromSummary}](https://github.com/${userFromSummary})`
-          )
-          .join(', ')
-      : links.user;
-
     const pull = links.pull === null ? '' : ` ${links.pull}`;
     const commit = !!pull || links.commit === null ? '' : ` ${links.commit}`;
 
-    const prefix = [pull, commit, users === null ? '' : ` by ${users}`].join(
-      ''
-    );
+    const prefix = [
+      pull,
+      commit,
+      links.user === null ? '' : ` by ${links.user}`,
+    ].join('');
 
     let lines = `${firstLine}\n${futureLines.map((l) => `  ${l}`).join('\n')}`;
 

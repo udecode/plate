@@ -1,0 +1,176 @@
+---
+title: "DOM"
+description: "将编辑器挂载到 DOM 并读取已挂载视图的焦点、几何属性和快捷键。"
+---
+
+从 `platejs/dom` 导入 DOM 挂载、焦点、几何属性和快捷键辅助工具。对于 React 应用，请使用 `platejs/react` 中的 `EditorRoot` 和 `PlateView`。
+
+## 最简用法 [#minimal-usage]
+
+```typescript
+import { createEditor } from "platejs";
+import { focusEditor } from "platejs/dom";
+
+const editor = createEditor();
+
+// Once <EditorRoot editor={editor}> mounts a PlateView, focuses its editable element.
+focusEditor(editor);
+```
+
+## 无框架 DOM 挂载 [#framework-free-dom-mount]
+
+使用 `platejs/dom` 中的 `mountEditor` 将无头编辑器直接挂载到 DOM 容器中：
+
+```typescript
+import { createEditor } from "platejs";
+import { mountEditor } from "platejs/dom";
+
+const editor = createEditor({
+  initialValue: [
+    {
+      type: "paragraph",
+      children: [{ text: "Hello from platejs/dom." }],
+    },
+  ],
+});
+
+const host = document.getElementById("editor");
+
+if (host) {
+  const mounted = mountEditor(host, editor, {
+    placeholder: "Start typing...",
+  });
+
+  focusEditor(editor);
+
+  window.addEventListener("beforeunload", () => {
+    mounted.destroy();
+  });
+}
+```
+
+在销毁宿主元素时调用 `mounted.destroy()`，以释放 DOM 监听器并注销已挂载视图。
+
+## 视图 [#views]
+
+每次挂载 `PlateView` 或调用 `mountEditor` 都会在编辑器上注册一个 `Mounted` 视图句柄。当编辑器渲染多个视图时，可向 `focusEditor`、`blurEditor`、`getEditableElement`、`resolveDOMNode`、`resolveCaretRect` 和 `resolveRangeRect` 传入可选的 `ViewChoice`（`root` 或 `mounted`）。
+
+## 焦点与视图查找 [#focus-and-view-lookups]
+
+#### `focusEditor(editor, choice?) => boolean`
+
+聚焦编辑器当前活动挂载视图的可编辑元素。未挂载视图时返回 `false`。
+
+#### `blurEditor(editor, choice?) => void`
+
+失焦编辑器处于聚焦状态的挂载可编辑元素。
+
+#### `isEditorFocused(editor, choice?) => boolean`
+
+检查编辑器的挂载可编辑元素当前是否持有 DOM 焦点。
+
+#### `mountedOf(editor, choice?) => Mounted | null`
+
+返回 `editor` 的活动 `Mounted` 句柄，未挂载时返回 `null`。
+
+#### `mountsOf(editor) => readonly Mounted[]`
+
+返回附加到 `editor` 的所有活动 `Mounted` 视图句柄。
+
+#### `getEditableElement(editor, choice?) => HTMLElement | null`
+
+返回 `editor` 挂载的可编辑 `HTMLElement`，若不存在则返回 `null`。
+
+#### `getActiveElement(editor, choice?) => Element | null`
+
+返回挂载视图的 document 或 shadow root 中的活动元素。
+
+#### `resolveWindow(editor, choice?) => Window | null`
+
+返回编辑器挂载视图所属的 `Window`。
+
+#### `scrollEditorIntoView(editor, choice?) => void`
+
+在挂载编辑器的滚动容器内将当前选区滚动到可视区域。
+
+## DOM 转换与几何属性 [#dom-translation-and-geometry]
+
+#### `resolveDOMNode(editor, key: NodeKey, choice?) => HTMLElement | null`
+
+解析活动 `NodeKey` 对应的渲染 DOM 元素，未挂载时返回 `null`。
+
+#### `resolveCaretRect(editor, at: Point, choice?) => DOMRect | null`
+
+测量文档 `Point` 的客户端 `DOMRect`。
+
+#### `resolveRangeRect(editor, range: Span, choice?) => DOMRect | null`
+
+测量文档 `Span` 的外接客户端 `DOMRect`。
+
+## 覆盖层与批注 [#overlays-and-annotations]
+
+#### `mounted.drawOver(items: () => Iterable<OverItem>) => () => void`
+
+在 `Mounted` 视图的文本上方绘制光标、块级选框和自定义颜色的选区。该回调在每次绘制和滚动后运行；当外部状态发生变化时调用 `mounted.view.refresh([])`。返回清理函数。
+
+#### `annotationsAt(mounted: Mounted, at: Point, channels?: readonly HighlightChannel[]) => readonly AnnotationHit[]`
+
+返回覆盖文档 `Point` 的高亮显示，最顶层优先。
+
+#### `hitTest(mounted: Mounted, x: number, y: number, channels?: readonly HighlightChannel[]) => HitResult | null`
+
+针对已绘制的高亮进行屏幕坐标碰撞检测。返回 `{ point, annotations }` 或 `null`。
+
+#### `observeAnnotationHover(mounted: Mounted, hear: (hit: HitResult | null) => void, channels?: readonly HighlightChannel[]) => () => void`
+
+订阅高亮上的指针悬停变化（每帧最多一次）并返回清理函数。
+
+#### `listAnnotations(mounted: Mounted, channels?: readonly HighlightChannel[]) => readonly AnnotationEntry[]`
+
+按文档阅读顺序（包括屏幕外块）列出 `mounted` 根中的所有批注，将多块条目去重为单个 `AnnotationEntry`（`{ source, key, channel, range, ranges, text }`）。
+
+#### `nextAnnotation(mounted: Mounted, delta: -1 | 1, channels?: readonly HighlightChannel[]) => AnnotationEntry | null`
+
+选中阅读顺序中的下一个（`1`）或上一个（`-1`）批注起点，滚动使其可见，并返回 `AnnotationEntry`；若不存在则返回 `null`。
+
+#### `announceAnnotations(mounted: Mounted, options?: AnnounceAnnotationsOptions) => () => void`
+
+在 `mounted.host` 后面挂载一个经防抖与去重处理的 `aria-live="polite"` 区域，当聚焦光标进入批注时播报。传入 `{ channels?, describe?, wait? }` 可过滤通道、自定义语音标签或调整静止延迟（默认 `200` 毫秒）。返回清理函数。
+
+#### `isReviewAccessibilityMode(mounted: Mounted) => boolean`
+
+返回 `mounted` 是否将其高亮渲染为语义化 DOM 元素，而非 CSS Custom Highlights。
+
+#### `setReviewAccessibilityMode(mounted: Mounted, enabled: boolean) => void`
+
+在 `mounted` 上实时切换审阅无障碍模式（Review Accessibility Mode），在零 DOM 开销的 CSS Custom Highlights 与携带 `data-highlight` 和 `data-highlight-key` 的语义化 `<mark>` / `<ins>` / `<del>` 元素之间切换。
+
+## 事件与快捷键 [#events-and-hotkeys]
+
+#### `domEvents(handlers)`
+
+通过 `viewFacet` 注册插件级 DOM 事件监听器（`keydown`、`beforeinput`、`paste`、`focus`、`blur` 等）。
+
+#### `isHotkey(combo, event, options?) => boolean`
+
+将键盘事件与快捷键字符串（例如 `'mod+k'` 或 `'shift+enter'`）进行匹配。
+
+#### `isComposingKeyEvent(event) => boolean`
+
+当输入法合成（IME composition）占用该按键事件时返回 `true`。
+
+#### `ariaKeyShortcuts(combos, platform?) => string`
+
+将快捷键组合格式化为适用于 `aria-keyshortcuts` 属性的字符串。
+
+#### `writeDataTransferFragment(dataTransfer, html, text)`
+
+将序列化的 HTML 和纯文本写入浏览器 `DataTransfer`。
+
+## 拖放 [#drag-and-drop]
+
+使用 `writeDataTransferFragment(dataTransfer, html, text)` 填充拖拽或剪贴板载荷，并使用 `platejs/react` 中的 `useDropIndicator` / `NodeSelectionDrag` 实现交互式块放置目标。
+
+## 导出 [#exports]
+
+<ApiReference entrypoint="platejs/dom" symbols={['mountEditor', 'mountedOf', 'mountsOf', 'focusEditor', 'blurEditor', 'isEditorFocused', 'getEditableElement', 'getActiveElement', 'resolveDOMNode', 'resolveCaretRect', 'resolveRangeRect', 'resolveWindow', 'scrollEditorIntoView', 'annotationsAt', 'hitTest', 'observeAnnotationHover', 'listAnnotations', 'nextAnnotation', 'announceAnnotations', 'isReviewAccessibilityMode', 'setReviewAccessibilityMode', 'domEvents', 'viewFacet', 'isHotkey', 'isComposingKeyEvent', 'ariaKeyShortcuts', 'combosOf', 'usesAppleDOMHotkeys', 'writeDataTransferFragment']} />

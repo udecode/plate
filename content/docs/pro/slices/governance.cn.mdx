@@ -1,0 +1,41 @@
+---
+title: 治理
+description: 运行锁定不变的 CODEOWNERS 法定人数审批、版本固定的 stop-step 规程、合规护栏以及带有 CSV 邮件合并的冻结期锁定模板。
+---
+
+<ProSliceInfo name="governance" />
+
+## 功能包含 [#what-it-includes]
+
+- **正式审批与新鲜度验证：** 保持锁定 AST 块的版本固定审批、支持可选 `did:key` Ed25519 签名验证（`requireSignatures`、`resolveActorDids`）的 CODEOWNERS 法定人数签批、定时 Cron 新鲜度验证以及 D1 Worker 处理程序。体验交互式 [审批 Demo](/blocks/approvals-demo)。
+- **规程与 stop-step 运行器：** SHA-256 版本固定的规程模板编译器、Stop-Step DAG 强制执行、条件字段分支以及人机协作执行助手。
+- **合规护栏：** 防规避规则包引擎、Vale 规则导入器、具备出站前 DLP 脱敏功能的 LanguageTool 与接地 LLM 适配器，以及检查 Worker。
+- **锁定模板与邮件合并：** 支持 `if`/`else` 子句、重复行和 CSV 批量邮件合并的冻结期模板编译器，以及用于信息收集表单和顺序签名的 D1 Worker。
+
+## 安装与部署 [#install-and-deploy]
+
+```bash
+npx shadcn@latest add @plate-pro/governance
+npx @platejs/cli sync @plate-pro/governance
+```
+
+使用 `plate-deploy-cloudflare` Pro 技能中的 `deploy-governance-worker.mjs` 部署到 Cloudflare Workers。
+
+## 包含的私有参考文档 [#private-reference-included]
+
+安装或同步会复制 `@lib/governance/README.md`，其中包含已安装的文件映射、导出的 D1 schema 常量名称、路由前缀（包括 `0 9 * * *` Cron 定时任务和模板签名路径）、依赖项以及 `deploy-governance-worker.mjs --check` 命令。
+
+## 搭配使用的 Business 扩展包 [#pairing-business-pack]
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core)：版本固定的 `approvals`、锁定权限检查以及具备职责分离（SoD）的 `governance` 道德墙、锁定条款和正式章节签批。
+
+## 相关内容 [#related]
+
+- [Authored Changes](/docs/authored-changes)
+- [Approvals Demo](/blocks/approvals-demo)
+- [Block Lock](/docs/lock)
+- [Callout](/docs/callout)
+- [Linting](/docs/lint)
+- [Field](/docs/field)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

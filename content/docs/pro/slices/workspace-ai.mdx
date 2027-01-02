@@ -1,0 +1,35 @@
+---
+title: Workspace AI
+description: Run docked workspace AI companion chat, scheduled AI tasks and AI Block refresh proposals, multi-source @ context chip expansion, and a parameterized command bar Worker.
+---
+
+<ProSliceInfo name="workspace-ai" />
+
+## What it includes
+
+- **Companion AI & scheduled tasks:** Standalone Cloudflare Worker with D1 atomic daily quotas and lease-fenced Cron runs, scheduled AI Block refresh proposals and approval flows, Page-as-Instructions and Workspace Skills context compilation, Share-modal per-page agent access settings, and SSRF-checked BYOK LLM egress.
+- **Context chips & command runner:** Multi-source `@` context registry, server-side mention expander with untrusted-data framing, workspace policy presets, and a parameterized command runner paired with `@plate/prompt-editor` and `@plate/command-bar`.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/workspace-ai
+npx @platejs/cli sync @plate-pro/workspace-ai
+```
+
+Deploy on Cloudflare Workers with `deploy-workspace-ai-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/workspace-ai/README.md` with the installed file map, exported D1 schema constant names, Worker route prefixes (Workspace AI, Composer, and Agent Policy), dependencies, and the `deploy-workspace-ai-worker.mjs --check` command.
+
+## Pairing Business pack
+
+- [`@plate-business/agent-security`](/docs/business/agent-security): `agent-composer` and `context-chips` ACLs, tool allowlists, and zero-echo DLP.
+
+## Related
+
+- [AI](/docs/ai)
+- [Prompt Editor](/docs/prompt-editor)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

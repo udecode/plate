@@ -1,481 +1,679 @@
 ---
-title: Comment
+title: Comments
+description: Add comments to text, reply in threads, and keep them attached as your document changes.
 docs:
-  - route: https://pro.platejs.org/docs/examples/discussion
-    title: Plus
-  - route: /docs/components/comment-node
-    title: Comment Leaf
+  - route: /docs/discussion
+    title: Discussion
   - route: /docs/components/comment-toolbar-button
     title: Comment Toolbar Button
-  - route: /docs/components/block-discussion
-    title: Block Discussion
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="comment-demo" eager height="420px" caption="Signed in as Alice. Click a highlighted phrase to reply or select text to comment. The static snapshot under Review is read-only." />
+
+For comments alongside proposed edits, see [Discussion](/docs/discussion).
 
 <PackageInfo>
 
 ## Features
 
-- **Text Comments:** Add comments as text marks with inline annotations
-- **Overlapping Comments:** Support multiple comments on the same text
-- **Draft Comments:** Create draft comments before finalizing
-- **State Tracking:** Track comment state and user interactions
-- **Discussion Integration:** Works with discussion plugin for complete collaboration
+- Rich-text comments, replies, and resolved threads
+- Highlights that follow their text through edits, undo, redo, moves, and cut and paste
+- Comments stay out of document undo, so `Mod+Z` never deletes a conversation
+- Overlapping threads and comments spanning text segments
+- Document-level discovery with instant search and **All**, **Open**, **Mine**, and **Resolved** filters
+- Comments in memory, on your server, or end-to-end encrypted, behind one `CommentStore`
+- Comments show at once and are sent until the server has them, also after time offline
+- Emoji reactions, and custom app data on threads and messages
+- Comments under another author, such as an AI
+- Read-only and preview-view commenting plus static highlights
 
 </PackageInfo>
 
-## Kit Usage
-
-<Steps>
-
-### Installation
-
-The fastest way to add comment functionality is with the `CommentKit`, which includes pre-configured `commentPlugin` and related components along with their [Plate UI](/docs/installation/plate-ui) components.
-
-<ComponentSource name="comment-kit" />
-
-- [`CommentLeaf`](/docs/components/comment-node): Renders comment text marks
-- [`BlockDiscussion`](/docs/components/block-discussion): Renders discussion UI with comments integration
-
-### Add Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { CommentKit } from '@/components/editor/plugins/comment-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...CommentKit,
-  ],
-});
-```
-
-</Steps>
-
-## Manual Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/comment
+npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/comment-toolbar-button
 ```
 
-### Extend Comment Plugin
+`DiscussionKit` supplies comment styling, block buttons, and the floating thread view. Add `SuggestionKit` only when the editor reviews authored changes. The example uses comments without suggestions.
 
-Create the comment plugin with extended configuration for state management:
+<ComponentSource name="discussion" internal />
 
-```tsx
-import { type ExtendConfig, type Path, isSlateString } from 'platejs';
+### Add Kit
+
+Load thread rows from your tables and the anchors saved with the matching document revision:
+
+```tsx title="components/editor/comments-editor.tsx" showLineNumbers
+"use client";
+
+import type { DocumentJSON } from "platejs";
+import type { CommentAnchors, CommentThread } from "platejs/comments";
+import { CommentsPlugin } from "platejs/comments";
+import { EditorRoot, useCreateEditor } from "platejs/react";
+
+import { BasicBlocksKit } from "@/components/editor/basic-blocks";
+import { AllCommentsButton, CommentToolbarButton } from "@/components/editor/comment-toolbar-button";
+import { DiscussionKit } from "@/components/editor/discussion";
+import { Editor, EditorContainer } from "@/components/editor/editor";
+import { LinkKit } from "@/components/editor/link";
+import { Toolbar } from "@/components/editor/toolbar";
 import {
-  type BaseCommentConfig,
-  BaseCommentPlugin,
-  getDraftCommentKey,
-} from '@platejs/comment';
-import { toTPlatePlugin } from 'platejs/react';
-import { CommentLeaf } from '@/components/ui/comment-node';
+  UserDirectoryProvider,
+  type UserProfile,
+} from "@/components/editor/user-directory";
 
-type CommentConfig = ExtendConfig<
-  BaseCommentConfig,
-  {
-    activeId: string | null;
-    commentingBlock: Path | null;
-    hoverId: string | null;
-  }
->;
-
-export const commentPlugin = toTPlatePlugin<CommentConfig>(
-  BaseCommentPlugin,
-  ({ editor }) => ({
-    options: {
-      activeId: null,
-      commentingBlock: null,
-      hoverId: null,
-    },
-    render: {
-      node: CommentLeaf,
-    },
-  })
-);
-```
-
-- `options.activeId`: Currently active comment ID for visual highlighting
-- `options.commentingBlock`: Path of the block currently being commented
-- `options.hoverId`: Currently hovered comment ID for hover effects
-- `render.node`: Assigns [`CommentLeaf`](/docs/components/comment-node) to render comment text marks
-
-### Add Click Handler
-
-Add click handling to manage active comment state:
-
-```tsx
-export const commentPlugin = toTPlatePlugin<CommentConfig>(
-  BaseCommentPlugin,
-  ({ editor }) => ({
-    handlers: {
-      // Set active comment when clicking on comment marks
-      onClick: ({ api, event, setOption, type }) => {
-        let leaf = event.target as HTMLElement;
-        let isSet = false;
-
-        const unsetActiveComment = () => {
-          setOption('activeId', null);
-          isSet = true;
-        };
-
-        if (!isSlateString(leaf)) unsetActiveComment();
-
-        while (leaf.parentElement) {
-          if (leaf.classList.contains(`slate-${type}`)) {
-            const commentsEntry = api.comment.node();
-
-            if (!commentsEntry) {
-              unsetActiveComment();
-              break;
-            }
-
-            const id = api.comment.nodeId(commentsEntry[0]);
-            setOption('activeId', id ?? null);
-            isSet = true;
-            break;
-          }
-
-          leaf = leaf.parentElement;
-        }
-
-        if (!isSet) unsetActiveComment();
-      },
-    },
-    // ... previous options and render
-  })
-);
-```
-
-The click handler tracks which comment is currently active:
-
-- **Detects comment clicks**: Traverses DOM to find comment elements
-- **Sets active state**: Updates `activeId` when clicking on comments
-- **Clears state**: Unsets `activeId` when clicking outside comments
-- **Visual feedback**: Enables hover/active styling in comment components
-
-### Extend Transforms
-
-Extend the `setDraft` transform for enhanced functionality:
-
-```tsx
-export const commentPlugin = toTPlatePlugin<CommentConfig>(
-  BaseCommentPlugin,
-  ({ editor }) => ({
-    // ... previous configuration
-  })
-)
-  .extendTransforms(
-    ({
-      editor,
-      setOption,
-      tf: {
-        comment: { setDraft },
-      },
-    }) => ({
-      setDraft: () => {
-        if (editor.api.isCollapsed()) {
-          editor.tf.select(editor.api.block()![1]);
-        }
-
-        setDraft();
-
-        editor.tf.collapse();
-        setOption('activeId', getDraftCommentKey());
-        setOption('commentingBlock', editor.selection!.focus.path.slice(0, 1));
-      },
-    })
-  )
-  .configure({
-    node: { component: CommentLeaf },
-    shortcuts: {
-      setDraft: { keys: 'mod+shift+m' },
-    },
+export function CommentsEditor({ value, anchors, threads, users, userId }: {
+  value: DocumentJSON;
+  anchors: CommentAnchors;
+  threads: readonly CommentThread[];
+  users: Record<string, UserProfile>;
+  userId: string;
+}) {
+  const editor = useCreateEditor({
+    plugins: [
+      ...BasicBlocksKit,
+      ...LinkKit,
+      ...DiscussionKit,
+      CommentsPlugin.configure({
+        initialComments: { anchors, threads },
+      }),
+    ],
+    initialValue: value,
+    userId,
   });
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Toolbar>
+            <CommentToolbarButton />
+            <AllCommentsButton />
+          </Toolbar>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
+}
 ```
 
-### Add Toolbar Button
-
-You can add [`CommentToolbarButton`](/docs/components/comment-toolbar-button) to your [Toolbar](/docs/toolbar) to add comments on selected text.
-
-### Add Plugins
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    commentPlugin,
-  ],
-});
-```
-
-### Discussion Integration
-
-The comment plugin works with the [discussion plugin](/docs/discussion) for complete collaboration:
-
-```tsx
-import { discussionPlugin } from '@/components/editor/plugins/discussion-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    discussionPlugin,
-    commentPlugin,
-  ],
-});
-```
+`initialComments` starts each editor once, and its comments then live in memory. Pass the `CommentAnchors` that were saved with `value`. A later change of the prop does not replace live comments. To read comments from a server and hear what others write, pass a `store` as [Connect a server](#connect-a-server) shows.
 
 </Steps>
 
-## Keyboard Shortcuts
+## Examples
 
-<KeyTable>
-  <KeyTableItem hotkey="Cmd + Shift + M">
-    Add a comment on the selected text.
-  </KeyTableItem>
-</KeyTable>
+### Overlaps and undo
 
-## Plate Plus
+Click "up to 24 hours" to open both conversations. Edit the highlighted text, then undo and redo. Use the toolbar comments counter (such as **7 open**) to open **All comments** and find published conversations after their quoted text disappears.
 
-<ComponentPreviewPro name="discussion-pro" />
+<ComponentPreview name="comment-demo" defaultTab="overlap" hideTabs height="360px" caption="Edit text inside and around overlapping comments to see each highlight stay on its own text and come back with undo." />
 
-## Plugins
+A comment covers the letters it was made on. Text typed at either edge or in the middle stays outside, so one comment can have several highlighted pieces. When all of its text is deleted, `commentsAttachment(editor, id)` reports `detached`, and undo brings the highlight back. Text typed there later does not inherit the comment. **All comments** keeps the thread and its original excerpt reachable without a stale block badge.
 
-### `CommentPlugin`
+Drag a block, and its comments move with it, through undo and redo. Cut commented text and paste it in the same editor, and the comment moves to the pasted text. When only part of the text moves, the comment covers both places. A second paste of the same cut, a pasted copy, and a paste into another editor carry no comment.
 
-Plugin for creating and managing text comments with state tracking and discussion integration.
+### Save and reload
 
-<API name="CommentPlugin">
-  <APIOptions>
-    <APIItem name="activeId" type="string | null">
-      Currently active comment ID for visual highlighting. Used internally to
-      track state.
-    </APIItem>
-    <APIItem name="commentingBlock" type="Path | null">
-      Path of the block currently being commented on.
-    </APIItem>
-    <APIItem name="hoverId" type="string | null">
-      Currently hovered comment ID for hover effects.
-    </APIItem>
-  </APIOptions>
-</API>
+Save a snapshot, change the document or add a comment, then reload. The fresh editor loads the saved document and its anchors with the current threads, and starts an empty local undo stack. A thread created after the snapshot has no saved anchor, so it loads as unavailable. Open the toolbar comments counter (**All comments**) to review resolved or unavailable conversations.
 
-## API
+After saving, choose **Preview saved** to open the saved document with current conversations and that revision's targets. Threads created after the snapshot remain in the panel with unavailable targets.
 
-### `api.comment.has`
+<ComponentPreview name="comment-demo" defaultTab="persistence" hideTabs height="700px" caption="Comment, save a snapshot, and reload to see which conversations find their text again." />
 
-Checks if a comment with the given ID exists in the editor.
+Await the Comments action in `CommentComposer`'s `onSubmit` and treat only `status: 'applied'` as success. Preserve the rich-text input on rejection, abort, or an error, and block duplicate submissions while waiting.
 
-<API name="has">
-  <APIParameters>
-    <APIItem name="options" type="{ id: string }">
-      Options containing the comment ID to check.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="boolean">Whether the comment exists.</APIReturns>
-</API>
+### Read-only and static
 
-### `api.comment.node`
+Open the toolbar comments counter (**All comments**) or select text and click **Comment** in **Comment-only** mode to read, navigate, create threads, and reply. Document read-only prevents text edits. Conversation actions still record the editor's `userId`, and the store still decides whether to take them. Switch to **Static snapshot** to paint the same initial anchors without thread controls.
 
-Gets a comment node entry.
+<ComponentPreview name="comment-demo" defaultTab="review" hideTabs height="720px" caption="Reply or add comments in Comment-only mode, or switch to Static snapshot for read-only HTML highlights." />
 
-<API name="node">
-  <APIOptions
-    type="EditorNodesOptions & { id?: string; isDraft?: boolean }"
-    optional
-  >
-    Options for finding the node.
-  </APIOptions>
-  <APIReturns type="NodeEntry<TCommentText> | undefined">
-    The comment node entry if found.
-  </APIReturns>
-</API>
+Set `readOnly` on both `EditorRoot` and `Editor` to prevent document edits. Comment permissions remain an application decision; this example permits new comments and replies.
 
-### `api.comment.nodeId`
+`CommentsPlugin` paints highlights natively on CSS Custom Highlight channels (`::highlight(editor-comment)`, `::highlight(editor-comment-2)`, `::highlight(editor-comment-hover)`, and `::highlight(editor-comment-active)`) with default styles in `@layer platejs` and zero wrapper elements in live DOM. Use `commentsSetHovered(editor, ids)` (and `useHoveredCommentIds()` from `platejs/comments/react`) to coordinate hover state between custom margin cards and text highlights.
 
-Gets the ID of a comment from a leaf node.
+In static rendering (`EditorStatic` or `renderStaticHtml`), print, browsers without `CSS.highlights`, and **Review accessibility mode** (`setReviewAccessibilityMode(mounted, true)` from `platejs/dom`), Plate renders semantic `<mark data-highlight="comment" data-highlight-key="...">` elements automatically. Pass an editor configured with `CommentsPlugin` directly to `EditorStatic`:
 
-<API name="nodeId">
-  <APIParameters>
-    <APIItem name="leaf" type="TCommentText">
-      The comment leaf node.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="string | undefined">The comment ID if found.</APIReturns>
-</API>
+```bash
+npx shadcn@latest add @plate/editor-static
+```
 
-### `api.comment.nodes`
+## Integration
 
-Gets all comment node entries matching the options.
+### Application data
 
-<API name="nodes">
-  <APIOptions
-    type="EditorNodesOptions & { id?: string; isDraft?: boolean }"
-    optional
-  >
-    Options for finding the nodes.
-  </APIOptions>
-  <APIReturns type="NodeEntry<TCommentText>[]">
-    Array of comment node entries.
-  </APIReturns>
-</API>
+`CommentThread` contains conversation data and a semantic target: `{ type: 'range' }` or `{ type: 'change', id, incarnation?, members? }`. It never contains a mapped `Range`. Its `id` comes from the store and is also the ID of its first message. Message bodies use Plate `Value`; timestamps use ISO 8601 strings. `resolution` is `null` for an open thread, or `{ resolvedAt: string | null, userId: string | null }` for a resolved thread.
 
-## Transforms
+Threads belong to the shared editor model. Each view reads its own placement: the same thread can have different ranges, or none, in different projections.
 
-### `tf.comment.removeMark`
+Read placement through the exact view. In this example, `editor` is the view that will use the returned coordinates; React UI can obtain its mounted editor with `useEditor()`:
 
-Removes the comment mark from the current selection or a specified location.
+```ts
+import { select } from 'platejs';
+import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
-<API name="removeMark" />
+export function selectCommentThread(threadId: string) {
+  const thread = commentsGetThread(editor, threadId);
+  const attachment = commentsAttachment(editor, threadId);
 
-### `tf.comment.setDraft`
+  if (attachment?.type === 'range' && attachment.status === 'attached') {
+    editor.update((tx) => {
+      select(tx, attachment.range);
+    });
+  }
 
-Sets a draft comment mark at the current selection.
+  return thread;
+}
+```
 
-<API name="setDraft">
-  <APIOptions type="SetNodesOptions" optional>
-    Options for setting the draft comment.
-  </APIOptions>
-</API>
+`commentsAttachment(editor, id)` returns one of these values:
 
-### `tf.comment.unsetMark`
+| Value | Meaning |
+| --- | --- |
+| `{ type: 'range', status: 'attached', range, ranges, elementId, quote, isPartial }` | The pieces of the commented text in order (`range` is the first), the ID of the block it starts in, and the text itself. `isPartial` tells that some of the text is gone |
+| `{ type: 'range', status: 'detached' }` | The text was deleted. Undo can bring it back |
+| `{ type: 'range', status: 'waiting' }` | The text is newer than this copy of the document. It attaches when the edit arrives |
+| `{ type: 'range', status: 'unavailable' }` | The thread has no saved place, or this view shows nothing like its text |
+| `{ type: 'change', id, status, activeChangeId, groupId, ranges, locations, incarnation?, members? }` | Resolved authored change outcome (`pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable` when `AuthoredPlugin` is absent); `ranges` and `locations` are empty under a preview while `activeChangeId` and `groupId` stay populated |
+| `null` | No thread exists for that ID |
 
-Unsets comment nodes with the specified ID from the editor.
+Keep conversation data visible whatever its placement is. A projection can hide the text, and a historical revision can lack it.
 
-<API name="unsetMark">
-<APIParameters>
-  <APIItem name="options" type="{ id: string; transient?: boolean }">
-    Options for unsetting comment marks.
-  </APIItem>
-</APIParameters>
+A thread on a suggestion keeps its `{ type: 'change', id, incarnation?, members? }` target after the change stops being pending. `commentsAttachment(editor, id)` resolves whether the suggestion is `pending`, `accepted`, `rejected`, `contested`, `deleted`, or `unavailable`, along with `activeChangeId`, `groupId`, `ranges`, and `locations`, as [Authored Changes](/docs/authored-changes#how-a-change-left-the-review) describes.
 
-<APIOptions type="object">
-  <APIItem name="id" type="string">
-    The comment ID to unset.
-  </APIItem>
-  <APIItem name="transient" type="boolean" optional>
-    When true, removes all AI comments at once.
-    - **Default:** `false`
-  </APIItem>
-</APIOptions>
-</API>
+A thread can sit in a named root, such as the text of a [board](/docs/board) note. The page's view reads it with the note's root on both points of its range. A note's view reads a thread in any other root, the page's included, as unavailable.
 
-## Utilities
+#### React to a message
 
-### `getCommentCount`
+`commentsReact(editor, threadId, messageId, emoji)` adds an emoji of the editor's user, and `commentsUnreact` with the same arguments takes it back. `message.reactions` lists each emoji with its `userIds`, in the order the emojis first came. Two people who react at the same time both count, and one person counts once however often they click.
 
-Gets the count of non-draft comments in a comment node.
+#### Attach app data
 
-<API name="getCommentCount">
-  <APIParameters>
-    <APIItem name="node" type="TCommentText">
-      The comment node.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="number">The count of comments.</APIReturns>
-</API>
+A thread and each of its messages can carry `data`, a JSON object your application owns, such as a priority or the model that wrote a comment. Comments checks that it is JSON, stores a frozen copy, and never reads its keys. Set it when you create a thread or reply, and change it with `commentsSetData`:
 
-### `getCommentKey`
+```ts
+import {
+  type CommentBodyValue,
+  type CommentTarget,
+  commentsCreateThread,
+  commentsReply,
+  commentsSetData,
+} from 'platejs/comments';
 
-Generates a comment key based on the provided ID.
+export async function attachCommentData(
+  threadId: string,
+  messageId: string,
+  body: CommentBodyValue,
+  target: CommentTarget
+) {
+  await commentsCreateThread(editor, {
+    body,
+    data: { priority: 'high' },
+    target,
+  });
+  await commentsReply(editor, threadId, body, { data: { model: 'draft-1' } });
+  await commentsSetData(editor, threadId, { priority: 'low' });
+  await commentsSetData(editor, threadId, { isPinned: true }, { messageId });
+  await commentsSetData(editor, threadId, null);
+}
+```
 
-<API name="getCommentKey">
-  <APIParameters>
-    <APIItem name="id" type="string">
-      The ID of the comment.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="string">The generated comment key.</APIReturns>
-</API>
+The `data` passed to `commentsCreateThread` belongs to the thread; its first message gets none. `commentsSetData` replaces the data of a thread, or of one message when you pass `messageId`, and `null` removes it. When two people set it at the same time, the one that the store takes last wins. Replies, message edits and resolution keep the data a record already has. A value that is not a JSON object answers `invalid`. A saved row with `data: null` reads as one without data, such as a nullable JSON column. A saved row whose `data` is any other value that is not a JSON object drops with an `'invalid-thread'` issue.
 
-### `getCommentKeyId`
+### Discover conversations
 
-Extracts the comment ID from a comment key.
+Render `AllCommentsButton` inside a toolbar whenever the editor installs Comments. It opens a lazy, paginated dialog over published records and works without a document selection, in read-only views, and without Suggestions. The **All**, **Open**, **Mine**, and **Resolved** filters show live counts and pair with instant search over quoted excerpts, message text, and author names; target availability does not remove a record from those filters. The **Annotations** filter lists every live comment, suggestion, and diagnostic in reading order (`Enter` jumps to and activates the target; `Escape` closes and returns focus to the editor caret), alongside a **Review accessibility mode** switch that renders semantic `<mark>` elements on demand for screen readers.
 
-<API name="getCommentKeyId">
-  <APIParameters>
-    <APIItem name="key" type="string">
-      The comment key.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="string">The extracted comment ID.</APIReturns>
-</API>
+In `DiscussionKit` and `FloatingDiscussionKit`, press `Alt+F8` / `Shift+Alt+F8` to cycle across annotations, `Alt+C` to focus the active thread or diagnostic popover at the caret, and `Escape` to return focus to the exact editor caret. Caret entry into annotations is announced through a debounced `aria-live="polite"` region.
 
-### `getCommentKeys`
+Rows whose target cannot be shown in the current view display **Target unavailable in this view**; attached rows enable **Show in document** directly. A thread on a suggestion says what the review did once the suggestion is no longer pending: **Suggestion accepted**, **Suggestion rejected**, **Suggestion accepted and rejected** when it holds both verdicts, or **Suggestion deleted** when it left with no verdict, such as when accepting a struck table took it. These labels read the same after a reload. A pending suggestion reads **Target unavailable in this view** under a preview, because its ranges name places of the stored document.
 
-Returns an array of comment keys present in the given node.
+Only the mounted page resolves targets. **Show in document** works only for an attached target. It reads the target again when clicked and on the next frame, then selects and scrolls the exact current-view range. For a thread in a board note, it selects the note's text, focuses the note and pans the board when part of the note is out of view. Dirty reply or edit input and pending actions keep their page mounted and block dismissal, filtering, paging, navigation, and destructive deletion until the action succeeds or the user cancels.
 
-<API name="getCommentKeys">
-  <APIParameters>
-    <APIItem name="node" type="TCommentText">
-      The node to check for comment keys.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="string[]">Array of comment keys.</APIReturns>
-</API>
+### Save and load
 
-### `getDraftCommentKey`
+Skip this section when a `store` keeps your comments. Its threads carry their own places.
 
-Gets the key used for draft comments.
+An app that keeps comments with its own document revisions saves two parts. `commentsGetThreads(editor)` returns what people wrote. `commentsAnchors(editor)` returns where the text of each thread is now. Save the anchors with the document revision they belong to:
 
-<API name="getDraftCommentKey">
-  <APIReturns type="string">The draft comment key.</APIReturns>
-</API>
+```ts
+import { type DocumentJSON, valueOf } from 'platejs';
+import {
+  type CommentAnchors,
+  type CommentThread,
+  commentsAnchors,
+  commentsGetThreads,
+} from 'platejs/comments';
 
-### `isCommentKey`
+export async function saveRevision(
+  revisionId: string,
+  previousRevision: string,
+  repository: {
+    put: (
+      revision: {
+        commentAnchors: CommentAnchors;
+        document: DocumentJSON;
+        revisionId: string;
+        threads: readonly CommentThread[];
+      },
+      options: { ifMatch: string }
+    ) => Promise<void>;
+  }
+) {
+  const revision = {
+    commentAnchors: commentsAnchors(editor),
+    document: valueOf(editor),
+    revisionId,
+    threads: commentsGetThreads(editor),
+  };
 
-Checks if a given key is a comment key.
+  await repository.put(revision, { ifMatch: previousRevision });
+}
+```
 
-<API name="isCommentKey">
-  <APIParameters>
-    <APIItem name="key" type="string">
-      The key to check.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="boolean">Whether the key is a comment key.</APIReturns>
-</API>
+In this example, `repository` is your application's storage adapter. It checks the expected revision before it commits.
 
-### `isCommentNodeById`
+`commentsAnchors` returns a record of `CommentAnchor` values keyed by thread ID. A thread on a suggestion has no entry, since its target names the change. A thread whose text was deleted keeps its last anchor, so a reload does not lose it. An anchor in a named root, such as a board note, carries `root`:
 
-Checks if a given node is a comment with the specified ID.
+```json
+{
+  "t1": {
+    "start": { "elementId": "p0", "offset": 0 },
+    "end": { "elementId": "p0", "offset": 5 },
+    "quote": { "exact": "Alpha", "suffix": " Beta" },
+    "docAnchor": { "version": 1, "epoch": "k3v9", "encoded": "..." }
+  },
+  "t2": {
+    "root": "board:demo",
+    "start": { "elementId": "n0", "offset": 0 },
+    "end": { "elementId": "n0", "offset": 4 },
+    "quote": { "exact": "Note" }
+  }
+}
+```
 
-<API name="isCommentNodeById">
-  <APIParameters>
-    <APIItem name="node" type="TNode">
-      The node to check.
-    </APIItem>
-    <APIItem name="id" type="string">
-      The ID of the comment.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="boolean">
-    Whether the node is a comment with the specified ID.
-  </APIReturns>
-</API>
+`docAnchor` names the letters themselves. In a document that knows those names, such as one in a sync room, the comment is on exactly that text, and the quote is never used. In any other document, Comments checks the saved block and offsets against the quote, and then looks for the quote with the text around it in the whole root. A comment without a clear match stays unavailable rather than land on unrelated text. A comment on text that was only suggested is never looked for by its quote.
 
-## Types
+Text that somebody writes in the middle of a comment is no part of it. The text after it is then a part of its own in `more`, with its own offsets and quote, and Comments looks for each part alone. Deleting the first message of a thread also deletes the quotes from its anchor and sets `erased`, so a later save does not store that text again. The comment then stays on its text only where `docAnchor` is known.
 
-### `TCommentText`
+To load, create a fresh editor from `revision.document` with the same content plugins, and pass `{ threads, anchors }` as `initialComments`. The pair has the type `SavedComments`. When the places of your comments are positions in the document, as after an import, pass a function instead. It gets the new editor, and `encodeCommentAnchor(editor, range)` turns a range into an anchor:
 
-Text nodes that can contain comments.
+```ts
+import { type DocumentJSON, type Span, createEditor } from 'platejs';
+import {
+  type CommentThread,
+  CommentsPlugin,
+  encodeCommentAnchor,
+} from 'platejs/comments';
 
-<API name="TCommentText">
-  <APIAttributes>
-    <APIItem name="comment" type="boolean" optional>
-      Whether this text node contains comments.
-    </APIItem>
-    <APIItem name="comment_<id>" type="boolean" optional>
-      Comment data keyed by comment ID. Multiple comments can exist in one text
-      node.
-    </APIItem>
-  </APIAttributes>
-</API>
+export function openImport(
+  importedDocument: DocumentJSON,
+  imported: ReadonlyArray<{ range: Span; thread: CommentThread }>
+) {
+  return createEditor({
+    initialValue: importedDocument,
+    plugins: [
+      CommentsPlugin.configure({
+        initialComments: (editor) => ({
+          anchors: Object.fromEntries(
+            imported.flatMap(({ range, thread }) => {
+              const anchor = encodeCommentAnchor(editor, range);
+              return anchor ? [[thread.id, anchor]] : [];
+            })
+          ),
+          threads: imported.map(({ thread }) => thread),
+        }),
+      }),
+    ],
+  });
+}
+```
+
+Prepare an import in a new editor like this one, and swap the mounted editor only after that succeeds. Then merge imported author profiles with `useUserDirectory().mergeUsers(importedUsers)`.
+
+When a schema migration upgrades the document, pass the revision's anchors as `anchors` to the same `migrateDocument` call and save `output` and `anchors` together, as [Migrate comment anchors](/docs/editor#migrate-comment-anchors) shows.
+
+#### Load issues
+
+Comments admits each row on its own. A malformed thread, a duplicate thread ID, and an invalid anchor each drop alone. `commentsGetSnapshot(editor).issues` lists them as `CommentsLoadIssue` values, `{ code, id }`:
+
+| `code` | Meaning |
+| --- | --- |
+| `'invalid-thread'` | The thread row was malformed and did not load |
+| `'duplicate-thread'` | A second row reused a thread ID; the first row loaded |
+| `'invalid-anchor'` | The anchor was malformed |
+| `'orphan-anchor'` | A saved anchor has no loaded thread, so it was left out |
+
+#### Save on change
+
+Creating a comment changes no document value, so `EditorRoot`'s `onValueChange` alone misses it. An app that autosaves also schedules a save from `commentsSubscribeAnchors(editor, listener)`, which runs when a thread comes or goes and when somebody edits commented text, and from `commentsSubscribeThreads(editor, listener)` for what people write:
+
+```tsx
+import * as React from "react";
+import { commentsSubscribeAnchors, commentsSubscribeThreads } from "platejs/comments";
+
+export function useAutosaveComments(scheduleSave: () => void) {
+  React.useEffect(() => {
+    const offAnchors = commentsSubscribeAnchors(editor, scheduleSave);
+    const offThreads = commentsSubscribeThreads(editor, scheduleSave);
+
+    return () => {
+      offAnchors();
+      offThreads();
+    };
+  }, [scheduleSave]);
+}
+```
+
+`scheduleSave` is your application's save function.
+
+### Connect a server
+
+A `CommentStore` keeps the comments of one document, outside of that document. The editor reads from it, sends it what the user does, and asks again when it says that something changed:
+
+| Method | What it does |
+| --- | --- |
+| `pull(after, signal?)` | Returns what changed after a cursor as a `CommentDelta`, or everything for `null` |
+| `submit(command, signal?, holes?)` | Takes one `CommentCommand` and answers with a `CommentReceipt` |
+| `result(mutationId, signal?)` | Says what became of an earlier command |
+| `watch(wake)` | Calls `wake` when a pull could give something new |
+| `close()` | Ends the store |
+
+Write one that talks to your server and put `remoteComments` around it. Then a comment shows at once, waits in the page while the connection is gone, and is sent once however often that takes. `platejs/sync` tells it when the room has the commented text, so nobody gets a comment before its text:
+
+```ts
+import { type Editor, ParagraphPlugin, createEditor } from 'platejs';
+import {
+  type CommentPrincipal,
+  type CommentStore,
+  CommentsPlugin,
+  remoteComments,
+} from 'platejs/comments';
+import {
+  SyncPlugin,
+  type Transport,
+  syncOrder,
+  syncWhenSynced,
+} from 'platejs/sync';
+
+export function openRoom(
+  room: string,
+  userId: string,
+  server: CommentStore,
+  transport: Transport
+) {
+  const principal: CommentPrincipal = {
+    actor: crypto.randomUUID(),
+    canWrite: true,
+    scope: room,
+    userId,
+  };
+  const store = remoteComments(server, principal, {
+    async confirmedOrder() {
+      await syncWhenSynced(editor);
+      return syncOrder(editor);
+    },
+  });
+  const editor: Editor = createEditor({
+    plugins: [
+      ParagraphPlugin,
+      CommentsPlugin.configure({ actorId: principal.actor, store }),
+      SyncPlugin.configure({ room, transport }),
+    ],
+    userId,
+  });
+
+  return { editor, store };
+}
+```
+
+`actor` names this copy of the editor and not the user, so each tab needs its own. Pass the same one as `actorId`. `scope` names the audience, and all who read the same comments share it. Call `store.close()` when the page is done with the document; an editor never closes a store that it was given.
+
+[`@plate-pro/collab-do`](/docs/pro/slices/collab-do) has this store over HTTP with the wake-up through a sync room, for Cloudflare Workers.
+
+#### Decide on the server
+
+`reduceComment` is the function that the store in memory uses for each command. It runs without an editor or a document. Give it the saved row of the thread, the command, who sent it, and what the store has seen so far. It returns the next row, or `null` for a command to refuse:
+
+```ts
+import {
+  type CommentCommand,
+  type CommentContext,
+  type CommentPrincipal,
+  type CommentRow,
+  advanceCommentContext,
+  isCommentCommand,
+  reduceComment,
+} from 'platejs/comments';
+
+export function decide(
+  saved: {
+    row: CommentRow | undefined;
+    seen: CommentContext;
+    seq: number;
+  },
+  command: CommentCommand,
+  principal: CommentPrincipal
+) {
+  if (!isCommentCommand(command)) return null;
+  const seq = saved.seq + 1;
+  const row = reduceComment(saved.row, command, principal, saved.seen, {
+    stamp: { createdAt: Date.now(), seq },
+  });
+  const seen = advanceCommentContext(saved.seen, { ...command, seq });
+
+  return row && { row, seen, seq };
+}
+```
+
+`seq` numbers the commands of one `scope` from 1. Pass it to both functions and return the saved `seen` from `pull`. A page then answers with the last number that it has read and with the clocks of its own `actor`, so a command stays small however many tabs have written. When you do not load every message of a thread into `row`, pass the earlier commands that `command.seen` names as `causes`.
+
+Take the `principal` from the session and never from the request. Hiding controls or setting a document `readOnly` does not authorize comment writes. `reduceComment` refuses a command that another user signed, an edit of somebody else's message, and a deletion by anybody but the author or an `isModerator`. Keep one transaction for each command, and answer a `mutationId` that you already have with its first receipt. Compare `hashComment(command)`, a SHA-256 digest in hex, to tell a repeated command from another one under the same name. Save that digest with the receipt and not the command, or text that somebody deletes stays in your receipts.
+
+`isCommentCommand` and `reduceComment` also keep these limits:
+
+| What | Limit |
+| --- | --- |
+| Text of one message | 8,192 characters in 256 nodes |
+| One command | 128 KiB, without the list of what its writer has seen |
+| Writers in one `scope` | No limit with `seq`, and 256 different `actor` values over all time without it |
+
+When somebody may not read the comments any more, answer `pull` with `withdrawn: true`. Their page then drops every thread. To take away single threads, name them in `removed`.
+
+#### Encrypt comments
+
+`createEncryptedCommentStore` keeps comments on a relay that cannot read them, with the device keys and epochs of `platejs/sync/e2ee`. It resolves to `{ store, principal, checkpoint, rotate, closed }`. Put `remoteComments(store, principal)` around the store and pass `principal.actor` as `actorId`. Roles come from the signed epoch, so a device whose role is to read cannot write, and a device that loses the key reads nothing that comes after. On the relay, `createCommentRelay` refuses a checkpoint from anybody but an admin. A device that joins after a checkpoint trusts the admin who signed it for everything that came before.
+
+`rotate` changes the members and their roles. An admin may give that role away in the same call. The new key then names all that the log held, and the next admin signs a checkpoint when its device is open. A device that is new in that call can read the earlier comments after that.
+
+### Comment as another author
+
+Comments records each thread, reply, edit, and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
+
+```ts
+import { type Span, createBranch } from 'platejs';
+import { type CommentBodyValue, commentsCreateThread } from 'platejs/comments';
+
+export async function commentAsAi(body: CommentBodyValue, range: Span) {
+  const ai = createBranch(editor, { userId: 'ai' });
+
+  await commentsCreateThread(ai, {
+    body,
+    target: { range, type: 'range' },
+  });
+}
+```
+
+The new thread and its first message record `'ai'`. Add the author to `UserDirectoryProvider` so the comment UI shows its name.
+
+To keep the signed-in user as the sender and name another author, pass `userId` to `commentsCreateThread`, `commentsCreate`, or `commentsReply`. The command then carries the author beside the user who sent it, and a server takes it only when `canSpeakFor(author)` of the principal allows that.
+
+### Document history and versions
+
+Document undo and redo never change a conversation. Creating a thread, replying, editing, reacting, resolving, reopening, and deleting all stay out of it. Undoing a text deletion brings the highlight back, and undoing the text that a comment is on leaves the thread `detached` until redo.
+
+Accepting or rejecting a suggestion is a document action that can be undone. These decisions preserve its discussion, including messages and resolution. A change-targeted thread follows its authored change ID and recorded member incarnations across splits and verdicts.
+
+For a read-only version preview, load the current threads with the anchors saved for that exact document revision:
+
+```ts
+import type { CommentAnchors, CommentThread, SavedComments } from 'platejs/comments';
+
+export function buildVersionComments(
+  anchors: CommentAnchors,
+  currentThreads: readonly CommentThread[]
+): SavedComments {
+  return {
+    anchors,
+    threads: currentThreads,
+  };
+}
+```
+
+Open a fresh read-only editor with `revision.document` and this `initialComments`. Newer threads without a saved anchor are unavailable. A saved anchor whose thread has since been deleted paints nothing. Change targets can be located only when their IDs exist in that revision's Authored document.
+
+Restoring a version creates a new application revision under a document-head check. Keep the current threads, load only the selected revision's anchors, and open a fresh editor with empty local history. See [History](/docs/history) for local undo.
+
+### Ownership
+
+| Owner | Responsibility |
+| --- | --- |
+| `platejs/comments` | The `CommentStore` port with its stores in memory, over a connection, and encrypted; the rules for commands; anchors, actions, subscriptions, and the placement of threads and change targets |
+| `platejs/comments/react` | Add selection commands, shortcuts, highlight clicks, `useActiveCommentIds`, `useHoveredCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
+| Copied `comment`, `comment-toolbar-button`, `user-directory`, `discussion`, and `floating-discussion` items | Supply author profiles; render forms, cards, live block triggers, popover discussions, right-margin `FloatingDiscussionKit` columns, keyboard annotation navigation (`Alt+F8`, `Shift+Alt+F8`, `Alt+C`, `Escape`), live screen-reader announcements, and document-level discovery with Review accessibility mode |
+| Your application | Save `initialComments` with the document, or keep a `CommentStore` on your server and decide there who may read and write; supply author profiles to `UserDirectoryProvider` |
+
+Comments are separate from document nodes, marks, and records. A message edit notifies that thread's subscribers without resolving anchors or refreshing editor decorations. Author profiles live in the copied `UserDirectoryProvider` mounted above `EditorRoot`; read them with `useUser(id)` or `useUserDirectory()`, and merge profiles at runtime with `mergeUsers` when `writable` is `true`. Threads, replies and resolutions record the author of the view they run through, else the editor's `userId`, or the local user, `'local'`, when the editor has none.
+
+## Manual usage
+
+The headless plugin provides the same data and attachment API without React. This example loads a paragraph-only revision with thread rows from your table; install the matching content plugins for richer documents:
+
+```bash
+npm install platejs
+```
+
+```ts
+import {
+  type DocumentJSON,
+  ParagraphPlugin,
+  createEditor,
+} from 'platejs';
+import {
+  type CommentAnchors,
+  type CommentThread,
+  CommentsPlugin,
+} from 'platejs/comments';
+
+export function createHeadlessCommentEditor(
+  revision: { commentAnchors: CommentAnchors; document: DocumentJSON },
+  threads: readonly CommentThread[]
+) {
+  return createEditor({
+    plugins: [
+      ParagraphPlugin,
+      CommentsPlugin.configure({
+        initialComments: { anchors: revision.commentAnchors, threads },
+      }),
+    ],
+    initialValue: revision.document,
+    userId: 'alice',
+  });
+}
+```
+
+For stored documents with inline comment properties, see [Import comment annotations](/docs/editor#import-comment-annotations).
+
+## Legacy documents
+
+Before loading documents that contain `comment`, `comment_*`, `comment_draft`, or `commentTransient` properties, run `extractLegacyCommentRanges` and pass its document and ranges to one `migrateDocument` call:
+
+```ts
+import type { NodeJSON } from 'platejs';
+import {
+  type DocumentMigrations,
+  extractLegacyCommentRanges,
+  migrateDocument,
+} from 'platejs/migrations';
+
+export function migrateLegacyComments(
+  legacyDocument: readonly NodeJSON[],
+  storedThreads: readonly { id: string }[],
+  migrations: DocumentMigrations
+) {
+  const {
+    document: cleanDocument,
+    ranges,
+    report,
+  } = extractLegacyCommentRanges(legacyDocument, {
+    threadIds: storedThreads.map((thread) => thread.id),
+  });
+  const migrated = migrateDocument(cleanDocument, {
+    migrations,
+    ranges,
+    source: 53,
+  });
+
+  console.table(report);
+  return migrated;
+}
+```
+
+Review every report row, then save `migrated.output` together with the non-null entries of `migrated.anchors` as its `CommentAnchors`. A thread split by visible text without its mark gets no range and a `split-group` row that lists each part's range. The extractor never invents missing thread IDs. Run the migration offline; the runtime plugin has no legacy fallback. See [Migrate comment anchors](/docs/editor#migrate-comment-anchors).
+
+## API Reference
+
+### Headless exports (`platejs/comments`)
+
+<ApiReference entrypoint="platejs/comments" runtimeOnly />
+
+### React exports (`platejs/comments/react`)
+
+<ApiReference entrypoint="platejs/comments/react" runtimeOnly />
+
+### Standalone helpers (`platejs/comments`)
+
+| Group | Helpers |
+| --- | --- |
+| Reads | `commentsGetThreads(editor)`, `commentsGetThread(editor, id)`, `commentsGetSnapshot(editor)`, `commentsAnchors(editor)`, `commentsAttachment(editor, id)`, `commentsIdsAt(editor, location)`, `commentsActiveIds(editor)`, `commentsHoveredIds(editor)`, `commentsPendingRange(editor)` |
+| Presentation | `commentsSetActive(editor, ids)`, `commentsSetHovered(editor, ids)` |
+| Stores | `commentsStore(editor)`, `memoryComments(options?)`, `memoryFeed(options?)`, `remoteComments(server, principal, options?)`, `createEncryptedCommentStore(options)` |
+| Pending composer | `commentsBegin(editor, range?)`, `commentsCancel(editor)`, `commentsCreate(editor, body, options?)` |
+| Actions | `commentsCreateThread(editor, input)`, `commentsReply(editor, id, body, options?)`, `commentsEdit(editor, id, messageId, body, options?)`, `commentsRemoveMessage(editor, id, messageId, options?)`, `commentsRemoveThread(editor, id, options?)`, `commentsSetData(editor, id, data, options?)`, `commentsResolve(editor, id, options?)`, `commentsReopen(editor, id, options?)`, `commentsReact(editor, id, messageId, emoji, options?)`, `commentsUnreact(editor, id, messageId, emoji, options?)`, `commentsRetarget(editor, id, range, options?)` |
+| Subscriptions | `commentsSubscribeThread(editor, id, fn)`, `commentsSubscribeThreads(editor, fn)`, `commentsSubscribeAttachments(editor, fn)`, `commentsSubscribeSnapshot(editor, fn)`, `commentsSubscribeActive(editor, fn)`, `commentsSubscribeHovered(editor, fn)`, `commentsSubscribeAnchors(editor, fn)` |
+
+- `commentsCreate` and `commentsCreateThread` resolve to `Promise<CommentMutationResult<string>>`; all other actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
+- Pass ranges from the calling view to `commentsBegin` and `commentsCreateThread`, and read `commentsPendingRange(editor)`, `commentsAttachment(editor, id)`, and `commentsSubscribeAttachments(editor, fn)` through the exact view consuming them.
+- `commentsSubscribeThread` and `commentsSubscribeThreads` observe what people write; `commentsSubscribeAttachments` observes where threads are, and makes no call for an edit that only shifts positions; `commentsSubscribeAnchors` observes changes of `commentsAnchors(editor)`.
+
+### Copied UI and floating margin column
+
+- `CommentKit` (`@plate/comment`) installs `CommentsPlugin` (highlights paint via `::highlight(editor-comment*)` with `@layer platejs` defaults); `DiscussionKit` (`@plate/discussion`) adds block triggers, popover threads, `Alt+F8` / `Shift+Alt+F8` / `Alt+C` / `Escape` navigation, and `announceAnnotations`; `UserDirectoryProvider` (`@plate/user-directory`) supplies `UserProfile` records above `EditorRoot`.
+- Install `npx shadcn@latest add @plate/floating-discussion` to swap `FloatingDiscussionKit` in place of `DiscussionKit` for a non-overlapping right-margin comment and suggestion column that falls back to the popover on narrow viewports.
+- Custom overlays can combine `useRangeAnchorGeometry` / `useLineBoxAnchors` (`platejs/react`) with `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` (`platejs`).
+
+## Verified behavior
+
+<SpecList spec="comment" />
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/comment
+```
+
+<ComponentProps name="comment" />
+
+## Pro and Business
+
+<TemplateSpotlight id="comment" />
+
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) to extend the MIT right-margin layout with `expanded`, `minimal`, and `hidden` density controls, Paged and Pageless zoom geometry, and comments in a live room that only its readers get (`roomComments`), alongside the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only ethical walls, `actorId` spoofing refusal, and zero-PII hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).

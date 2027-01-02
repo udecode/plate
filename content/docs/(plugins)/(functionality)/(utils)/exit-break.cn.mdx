@@ -1,37 +1,39 @@
 ---
-title: 退出块结构
+title: Exit Break
+description: 通过可配置的快捷键利落地退出嵌套块结构。
 ---
 
-<ComponentPreview name="exit-break-demo" />
+<ComponentPreview name="exit-break-demo" caption="Place the caret inside the table or code block inside the columns and press Mod+Enter to break out into a new paragraph." />
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- 通过快捷键从嵌套块结构（如代码块、表格、列）中退出
-- 根据块层级自动确定合适的退出位置
+- 使用键盘快捷键退出嵌套块结构（例如代码块、表格和分栏）。
+- 仅脱离最近的一层结构，因此在分栏内的代码块、图片或分割线中按下 `Mod+Enter` 时，会在该分栏内插入新块。
+- 插入外层容器所声明的默认块，例如分栏中的段落。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 使用方式 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷的方式是使用 `ExitBreakKit`，它包含预配置的 `ExitBreakPlugin` 及键盘快捷键。
+添加退出换行快捷键最快的方式是使用 `ExitBreakKit`，它将 `Mod+Enter` 和 `Mod+Shift+Enter` 绑定到 `tx.break.exit`。
 
-<ComponentSource name="exit-break-kit" />
+<ComponentSource name="exit-break" />
 
-### 添加套件
+### 添加 kit [#add-kit]
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { ExitBreakKit } from '@/components/editor/plugins/exit-break-kit';
+import { createEditor } from 'platejs';
+import { ExitBreakKit } from '@/components/editor/exit-break';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ...ExitBreakKit,
   ],
 });
@@ -39,165 +41,282 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动配置
+## 手动使用方式 [#manual-usage]
 
-<Steps>
+使用 `definePlugin` 将键盘快捷键直接绑定到 [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options)：
 
-### 添加插件
+```tsx showLineNumbers
+import { createEditor, definePlugin } from 'platejs';
+import { blockOf, insertBlocks, keymap } from 'platejs';
 
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件,
-    ExitBreakPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    ExitBreakPlugin.configure({
-      shortcuts: {
-        insert: { keys: 'mod+enter' },
-        insertBefore: { keys: 'mod+shift+enter' },
-      },
+    // ...otherPlugins,
+    definePlugin({
+      key: 'exitBreak',
+      build: () => [
+        keymap('exitBreak', {
+          insert: {
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'after'
+                  )
+                ) !== null
+              );
+            },
+            keys: 'mod+enter',
+          },
+          insertBefore: {
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'before'
+                  )
+                ) !== null
+              );
+            },
+            keys: 'mod+shift+enter',
+          },
+        }),
+      ],
     }),
   ],
 });
 ```
 
-- `shortcuts.insert`: 定义退出并在之后插入新块的键盘[快捷键](/docs/plugin-shortcuts)
-- `shortcuts.insertBefore`: 定义退出并在之前插入新块的键盘[快捷键](/docs/plugin-shortcuts)
+在只读模式下或 `exitBlock(tx)` 返回 `false` 时（例如容器已满），`ExitBreakKit` 不会处理 `Mod+Enter`。当锁定的容器拒绝退出时，快捷键仍会消费该按键事件并提示拒绝。
 
-</Steps>
-
-## 快捷键
+## 键盘快捷键 [#keyboard-shortcuts]
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + Enter">
-    退出当前块结构并在之后插入新块
+    退出当前块结构并在其后插入新块。
   </KeyTableItem>
   <KeyTableItem hotkey="Cmd + Shift + Enter">
-    退出当前块结构并在之前插入新块
+    退出当前块结构并在其前插入新块。
   </KeyTableItem>
 </KeyTable>
 
-## 插件
+## Transform API
 
-### `ExitBreakPlugin`
+在 `editor.update((tx) => exitBlock(tx, options?))` 中调用 [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options)。成功插入退出块时返回 `true`，否则返回 `false`。
 
-提供自动退出嵌套块结构的转换功能。该插件通过查找允许标准块兄弟节点的首个祖先节点来确定合适的退出位置。
+- `before?: boolean`: 插入在退出结构的前面而不是后面。
+- `match?: (node: ElementNode, path: Path) => boolean`: 过滤可以退出的层级。
 
-<API name="ExitBreakPlugin">
-<APIOptions>
-  <APIItem name="shortcuts" type="object" optional>
-    键盘快捷键配置
-    <APISubList>
-      <APISubListItem parent="shortcuts" name="insert" type="Shortcut" optional>
-        退出并在之后插入块的快捷键
-        - **示例:** `{ keys: 'mod+enter' }`
-      </APISubListItem>
-      <APISubListItem parent="shortcuts" name="insertBefore" type="Shortcut" optional>
-        退出并在之前插入块的快捷键
-        - **示例:** `{ keys: 'mod+shift+enter' }`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIOptions>
-</API>
+## Exit break 工作原理 [#how-exit-break-works]
 
-## 工作原理
+Exit break 会脱离折叠文本选区或单块节点选区（例如选中的图片、分割线或画板）周围最近的结构。展开的文本选区和多块节点选区将返回 `false`。
 
-退出块功能使用 [`isStrictSiblings`](/docs/api/core/plate-plugin#isstrictsiblings) 属性来确定退出嵌套结构时新块的插入位置。
+代码块、图片或分割线属于独立的结构，因此 exit 会在相同容器内直接紧随其后插入新块。对于其他任何块，exit 会脱离最近一个允许在其旁边容纳段落的容器：引用块或 callout 中的段落会脱离该容器，而分栏中的段落会脱离整个分栏组（column group），因为分栏组只能容纳分栏。新块将是该结构父级声明的默认块。
 
-### 退出点判定
+### 退出点判定 [#exit-point-determination]
 
-触发退出块时：
+触发 exit break 时，Plate 会执行以下步骤：
 
-1. 从当前文本块开始（例如表格单元格内的段落）
-2. 向上遍历文档树检查每个祖先节点
-3. 找到第一个 `isStrictSiblings: false` 的祖先节点
-4. 在该祖先节点同级位置插入新段落
+1. 从包含光标或选中的块节点开始。
+2. 当该块自身拥有退出权（owns its exit）时在此停止：即 void 元素（如分割线）、对象（如图片）或声明了 `ownsExit` 的文本块（如代码块）。
+3. 否则向上遍历其祖先节点（对于非文本容器节点选区，从选中的容器本身开始），并停在直接位于文档根级的第一个祖先，或者其父级能够容纳文本块（如段落，包括未声明显式 `content` 约束的父级）的第一个祖先处。
+4. 在退出点旁边插入该父级的默认块并将光标移入其中。如果没有祖先匹配，则回退为在起始块旁插入默认子项。
 
-### 示例
+当父级无法在其旁边放置纯文本块时，exit 会跳过拥有退出权的块，转而脱离其容器。这发生在父级没有空间或没有默认块时，或者其默认块需要某些未提供的属性、不包含文本、或同样声明了 owns exit 的情况。在顶层之下，遍历还会跳过那些其默认块会导致光标重新进入同类型容器的容器。
 
-**代码块：**
-```tsx
-<codeblock>                              // ← 退出点（顶层块）
-  <codeline>代码|</codeline>             // ← 起始位置
-</codeblock>
-<p>|</p>                                 // ← 在此处插入新段落
+一旦 exit 停在某个容器处，就不会继续向上攀升。当该容器的父级为只读、未声明默认块、没有容纳另一个块的空间，或者其默认块需要未提供的属性或不包含文本时，`tx.break.exit()` 不做任何更改并返回 `false`。
+
+### 示例 [#examples]
+
+`|` 标记表示按下 `Mod+Enter` 前后的光标位置。
+
+**代码块（顶层退出）：**
+
+```text
+Before:
+<codeBlock>code|</codeBlock>
+
+After:
+<codeBlock>code</codeBlock>
+<paragraph>|</paragraph>
 ```
 
-**列中的表格（在表格层级退出）：**
-```tsx
-// 第一次退出
-<column_group>                           
-  <column>                               
-    <table>                              // ← 退出点（isStrictSiblings: false）
-      <tr>                               // isStrictSiblings: true
-        <td>                             // isStrictSiblings: true
-          <p>内容|</p>                   // ← 起始位置
-        </td>
-      </tr>
-    </table>
-    <p>|</p>                             // ← 在此处插入新段落
-  </column>
-</column_group>
+**分栏中的代码块（停留在分栏内，因为代码块声明了 `ownsExit`）：**
 
-// 第二次退出
-<column_group>                           // ← 退出点（isStrictSiblings: false）
-  <column>                               // isStrictSiblings: true
-    <table>                              
-      <tr>                               
-        <td>                             
-          <p>内容</p>
-        </td>
-      </tr>
-    </table>
-    <p>|</p>                             // ← 起始位置
+```text
+Before:
+<columnGroup>
+  <column>
+    <codeBlock>code|</codeBlock>
   </column>
-</column_group>
-<p>|</p>                                 // ← 在此处插入新段落
+</columnGroup>
+
+After:
+<columnGroup>
+  <column>
+    <codeBlock>code</codeBlock>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
 ```
 
-### 自定义插件配置
+**分栏中的图片或分割线（停留在分栏内，因为对象和 void 元素自带退出权）：**
 
-为自定义插件配置 [`isStrictSiblings`](/docs/api/core/plate-plugin#isstrictsiblings)：
+```text
+Before:
+<columnGroup>
+  <column>
+    <image url="...">caption|</image>
+  </column>
+</columnGroup>
 
-```tsx
-// 表格结构
-const CustomTablePlugin = createSlatePlugin({
+After:
+<columnGroup>
+  <column>
+    <image url="...">caption</image>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
+```
+
+**分栏中的段落（脱离分栏组，因为分栏组仅能容纳分栏）：**
+
+```text
+Before:
+<columnGroup>
+  <column>
+    <paragraph>content|</paragraph>
+  </column>
+</columnGroup>
+
+After:
+<columnGroup>
+  <column>
+    <paragraph>content</paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
+```
+
+**分栏中的表格（第一次退出离开表格进入分栏；第二次退出离开分栏组）：**
+
+```text
+First exit:
+<columnGroup>
+  <column>
+    <table>
+      <tableRow>
+        <tableCell>
+          <paragraph>content</paragraph>
+        </tableCell>
+      </tableRow>
+    </table>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
+
+Second exit:
+<columnGroup>
+  <column>
+    <table>
+      <tableRow>
+        <tableCell>
+          <paragraph>content</paragraph>
+        </tableCell>
+      </tableRow>
+    </table>
+    <paragraph></paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
+```
+
+### 自定义插件配置 [#custom-plugin-configuration]
+
+声明每个自定义元素允许的子项内容及其默认值。退出操作会跳过父级无法容纳段落的祖先（例如行中的单元格），并插入目标父级所声明的默认块：
+
+```tsx showLineNumbers
+import { definePlugin, schemaContribution } from 'platejs';
+
+const CustomTablePlugin = definePlugin({
   key: 'table',
-  node: {
-    isElement: true,
-    // isStrictSiblings: false (默认值) - 允许段落兄弟节点
-  },
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'tr+',
+        },
+      },
+      'table'
+    ),
+  ],
 });
 
-const CustomTableRowPlugin = createSlatePlugin({
-  key: 'tr',
-  node: {
-    isElement: true,
-    isStrictSiblings: true, // 仅允许 tr 兄弟节点
-  },
+const CustomTableRowPlugin = definePlugin({
+  key: 'tableRow',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'tableCell+',
+        },
+      },
+      'tableRow'
+    ),
+  ],
 });
 
-const CustomTableCellPlugin = createSlatePlugin({
-  key: 'td',
-  node: {
-    isElement: true,
-    isStrictSiblings: true, // 仅允许 td/th 兄弟节点
-  },
+const CustomTableCellPlugin = definePlugin({
+  key: 'tableCell',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'block+',
+        },
+      },
+      'tableCell'
+    ),
+  ],
 });
 ```
+
+希望在退出其容器之前先脱离自身的文本块（例如自定义的代码类块或单块提示框），可以覆盖 `InsertBreak`：
+
+```tsx
+import {
+  InsertBreak,
+  definePlugin,
+  override,
+  schemaContribution,
+} from 'platejs';
+
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+        },
+      },
+      'notice'
+    ),
+    override(InsertBreak, ({ next }) => next()),
+  ],
+});
+```
+
+只有文本块可以声明 `ownsExit`；在非文本块上声明会在 schema 编译期间抛出错误。Void 元素和对象元素始终自带退出权。

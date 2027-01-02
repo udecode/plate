@@ -1,0 +1,266 @@
+---
+title: Selection
+description: Read, update, focus, and render text and node selections in Plate.
+---
+
+Plate stores selection in the editor model and projects text selection to the browser through the mounted editor. This guide covers model reads and updates, focus, rendering, and the browser boundary.
+
+## Ownership
+
+The editor model is the single selection state. Each rendering layer derives
+its presentation from that state.
+
+| Job | Owner |
+| --- | --- |
+| Selection state, mapping, validation, reads, and updates | `platejs` |
+| Native DOM selection, focus synchronization, and inactive paint | `PlateView` |
+| Exact node-selection highlighting and pointer-drag input | `NodeSelectionHighlight` and `NodeSelectionDrag` from `platejs/react` |
+| Focus markers, colors, borders, and stacking | Copied registry UI |
+
+## Quick start
+
+`selectionOf(editor)` returns the active `Selection | null` (text, multi-range,
+node, or grid selection, preserving named roots). Inspect `selection.kind` to
+read exact ranges, node keys, or grid cells.
+
+```tsx title="selection.ts" showLineNumbers
+import {
+  ends,
+  isCollapsed,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
+} from 'platejs';
+
+const selection = selectionOf(editor);
+const range = rangeOf(selection);
+const collapsed = range ? isCollapsed(range) : true;
+
+editor.update((tx) => {
+  const start = tx.state.doc.point([0, 0], 0);
+  const end = tx.state.doc.point([0, 0], 5);
+  if (start && end) select(tx, { anchor: start, focus: end });
+});
+
+editor.update((tx) => {
+  const current = rangeOf(selectionOf(tx));
+  if (current) select(tx, point(ends(current).to, ends(current).root));
+});
+editor.update((tx) => {
+  select(tx, null);
+});
+```
+
+| Model state | `selection()` | Exact membership | Browser presentation |
+| --- | --- | --- | --- |
+| Text selection | One `Range` | `ranges()` returns that range | Native browser selection while the mounted editor is focused |
+| Multi-range selection | Primary `Range` | `ranges()` returns every disjoint range | Native browser selection mirrors `ranges[primaryIndex]`; secondary ranges stay in editor state |
+| Node selection | One representative `Range` | `nodes()` and `ranges()` return every selected node | Plate node-selection primitives; the native selection stays empty |
+| Grid cell selection | `{ kind: 'grid', table, anchor, focus }` | `tableSelection(editor)` resolves span-closed cells and `bounds` | Model-only selection painted via element decorations; the native selection stays empty |
+| No selection | `null` | Empty arrays | None |
+
+Every node selection records how it was made in `mode`:
+
+| Mode | Made by | Rendering |
+| --- | --- | --- |
+| `block` | Block gestures: marquee drag, drag handle, Block Menu, block arrow keys, drag and drop, and `setNodes` without a mode | `NodeSelectionHighlight` paints each selected block |
+| `object` | Selecting one object itself, such as clicking or arrowing onto an image | The object paints its own selected state, such as a ring and toolbar |
+
+`selectionOf(editor)` returns `'block'`, `'object'`, or `null`
+without a node selection. An object selection holds exactly one selectable element that is not void and
+whose schema marks it `object` or `atom`.
+
+```tsx
+import { firstBlock, select, selectionOf } from 'platejs';
+
+const firstKey = firstBlock(editor)?.key;
+
+if (firstKey) {
+  editor.update((tx) => {
+    select(tx, { keys: [firstKey], kind: 'node' });
+  });
+}
+selectionOf(editor);
+```
+
+Press `Escape` to leave a node selection. The editor collapses it to a caret at
+the end of the focus block, or right after a selected object. A menu, toolbar
+or plugin keydown handler that handles `Escape` first keeps the selection, and
+so does a read-only editor.
+
+Use [Editor Methods](/docs/editor-methods) for editor access inside React and
+[Selection API](/docs/api/selection) for the complete query and
+validation contracts.
+
+## Focus and native selection
+
+Updating the model selection does not require direct DOM selection writes. When
+an action should return input to the editor, set the selection and focus the
+mounted editor explicitly:
+
+```tsx
+import { focusEditor } from 'platejs/dom';
+import { select } from 'platejs';
+
+editor.update((tx) => {
+  select(tx, range);
+});
+focusEditor(editor);
+```
+
+Mouse, keyboard, touch, composition, and native input can move the browser
+selection. The mounted editor imports those changes into the model and exports
+model updates back to the DOM. Application code should not patch
+`window.getSelection()` for normal editor behavior.
+
+## Inactive selection
+
+<ComponentPreview name="inactive-selection-demo" caption="Click Add link with or without a selection. The passage stays highlighted while the URL field has focus." />
+
+Plate `PlateView` renders an inactive selection when focus moves to a marked
+control, or when a click on a marked control takes focus from the editor
+without focusing the control, as Safari on Mac does for buttons. The behavior is
+built in; it does not require a prop, plugin, kit, or copied selection state.
+
+### Mark a focus target
+
+Add `data-editor-keep-selection-visible` to a focusable control or any composed
+ancestor:
+
+```tsx
+<div data-editor-keep-selection-visible="">
+  <button type="button">Edit link</button>
+</div>
+```
+
+The exact `PlateView` that loses focus reads its live canonical selection. An
+expanded range renders a highlight. A collapsed range renders a caret. Focus
+returning to the editor or moving to an unmarked target removes the inactive
+paint. A click outside a marked control removes it too, unless the click lands
+on a non-editable part of an editor, such as a void's controls.
+
+This marker only keeps the selection painted while focus is elsewhere. To let a
+widget inside a node handle its own input, use the
+`data-editor-root-chrome-ignore` marker from
+[Embedded widgets](/docs/plugin-components#embedded-widgets).
+
+### Style the paint
+
+Plate publishes neutral output hooks. Product CSS owns their appearance:
+
+```css
+::highlight(editor-inactive-selection),
+[data-editor-inactive-selection] {
+  background: color-mix(in oklab, var(--primary) 25%, transparent);
+}
+
+[data-editor-inactive-selection-caret] {
+  width: 2px;
+  background: var(--primary);
+}
+```
+
+The copied `Editor` registry component already styles both hooks.
+
+### Focus behavior
+
+| Focus target | Inactive paint |
+| --- | --- |
+| Marked control or composed ancestor | One highlight or caret from the originating `PlateView` |
+| Nothing, after a click on a marked control | One highlight or caret from the originating `PlateView` |
+| The editor | None; the browser owns the active selection |
+| Any unmarked control | None |
+| Window blur, or nothing after any other click | None |
+
+The marker controls presentation only. It does not modify the document,
+selection, history, clipboard, or collaboration state.
+
+## Node selection rendering
+
+Exact node selection is model state, not a native browser range. The copied
+`Editor` composes `NodeSelectionHighlight` and `NodeSelectionDrag` after
+`PlateView` to render selected blocks and support blank-space pointer drag.
+`NodeSelectionHighlight` paints block selections only; an object selection leaves its
+selected state to the object's component.
+
+Use the [Node Selection components](/docs/api/core/plate-components#node-selection)
+for the DOM contract and the [Node Selection demo](/blocks/node-selection-demo)
+for the copied Editor composition. Feature UI such as Block Menu reads the same
+exact node membership instead of maintaining another selected-node store.
+
+## Related selection features
+
+Keep feature-specific behavior with the feature that owns it:
+
+| Need | Guide |
+| --- | --- |
+| Configure mark and inline boundary affinity | [Editing Behavior](/docs/editing-behavior#selection-behavior) and [Plugin Rules](/docs/plugin-rules#rulesselection) |
+| Apply context-menu actions to selected blocks | [Block Menu](/docs/components/block-menu) |
+| Search text with transient match highlights | [Find](/docs/find) |
+| Preserve selection while editing a link | [Link](/docs/link) |
+| Publish and render remote selections | [Sync](/docs/sync) |
+| Build a tag-oriented select editor | [Multi Select](/docs/multi-select) |
+
+## API Reference
+
+- [Selection API](/docs/api/selection)
+- [Selection methods](/docs/api/editor-transforms#selection-methods)
+- [DOM API](/docs/api/dom)
+- [Node Selection components](/docs/api/core/plate-components#node-selection)
+
+## DOM reconciliation
+
+Each mounted `PlateView` orders post-model work: model updates, DOM reads,
+DOM or React writes, then selection export and repair. Focus restoration,
+scrolling, composition repair, and selection projection share that view's
+lifetime. Normal application actions update model selection and let this owner
+reconcile the browser.
+
+Horizontal caret movement follows the browser's visual order, including mixed
+direction text. Pure point transforms remain logical and work without DOM.
+Mounted views resolve visual caret steps against live browser geometry and
+fall back gracefully when a DOM mapping is absent.
+
+## Hidden and external content
+
+[DOM coverage](/docs/dom-coverage) declares whether hidden content is skipped,
+selectable in the model, or materialized before selection enters it. Copy has a
+separate policy and can include model content that has no mounted DOM.
+
+An [external text view](/docs/external-text) keeps canonical text in the document.
+Only the focused adapter owns native selection. Other views paint model
+selection without moving focus. A selection crossing native and external text
+remains complete in the model; its partial native range must not overwrite it.
+The adapter owns its own search, accessibility, and print integration.
+
+[Virtualized rendering](/docs/virtualized-rendering) omits offscreen blocks.
+A model selection can span the complete document while browser selection and
+find only see mounted content. Use a complete view when native search,
+accessibility traversal, printing, or DOM integrations require the whole tree.
+
+## Verify selection behavior
+
+Use the [Browser helpers](/docs/browser) to inspect the model selection, native
+caret or range, focus, and displayed highlights. After asserting the target
+state, type again and verify the text and caret. A correct model range alone
+does not establish that browser input and visible selection are correct.
+
+## Object elements with editable children
+
+A block element can declare `object: true` when it owns both an asset and
+editable child content. An object is selectable and structurally isolating,
+while its children remain ordinary editable content. Selecting the owner node
+focuses the asset and keeps native selection empty. On an object selection, ArrowDown
+enters its text while the page draws it and otherwise moves to the next block;
+ArrowUp from the leading visual boundary returns to the object selection. A block
+selection of the same owner leaves it instead: arrow keys move past the selected
+blocks, and a neighboring object becomes an object selection. Backspace or Delete
+removes a selected owner.
+
+Clicking a noneditable descendant makes an object selection of the owner; clicking
+editable text selects text. Use `useNodeSelection({ mode: 'object' })` for the
+asset's ring and toolbar. `mode: 'node'` also matches block selections, and the
+default intersection mode also matches text selection inside it.
+An empty caption does not make the asset an empty block. Copying the owner
+transfers the whole object; selecting caption text transfers only that text.

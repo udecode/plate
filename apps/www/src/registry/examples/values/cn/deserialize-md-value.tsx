@@ -1,12 +1,13 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const deserializeMdValue: any = (
+export const deserializeMdValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>Markdown</hh2>
+    <hheading level={2}>Markdown</hheading>
     <hp>
       从流行的 Markdown 编辑器（如{' '}
       <ha url="https://markdown-it.github.io/">markdown-it.github.io/</ha>）

@@ -1,0 +1,242 @@
+---
+title: 格式刷
+description: 将一段文本的样式复制到另一段文本上。
+docs:
+  - route: /docs/components/format-painter-toolbar-button
+    title: 格式刷工具栏按钮
+---
+
+`FormatPainterPlugin` 复制文本的外观样式，而不是文本内容。在带样式的文本上激活格式刷，然后在其他文本上拖动，目标文本即可应用相同的样式。它基于[清除格式](/docs/clear-formatting)构建，由后者决定哪些属性属于外观样式。
+
+<ComponentPreview name="format-painter-demo" caption="Select styled text, click Format Painter, then drag across other text to copy its formatting." />
+
+<PackageInfo>
+
+## 特性 [#features]
+
+- 单击格式刷可绘制一次。双击可持续绘制，直到按下 `Escape` 或再次单击格式刷。
+- 拖动会绘制所选取的文本。不拖动的单击会绘制光标所在的单词。
+- `Mod+Alt+C` 复制样式，`Mod+Alt+V` 将样式粘贴到选区，无需激活格式刷。
+- 复制文本样式，例如粗体、颜色和高亮。整个段落或标题还会将其类型、标题层级和块级样式应用到另一个完整的段落或标题上。
+- 每次绘制操作对应一个撤销步骤。
+
+</PackageInfo>
+
+## Kit 用法 [#kit-usage]
+
+<Steps>
+
+### 添加 Kit [#add-the-kit]
+
+`FormatPainterKit` 会添加 `FormatPainterPlugin`。格式刷依赖 `FormattingPlugin`，因此请在其之前添加 [`FormattingKit`](/docs/clear-formatting#kit-usage)。
+
+<ComponentSource name="format-painter" />
+
+```tsx
+import { createEditor } from "platejs";
+
+import { FormatPainterKit } from "@/components/editor/format-painter";
+import { FormattingKit } from "@/components/editor/formatting";
+
+export const editor = createEditor({
+  plugins: [...FormattingKit, ...FormatPainterKit],
+});
+```
+
+### 添加工具栏按钮 [#add-the-toolbar-button]
+
+安装 `FormatPainterToolbarButton` 以获取格式刷按钮。当格式刷处于激活状态时，它会显示为按下状态。
+
+```bash
+npx shadcn@latest add @plate/format-painter-toolbar-button
+```
+
+```tsx
+import { FormatPainterToolbarButton } from "@/components/editor/format-painter-toolbar-button";
+
+export function FormattingControls() {
+  return <FormatPainterToolbarButton />;
+}
+```
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装包 [#install-package]
+
+```bash
+npm install platejs
+```
+
+### 添加插件 [#add-the-plugin]
+
+```tsx
+import { FormatPainterPlugin } from "platejs/react";
+import { createEditor, FormattingPlugin } from "platejs";
+
+export const editor = createEditor({
+  plugins: [FormattingPlugin, FormatPainterPlugin],
+});
+```
+
+### 控制格式刷 [#drive-the-brush]
+
+格式刷存在于每个编辑器视图中。从视图 store 中读取 `armed` 来显示其状态，并调用插件 API 来更改它。
+
+```tsx
+import { FormatPainterPlugin, formatPainterArm, formatPainterDisarm } from "platejs/react";
+import { useEditor, useViewStore } from "platejs/react";
+
+
+export function PainterButton() {
+  const editor = useEditor();
+  const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
+
+  return (
+    <button
+      aria-pressed={armed !== "off"}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() =>
+        armed === "off"
+          ? formatPainterArm(editor)
+          : formatPainterDisarm(editor)
+      }
+      type="button"
+    >
+      Paint format
+    </button>
+  );
+}
+```
+
+`onMouseDown` 保留编辑器的选区，因此 `arm` 会复制用户所选文本的样式。
+
+</Steps>
+
+## 行为 [#behavior]
+
+| 场景 | 结果 |
+| --- | --- |
+| 激活 | 复制选区开头的样式。只读视图或无文本选区会使格式刷保持未激活状态。 |
+| 拖动 | 绘制拖选的文本，包括在编辑器外释放的拖动。单次模式的格式刷在绘制后恢复未激活。 |
+| 单击但不拖动 | 绘制光标所在的单词。在任何单词外单击不会绘制任何内容，格式刷保持激活状态。 |
+| 在选中文本内单击 | 等待浏览器放置光标，然后绘制光标所在的单词。 |
+| 双击或三击 | 绘制第一次单击下的单词。单次格式刷在其后恢复未激活，而粘滞格式刷会为每次单击绘制一次。 |
+| 再次点击已复制的文本 | 不绘制任何内容，格式刷保持激活状态。 |
+| 块的一部分 | 目标采用文本样式。其所在的块保持自身的类型和块级样式。 |
+| 整个段落或标题应用到整个段落或标题 | 目标还会采用类型、标题层级以及 `textAlign`、`lineHeight` 和 `indent`。 |
+| 标题中的单词应用到段落中的单词 | 段落仍保持段落类型。仅应用文本样式。 |
+| 列表项 | 保持其类型、项目符号和缩进层级，并采用文本样式和块级样式。 |
+| 代码块或任何其他块类型 | 保持其类型。在代码块内绘制会应用到其整个文本片段，就像清除格式清除它一样。 |
+| 链接 | 源链接的 URL 不会被复制。被绘制的链接保留其 `url`。 |
+| 无法容纳部分样式的目标 | 每个文本和块仅采用其当前位置所能容纳的已复制样式，跳过其余部分。 |
+| 建议模式 | 将更改记录为建议。 |
+| 触摸或手写笔 | 轻触绘制轻触下的单词；触摸长按选择绘制选定范围。取消的触摸滚动会使格式刷保持激活状态。 |
+| 只读视图 | 不绘制任何内容，`Mod+Alt+V` 和 `Escape` 不起作用。只有格式刷按钮能停用已激活的格式刷。 |
+| `Escape` | 在可编辑视图中停用已激活的格式刷。在格式刷已停用时，`Escape` 会传递给其他处理器。 |
+
+只有段落和标题会更改类型，因此绘制操作绝不会添加或移除列表符号、引用或代码块。编辑器的每个视图保留其自己的格式刷和已复制样式。
+
+## 通过代码绘制 [#paint-from-code]
+
+Headless 代码使用 `FormattingPlugin` 的 capture 和 apply 方法。`capture` 获取选区开头的样式，`apply` 清除目标格式并在单个撤销步骤中赋予其该样式。捕获的格式是不透明的，因此请直接将其传回给 `apply`，不要尝试读取它。
+
+```tsx
+import {
+  type Editor,
+  type Span,
+  formattingApply,
+  formattingCapture,
+} from "platejs";
+
+export function copyFormat(editor: Editor, source: Span, target: Span) {
+  const format = formattingCapture(editor, { at: source });
+
+  if (format) {
+    formattingApply(editor, format, { at: target });
+  }
+}
+```
+
+当格式不是来自 `capture`，或者目标折叠或为块级选区时，`apply` 不会更改任何内容。
+
+## 来自其他插件的块类型 [#block-types-from-other-plugins]
+
+当 `formatting` 贡献项在块上保留 `type` 时，该块在绘制过程中会保留其类型。列表插件就是通过这种方式保留每个列表项的类型。
+
+```tsx
+import { definePlugin } from "platejs";
+
+
+export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
+```
+
+## 指针选区结束 [#pointer-selection-end]
+
+格式刷会在指针选区（鼠标、触摸或手写笔）结束时进行绘制。Plate 插件通过 `on.pointerSelectionEnd` 监听相同的时刻，该钩子在编辑器文本中完成每次指针选区后运行一次，此时浏览器和编辑器已完成对其的写入。它接收最终的 range。它不是 DOM 处理器，因此没有事件对象且无法取消任何操作。
+
+```tsx
+import {
+  definePlugin,
+  lifecycleFacet,
+  provide,
+  selectionOf,
+} from "platejs";
+
+export const SelectionLogPlugin = definePlugin({
+  key: "selectionLog",
+  build: () => [
+    provide(lifecycleFacet, {
+      key: "selectionLog",
+      onCommit: ({ editor }) => {
+        console.info(selectionOf(editor));
+      },
+    }),
+  ],
+});
+```
+
+## 归属关系 [#ownership]
+
+| 层面 | 所有者 | 作用 |
+| --- | --- | --- |
+| `FormatPainterPlugin` | `platejs/react` | 包含格式刷、其视图 store 和快捷键的 React 插件。 |
+| `FormattingPlugin` | `platejs` | `capture` 和 `apply`，格式刷的 headless 核心。 |
+| `formatting` | `platejs` | 插件扩展点，其 `keeps.type` 可在绘制过程中保留块类型。 |
+| `FormatPainterKit` | Registry kit | 添加 `FormatPainterPlugin`。 |
+| `FormatPainterToolbarButton` | Registry UI | 激活格式刷并在激活时显示为按下状态的格式刷按钮。 |
+
+## API 参考 [#api-reference]
+
+| API | 包 | 用途 |
+| --- | --- | --- |
+| `FormatPainterPlugin` | `platejs/react` | React 格式刷插件。 |
+| `formatPainterArm(editor, options?)` | `platejs/react` | 复制选区的样式并激活格式刷。未执行任何操作时返回 `false`。 |
+| `formatPainterDisarm(editor)` | `platejs/react` | 停用已激活的格式刷。当格式刷已停用时返回 `false`。 |
+| `formatPainterCopy(editor)` | `platejs/react` | 复制选区的样式但不激活格式刷。当选区没有文本时返回 `false`。 |
+| `formatPainterPaste(editor)` | `platejs/react` | 将复制的样式应用到选区。当未复制任何内容或选区折叠时返回 `false`。 |
+| `formattingCapture(editor, options?)` | `platejs` | 返回选区开头或 `options.at` 处的样式。 |
+| `formattingApply(tx, format, options?)` | `platejs` | 清除选区或 `options.at` 并在单个撤销步骤中应用 `format`。 |
+| `tx.formatting.apply(format, options?)` | `platejs` | 用于更大规模原子更新的事务形式。 |
+| `on.pointerSelectionEnd` | `platejs/react` | 针对每次完成的指针选区运行一次的插件处理器。 |
+
+## 选项 [#options]
+
+| 选项 | 层面 | 用途 |
+| --- | --- | --- |
+| `sticky` | `formatPainter.arm` | 绘制后保持格式刷激活。默认为 `false`。 |
+| `at` | `formatting.capture`, `formatting.apply` | 要读取或绘制的范围。默认为当前选区。 |
+| `keeps.type` | `formatting.of` | 一个接收 `{ index, node, path, siblings }` 的断言函数，用于在绘制过程中保留块的类型。 |
+
+| 视图状态 | 值 |
+| --- | --- |
+| `armed` | `'off'`, `'once'` 或 `'sticky'`。 |
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `Mod+Alt+C` | 复制选区的样式。 |
+| `Mod+Alt+V` | 将复制的样式粘贴到选区。 |
+| `Escape` | 在可编辑视图中停用已激活的格式刷。 |

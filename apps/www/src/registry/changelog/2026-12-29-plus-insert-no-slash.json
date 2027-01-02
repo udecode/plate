@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-29-plus-insert-no-slash",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-29-plus-insert-no-slash.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Open slash menu from block plus button without inserting slash",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": [
+        "apps/www/src/registry/components/editor/block-handle-menu.tsx",
+        "apps/www/src/registry/components/editor/dnd.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": [
+        "apps/www/src/registry/components/editor/slash-commands.tsx",
+        "apps/www/src/registry/components/editor/slash-kit.tsx",
+        "apps/www/src/registry/components/editor/slash.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-29-dnd-open-slash-menu-from-5168251b",
+      "kind": "fix",
+      "summary": "Open slash menu from block plus button without inserting slash",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd", "slash"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-29",
+          "entry": "2026-12-29-plus-insert-no-slash",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

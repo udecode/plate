@@ -1,0 +1,163 @@
+---
+title: Clear Formatting
+description: Remove text and block styles from a selection.
+docs:
+  - route: /docs/components/clear-formatting-toolbar-button
+    title: Clear Formatting Toolbar Button
+---
+
+`FormattingPlugin` removes text styles inside the selection and block styles from the blocks the selection fully covers. Headings, lists, links and quotes keep their shape.
+
+<ComponentPreview name="clear-formatting-demo" caption="Select formatted text and click Clear Formatting to strip inline marks while keeping the block text." />
+
+<PackageInfo>
+
+## Features
+
+- Removes every text style inside the selection, such as bold, color and highlight, in one undo step.
+- Resets alignment, line height, paragraph spacing, indents, pagination flow flags, and paragraph borders and shading on blocks the selection fully covers.
+- Keeps list depth, heading levels, links, comments and suggestions.
+- At a caret, clears the styles the next typed text would get.
+- `Mod+\` shortcut and a standalone `formattingClear` helper.
+- `formatting` plugin point for block styles that other plugins add.
+
+</PackageInfo>
+
+## Kit usage
+
+<Steps>
+
+### Add the kit
+
+`FormattingKit` adds `FormattingPlugin` with its `Mod+\` shortcut. It clears what the other style kits in the editor add, so place it next to them.
+
+<ComponentSource name="formatting" />
+
+```tsx
+import { createEditor } from "platejs";
+
+import { FormattingKit } from "@/components/editor/formatting";
+
+export const editor = createEditor({
+  plugins: [...FormattingKit],
+});
+```
+
+### Add the toolbar button
+
+Install `ClearFormattingToolbarButton` when the editor needs a toolbar control.
+
+```bash
+npx shadcn@latest add @plate/clear-formatting-toolbar-button
+```
+
+```tsx
+import { ClearFormattingToolbarButton } from "@/components/editor/clear-formatting-toolbar-button";
+
+export function FormattingControls() {
+  return <ClearFormattingToolbarButton />;
+}
+```
+
+</Steps>
+
+## Manual usage
+
+<Steps>
+
+### Install package
+
+```bash
+npm install platejs
+```
+
+### Add the plugin
+
+```tsx
+import { createEditor, FormattingPlugin } from "platejs";
+
+export const editor = createEditor({
+  plugins: [FormattingPlugin],
+});
+```
+
+`FormattingPlugin` from `platejs` is the same plugin without the shortcut, for headless editors.
+
+### Clear formatting
+
+`clear` works on the selection, or on the range you pass as `at`.
+
+```tsx
+import { formattingClear, span } from "platejs";
+
+formattingClear(editor);
+formattingClear(editor, {
+  at: span(1, 6),
+});
+```
+
+</Steps>
+
+## Behavior
+
+| Selection | Result |
+| --- | --- |
+| Part of a block | Removes text styles from the selected text. Block styles stay. |
+| Whole blocks | Also removes `textAlign`, `lineHeight`, `spaceBefore`, `spaceAfter`, `indent`, `indentStart`, `indentEnd`, `firstLineIndent`, `keepWithNext`, `keepLinesTogether`, `widowControl`, `paragraphBorder`, and `paragraphShading` from each fully covered block (`pageBreakBefore` is preserved). A block the selection covers only in part keeps its block styles. |
+| A list item | Keeps `indent`, because it is the list depth. A paragraph that continues a list item keeps it too. |
+| Headings, quotes, code blocks | Keep their type. A heading stays a heading at its level. |
+| A link | Keeps the link and its `url`. Text styles inside it go. |
+| An inline void | A mention loses its text styles. An inline void that takes no text styles, such as a date, keeps what it stores. |
+| A block selection | Clears every selected block as if its whole text were selected. |
+| A caret | Removes the pending styles, so the next typed text is plain. The document does not change and no undo step is added. |
+| Suggesting mode | Records the removed styles as suggestions. |
+
+One clear is one undo step, whatever it removes.
+
+The [format painter](/docs/format-painter) uses the same rules to copy a look from one piece of text onto another.
+
+A text style is any text property whose schema role is `content`. Comments, suggestions and other `metadata` properties are not styles, so they stay.
+
+## Block styles from other plugins
+
+A plugin adds its own block styles through the `formatting` plugin point. `block` lists the element properties clear formatting removes from a fully covered block. `keeps` lets a block keep a property when it means structure there.
+
+```tsx
+import { definePlugin } from "platejs";
+
+
+export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
+```
+
+The line height, text align, and indent plugins contribute their keys this way. The list plugin keeps `indent` on list items.
+
+## Ownership
+
+| Surface | Owner | What It Does |
+| --- | --- | --- |
+| `FormattingPlugin` | `platejs` | Headless formatting plugin paired with `formattingClear`. |
+| `FormattingPlugin` | `platejs/react` | React plugin with the `Mod+\` shortcut. |
+| `formatting` | `platejs` | Plugin point for block styles and the blocks that keep them. |
+| `FormattingKit` | Registry kit | Adds `FormattingPlugin`. |
+| `ClearFormattingToolbarButton` | Registry UI | Toolbar button that calls `formattingClear(editor)` and shows the shortcut. |
+
+## API Reference
+
+| API | Package | Use |
+| --- | --- | --- |
+| `FormattingPlugin` | `platejs/react` | React clear formatting plugin. |
+| `FormattingPlugin` | `platejs` | Headless clear formatting plugin. |
+| `formattingClear(editor, options?)` | `platejs` | Clears formatting in the selection or `options.at` (accepts `editor` or `tx`). |
+| `formatting.of(contribution)` | `platejs` | Contributes `block` keys and `keeps` predicates from a plugin. |
+
+## Options
+
+| Option | Surface | Use |
+| --- | --- | --- |
+| `at` | `formattingClear` | Range to clear. Defaults to the selection. |
+| `block` | `formatting.of` | Element properties to remove from fully covered blocks. |
+| `keeps` | `formatting.of` | Per property, a predicate given `{ index, node, path, siblings }` that keeps the property on that block. |
+
+| Shortcut | Action |
+| --- | --- |
+| `Mod+\` | Clear formatting. |

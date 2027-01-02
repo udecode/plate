@@ -1,228 +1,200 @@
 ---
 title: Discussion
+description: Review each block's comments and suggestions in Floating Discussion.
 docs:
-  - route: https://pro.platejs.org/docs/examples/discussion
-    title: Plus
-  - route: /docs/components/block-discussion
-    title: Block Discussion
+  - route: /docs/comment
+    title: Comments
+  - route: /docs/suggestion
+    title: Suggestions
 ---
 
-<ComponentPreview name="discussion-demo" />
+<ComponentPreview name="discussion-demo" caption="Click a block discussion indicator to inspect and resolve comments and suggestions together in one popover." />
 
-<PackageInfo>
+Discussion is copied UI that opens a block's comments and authored changes in one anchored popover. Authored supplies reusable change state and activation. Comments remains optional and owns its thread records.
 
-## Features
+## Ownership
 
-- **User Management**: Store and manage user data with avatars and names
-- **Discussion Threads**: Manage discussion data structures with comments
-- **Current User Tracking**: Track the current active user for collaboration
-- **Data Storage**: Pure UI plugin for storing collaboration state
-- **Selector API**: Easy access to user data through plugin selectors
+| Owner | Responsibility |
+| --- | --- |
+| `platejs/authored` and `platejs/authored/react` | Store proposed edits and their identities in the document, emit semantic change attributes, group changes into review cards, decide them, and provide exact-view activation and card hooks |
+| `platejs/comments` and `platejs/comments/react` | Own comment records, quote-verified anchors, actions, decoration, activation, change-target attachment resolution, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` |
+| Copied `user-directory` item | Provide `UserDirectoryProvider`, `useUser`, and `useUserDirectory` for author names and avatars |
+| Copied `suggestion` item | Configure `AuthoredReactPlugin`'s content attributes and compose `SuggestionKit` |
+| Copied `discussion` item | Join authored changes to optional comment threads, then render block triggers, cards, and Floating Discussion |
 
-</PackageInfo>
+The application keeps comments in a `CommentStore` that decides who may read and write, or saves them with each document revision, and supplies author profiles through `UserDirectoryProvider`. Review marks stay on the document's nodes and review records in its envelope. Comment threads contain semantic targets; current placement comes from `attachment(id)` and may refer to a stable authored change ID and member incarnations.
 
-## Kit Usage
-
-<Steps>
-
-### Installation
-
-The fastest way to add discussion functionality is with the `DiscussionKit`, which includes the pre-configured `discussionPlugin` along with its [Plate UI](/docs/installation/plate-ui) components.
-
-<ComponentSource name="discussion-kit" />
-
-- [`BlockDiscussion`](/docs/components/block-discussion): Renders discussion UI above nodes
-
-### Add Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { DiscussionKit } from '@/components/editor/plugins/discussion-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...DiscussionKit,
-  ],
-});
-```
-
-</Steps>
-
-## Manual Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
+
+Install the combined view and the comment toolbar action. The registry command copies its Comment and Suggestion UI dependencies.
 
 ```bash
-npm install @platejs/comment @platejs/suggestion
+npx shadcn@latest add @plate/discussion @plate/comment-toolbar-button
 ```
 
-### Create Plugin
+`DiscussionKit` installs Comments and the complete review surface. Add `SuggestionKit` to editors that review authored changes.
 
-```tsx
-import { createPlatePlugin } from 'platejs/react';
-import { BlockDiscussion } from '@/components/ui/block-discussion';
+### Add kit
 
-export interface TDiscussion {
-  id: string;
-  comments: TComment[];
-  createdAt: Date;
-  isResolved: boolean;
+Pass thread rows from your tables and the anchors saved with the document revision to `CommentsPlugin`. `EditorKit` includes the copied `SuggestionKit`; a smaller kit can install it explicitly.
+
+```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
+'use client';
+
+import type { DocumentJSON } from 'platejs';
+import type { CommentAnchors, CommentThread } from 'platejs/comments';
+import { CommentsPlugin } from 'platejs/comments';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AllCommentsButton } from '@/components/editor/comment-toolbar-button';
+import { DiscussionKit } from '@/components/editor/discussion';
+import { Editor, EditorContainer } from '@/components/editor/editor';
+import { EditorKit } from '@/components/editor/plugins';
+import { Toolbar } from '@/components/editor/toolbar';
+import {
+  UserDirectoryProvider,
+  type UserProfile,
+} from '@/components/editor/user-directory';
+
+export function DiscussionEditor({
+  initialValue,
+  anchors,
+  threads,
+  users,
+  userId,
+}: {
+  initialValue: DocumentJSON;
+  anchors: CommentAnchors;
+  threads: readonly CommentThread[];
+  users: Record<string, UserProfile>;
   userId: string;
-  documentContent?: string;
+}) {
+  const editor = useCreateEditor({
+    plugins: [
+      ...EditorKit,
+      ...DiscussionKit,
+      CommentsPlugin.configure({
+        initialComments: { anchors, threads },
+      }),
+    ],
+    initialValue,
+    userId,
+  });
+
+  return (
+    <UserDirectoryProvider initialUsers={users}>
+      <EditorRoot editor={editor}>
+        <EditorContainer>
+          <Toolbar>
+            <AllCommentsButton />
+          </Toolbar>
+          <Editor />
+        </EditorContainer>
+      </EditorRoot>
+    </UserDirectoryProvider>
+  );
 }
-
-const usersData = {
-  alice: {
-    id: 'alice',
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=alice6',
-    name: 'Alice',
-  },
-  bob: {
-    id: 'bob', 
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=bob4',
-    name: 'Bob',
-  },
-};
-
-export const discussionPlugin = createPlatePlugin({
-  key: 'discussion',
-  options: {
-    currentUserId: 'alice',
-    discussions: [],
-    users: usersData,
-  },
-})
-  .configure({
-    render: { aboveNodes: BlockDiscussion },
-  })
-  .extendSelectors(({ getOption }) => ({
-    currentUser: () => getOption('users')[getOption('currentUserId')],
-    user: (id: string) => getOption('users')[id],
-  }));
 ```
 
-- `options.currentUserId`: ID of the current active user
-- `options.discussions`: Array of discussion data structures  
-- `options.users`: Object mapping user IDs to user data
-- `render.aboveNodes`: Renders [`BlockDiscussion`](/docs/components/block-discussion) above nodes for discussion UI
-- `selectors.currentUser`: Gets the current user data
-- `selectors.user`: Gets user data by ID
-
-### Add Plugin
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    discussionPlugin,
-  ],
-});
-```
+For a smaller editor composition, configure `AuthoredReactPlugin` from `platejs/authored/react`, or use `SuggestionKit` with its default styles. `DiscussionSlots` reads suggestion state from the package hooks; it does not require a registry-local semantic plugin.
 
 </Steps>
 
-## Plate Plus
+## Review model
 
-<ComponentPreviewPro name="discussion-pro" />
+Discussion groups unresolved records by block and sorts each block chronologically:
 
-## Plugins
+- root comment threads appear as comment cards;
+- pending authored changes appear in review cards with Accept and Reject actions;
+- threads whose target is a change appear inside the review card holding it;
+- resolving a thread removes its comment decoration;
+- accepting or rejecting a card hides it and its replies;
+- document undo reverses an accept or reject decision and never changes a conversation.
 
-### `discussionPlugin`
+`useAuthoredChanges({ at: blockKey })` supplies each block's review cards. Under a preview they are the cards of the content the block shows, as [Suggestions](/docs/suggestion) describes. A card's body reads the changes and parts it shows with `read.groupDetails(card.id, { limit })`, rereads them after each document change, and turns the parts into lines. Discussion derives dates, labels, ranges, and card text in copied registry code, then joins change-targeted threads from Comments.
 
-Pure UI plugin for managing collaboration state including users and discussion data.
+Review cards decide the card they show:
 
-<API name="discussionPlugin">
-<APIOptions>
-  <APIItem name="currentUserId" type="string">
-    ID of the current active user in the collaboration session.
-  </APIItem>
-  <APIItem name="discussions" type="TDiscussion[]">
-    Array of discussion objects containing comments and metadata.
-  </APIItem>
-  <APIItem name="users" type="Record<string, UserData>">
-    Object mapping user IDs to user information including name and avatar.
-  </APIItem>
-</APIOptions>
-</API>
+```tsx
+import {
+  type AuthoredChange,
+  authoredAccept,
+} from 'platejs/authored';
 
-## Selectors
+export function acceptReviewCard(card: AuthoredChange) {
+  return authoredAccept(editor, card);
+}
+```
 
-### `currentUser`
+Use `action: 'reject'` to reject the card. Keep a card open for `stale` or `blocked` results so the reviewer can read it again or decide the related changes `result.with` names together with it.
 
-Gets the current user data.
+## Floating Discussion
 
-<API name="currentUser">
-<APIReturns type="UserData">
-  The current user's data including id, name, and avatarUrl.
-</APIReturns>
-</API>
+A block trigger opens every unresolved comment and pending suggestion currently attached to that block. Clicking inline comment text opens the records at that point. Clicking an authored-change marker activates its card in the mounted suggestion view. These live entry points open the same copied popover and cards. On wide desktop layouts, creating a comment anchors in the right margin and stays mounted in that margin when submitted into the active thread card.
 
-### `user`
+While the text the popover points at is scrolled out of the editor's visible part, the popover stays open but hidden, and clicks reach the text under it. It shows again once that text scrolls back. It stays shown while focus is on a field, a button or a menu inside it, and while a pointer press inside it lasts, so a click on its send button still sends. It also stays shown while a new comment waits for its box to take focus. If a scroll area inside the document, such as a wide table or code block, scrolls the text out of view, the popover stays shown. The copied `useVisibleAnchor` hook does this with `useEditableClip`.
 
-Gets user data by ID.
+When comment ranges overlap, clicking the shared text opens every thread at that point in source order. The selected group survives edits and source reordering until another activation or thread removal changes it. Clicking unmarked editor content clears the active review. In Safari with an input method such as WeType, a tap gets no click of its own, so its press opens or clears the records instead. A drag clears the active review when the comment or change under the pointer changes from the one where the drag started, or when the pointer leaves the editor.
 
-<API name="user">
-<APIParameters>
-  <APIItem name="id" type="string">
-    The user ID to look up.
-  </APIItem>
-</APIParameters>
-<APIReturns type="UserData | undefined">
-  The user data if found, undefined otherwise.
-</APIReturns>
-</API>
+When `commentsAttachment(editor, id)` reports anything but `attached`, Discussion removes its inline decoration and block count. It does not remember the previous block or move the thread to nearby text. **All comments** keeps the conversation and original excerpt reachable independently of block placement. Undo can bring the text and its highlight back without rewinding the conversation.
 
-## Types
+Resolved conversations also leave Floating Discussion and remain available through the **Resolved** filter in **All comments**. The dialog belongs to `comment-toolbar-button`; it works with Comments alone and locates authored-change targets only when Authored is installed in that editor view.
 
-### `TDiscussion`
+## Change comments
 
-Discussion data structure containing comments and metadata.
+Target an authored change ID to attach a conversation:
 
-<API name="TDiscussion">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    Unique identifier for the discussion.
-  </APIItem>
-  <APIItem name="comments" type="TComment[]">
-    Array of comments in the discussion thread.
-  </APIItem>
-  <APIItem name="createdAt" type="Date">
-    When the discussion was created.
-  </APIItem>
-  <APIItem name="isResolved" type="boolean">
-    Whether the discussion has been resolved.
-  </APIItem>
-  <APIItem name="userId" type="string">
-    ID of the user who created the discussion.
-  </APIItem>
-  <APIItem name="documentContent" type="string" optional>
-    Content from the document related to this discussion.
-  </APIItem>
-</APIAttributes>
-</API>
+```tsx
+import {
+  type CommentBodyValue,
+  commentsCreateThread,
+  commentsSetActive,
+} from 'platejs/comments';
 
-### `UserData`
+export async function createChangeComment(
+  body: CommentBodyValue,
+  changeId: string
+) {
+  const result = await commentsCreateThread(editor, {
+    body,
+    excerpt: 'insert suggestion',
+    target: { id: changeId, type: 'change' },
+  });
 
-User information structure for collaboration.
+  if (result.status === 'applied') {
+    commentsSetActive(editor, [result.value]);
+  }
+}
+```
 
-<API name="UserData">
-<APIAttributes>
-  <APIItem name="id" type="string">
-    Unique identifier for the user.
-  </APIItem>
-  <APIItem name="name" type="string">
-    Display name of the user.
-  </APIItem>
-  <APIItem name="avatarUrl" type="string">
-    URL for the user's avatar image.
-  </APIItem>
-  <APIItem name="hue" type="number" optional>
-    Optional color hue for user identification.
-  </APIItem>
-</APIAttributes>
-</API> 
+Preserve input for non-applied results and thrown errors. Replies use the change's location without allocating a comment anchor. Comment records retain their bodies and resolution when the change is no longer pending. If undo or a document update restores that change ID, its unresolved replies appear again.
+
+## Without Comments
+
+`AuthoredReactPlugin` does not depend on Comments. Without installing `CommentsPlugin` or `DiscussionKit`, an editor can switch between Editing and Suggesting with `AuthoredPlugin`'s `api.setView`, and use semantic decorations, active-card state (`useActiveAuthored`), and `useAuthoredChanges(query?)`.
+
+Add Discussion only when the product needs cards, replies, authors, dates, or popovers. Those presentation and thread-joining choices remain in copied registry code.
+
+## Read-only and static rendering
+
+Pass each fresh editor an `initialComments` whose anchors were saved with its document value. Use `CommentsPlugin` for a read-only React editor and `CommentsPlugin` with copied static comment styling for `EditorStatic`. Each editor binds its own attachments and suggestion view state; local undo starts empty.
+
+Save `commentsAnchors(editor)` alongside `valueOf(editor)` and `commentsGetThreads(editor)` under the same revision, or give Comments a `store`. Observe conversation data through `commentsSubscribeThreads` and placement through `commentsSubscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, autosave, servers, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
+
+## API Reference
+
+### `DiscussionKit`
+
+Install the copied kit in the editor plugin list. It includes `CommentKit` and the complete `DiscussionSlots` composition. Editors that review authored changes also install `SuggestionKit` or a configured `AuthoredReactPlugin`.
+
+### `DiscussionSlots`
+
+For custom composition, mount every entry of `DiscussionSlots` alongside `CommentsPlugin` with `slotView('wrapRoot', DiscussionSlots.wrapRoot)` and `slotView('afterEditable', DiscussionSlots.afterEditable)`. It owns the shared discussion index, block triggers, review cards, and Floating Discussion together.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for wide-screen margin comment and authored-suggestion columns (`expanded`, `minimal`, and `hidden` density modes, Paged and Pageless zoom geometry, and comments in a live `platejs/sync` room), plus the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) (`policy.comments` quote redaction, internal-only visibility isolation, `actorId` spoofing refusal, and hash-chained WORM comment audits) verified by `plate verify` CI. See [Pricing](/pricing).

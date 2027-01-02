@@ -4,30 +4,31 @@ description: Provide extended formatting options for document content.
 docs:
   - route: /docs/components/font-color-toolbar-button
     title: Font Color Toolbar Button
+  - route: /docs/components/font-family-toolbar-button
+    title: Font Family Toolbar Button
   - route: /docs/components/font-size-toolbar-button
     title: Font Size Toolbar Button
 ---
 
-<ComponentPreview name="font-demo" />
+<ComponentPreview name="font-demo" caption="Select text and change font family, size, text color, or background color from the toolbar." />
 
 <PackageInfo>
 
 ## Features
 
-- Apply font styling to selected text including size, family, color, background color, and weight.
-- Supports custom font families, sizes, colors, and weights.
+- Apply font styling to selected text including size, family, color, and background color.
+- Supports custom font families, sizes, and colors.
 
-## Plugins
+### Included plugins
 
 - `FontBackgroundColorPlugin`: Control background color with `background-color` style
 - `FontColorPlugin`: Control font color with `color` style
-- `FontFamilyPlugin`: Change font family using inline elements with `font-family` style
-- `FontSizePlugin`: Control font size with CSS class or `font-size` style
-- `FontWeightPlugin`: Control font weight with `font-weight` style
+- `FontFamilyPlugin`: Control font family with `font-family` style
+- `FontSizePlugin`: Control font size with `font-size` style
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
@@ -35,19 +36,19 @@ docs:
 
 The fastest way to add font styling functionality is with the `FontKit`, which includes pre-configured font plugins with their [Plate UI](/docs/installation/plate-ui) components.
 
-<ComponentSource name="font-kit" />
+<ComponentSource name="font" />
 
 - Includes all font plugins (`FontColorPlugin`, `FontBackgroundColorPlugin`, `FontSizePlugin`, `FontFamilyPlugin`) with sensible defaults.
 
-### Add Kit
+### Add kit
 
 Add the kit to your plugins:
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { FontKit } from '@/components/editor/plugins/font-kit';
+import { createEditor } from "platejs";
+import { FontKit } from "@/components/editor/font";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...FontKit,
@@ -57,17 +58,17 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
 ### Installation
 
 ```bash
-npm install @platejs/basic-styles
+npm install platejs
 ```
 
-### Add Plugins
+### Add plugins
 
 Include the font plugins in your Plate plugins array when creating the editor.
 
@@ -77,10 +78,10 @@ import {
   FontColorPlugin,
   FontFamilyPlugin,
   FontSizePlugin,
-} from '@platejs/basic-styles/react';
-import { createPlateEditor } from 'platejs/react';
+} from "platejs";
+import { createEditor } from "platejs";
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     FontColorPlugin,
@@ -91,56 +92,47 @@ const editor = createPlateEditor({
 });
 ```
 
-### Configure Plugins
+### Font marks
 
-You can configure individual font plugins with custom options and target elements.
+Font plugins register string-valued text marks, so they follow the selected
+text instead of a block target list. Every stored value renders, so a stored
+`color: black` draws black in every theme. HTML parsers read font styles
+directly onto text properties; block target injection does not constrain text
+marks.
 
-```tsx
-import {
-  FontColorPlugin,
-  FontBackgroundColorPlugin,
-  FontSizePlugin,
-  FontFamilyPlugin,
-} from '@platejs/basic-styles/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
+When you paste or parse HTML copied from Google Docs, the font plugins skip the
+default text style Docs writes on every run: black text, `11pt`, Arial and a
+`transparent` background. With `HeadingPlugin`, a run in a heading skips its
+level's default size in place of `11pt`: `20pt`, `16pt`, `14pt`, `12pt`, `11pt`
+and `11pt` for Heading 1 to 6. It also skips the grey of Heading 3, `#434343`,
+and of Heading 4 to 6, `#666666`, so the heading takes your editor's own
+heading size and color. This holds wherever the heading lands, such as in a
+list item that pastes as a list paragraph because the `targetPlugins` of
+`ListPlugin` leave out headings. Without `HeadingPlugin`, a heading pastes as a
+paragraph and keeps its level's size and grey, apart from the `11pt` that
+Heading 5 and 6 share with body text. Text that Docs copies without its heading
+tag keeps that size and grey too. The text color stays on a highlight when the
+editor has `FontBackgroundColorPlugin`, and in a shaded table cell when it has
+`TablePlugin`, because the author read the text against that background. A
+color, size, font or highlight other than those defaults is kept.
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    FontColorPlugin.configure({
-      inject: {
-        nodeProps: {
-          defaultNodeValue: 'black',
-        },
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontSizePlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontBackgroundColorPlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-    FontFamilyPlugin.configure({
-      inject: {
-        targetPlugins: [KEYS.p],
-      },
-    }),
-  ],
-});
-```
+When you paste HTML from the clipboard in any browser (including Firefox,
+Chrome, and Safari), the font, paragraph-shading, and table-cell HTML decoders
+skip page-canvas color defaults: neutral near-black or near-white text colors
+without a kept inline highlight, paragraph shading, or shaded table cell, and
+transparent or opaque pure white backgrounds. When Chromium or Safari also
+attaches computed clipboard styles to an element, the decoders skip the browser
+`medium` default size, its paired `Times` / `Times New Roman` default font, and
+`text-align: start`. Chromatic colors, non-white highlights, shaded paragraphs
+and cells with their paired text colors, and programmatic HTML parsing
+(`parseHtml`) keep their explicit styles.
 
-- `inject.nodeProps.defaultNodeValue`: Sets the default font color value.
-- `inject.targetPlugins`: Specifies which element types can receive font styling (affects HTML parsing).
+Font weight is not a font mark. [Bold](/docs/basic-marks) owns it, so a pasted
+`font-weight` of 600 or more stores `bold`.
 
-### Add Toolbar Button
+### Add toolbar button
 
-You can add [`FontColorToolbarButton`](/docs/components/font-color-toolbar-button) and [`FontSizeToolbarButton`](/docs/components/font-size-toolbar-button) to your [Toolbar](/docs/toolbar) to control font color and size.
+You can add [`FontColorToolbarButton`](/docs/components/font-color-toolbar-button), [`FontFamilyToolbarButton`](/docs/components/font-family-toolbar-button), and [`FontSizeToolbarButton`](/docs/components/font-size-toolbar-button) to your [Toolbar](/docs/toolbar) to control font color, family, and size.
 
 </Steps>
 
@@ -162,87 +154,54 @@ Plugin for font family formatting. Applies `font-family` style to selected text.
 
 Plugin for font size formatting. Applies `font-size` style to selected text.
 
-### `FontWeightPlugin`
-
-Plugin for font weight formatting. Applies `font-weight` style to selected text.
-
 ## Transforms
 
-### `tf.backgroundColor.addMark`
+Import standalone font helpers from `platejs` (or `platejs/react`). Each font plugin pairs with `Set`, `Clear`, `Value`, and `IsActive` helpers (for example, `fontColorClear(editor)` or `fontColorValue(editor)`).
+
+### `fontBackgroundColorSet`
 
 Set the font background color mark on the selected text.
 
-<API name="tf.backgroundColor.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    The background color value to set (e.g., `'#ff0000'`, `'red'`).
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `tf.color.addMark`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `value` | `string` | The background color value to set (e.g., `'#ff0000'`, `'red'`). |
+
+### `fontColorSet`
 
 Set the font color mark on the selected text.
 
-<API name="tf.color.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    The color value to set (e.g., `'#0000ff'`, `'blue'`).
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `tf.fontFamily.addMark`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `value` | `string` | The color value to set (e.g., `'#0000ff'`, `'blue'`). |
+
+### `fontFamilySet`
 
 Set the font family mark on the selected text.
 
-<API name="tf.fontFamily.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    The font family value to set (e.g., `'Arial'`, `'Times New Roman'`).
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `tf.fontSize.addMark`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `value` | `string` | The font family value to set (e.g., `'Arial'`, `'Times New Roman'`). |
+
+### `fontSizeSet`
 
 Set the font size mark on the selected text.
 
-<API name="tf.fontSize.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    The font size value to set (e.g., `'16px'`, `'1.2em'`).
-  </APIItem>
-</APIParameters>
-</API>
+**Parameters**
 
-### `tf.fontWeight.addMark`
+| Name | Type | Description |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | The target editor or transaction. |
+| `value` | `string` | The font size value to set (e.g., `'16px'`, `'1.2em'`). |
 
-Set the font weight mark on the selected text.
+## Pro and Business
 
-<API name="tf.fontWeight.addMark">
-<APIParameters>
-  <APIItem name="value" type="string">
-    The font weight value to set (e.g., `'bold'`, `'400'`, `'600'`).
-  </APIItem>
-</APIParameters>
-</API>
-
-## API
-
-### `toUnitLess`
-
-Convert a font size value to a unitless value.
-
-<API name="toUnitLess">
-<APIParameters>
-  <APIItem name="fontSize" type="string">
-    The font size value to convert.
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="string">
-  The font size value without units.
-</APIReturns>
-</API>
-
+Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `@page` print stylesheets, deterministic Typst PDF export, and server-side `StyleBlueprint` extraction and format transfer alongside the copied [Format Blocks](/docs/format-blocks) components. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network redacted PDF rendering with signed attestations and [`@plate-business/security-kernel`](/docs/business/security-kernel) for wire and export redaction. See [Pricing](/pricing).

@@ -1,0 +1,68 @@
+---
+title: Path
+description: "Convert between tree paths, flat document positions, and stable node keys."
+---
+
+Plate addresses document positions with integer offsets (`Point`) and stable element handles (`NodeKey`). Tree index arrays (`readonly number[]`) convert to and from positions through `doc.point(...)` and `doc.path(...)`.
+
+## Converting between paths and positions
+
+#### `doc.point(path: readonly number[], offset: number, root?: string, assoc?: -1 | 1) => Point | null`
+
+Convert a tree index path and character offset into a document `Point`, or `null` when out of bounds.
+
+```typescript
+import { type Editor, select } from "platejs";
+
+export function focusFirstParagraph(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
+  });
+}
+```
+
+#### `doc.path(at: Point) => Readonly<{ path: readonly number[]; offset: number }> | null`
+
+Convert a document `Point` back into its tree index `path` and local `offset`.
+
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
+
+export function getCaretPath(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
+
+  return editor.doc.path(range.focus);
+}
+```
+
+## Resolving ancestors and keys
+
+#### `doc.resolve(at: Point)`
+
+Return the ancestor chain `{ key, start, index }` enclosing `at`, from outermost element to innermost.
+
+#### `chainAt(reader, at: Point) => readonly Block[]`
+
+Return resolved ancestor `Block` entries enclosing `at`, outermost first.
+
+```typescript
+import { type Editor, chainAt, point } from "platejs";
+
+export function ancestorTypesAt(editor: Editor, pos: number) {
+  return chainAt(editor, point(pos)).map((block) => block.node.type);
+}
+```
+
+#### `doc.node(key: NodeKey) => Readonly<{ at: Point; value: NodeJSON }> | null`
+
+Look up a node's current start `Point` and `NodeJSON` from its stable `NodeKey`, even after edits shift sibling indexes.
+
+#### `doc.anchor(target: Span | Point) => Anchor` and `doc.locate(anchor: Anchor) => Mapping`
+
+Pin a position or range across edits without relying on mutable tree paths.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['point', 'span', 'chainAt', 'blockOf', 'elementOf', 'nodeOf', 'byId']} />

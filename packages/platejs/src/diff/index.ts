@@ -1,0 +1,416 @@
+import {
+  hasRoot,
+  type NodeJSON,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+  valueOf,
+} from '../core';
+import { buildBlockDiffSteps } from './diff-blocks';
+import { computeBlockTokenOffsets, spansToBlockRange } from './diff-inline';
+import {
+  type ApplyDiffInput,
+  type ApplyDiffResult,
+  type ChangeBlockMeta,
+  changeBlockMeta,
+  cloneValue,
+  type ComparedChange,
+  type ComparisonDocument,
+  createPreparedDiffHandle,
+  type DiffHunk,
+  getPlainText,
+  isSafeObjectKey,
+  nodeIdOf,
+  preparedDiffPayloads,
+  type PrepareDiffInput,
+  type PrepareDiffResult,
+  readRootNodes,
+  sameValue,
+  type ThreeWayConflictHunk,
+} from './diff-types';
+
+export { compare } from './diff-blocks';
+export {
+  conflictHunkOf,
+  conflictHunksOf,
+  merge,
+  mergeRegionText,
+  rebaseChangeRequestBranch,
+} from './diff-merge';
+export type {
+  ApplyDiffInput,
+  ApplyDiffResult,
+  ComparedChange,
+  CompareInput,
+  Comparison,
+  ComparisonCorrespondence,
+  ComparisonDiagnostic,
+  ComparisonDocument,
+  ComparisonDocumentChange,
+  ComparisonEffect,
+  ComparisonSnapshot,
+  ComparisonSpan,
+  ConflictHunk,
+  ConflictHunkChoice,
+  DiffHunk,
+  DiffSchemaInput,
+  EditorSchemaIdentity,
+  MergeConflict,
+  MergeConflictProperty,
+  MergeConflictReason,
+  MergeInput,
+  MergeRegion,
+  MergeResolution,
+  MergeResult,
+  PreparedDiff,
+  PrepareDiffInput,
+  PrepareDiffResult,
+  RebaseChangeRequestBranchResult,
+  ThreeWayConflictHunk,
+} from './diff-types';
+
+/** Computes block-level diff hunks between two document node lists. */
+export function diffDocumentBlocks(
+  before: readonly NodeJSON[],
+  after: readonly NodeJSON[]
+): DiffHunk[] {
+  const hunks: DiffHunk[] = [];
+  const { regions } = buildBlockDiffSteps(before, after, sameValue, true);
+  for (const { added, removed, anchorBefore, anchorAfter, match } of regions) {
+    const beforeId = nodeIdOf(removed[0]?.node);
+    const afterId = nodeIdOf(added[0]?.node);
+    const pair =
+      match === 'position'
+        ? !beforeId || !afterId || beforeId === afterId
+        : match === 'id' ||
+          (removed.every(({ node }) => !nodeIdOf(node)) &&
+            added.every(({ node }) => !nodeIdOf(node)));
+    const pairs = pair ? Math.min(removed.length, added.length) : 0;
+    for (let i = 0; i < pairs; i++) {
+      hunks.push({
+        afterIndex: added[i].index,
+        afterNode: added[i].node,
+        beforeIndex: removed[i].index,
+        beforeNode: removed[i].node,
+        kind: 'modified',
+      });
+    }
+    for (let i = pairs; i < removed.length; i++) {
+      hunks.push({
+        afterIndex:
+          match === 'position' ? anchorAfter : anchorAfter + added.length,
+        beforeIndex: removed[i].index,
+        beforeNode: removed[i].node,
+        kind: 'removed',
+      });
+    }
+    for (let i = pairs; i < added.length; i++) {
+      hunks.push({
+        afterIndex: added[i].index,
+        afterNode: added[i].node,
+        beforeIndex: anchorBefore,
+        kind: 'added',
+      });
+    }
+  }
+  return cloneValue(hunks);
+}
+
+/** Detects block-level three-way conflicts across base, left, and right node lists. */
+export function detectThreeWayConflicts(
+  base: readonly NodeJSON[],
+  left: readonly NodeJSON[],
+  right: readonly NodeJSON[]
+): ThreeWayConflictHunk[] {
+  const conflicts: ThreeWayConflictHunk[] = [];
+  const max = Math.max(base.length, left.length, right.length);
+  for (let i = 0; i < max; i += 1) {
+    const bNode = base[i];
+    const lNode = left[i];
+    const rNode = right[i];
+    const leftChanged = !sameValue(bNode, lNode);
+    const rightChanged = !sameValue(bNode, rNode);
+    if (leftChanged && rightChanged && !sameValue(lNode, rNode)) {
+      conflicts.push({
+        baseText: bNode ? getPlainText([bNode]) : '',
+        index: i,
+        leftText: lNode ? getPlainText([lNode]) : '',
+        rightText: rNode ? getPlainText([rNode]) : '',
+      });
+    }
+  }
+  return conflicts;
+}
+
+function applySelectedRootChanges(
+  beforeNodes: readonly NodeJSON[],
+  afterNodes: readonly NodeJSON[],
+  selectedChanges: readonly ComparedChange[]
+): NodeJSON[] {
+  if (selectedChanges.length === 0) {
+    return beforeNodes.map((node) => cloneValue(node));
+  }
+  const beforeOffsets = computeBlockTokenOffsets(beforeNodes);
+  const afterOffsets = computeBlockTokenOffsets(afterNodes);
+  const resolveMeta = (change: ComparedChange): ChangeBlockMeta => {
+    const known = changeBlockMeta.get(change);
+    if (known) return known;
+    const isMove = change.effects.some((effect) => effect.kind === 'move');
+    const bRange = spansToBlockRange(beforeOffsets, change.before);
+    const aRange = spansToBlockRange(afterOffsets, change.after);
+    const beforeCount = bRange ? bRange[1] - bRange[0] : 0;
+    const beforeIndex = bRange
+      ? bRange[0]
+      : Math.min(aRange ? aRange[0] : beforeNodes.length, beforeNodes.length);
+    const afterCount = aRange ? aRange[1] - aRange[0] : 0;
+    const afterIndex = aRange ? aRange[0] : afterNodes.length;
+    const targetBeforeIndex = isMove
+      ? Math.min(
+          afterIndex > beforeIndex ? afterIndex + beforeCount : afterIndex,
+          beforeNodes.length
+        )
+      : undefined;
+    return {
+      afterCount,
+      afterIndex,
+      beforeCount,
+      beforeIndex,
+      ...(isMove ? { isMove: true, targetBeforeIndex } : {}),
+    };
+  };
+
+  const slots: NodeJSON[][] = beforeNodes.map((node) => [cloneValue(node)]);
+  const gaps: Array<
+    Array<{ readonly afterIndex: number; readonly nodes: NodeJSON[] }>
+  > = Array.from({ length: beforeNodes.length + 1 }, () => []);
+
+  for (const change of selectedChanges) {
+    const meta = resolveMeta(change);
+    const inserted =
+      meta.afterCount > 0
+        ? afterNodes
+            .slice(meta.afterIndex, meta.afterIndex + meta.afterCount)
+            .map((node) => cloneValue(node))
+        : [];
+
+    if (meta.isMove) {
+      const srcStart = Math.max(0, Math.min(meta.beforeIndex, slots.length));
+      const srcEnd = Math.min(srcStart + meta.beforeCount, slots.length);
+      for (let i = srcStart; i < srcEnd; i += 1) {
+        slots[i] = [];
+      }
+      const gapIdx = Math.max(
+        0,
+        Math.min(meta.targetBeforeIndex ?? meta.afterIndex, beforeNodes.length)
+      );
+      if (inserted.length > 0) {
+        gaps[gapIdx].push({ afterIndex: meta.afterIndex, nodes: inserted });
+      }
+      continue;
+    }
+
+    if (meta.beforeCount === 0) {
+      const gapIdx = Math.max(
+        0,
+        Math.min(meta.beforeIndex, beforeNodes.length)
+      );
+      if (inserted.length > 0) {
+        gaps[gapIdx].push({ afterIndex: meta.afterIndex, nodes: inserted });
+      }
+      continue;
+    }
+
+    const start = Math.max(0, Math.min(meta.beforeIndex, slots.length));
+    const end = Math.min(start + meta.beforeCount, slots.length);
+    if (start < slots.length) {
+      slots[start] = inserted;
+      for (let i = start + 1; i < end; i += 1) {
+        slots[i] = [];
+      }
+    } else if (inserted.length > 0) {
+      gaps[beforeNodes.length].push({
+        afterIndex: meta.afterIndex,
+        nodes: inserted,
+      });
+    }
+  }
+
+  const result: NodeJSON[] = [];
+  for (let i = 0; i <= beforeNodes.length; i += 1) {
+    const gapItems = gaps[i];
+    if (gapItems.length > 1) {
+      gapItems.sort((a, b) => a.afterIndex - b.afterIndex);
+    }
+    for (const item of gapItems) {
+      result.push(...item.nodes);
+    }
+    if (i < beforeNodes.length) {
+      result.push(...slots[i]);
+    }
+  }
+  return result;
+}
+
+/** Validates selected comparison changes and builds an applicable prepared diff. */
+export function prepareDiff<
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
+>(input: PrepareDiffInput<V>): PrepareDiffResult<V> {
+  const { comparison, groupIds } = input;
+  if (!comparison || typeof comparison !== 'object') {
+    return Object.freeze({ kind: 'blocked', reason: 'comparison' });
+  }
+  const allIds = new Set(comparison.changes.map((c) => c.id));
+  const selectedIds = groupIds ?? [...allIds];
+  if (
+    new Set(selectedIds).size !== selectedIds.length ||
+    selectedIds.some((id) => !allIds.has(id))
+  ) {
+    return Object.freeze({ kind: 'blocked', reason: 'selection' });
+  }
+  const isEmpty = selectedIds.length === 0 || comparison.change.empty;
+  let targetDoc: ComparisonDocument<V>;
+  if (isEmpty) {
+    targetDoc = comparison.before.document;
+  } else if (selectedIds.length === comparison.changes.length) {
+    targetDoc = comparison.after.document;
+  } else {
+    const selectedSet = new Set(selectedIds);
+    const beforeChildren = comparison.before.document.children;
+    const afterChildren = comparison.after.document.children;
+    const beforeRoots = comparison.before.document.roots ?? {};
+    const afterRoots = comparison.after.document.roots ?? {};
+    const nextRoots: Record<string, readonly NodeJSON[]> = Object.create(
+      null
+    ) as Record<string, readonly NodeJSON[]>;
+    for (const [k, v] of Object.entries(beforeRoots)) {
+      if (!isSafeObjectKey(k)) continue;
+      nextRoots[k] = v.map((n) => cloneValue(n));
+    }
+
+    const selectedMainChanges: ComparedChange[] = [];
+    const selectedNamedRootChanges = new Map<string, ComparedChange[]>();
+    for (const change of comparison.changes) {
+      if (!selectedSet.has(change.id)) continue;
+      const rootName = change.before[0]?.root ?? change.after[0]?.root ?? null;
+      if (rootName === null) {
+        selectedMainChanges.push(change);
+        continue;
+      }
+      if (!isSafeObjectKey(rootName)) continue;
+      let bucket = selectedNamedRootChanges.get(rootName);
+      if (!bucket) {
+        bucket = [];
+        selectedNamedRootChanges.set(rootName, bucket);
+      }
+      bucket.push(change);
+    }
+
+    const nextChildren = applySelectedRootChanges(
+      beforeChildren,
+      afterChildren,
+      selectedMainChanges
+    );
+
+    for (const [rootName, rootChanges] of selectedNamedRootChanges) {
+      if (
+        rootChanges.some((c) =>
+          c.effects.some((effect) => effect.kind === 'root-delete')
+        ) ||
+        (!Object.hasOwn(afterRoots, rootName) &&
+          rootChanges.some((c) => c.before.length > 0 && c.after.length === 0))
+      ) {
+        delete nextRoots[rootName];
+        continue;
+      }
+      if (
+        rootChanges.some((c) =>
+          c.effects.some((effect) => effect.kind === 'root-create')
+        )
+      ) {
+        if (Object.hasOwn(afterRoots, rootName)) {
+          nextRoots[rootName] = afterRoots[rootName].map((n) => cloneValue(n));
+        }
+        continue;
+      }
+      nextRoots[rootName] = applySelectedRootChanges(
+        readRootNodes(beforeRoots, rootName),
+        readRootNodes(afterRoots, rootName),
+        rootChanges
+      );
+    }
+
+    targetDoc = Object.freeze({
+      ...comparison.before.document,
+      children: Object.freeze(nextChildren) as unknown as V,
+      ...(Object.keys(nextRoots).length > 0
+        ? { roots: Object.freeze(nextRoots) }
+        : {}),
+    });
+  }
+  const diff = createPreparedDiffHandle<V>(
+    comparison.before,
+    targetDoc,
+    isEmpty
+  );
+  return Object.freeze({ diff, kind: 'ready' });
+}
+
+/** Applies a prepared diff to an editor while checking freshness and write policy. */
+export function applyDiff<V extends readonly NodeJSON[] = readonly NodeJSON[]>(
+  input: ApplyDiffInput<V>
+): Promise<ApplyDiffResult> {
+  const payload = preparedDiffPayloads.get(input.diff);
+  if (!payload) {
+    return Promise.resolve(
+      Object.freeze({ kind: 'blocked', reason: 'invalid-diff' })
+    );
+  }
+  if (payload.empty) {
+    return Promise.resolve(Object.freeze({ kind: 'unchanged' }));
+  }
+  const { editor } = input;
+  if (editor.readOnly) {
+    return Promise.resolve(
+      Object.freeze({ kind: 'blocked', reason: 'write-policy' })
+    );
+  }
+  const liveValue = valueOf(editor);
+  if (
+    !sameValue(liveValue.children, payload.before.document.children) ||
+    !sameValue(liveValue.roots ?? {}, payload.before.document.roots ?? {})
+  ) {
+    return Promise.resolve(
+      Object.freeze({ kind: 'stale', reason: 'document' })
+    );
+  }
+  const nextChildren = payload.after.children.map((n) => cloneValue(n));
+  const prevRoots = liveValue.roots ?? {};
+  const nextRoots = payload.after.roots ?? {};
+  const commit = editor.update((tx) => {
+    rootsReplace(tx, undefined, nextChildren);
+    for (const rootName of Object.keys(prevRoots)) {
+      if (!Object.hasOwn(nextRoots, rootName)) {
+        rootsDelete(tx, rootName);
+      }
+    }
+    for (const [rootName, nodes] of Object.entries(nextRoots)) {
+      const prevRoot = Object.hasOwn(prevRoots, rootName)
+        ? prevRoots[rootName]
+        : undefined;
+      if (!sameValue(prevRoot, nodes)) {
+        const cloned = nodes.map((n) => cloneValue(n));
+        if (hasRoot(tx, rootName)) {
+          rootsReplace(tx, rootName, cloned);
+        } else {
+          rootsCreate(tx, rootName, cloned);
+        }
+      }
+    }
+  });
+  if (!commit) {
+    return Promise.resolve(
+      Object.freeze({ kind: 'blocked', reason: 'write-policy' })
+    );
+  }
+  return Promise.resolve(Object.freeze({ kind: 'applied' }));
+}

@@ -1,0 +1,5373 @@
+{
+  "elements": {
+    "byType": [
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:url@type:audio",
+            "element:widowControl@*",
+            "element:width@type:audio"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:url@type:audio",
+          "element:widowControl@*",
+          "element:width@type:audio"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "audio"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "block+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "blockquote"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "block+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:actions@type:callout",
+            "element:actions@types:callout",
+            "element:backgroundColor@type:callout",
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:icon@type:callout",
+            "element:icon@types:callout",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:variant@type:callout",
+            "element:variant@types:callout",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:actions@type:callout",
+          "element:actions@types:callout",
+          "element:backgroundColor@type:callout",
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:icon@type:callout",
+          "element:icon@types:callout",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:variant@type:callout",
+          "element:variant@types:callout",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "callout"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "contentMarks": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "text*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:lang@type:codeBlock",
+            "element:lang@types:codeBlock",
+            "element:language@type:codeBlock",
+            "element:language@types:codeBlock",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:lang@type:codeBlock",
+          "element:lang@types:codeBlock",
+          "element:language@type:codeBlock",
+          "element:language@types:codeBlock",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "codeBlock"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "block+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*",
+            "element:width@type:column"
+          ]
+        },
+        "groups": [],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*",
+          "element:width@type:column"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "column"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "column"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "column"
+          },
+          "expression": "column+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "columnGroup"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": true,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": false,
+          "void": true,
+          "voidKind": "inline"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:value@type:date",
+            "element:value@types:date",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "inline"
+        ],
+        "inline": true,
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:value@type:date",
+          "element:value@types:date",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "date",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "summary",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "summary block*",
+          "max": null,
+          "min": 1,
+          "prefix": [
+            {
+              "properties": {},
+              "type": "summary"
+            }
+          ],
+          "remainder": {
+            "allowedElementTypes": [
+              "audio",
+              "blockquote",
+              "callout",
+              "codeBlock",
+              "columnGroup",
+              "details",
+              "equation",
+              "file",
+              "footnoteDefinition",
+              "heading",
+              "horizontalRule",
+              "image",
+              "mediaEmbed",
+              "paragraph",
+              "table",
+              "toc",
+              "upload",
+              "video"
+            ],
+            "allowsText": false,
+            "allowsUnknownElements": false,
+            "defaultPlan": {
+              "kind": "element",
+              "type": "paragraph"
+            },
+            "expression": "block*",
+            "max": null,
+            "min": 0
+          }
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "details"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "block"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:latex@type:equation",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:tex@type:equation",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:latex@type:equation",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:tex@type:equation",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "equation",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:name@type:file",
+            "element:name@types:file",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:url@type:file",
+            "element:widowControl@*",
+            "element:width@type:file"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:name@type:file",
+          "element:name@types:file",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:url@type:file",
+          "element:widowControl@*",
+          "element:width@type:file"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "file"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "block+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:ref@type:footnoteDefinition",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:ref@type:footnoteDefinition",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "footnoteDefinition"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": true,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "inline"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:ref@type:footnoteReference",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "inline"
+        ],
+        "inline": true,
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:ref@type:footnoteReference",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "footnoteReference",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:level@type:heading",
+            "element:level@types:heading",
+            "element:lineHeight@types:heading,paragraph",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:spaceAfter@types:heading,paragraph",
+            "element:spaceBefore@types:heading,paragraph",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:level@type:heading",
+          "element:level@types:heading",
+          "element:lineHeight@types:heading,paragraph",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:spaceAfter@types:heading,paragraph",
+          "element:spaceBefore@types:heading,paragraph",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "heading"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "block"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "horizontalRule",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:alt@type:image",
+            "element:alt@types:image",
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:crop@type:image",
+            "element:crop@types:image",
+            "element:firstLineIndent@*",
+            "element:focus@type:image",
+            "element:focus@types:image",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:naturalHeight@type:image",
+            "element:naturalHeight@types:image",
+            "element:naturalWidth@type:image",
+            "element:naturalWidth@types:image",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:title@type:image",
+            "element:title@types:image",
+            "element:url@type:image",
+            "element:url@types:image",
+            "element:widowControl@*",
+            "element:width@type:image",
+            "element:width@types:image",
+            "element:wrap@type:image",
+            "element:wrap@types:image",
+            "element:wrapMargin@type:image",
+            "element:wrapMargin@types:image"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:alt@type:image",
+          "element:alt@types:image",
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:crop@type:image",
+          "element:crop@types:image",
+          "element:firstLineIndent@*",
+          "element:focus@type:image",
+          "element:focus@types:image",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:naturalHeight@type:image",
+          "element:naturalHeight@types:image",
+          "element:naturalWidth@type:image",
+          "element:naturalWidth@types:image",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:title@type:image",
+          "element:title@types:image",
+          "element:url@type:image",
+          "element:url@types:image",
+          "element:widowControl@*",
+          "element:width@type:image",
+          "element:width@types:image",
+          "element:wrap@type:image",
+          "element:wrap@types:image",
+          "element:wrapMargin@type:image",
+          "element:wrapMargin@types:image"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "image"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": true,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "inline"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:latex@type:inlineEquation",
+            "element:latex@types:inlineEquation",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:tex@type:inlineEquation",
+            "element:tex@types:inlineEquation",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "inline"
+        ],
+        "inline": true,
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:latex@type:inlineEquation",
+          "element:latex@types:inlineEquation",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:tex@type:inlineEquation",
+          "element:tex@types:inlineEquation",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "inlineEquation",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": true,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:target@type:link",
+            "element:target@types:link",
+            "element:title@type:link",
+            "element:url@type:link",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "inline"
+        ],
+        "inline": true,
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:target@type:link",
+          "element:target@types:link",
+          "element:title@type:link",
+          "element:url@type:link",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "link"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:provider@type:mediaEmbed",
+            "element:provider@types:mediaEmbed",
+            "element:sourceUrl@type:mediaEmbed",
+            "element:sourceUrl@types:mediaEmbed",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:url@type:mediaEmbed",
+            "element:widowControl@*",
+            "element:width@type:mediaEmbed"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:provider@type:mediaEmbed",
+          "element:provider@types:mediaEmbed",
+          "element:sourceUrl@type:mediaEmbed",
+          "element:sourceUrl@types:mediaEmbed",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:url@type:mediaEmbed",
+          "element:widowControl@*",
+          "element:width@type:mediaEmbed"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "mediaEmbed"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": true,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "inline"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:kind@type:mention",
+            "element:label@type:mention",
+            "element:label@types:mention",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:ref@type:mention",
+            "element:ref@types:mention",
+            "element:tabStops@*",
+            "element:value@type:mention",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "inline"
+        ],
+        "inline": true,
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:kind@type:mention",
+          "element:label@type:mention",
+          "element:label@types:mention",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:ref@type:mention",
+          "element:ref@types:mention",
+          "element:tabStops@*",
+          "element:value@type:mention",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "mention",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:lineHeight@types:heading,paragraph",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:spaceAfter@types:heading,paragraph",
+            "element:spaceBefore@types:heading,paragraph",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:lineHeight@types:heading,paragraph",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:spaceAfter@types:heading,paragraph",
+          "element:spaceBefore@types:heading,paragraph",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "paragraph"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": false,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:level@type:summary",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:level@type:summary",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "summary"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "tableRow"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "tableRow"
+          },
+          "expression": "tableRow+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:borderStyle@type:table",
+            "element:borderStyle@types:table",
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:columnWidths@type:table",
+            "element:columnWidths@types:table",
+            "element:density@type:table",
+            "element:density@types:table",
+            "element:firstLineIndent@*",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:layout@type:table",
+            "element:layout@types:table",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:marginLeft@type:table",
+            "element:marginLeft@types:table",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:stickyColumn@type:table",
+            "element:stickyColumn@types:table",
+            "element:stickyHeader@type:table",
+            "element:stickyHeader@types:table",
+            "element:striped@type:table",
+            "element:striped@types:table",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:borderStyle@type:table",
+          "element:borderStyle@types:table",
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:columnWidths@type:table",
+          "element:columnWidths@types:table",
+          "element:density@type:table",
+          "element:density@types:table",
+          "element:firstLineIndent@*",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:layout@type:table",
+          "element:layout@types:table",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:marginLeft@type:table",
+          "element:marginLeft@types:table",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:stickyColumn@type:table",
+          "element:stickyColumn@types:table",
+          "element:stickyHeader@type:table",
+          "element:stickyHeader@types:table",
+          "element:striped@type:table",
+          "element:striped@types:table",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "table"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "audio",
+            "blockquote",
+            "callout",
+            "codeBlock",
+            "columnGroup",
+            "details",
+            "equation",
+            "file",
+            "footnoteDefinition",
+            "heading",
+            "horizontalRule",
+            "image",
+            "mediaEmbed",
+            "paragraph",
+            "table",
+            "toc",
+            "upload",
+            "video"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "paragraph"
+          },
+          "expression": "block+",
+          "max": null,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:backgroundColor@type:tableCell",
+            "element:backgroundColor@types:tableCell",
+            "element:borders@type:tableCell",
+            "element:borders@types:tableCell",
+            "element:checked@*",
+            "element:colSpan@type:tableCell",
+            "element:colSpan@types:tableCell",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:header@type:tableCell",
+            "element:header@types:tableCell",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:rowSpan@type:tableCell",
+            "element:rowSpan@types:tableCell",
+            "element:tabStops@*",
+            "element:verticalAlign@type:tableCell",
+            "element:verticalAlign@types:tableCell",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [],
+        "propertyIds": [
+          "element:backgroundColor@type:tableCell",
+          "element:backgroundColor@types:tableCell",
+          "element:borders@type:tableCell",
+          "element:borders@types:tableCell",
+          "element:checked@*",
+          "element:colSpan@type:tableCell",
+          "element:colSpan@types:tableCell",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:header@type:tableCell",
+          "element:header@types:tableCell",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:rowSpan@type:tableCell",
+          "element:rowSpan@types:tableCell",
+          "element:tabStops@*",
+          "element:verticalAlign@type:tableCell",
+          "element:verticalAlign@types:tableCell",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "tableCell"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "tableCell"
+          ],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "element",
+            "type": "tableCell"
+          },
+          "expression": "tableCell*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:height@type:tableRow",
+            "element:height@types:tableRow",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:height@type:tableRow",
+          "element:height@types:tableRow",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "tableRow"
+      },
+      {
+        "behavior": {
+          "atom": true,
+          "inline": false,
+          "isolating": false,
+          "markableVoid": false,
+          "object": true,
+          "readOnly": false,
+          "selectable": true,
+          "void": true,
+          "voidKind": "block"
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "max": 1,
+          "min": 1
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "toc",
+        "void": true
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [],
+          "allowsText": false,
+          "allowsUnknownElements": false,
+          "defaultPlan": null,
+          "expression": "",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:kind@type:upload",
+            "element:kind@types:upload",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:widowControl@*"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:kind@type:upload",
+          "element:kind@types:upload",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:widowControl@*"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "upload"
+      },
+      {
+        "behavior": {
+          "atom": false,
+          "inline": false,
+          "isolating": true,
+          "markableVoid": false,
+          "object": false,
+          "readOnly": false,
+          "selectable": true,
+          "void": false,
+          "voidKind": null
+        },
+        "content": {
+          "allowedElementTypes": [
+            "date",
+            "footnoteReference",
+            "inlineEquation",
+            "link",
+            "mention"
+          ],
+          "allowsText": true,
+          "allowsUnknownElements": false,
+          "defaultPlan": {
+            "kind": "text"
+          },
+          "expression": "(text|inline)*",
+          "max": null,
+          "min": 0
+        },
+        "contentRoots": [],
+        "construction": {
+          "materializedPropertyIds": [],
+          "propertyIds": [
+            "element:checked@*",
+            "element:columnBreakBefore@*",
+            "element:firstLineIndent@*",
+            "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+            "element:indentEnd@*",
+            "element:indentStart@*",
+            "element:keepLinesTogether@*",
+            "element:keepWithNext@*",
+            "element:listId@*",
+            "element:listLevels@*",
+            "element:listRestart@*",
+            "element:listStart@*",
+            "element:listStyle@*",
+            "element:listType@*",
+            "element:pageBreakAfter@*",
+            "element:pageBreakBefore@*",
+            "element:provider@type:video",
+            "element:sourceUrl@type:video",
+            "element:tabStops@*",
+            "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+            "element:url@type:video",
+            "element:widowControl@*",
+            "element:width@type:video"
+          ]
+        },
+        "groups": [
+          "block"
+        ],
+        "propertyIds": [
+          "element:checked@*",
+          "element:columnBreakBefore@*",
+          "element:firstLineIndent@*",
+          "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+          "element:indentEnd@*",
+          "element:indentStart@*",
+          "element:keepLinesTogether@*",
+          "element:keepWithNext@*",
+          "element:listId@*",
+          "element:listLevels@*",
+          "element:listRestart@*",
+          "element:listStart@*",
+          "element:listStyle@*",
+          "element:listType@*",
+          "element:pageBreakAfter@*",
+          "element:pageBreakBefore@*",
+          "element:provider@type:video",
+          "element:sourceUrl@type:video",
+          "element:tabStops@*",
+          "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+          "element:url@type:video",
+          "element:widowControl@*",
+          "element:width@type:video"
+        ],
+        "slice": {
+          "preserveContext": false,
+          "replaceWhenCovered": false
+        },
+        "type": "video"
+      }
+    ],
+    "groups": [
+      {
+        "key": "block",
+        "value": [
+          "audio",
+          "blockquote",
+          "callout",
+          "codeBlock",
+          "columnGroup",
+          "details",
+          "equation",
+          "file",
+          "footnoteDefinition",
+          "heading",
+          "horizontalRule",
+          "image",
+          "mediaEmbed",
+          "paragraph",
+          "table",
+          "toc",
+          "upload",
+          "video"
+        ]
+      },
+      {
+        "key": "inline",
+        "value": [
+          "date",
+          "footnoteReference",
+          "inlineEquation",
+          "link",
+          "mention"
+        ]
+      }
+    ]
+  },
+  "fingerprint": "fnv1a64:b57a058dc34c9191",
+  "formatVersion": 1,
+  "identity": {
+    "elements": [
+      "audio",
+      "blockquote",
+      "callout",
+      "codeBlock",
+      "column",
+      "columnGroup",
+      "date",
+      "details",
+      "equation",
+      "file",
+      "footnoteDefinition",
+      "footnoteReference",
+      "heading",
+      "horizontalRule",
+      "image",
+      "inlineEquation",
+      "link",
+      "mediaEmbed",
+      "mention",
+      "paragraph",
+      "summary",
+      "table",
+      "tableCell",
+      "tableRow",
+      "toc",
+      "upload",
+      "video"
+    ],
+    "fingerprint": "fnv1a64:b57a058dc34c9191",
+    "id": "default",
+    "kind": "derived",
+    "version": 1
+  },
+  "primaryRoot": {
+    "content": {
+      "allowedElementTypes": [
+        "audio",
+        "blockquote",
+        "callout",
+        "codeBlock",
+        "columnGroup",
+        "details",
+        "equation",
+        "file",
+        "footnoteDefinition",
+        "heading",
+        "horizontalRule",
+        "image",
+        "mediaEmbed",
+        "paragraph",
+        "table",
+        "toc",
+        "upload",
+        "video"
+      ],
+      "allowsText": false,
+      "allowsUnknownElements": true,
+      "defaultPlan": {
+        "kind": "element",
+        "type": "paragraph"
+      },
+      "max": null,
+      "min": 1
+    },
+    "name": null
+  },
+  "properties": {
+    "byId": [
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:level@type:heading",
+        "key": "level",
+        "lifecycle": {},
+        "owner": "heading",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "heading"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:lang@type:codeBlock",
+        "key": "lang",
+        "lifecycle": {},
+        "owner": "codeBlock",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "codeBlock"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:language@type:codeBlock",
+        "key": "language",
+        "lifecycle": {},
+        "owner": "codeBlock",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "codeBlock"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:backgroundColor@type:tableCell",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borders@type:tableCell",
+        "key": "borders",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:colSpan@type:tableCell",
+        "key": "colSpan",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:header@type:tableCell",
+        "key": "header",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:rowSpan@type:tableCell",
+        "key": "rowSpan",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:verticalAlign@type:tableCell",
+        "key": "verticalAlign",
+        "lifecycle": {},
+        "owner": "tableCell",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableCell"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:height@type:tableRow",
+        "key": "height",
+        "lifecycle": {},
+        "owner": "tableRow",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "tableRow"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "grid",
+            "horizontal",
+            "none"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borderStyle@type:table",
+        "key": "borderStyle",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "array",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:columnWidths@type:table",
+        "key": "columnWidths",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "comfortable",
+            "compact"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:density@type:table",
+        "key": "density",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "default",
+            "full",
+            "wide"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:layout@type:table",
+        "key": "layout",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:marginLeft@type:table",
+        "key": "marginLeft",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyColumn@type:table",
+        "key": "stickyColumn",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyHeader@type:table",
+        "key": "stickyHeader",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:striped@type:table",
+        "key": "striped",
+        "lifecycle": {},
+        "owner": "table",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "table"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:level@type:summary",
+        "key": "level",
+        "lifecycle": {},
+        "owner": "detailsSummary",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "summary"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:image",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:image",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:alt@type:image",
+        "key": "alt",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:crop@type:image",
+        "key": "crop",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:focus@type:image",
+        "key": "focus",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalHeight@type:image",
+        "key": "naturalHeight",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalWidth@type:image",
+        "key": "naturalWidth",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:title@type:image",
+        "key": "title",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "left",
+            "right"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrap@type:image",
+        "key": "wrap",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrapMargin@type:image",
+        "key": "wrapMargin",
+        "lifecycle": {},
+        "owner": "image",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "image"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:mediaEmbed",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:mediaEmbed",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:provider@type:mediaEmbed",
+        "key": "provider",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:sourceUrl@type:mediaEmbed",
+        "key": "sourceUrl",
+        "lifecycle": {},
+        "owner": "mediaEmbed",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mediaEmbed"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:video",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "video",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:video",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "video",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:provider@type:video",
+        "key": "provider",
+        "lifecycle": {},
+        "owner": "video",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:sourceUrl@type:video",
+        "key": "sourceUrl",
+        "lifecycle": {},
+        "owner": "video",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "video"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:audio",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "audio",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "audio"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:audio",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "audio",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "audio"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:file",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "file",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "file"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:file",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "file",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "file"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:name@type:file",
+        "key": "name",
+        "lifecycle": {},
+        "owner": "file",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "file"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "audio",
+            "file",
+            "image",
+            "video"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:kind@type:upload",
+        "key": "kind",
+        "lifecycle": {},
+        "owner": "upload",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "upload"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:actions@type:callout",
+        "key": "actions",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:backgroundColor@type:callout",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:icon@type:callout",
+        "key": "icon",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:variant@type:callout",
+        "key": "variant",
+        "lifecycle": {},
+        "owner": "callout",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "callout"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@type:column",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "column",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "column"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:latex@type:inlineEquation",
+        "key": "latex",
+        "lifecycle": {},
+        "owner": "inlineEquation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "inlineEquation"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:tex@type:inlineEquation",
+        "key": "tex",
+        "lifecycle": {},
+        "owner": "inlineEquation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "inlineEquation"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:latex@type:equation",
+        "key": "latex",
+        "lifecycle": {},
+        "owner": "equation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "equation"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:tex@type:equation",
+        "key": "tex",
+        "lifecycle": {},
+        "owner": "equation",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "equation"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:value@type:date",
+        "key": "value",
+        "lifecycle": {},
+        "owner": "date",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "date"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:target@type:link",
+        "key": "target",
+        "lifecycle": {},
+        "owner": "link",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "link"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:title@type:link",
+        "key": "title",
+        "lifecycle": {},
+        "owner": "link",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "link"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@type:link",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "link",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "link"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:kind@type:mention",
+        "key": "kind",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:label@type:mention",
+        "key": "label",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@type:mention",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:value@type:mention",
+        "key": "value",
+        "lifecycle": {},
+        "owner": "mention",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "mention"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@type:footnoteReference",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "footnote",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "footnoteReference"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@type:footnoteDefinition",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "footnoteDefinition",
+        "placement": "element",
+        "target": {
+          "kind": "type",
+          "type": "footnoteDefinition"
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:bold@*",
+        "key": "bold",
+        "lifecycle": {},
+        "owner": "bold",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:italic@*",
+        "key": "italic",
+        "lifecycle": {},
+        "owner": "italic",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:underline@*",
+        "key": "underline",
+        "lifecycle": {},
+        "owner": "underline",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:code@*",
+        "key": "code",
+        "lifecycle": {},
+        "owner": "code",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:strikethrough@*",
+        "key": "strikethrough",
+        "lifecycle": {},
+        "owner": "strikethrough",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "sub",
+            "sup"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:script@*",
+        "key": "script",
+        "lifecycle": {},
+        "owner": "script",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:highlight@*",
+        "key": "highlight",
+        "lifecycle": {},
+        "owner": "highlight",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:kbd@*",
+        "key": "kbd",
+        "lifecycle": {},
+        "owner": "kbd",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:color@*",
+        "key": "color",
+        "lifecycle": {},
+        "owner": "color",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:backgroundColor@*",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "backgroundColor",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:backgroundColor@types:tableCell",
+        "key": "backgroundColor",
+        "lifecycle": {},
+        "owner": "backgroundColor",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:fontSize@*",
+        "key": "fontSize",
+        "lifecycle": {},
+        "owner": "fontSize",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "text:fontFamily@*",
+        "key": "fontFamily",
+        "lifecycle": {},
+        "owner": "fontFamily",
+        "placement": "text",
+        "role": "content",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indent@types:audio,blockquote,board,callout,codeBlock,columnGroup,details,equation,file,heading,horizontalRule,image,mediaEmbed,paragraph,toc,upload,video",
+        "key": "indent",
+        "lifecycle": {},
+        "owner": "indent",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph",
+            "blockquote",
+            "codeBlock",
+            "details",
+            "image",
+            "audio",
+            "callout",
+            "columnGroup",
+            "equation",
+            "board",
+            "file",
+            "horizontalRule",
+            "mediaEmbed",
+            "toc",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:textAlign@types:audio,file,heading,image,mediaEmbed,paragraph,upload,video",
+        "key": "textAlign",
+        "lifecycle": {},
+        "owner": "textAlign",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph",
+            "image",
+            "mediaEmbed",
+            "audio",
+            "file",
+            "upload",
+            "video"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:lineHeight@types:heading,paragraph",
+        "key": "lineHeight",
+        "lifecycle": {},
+        "owner": "lineHeight",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:level@types:heading",
+        "key": "level",
+        "lifecycle": {},
+        "owner": "level",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:lang@types:codeBlock",
+        "key": "lang",
+        "lifecycle": {},
+        "owner": "lang",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "codeBlock"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:language@types:codeBlock",
+        "key": "language",
+        "lifecycle": {},
+        "owner": "language",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "codeBlock"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borders@types:tableCell",
+        "key": "borders",
+        "lifecycle": {},
+        "owner": "borders",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:colSpan@types:tableCell",
+        "key": "colSpan",
+        "lifecycle": {},
+        "owner": "colSpan",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:header@types:tableCell",
+        "key": "header",
+        "lifecycle": {},
+        "owner": "header",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:rowSpan@types:tableCell",
+        "key": "rowSpan",
+        "lifecycle": {},
+        "owner": "rowSpan",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "top",
+            "middle",
+            "bottom"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:verticalAlign@types:tableCell",
+        "key": "verticalAlign",
+        "lifecycle": {},
+        "owner": "verticalAlign",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableCell"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:height@types:tableRow",
+        "key": "height",
+        "lifecycle": {},
+        "owner": "height",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "tableRow"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "grid",
+            "horizontal",
+            "none"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:borderStyle@types:table",
+        "key": "borderStyle",
+        "lifecycle": {},
+        "owner": "borderStyle",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "array",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:columnWidths@types:table",
+        "key": "columnWidths",
+        "lifecycle": {},
+        "owner": "columnWidths",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "comfortable",
+            "compact"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:density@types:table",
+        "key": "density",
+        "lifecycle": {},
+        "owner": "density",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "default",
+            "full",
+            "wide"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:layout@types:table",
+        "key": "layout",
+        "lifecycle": {},
+        "owner": "layout",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:marginLeft@types:table",
+        "key": "marginLeft",
+        "lifecycle": {},
+        "owner": "marginLeft",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyColumn@types:table",
+        "key": "stickyColumn",
+        "lifecycle": {},
+        "owner": "stickyColumn",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:stickyHeader@types:table",
+        "key": "stickyHeader",
+        "lifecycle": {},
+        "owner": "stickyHeader",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:striped@types:table",
+        "key": "striped",
+        "lifecycle": {},
+        "owner": "striped",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "table"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:url@types:image",
+        "key": "url",
+        "lifecycle": {},
+        "owner": "url",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:width@types:image",
+        "key": "width",
+        "lifecycle": {},
+        "owner": "width",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:alt@types:image",
+        "key": "alt",
+        "lifecycle": {},
+        "owner": "alt",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:crop@types:image",
+        "key": "crop",
+        "lifecycle": {},
+        "owner": "crop",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:focus@types:image",
+        "key": "focus",
+        "lifecycle": {},
+        "owner": "focus",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalHeight@types:image",
+        "key": "naturalHeight",
+        "lifecycle": {},
+        "owner": "naturalHeight",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:naturalWidth@types:image",
+        "key": "naturalWidth",
+        "lifecycle": {},
+        "owner": "naturalWidth",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:title@types:image",
+        "key": "title",
+        "lifecycle": {},
+        "owner": "title",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "left",
+            "right"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrap@types:image",
+        "key": "wrap",
+        "lifecycle": {},
+        "owner": "wrap",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:wrapMargin@types:image",
+        "key": "wrapMargin",
+        "lifecycle": {},
+        "owner": "wrapMargin",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "image"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:provider@types:mediaEmbed",
+        "key": "provider",
+        "lifecycle": {},
+        "owner": "provider",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "mediaEmbed"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:sourceUrl@types:mediaEmbed",
+        "key": "sourceUrl",
+        "lifecycle": {},
+        "owner": "sourceUrl",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "mediaEmbed"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:name@types:file",
+        "key": "name",
+        "lifecycle": {},
+        "owner": "name",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "file"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "enum",
+          "omitDefault": false,
+          "required": false,
+          "values": [
+            "audio",
+            "file",
+            "image",
+            "video"
+          ]
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:kind@types:upload",
+        "key": "kind",
+        "lifecycle": {},
+        "owner": "kind",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "upload"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "json",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:actions@types:callout",
+        "key": "actions",
+        "lifecycle": {},
+        "owner": "actions",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "callout"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:icon@types:callout",
+        "key": "icon",
+        "lifecycle": {},
+        "owner": "icon",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "callout"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:variant@types:callout",
+        "key": "variant",
+        "lifecycle": {},
+        "owner": "variant",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "callout"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:latex@types:inlineEquation",
+        "key": "latex",
+        "lifecycle": {},
+        "owner": "latex",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "inlineEquation"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:tex@types:inlineEquation",
+        "key": "tex",
+        "lifecycle": {},
+        "owner": "tex",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "inlineEquation"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:value@types:date",
+        "key": "value",
+        "lifecycle": {},
+        "owner": "value",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "date"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:target@types:link",
+        "key": "target",
+        "lifecycle": {},
+        "owner": "target",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "link"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:label@types:mention",
+        "key": "label",
+        "lifecycle": {},
+        "owner": "label",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "mention"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": true,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:ref@types:mention",
+        "key": "ref",
+        "lifecycle": {},
+        "owner": "ref",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "mention"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:firstLineIndent@*",
+        "key": "firstLineIndent",
+        "lifecycle": {},
+        "owner": "firstLineIndent",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentEnd@*",
+        "key": "indentEnd",
+        "lifecycle": {},
+        "owner": "indentEnd",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:indentStart@*",
+        "key": "indentStart",
+        "lifecycle": {},
+        "owner": "indentStart",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "array",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:tabStops@*",
+        "key": "tabStops",
+        "lifecycle": {},
+        "owner": "tabStops",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:checked@*",
+        "key": "checked",
+        "lifecycle": {},
+        "owner": "checked",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listId@*",
+        "key": "listId",
+        "lifecycle": {},
+        "owner": "listId",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "object",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listLevels@*",
+        "key": "listLevels",
+        "lifecycle": {},
+        "owner": "listLevels",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listRestart@*",
+        "key": "listRestart",
+        "lifecycle": {},
+        "owner": "listRestart",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false,
+          "validationVersion": 1
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listStart@*",
+        "key": "listStart",
+        "lifecycle": {},
+        "owner": "listStart",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listStyle@*",
+        "key": "listStyle",
+        "lifecycle": {},
+        "owner": "listStyle",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "string",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:listType@*",
+        "key": "listType",
+        "lifecycle": {},
+        "owner": "listType",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceAfter@types:heading,paragraph",
+        "key": "spaceAfter",
+        "lifecycle": {},
+        "owner": "spaceAfter",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "number",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:spaceBefore@types:heading,paragraph",
+        "key": "spaceBefore",
+        "lifecycle": {},
+        "owner": "spaceBefore",
+        "placement": "element",
+        "target": {
+          "kind": "types",
+          "types": [
+            "heading",
+            "paragraph"
+          ]
+        }
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:columnBreakBefore@*",
+        "key": "columnBreakBefore",
+        "lifecycle": {},
+        "owner": "columnBreakBefore",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepLinesTogether@*",
+        "key": "keepLinesTogether",
+        "lifecycle": {},
+        "owner": "keepLinesTogether",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:keepWithNext@*",
+        "key": "keepWithNext",
+        "lifecycle": {},
+        "owner": "keepWithNext",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:pageBreakAfter@*",
+        "key": "pageBreakAfter",
+        "lifecycle": {},
+        "owner": "pageBreakAfter",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:pageBreakBefore@*",
+        "key": "pageBreakBefore",
+        "lifecycle": {},
+        "owner": "pageBreakBefore",
+        "placement": "element",
+        "target": null
+      },
+      {
+        "descriptor": {
+          "kind": "boolean",
+          "omitDefault": false,
+          "required": false
+        },
+        "exclusiveGroupIds": [],
+        "id": "element:widowControl@*",
+        "key": "widowControl",
+        "lifecycle": {},
+        "owner": "widowControl",
+        "placement": "element",
+        "target": null
+      }
+    ],
+    "textAllowedByParentType": [
+      [
+        "audio",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "codeBlock",
+        []
+      ],
+      [
+        "date",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "equation",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "file",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "footnoteReference",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "heading",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "horizontalRule",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "image",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "inlineEquation",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "link",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "mediaEmbed",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "mention",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "paragraph",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "summary",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "toc",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ],
+      [
+        "video",
+        [
+          "text:bold@*",
+          "text:italic@*",
+          "text:underline@*",
+          "text:code@*",
+          "text:strikethrough@*",
+          "text:script@*",
+          "text:highlight@*",
+          "text:kbd@*",
+          "text:color@*",
+          "text:backgroundColor@*",
+          "text:fontSize@*",
+          "text:fontFamily@*"
+        ]
+      ]
+    ]
+  },
+  "roots": [
+    {
+      "content": {
+        "allowedElementTypes": [
+          "audio",
+          "blockquote",
+          "callout",
+          "codeBlock",
+          "columnGroup",
+          "details",
+          "equation",
+          "file",
+          "footnoteDefinition",
+          "heading",
+          "horizontalRule",
+          "image",
+          "mediaEmbed",
+          "paragraph",
+          "table",
+          "toc",
+          "upload",
+          "video"
+        ],
+        "allowsText": false,
+        "allowsUnknownElements": true,
+        "defaultPlan": {
+          "kind": "element",
+          "type": "paragraph"
+        },
+        "max": null,
+        "min": 1
+      },
+      "name": null
+    }
+  ],
+  "storageRevision": 4,
+  "unknown": "preserve",
+  "version": 1
+}

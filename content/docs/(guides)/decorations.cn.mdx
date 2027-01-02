@@ -1,0 +1,128 @@
+---
+title: 装饰与标注
+description: 绘制瞬态范围并保留应用拥有的范围标识。
+---
+
+使用装饰（decorations）进行瞬态文本绘制，使用标注（annotations）处理具有持久标识的范围。
+
+## 装饰文本 [#decorate-text]
+
+[Find 插件](/docs/find)提供搜索范围，并在查询或文档更改时刷新它们。在其所属插件上配置其外观：
+
+```tsx title="search-editor.tsx" showLineNumbers
+import { FindPlugin, findSearch } from 'platejs';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+
+export function SearchEditor() {
+  const editor = useCreateEditor({ plugins: [FindPlugin] });
+
+  return (
+    <EditorRoot editor={editor}>
+      <input
+        aria-label="Find text"
+        onChange={(event) => findSearch(editor, event.target.value)}
+      />
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+Plate 通过 `decoration(...)` 从已安装的插件收集装饰源。请将视图绘制逻辑保留在插件装饰源或通过 `registerScopeDecorator(scope, source)` 注册的作用域装饰器中。
+
+[Live Markdown 插件](/docs/live-markdown)使用非原子的行内 `replace` 部件（`atomic: false`）和 `mark` 部件，在光标移动时隐藏和显示 Markdown 语法定界符。[Preview Markdown 演示](/blocks/preview-markdown-demo)展示了一个保持标记可见的更小自定义源。[Linting 插件](/docs/lint)使用 `HighlightPart` 绘制规则检查结果，并在延迟的服务端响应更改结果时刷新受影响的块。
+
+## 自定义源 [#custom-sources]
+
+在 `definePlugin({ build })` 中使用 `decoration({ pluginKey, ... })` 注册 `DecorationSource`。根据源读取的内容选择尽可能狭窄的通道（lane）：
+
+- `block(node, view)`：单独从单个块计算 `BlockPart` 项（`DOMPart` 或 `HighlightPart`）。偏移量（`from`、`to`、`at`）从块内容的起始位置开始计算。当 `block` 仅返回 `HighlightPart` 项时添加 `isPaint: true`，以便跳过屏幕外的块。配合 `isPaint`，当该源通常没有可高亮的内容（例如未输入查询词的搜索）时添加 `isActive(editor)`。只要所有源都返回 `false`，视图就不会测量页面。当其结果更改时，从 `observe` 中调用 `refresh`。
+- `container: { types, decorate(node, view) }`：当某行依赖于前序行时（例如代码语法高亮），为匹配容器元素的每个子节点计算 `BlockPart` 列表。
+- `nodes(state, view)`：从整个 `EditorState` 和 `DecorationContext`（`{ editor, scope, readOnly, visible }`）计算 `[nodeKey, DOMPart]` 对。使用 `cutRange(state, range)` 将文档 `Span` 拆分为 `[block, from, to]` 切片。
+- `ranges(editor)`：返回用于自动跟踪编辑的高亮范围的 `RangeLayer<HighlightLook>`，例如评论或图钉（pins）。
+- `folds(state, scope)`：返回折叠块或文本跨度的 `FoldSpec` 项（`{ key, range, atomic? }`）。
+- `selections(state, scope)`：返回用于次级选区的 `SelectionLook` 项（`{ key, range, channel, visibility?, print? }`）。
+- `overlays(state, scope)`：返回绘制在文本之上的 `OverItem` 条目（光标、完整块或带有 `data-over="caret | range | box"` 的自定义颜色选区）。对于命令式视图覆盖层，在 `Mounted` 视图上调用 `mounted.drawOver(() => items)`。
+- `observe({ editor, scope, id, refresh })`：订阅外部更改并返回清理函数。调用 `refresh(blocks)` 或 `refresh(null)` 使 `block` 和 `container` 通道失效，或调用 `refresh([])` 使 `nodes`、`folds` 和 `selections` 失效。静态渲染会读取源而不进行订阅。
+
+```tsx title="highlight-plugin.ts" showLineNumbers
+import {
+  type HighlightPart,
+  decoration,
+  definePlugin,
+} from 'platejs';
+
+export const TodoHighlightPlugin = definePlugin({
+  key: 'todoHighlight',
+  build: () => [
+    decoration({
+      isPaint: true,
+      pluginKey: 'todoHighlight',
+      block: (node) => {
+        const parts: HighlightPart[] = [];
+        let offset = 0;
+
+        for (const child of node.children) {
+          if (typeof child.text === 'string') {
+            const index = child.text.indexOf('TODO');
+            if (index !== -1) {
+              parts.push({
+                channel: 'find',
+                from: offset + index,
+                kind: 'highlight',
+                to: offset + index + 4,
+              });
+            }
+            offset += child.text.length;
+          }
+        }
+
+        return parts;
+      },
+    }),
+  ],
+});
+```
+
+`DOMPart` 支持四种结构类型：`mark`（`{ kind: 'mark', from, to, spec, all? }`）、`node`（`{ kind: 'node', class?, attrs? }`）、`widget`（`{ kind: 'widget', at, key, block? }`）和 `replace`（`{ kind: 'replace', from, to, key, atomic?, block? }`）。块级小部件（`block: true`）通过 `at: 0`（前）或 `at: 1`（后）附加到顶层块。
+
+### 设置高亮样式 [#styling-highlights]
+
+`HighlightPart` 和 `RangeLayer` 通过 CSS Custom Highlights 进行绘制，而无需插入 DOM 元素。使用 `::highlight(editor-<channel>)`（如 `editor-find`、`editor-find-active`、`editor-comment`、`editor-lint-error`、`editor-secondary` 等）设置通道样式。默认样式位于 `@layer platejs` 中，因此任何未分层的规则都会覆盖它们。
+
+在打印和静态输出中，评论、建议以及任何带有 `print`（`'mark' | 'ins' | 'del'`）的 `HighlightLook` 都会渲染语义元素，其中带有 `data-highlight="<channel>"` 以及在 `data-highlight-key` 中以空格分隔且经过 URI 编码的 ID。在打印和静态 HTML 中会省略所有其他高亮。处于审阅无障碍模式（Review Accessibility Mode）或在不支持 CSS Custom Highlights 的浏览器中的视图也会实时渲染 `<mark data-highlight="<channel>" data-highlight-key="...">` 元素。
+
+另一个文档的静态渲染（`EditorStatic` 的 `document`）会通过上下文编辑器读取该文档。标注范围仅出现在被渲染文档与编辑器共享的节点上。仅限会话的状态（例如远程光标、搜索匹配项和创作更改）在此处不会显示任何内容。
+
+整元素响应式绘制使用 `reactRenderFacet`（`useAttributes`）。请确保每个节点的 `inject(...)` 和属性回调中不包含 Hook。
+
+## 标注 [#annotations]
+
+将持久 ID 和应用数据附加到保留锚点（`editor.anchor`）或通过插件的 `ranges` 通道提供的 `RangeLayer<HighlightLook>`。在 `editor.subscribeCommit` 中通过 `commit.changed.anchors()` 跟踪移动的锚点，或使用 [Comments 插件](/docs/comment)管理会话串与附件。
+
+从 `platejs/dom` 查询、导航和播报绘制的高亮（类型 `AnnotationEntry` 和 `AnnotationHit` 从 `platejs` 导入）：
+
+- `annotationsAt(mounted, at, channels?)`：返回文档 `Point` 处的 `AnnotationHit[]`，最顶层的排在最前。
+- `hitTest(mounted, x, y, channels?)`：返回屏幕坐标处的 `{ point, annotations }`，若无命中则返回 `null`。
+- `observeAnnotationHover(mounted, hear, channels?)`：订阅指针悬停在高亮之上的更改（每帧最多一次）并返回清理函数。
+- `listAnnotations(mounted, channels?)`：跨已挂载根节点按阅读顺序返回 `readonly AnnotationEntry[]`（`{ source, key, channel, range, ranges, text }`）。
+- `nextAnnotation(mounted, delta, channels?)`：将选区移动到阅读顺序中的下一个（`1`）或上一个（`-1`）标注的开头并将其显示出来，返回 `AnnotationEntry` 或 `null`。
+- `announceAnnotations(mounted, options?)`：在宿主后方挂载一个经过防抖与去重的 `aria-live="polite"` 播报器，当编辑器获得焦点且光标进入标注时进行朗读。返回清理函数。
+- `setReviewAccessibilityMode(mounted, enabled)` / `isReviewAccessibilityMode(mounted)`：在零 DOM 的 CSS Custom Highlights 与带有 `data-highlight` 和 `data-highlight-key` 的语义 `<mark>` / `<ins>` / `<del>` 元素之间实时切换已挂载视图，使屏幕阅读器能够直接读取每个高亮。`PlateView` 也接受初始的 `reviewAccessibilityMode` prop。
+
+`DiscussionKit` 和 `FloatingDiscussionKit` 默认集成了键盘无障碍快捷键以及光标进入时的实时播报器：
+
+- `Alt+F8` / `Shift+Alt+F8`：在评论、审阅建议和诊断之间循环切换到下一个或上一个标注。
+- `Alt+C`：打开并聚焦于光标所在标注的活动会话串或诊断弹出层（popover）。
+- `Escape`：关闭活动弹出层、边栏卡片或标注对话框，并将焦点返回至编辑器光标。
+- **所有评论**（`AllCommentsButton`）：包含支持键盘操作的按阅读顺序排列的**标注**列表（按 `Enter` 跳转并激活）以及**审阅无障碍模式**开关。
+
+文档内容保留在节点、命名根和文档元数据中。装饰范围和选区几何结构属于视图数据。将标注保留在应用自有的存储中，并通过具体已挂载视图中的每个锚点解析其范围。有关基于 `TextQuoteAnchor`、`editor.anchor`、`RangeLayer` 和 `decoration` 构建的带外（out-of-band）阅读高亮与智能体引用工具包，请参阅 [Pins 演示](/blocks/pins-demo)；有关精确的 Hook 规范，请参阅 [React Hooks](/docs/api/react-hooks)。
+
+## Pro 与 Business [#pro-and-business]
+
+生产级审阅与引用工作流建立在这些 MIT 原语之上：
+
+- [`@plate-pro/deep-research`](/docs/pro/slices/deep-research)：实时文档上的实据引用与来源溯源。
+- [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)：条款指南与跨 `.docx` 往返的标记重锚定。
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) 和 [`plate verify`](/docs/business/verify)：跨锚点评论遮蔽脱敏（`comment-governance`）、分享/混剪时剥离作者图钉（`artifact-ux-share-remix-security`）以及片段验证引用。参见[价格](/pricing)。

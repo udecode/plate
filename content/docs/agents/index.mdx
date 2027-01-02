@@ -1,0 +1,88 @@
+---
+title: Agents
+description: Build editors with coding agents using version-matched package docs, skills, and shadcn MCP, or connect runtime AI agents to your editor.
+---
+
+Plate supports two agent workflows: coding agents that build and maintain your editor against the installed package version, and runtime AI agents that read and draft edits inside a running editor.
+
+## Build with a coding agent
+
+Copy a setup prompt for your stack. It installs Plate, writes an `AGENTS.md` pointer to the version-matched docs inside `node_modules`, adds the `plate` skill, and verifies the build:
+
+<QuickstartPrompt />
+
+Follow up with a small check you can test in the browser immediately:
+
+```text
+Add an /editor page with headings, bold and italic shortcuts, and a / slash menu using the installed Plate setup. Run the project typecheck and build, then verify in the browser that typing "# Title", toggling bold with Cmd/Ctrl+B, and opening "/" all work.
+```
+
+### Point `AGENTS.md` at installed docs
+
+Every `platejs` release packs its Markdown documentation inside `node_modules/platejs/dist/docs/`. Add this block to your app's `AGENTS.md`, or the rules file your coding tool reads:
+
+```md prompt
+This app uses Plate (`platejs`), whose API differs from older versions you
+may remember. Before you write editor code, read
+`node_modules/platejs/dist/docs/llms.txt` and the pages it lists. They match
+the installed version.
+```
+
+`llms.txt` names the installed `platejs` version and lists every packaged page with its description. A `/docs/<path>` link inside a page resolves to `<path>.md` in `node_modules/platejs/dist/docs/` when `llms.txt` lists it. In a monorepo, point the block at the `node_modules` folder where your app resolves `platejs`.
+
+### Install the `plate` skill
+
+The `plate` skill teaches coding agents Plate workflows across setup, custom plugins, copied UI sync, AI tools, browser testing, and bug reports. Install it from GitHub, via well-known site discovery, or sync it from `node_modules/platejs/dist/skills/plate/`:
+
+```bash
+npx skills add udecode/plate --skill plate
+```
+
+See [Skills](/docs/agents/skills) for well-known site installs and the included reference guides.
+
+### Registry MCP and Markdown endpoints
+
+Pick the smallest surface that covers your task instead of loading the entire documentation site into context:
+
+| Surface | When to use |
+| --- | --- |
+| `node_modules/platejs/dist/docs/llms.txt` | Default in an installed repo. Version-matched local index and Markdown pages. |
+| `/llms.txt` | Remote single-shot orientation: core loop, section bundles, `.md` URLs, and every `@plate/<name>` install command. |
+| `/llms-agents.txt`, `/llms-pro.txt` | Focused section bundles for reading coding-agent setup or Pro & Business docs in a single fetch. |
+| `/docs/<path>.md` (or `Accept: text/markdown`) | Targeted single-page Markdown for any guide, plugin, component, or example. |
+| `/pricing.md` | Machine-readable Free (MIT), Pro, Business, and Enterprise pricing, deliverables, and buy-vs-build criteria. |
+| `/bench.md`, `/compare.md` | Machine-readable editor latency/memory benchmarks and peer comparisons (or send `Accept: text/markdown` to `/bench` or `/compare`). |
+| `/registry/changelog/index.json` & `components.json` | Machine-readable Plate UI update history for merging upstream copied UI changes safely. |
+
+Use [MCP Server](/docs/agents/mcp) to give coding tools direct access to `@plate`, `@plate-pro`, and `@plate-business` registry items, kits, and examples via the shadcn MCP server.
+
+## Pro and Business
+
+Every core package and the public `plate` skill stay MIT. [Plate Pro](/docs/pro) adds 20 `@plate-pro/*` modules plus 4 deploy and upgrade skills (`plate-deploy-cloudflare`, `plate-deploy-expo`, `plate-deploy-vercel`, `plate-upgrade`), and [Plate Business](/docs/business) adds `@plate-business/{security-kernel,agent-security,records-security,compliance-pdf}`, `plate-security-hardening`, and `plate verify` CI. Sync paid skills via `npx @platejs/cli skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY` (or `/skills/business`) and compare tiers on [Pricing](/pricing) (`/pricing.md`).
+
+## Connect a runtime agent to your editor
+
+Plate includes headless editor tools, streaming draft sessions, server-side sync agents, and WebMCP registration in `platejs/ai` so agents can inspect documents and propose reviewable edits inside your app.
+
+<Cards>
+  <Card
+    href="/docs/ai"
+    title="AI & WebMCP tools"
+    description="Expose editor tools, stream reviewable draft edits, register WebMCP tools, and run server-side sync agents."
+  />
+  <Card
+    href="/docs/copilot"
+    title="Copilot"
+    description="Inline ghost-text completions triggered as users type."
+  />
+  <Card
+    href="/docs/prompt-editor"
+    title="Prompt Editor"
+    description="Compact rich input with @ mentions and chips for AI chat interfaces."
+  />
+  <Card
+    href="/docs/agents/mcp"
+    title="MCP Server"
+    description="Connect Cursor, Claude Code, VS Code, or Codex to the @plate shadcn registry."
+  />
+</Cards>

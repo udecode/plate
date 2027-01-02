@@ -1,0 +1,345 @@
+---
+title: 块级锁定
+description: 锁定块以防止编辑和拖拽，同时保持内联字段可填写。
+---
+
+<ComponentPreview name="lock-demo" height="560px" caption="Try editing or dragging a locked block to see it refuse writes while keeping text selectable and fields fillable." />
+
+<PackageInfo>
+
+## 功能特性 [#features]
+
+- 通过 `locked: true` 或 `Mod+Shift+L` 快捷键锁定或解锁任意块元素，而无需禁用文档的其余部分。
+- 保持锁定块内的文本可选、可复制且可搜索，同时拒绝输入、删除、原生剪切、输入法提交、包裹、解包、合并以及文档内拖拽移动。Option/Alt-拖拽或拖拽到另一个编辑器中会将锁定块复制为未锁定的副本。
+- 通过 `subscribeLockRefusals(editor, listener)` 订阅规范化的锁定拒绝事件，让复制的 UI（`LockKit`）以脉冲形式高亮阻塞的块，并显示带有可选一键**解锁**操作的节流 Toast。
+- 锁定状态通过嵌套子块和所属内容根向下继承。
+- 允许未锁定的块在锁定块周围正常编辑和拖拽，并在锁定块的最开始或结尾处按 `Enter` 时插入新的同级段落。
+- 在作者、建议以及 `fillRole` 模式下，通过 `lockWriteExemption` 保持锁定块内内联 [Field](/docs/field) 的值可填写。
+- 在 AI 编辑期间保护锁定的条款和锁定的表格单元格：将锁定块替换为带索引的 `<Locked ref="lN" />` Markdown AST 占位符，将它们周围的未锁定文本片段重写在一个可审查的建议中，并从多单元格表格编辑中排除锁定单元格，同时进行实时可写性再校验。
+- 在复制、粘贴、复制副本和块拆分时丢弃 `locked`，同时在以编程方式进行 HTML 序列化时保留 `data-editor-html-locked="true"`，并在 DOCX 和 Markdown 导出时报告 `property-dropped` / `markdown-property-omitted` 警告。
+- 在撤销历史记录中跳过独立的锁定切换，同时阻止会修改当前锁定块的本地撤销重放，并在建议模式下直接提交锁定切换而无需记录格式化建议。
+- 在 MIT `SyncServer` 对等端准入（`'sync-admit'`）期间强制执行锁定块和锁定内容根，以非滥用性 `'policy'` 回执（`code: 'block-locked'`）拒绝未授权的对等端写入，同时保持 `lockWriteExemption` 填充、独立的 `edit` 锁定切换以及受信任的 `server.run` 轮次正常工作。
+- 通过冷却节流向屏幕阅读器播报对锁定块的拒绝编辑事件。
+
+</PackageInfo>
+
+`LockPlugin` 在客户端编辑器（防止意外编辑、删除、拖拽和撤销重放）以及 MIT `SyncServer` 房间（拒绝带有 `'sync-admit'` 标记的过期或被入侵的对等端写入）中保护锁定的块。它强制执行的是文档级别的锁定完整性，而不是针对每个用户的角色授权或网络读取数据脱敏：在 `SyncServerOptions.onAdmit` 中限制哪些 `edit` 对等端可以锁定或解锁块，并使用 Plate Business 来实现分节/字段 ACL 以及传输级脱敏。
+
+## 套件用法 [#kit-usage]
+
+<Steps>
+
+### 安装 [#installation]
+
+`LockKit` 会安装带有声明式 `data-locked="true"` 样式、拒绝高亮脉冲以及节流拒绝 Toast 的 `LockPlugin`（`createLockKit({ unlockAction: false })` 可以在服务器管控的编辑器中隐藏一键**解锁**按钮）。将其与 `DndKit`、`BlockMenuKit` 和 `TableKit` 结合使用，可获得持久的锁定手柄指示器、带有 `Mod+Shift+L` 提示的**锁定块** / **解锁块**菜单控件，以及表格工具栏的**锁定单元格** / **解锁单元格**按钮。
+
+<ComponentSource name="lock" />
+
+### 添加套件 [#add-kit]
+
+```tsx
+import { useCreateEditor } from 'platejs/react';
+
+import { BlockMenuKit } from '@/components/editor/block-menu';
+import { DndKit } from '@/components/editor/dnd';
+import { LockKit } from '@/components/editor/lock';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    ...DndKit,
+    ...BlockMenuKit,
+    ...LockKit,
+  ],
+});
+```
+
+### 添加静态渲染 [#add-static-rendering]
+
+`BaseLockKit` 为静态 HTML 渲染和 DOCX 导出诊断注册 `LockPlugin`，无需 React 客户端 hook。
+
+<ComponentSource name="lock-static" />
+
+</Steps>
+
+## 手动用法 [#manual-usage]
+
+<Steps>
+
+### 安装 [#installation-1]
+
+```bash
+npm install platejs
+```
+
+### 添加插件 [#add-plugin]
+
+在 React 编辑器中从 `platejs/lock/react` 导入 `LockPlugin`，或在无头代码中从 `platejs/lock` 导入 `LockPlugin`。
+
+```tsx
+import { LockPlugin } from 'platejs/lock';
+import { useCreateEditor } from 'platejs/react';
+
+const editor = useCreateEditor({
+  plugins: [
+    // ...otherPlugins,
+    LockPlugin,
+  ],
+});
+```
+
+</Steps>
+
+## 用法 [#usage]
+
+### 锁定、解锁和切换块 [#lock-unlock-and-toggle-blocks]
+
+在 `editor.update` 内调用 `lock`、`unlock` 或 `toggle`。省略 `at` 将以当前选区为目标，或传入一个位置或 `NodeKey`。
+
+```tsx
+import { firstBlock } from 'platejs';
+import {
+  lockNodes,
+  toggleLock,
+  unlockNodes,
+} from 'platejs/lock';
+
+editor.update((tx) => {
+  lockNodes(tx);
+  const first = firstBlock(tx);
+  if (first) {
+    unlockNodes(tx, { at: first.key });
+    toggleLock(tx, { at: first.key });
+  }
+});
+```
+
+直接在现有块上进行属性写入（例如 `setProps(tx, { locked: true })` 或 `setProps(tx, 'locked')`）会被拒绝，因此锁定状态只能通过插件命令、全文档替换或远程协作同步来更改。
+
+### 读取有效锁定状态与自身锁定状态 [#read-effective-vs-own-lock-state]
+
+在判断某个操作是否可以修改块时，使用 `isLocked`（它包括祖先和父级内容根的锁定）。在检查移除、移动或剪切容器或多块选区是否会触及任何自身、祖先、后代或所属内容根锁定时，使用 `containsLocked`。对于切换按钮和自身锁定徽章，使用 `isOwnLocked`，这样锁定容器内的子元素会显示**由父级锁定**，而不是提供一个无法清除父级标记的解锁切换操作。
+
+```tsx
+import { firstBlock, type NodeKey } from 'platejs';
+import {
+  LockPlugin,
+  containsLocked,
+  isLocked,
+  isOwnLocked,
+} from 'platejs/lock';
+import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
+
+// Imperative reads
+const effective = isLocked(editor);
+const firstKey = firstBlock(editor)?.key;
+const subtreeLocked = firstKey ? containsLocked(editor, firstKey) : false;
+const own = firstKey ? isOwnLocked(editor, firstKey) : false;
+
+// React hooks (pass a NodeKey to scope re-renders to that block)
+export function LockBadge({ elementKey }: { elementKey: NodeKey }) {
+  const isSelectionLocked = useIsLocked();
+  const isBlockOwnLocked = useIsOwnLocked(elementKey);
+
+  return (
+    <span>
+      {isBlockOwnLocked
+        ? 'Locked'
+        : isSelectionLocked
+          ? 'Locked by parent'
+          : 'Unlocked'}
+    </span>
+  );
+}
+```
+
+### 自定义写入豁免 [#custom-write-exemptions]
+
+在锁定块内拥有经过校验的交互式微件的插件可以向 `lockWriteExemption` 注册豁免。`FieldPlugin` 就利用了这个插件扩展点，允许在锁定条款内写入经过校验的 `field.value`。
+
+```tsx
+import { definePlugin } from 'platejs';
+import { lockWriteExemption } from 'platejs/lock';
+
+export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', build() { return []; } });
+```
+
+### AI 安全的锁定条款 [#ai-safe-locked-clauses]
+
+将 `LockKit` 与 `AIKit`、`MarkdownKit` 和 `SuggestionKit` 结合使用，让 AI 可以编辑锁定条款周围未锁定的正文和未锁定的表格单元格，而不会触碰锁定的内容。
+
+- **文档重写：** 客户端代码使用 `serializeAIEditContext(editor, { lens })` 序列化选区，将每个选中的锁定块绑定到请求局部的 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）和只读上下文摘要中。`AIPlugin` 会缓冲流式响应，在落地时匹配占位符，并且仅对占位符之间的未锁定文本片段提议编辑。如果模型丢弃、重新排序、重复或更改了占位符，`aiFinish(editor)` 将返回拒绝并将其存储在 `AIPlugin` 的 `refusal` 状态中。
+- **全锁定选区：** 当选中的每个块或表格单元格都被锁定或隐藏时，`hasEditableAISelection(editor, { lens })` 会在发送网络请求之前返回 `false`。总结和解释（`generate`）请求使用 `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` 序列化锁定文本，而无需修改编辑器。
+- **锁定的表格单元格：** 多单元格 AI 表格编辑以明确的单元格 ID 为目标（在 `aiStart(editor, ...)` 中使用 `{ kind: 'cells', ids }`），并通过 `aiSet(editor, cellMap)` 流式传输单元格更新。锁定的单元格会在写入之前被拒绝。
+
+自定义内联 AI 集成直接从活动编辑器在客户端读取并序列化锁定的选区：
+
+```ts
+import {
+  LOCKED_BLOCK_PLACEHOLDER_TAG,
+  hasEditableAISelection,
+  serializeAIEditContext,
+  serializeAISelectionMarkdown,
+} from 'platejs/ai';
+
+const lens = 'allow-all';
+
+if (hasEditableAISelection(editor, { lens })) {
+  const { lockedContext, markdown, target } = serializeAIEditContext(editor, {
+    lens,
+  });
+
+  // `markdown` replaces each locked block with `<Locked ref="id" />`
+  // (`LOCKED_BLOCK_PLACEHOLDER_TAG`), and `target` passes directly to `aiStart(editor, { target })`.
+  void lockedContext;
+  void markdown;
+  void target;
+}
+
+const selectionMarkdown = serializeAISelectionMarkdown(editor, {
+  lens,
+  includeSelectionMarkers: true,
+});
+```
+
+### 服务器同步准入（`'sync-admit'`） [#server-sync-admission-sync-admit]
+
+在传递给 `platejs/sync/server` 的 `createSyncServer` 的 `editor` 工厂中安装 `LockPlugin`，这样锁定块不仅能抵御客户端 UI 检查，还能抵御过期或被入侵的对等端提交。
+
+```ts
+import { FieldPlugin } from 'platejs/field';
+import { LockPlugin } from 'platejs/lock';
+import { createSyncServer } from 'platejs/sync/server';
+import { memoryStore } from 'platejs/sync';
+
+const server = createSyncServer({
+  authorize: ({ token }) =>
+    token ? { access: 'edit', actor: token, decide: true } : null,
+  plugins: [FieldPlugin, LockPlugin],
+  store: () => memoryStore(),
+});
+```
+
+当 `SyncServer` 评估对等端提交时，它会为房间编辑器的准入提交打上 `'sync-admit'` 标签（连同 `'collaboration'` 和 `'history-skip'`）。`LockPlugin` 会在 `'sync-admit'` 提交上执行完整的准入检查，同时继续接受未带有 `'sync-admit'` 标记的已结算远程协作广播。
+
+- **拒绝的对等端写入：** 触及锁定块或锁定内容根的文本编辑、属性更改、删除、包裹、解包、移动、合并以及已编写的 `decide` 提交都会被拒绝，并向 `onRefused` 报告非滥用性 `'policy'` 回执（`{ status: 'refused', reason: 'policy', code: 'block-locked' }`）。在单次对等端提交中将解锁与对预提交文档中锁定内容的编辑合并在一起会被拒绝，并且 `suggest` 对等端无法插入锁定的待处理建议或切换 `locked`。
+- **允许的服务器写入：** 锁定块内经过校验的 `lockWriteExemption` 写入（例如 `FieldPlugin` 内联字段填写）可以通过对等端准入。来自授权 `edit` 对等端的独立 `locked` 切换在节点上没有待处理的作者插入时可以通过准入。受信任的 `server.run` 轮次提交带有 `source: 'server'`（不含 `'sync-admit'`），因此服务器端代码可以在单轮操作中解锁、编辑并重新锁定块。
+- **按参与者的锁定权限：** `LockPlugin` 不会判定哪些 `edit` 对等端可以锁定或解锁块。在 `SyncServerOptions.onAdmit` 中为 `locked` 状态转换添加角色检查，并针对未授权的操作者返回 `{ allow: false, reason: 'policy', code: 'lock-authority' }`。
+
+## 行为表现 [#behavior]
+
+- **选择、复制与剪切。** 用户可以选择、搜索和复制（`Mod+C`）锁定块内的文本。粘贴的副本会丢弃 `locked`，因此复制的条款在目标位置变得可编辑。原生剪切（`Mod+X`）和拖拽手柄剪切会在修改剪贴板或移除块之前被拒绝。
+- **在块边缘回车。** 在锁定块内按 `Enter` 会被拒绝。在锁定块的最开始或结尾处按 `Enter` 会使用父级的默认块（在文档根部为一个段落）插入一个新的未锁定同级项。
+- **历史记录与建议模式。** 独立的 `.lock()`、`.unlock()` 和 `.toggle()` 更新会跳过撤销历史，并在建议模式下直接提交，无需创建格式化建议。会编辑当前锁定块的本地撤销或重做步骤会被拒绝，而不会丢弃撤销栈。
+- **同步服务器准入（`'sync-admit'`）。** 当 `LockPlugin` 安装在 `SyncServer` 房间编辑器上时，带有 `'sync-admit'` 标记的对等端候选写入会遵循相同的锁定保护规则，并返回带有 `code: 'block-locked'` 的非滥用性 `'policy'` 回执，而没有 `'sync-admit'` 的已结算广播和受信任的 `server.run` 轮次将正常应用。锁定一个已经包含待处理建议的块会拒绝对等端的 `decide` 提交，直到授权的 `edit` 对等端解锁该块。
+- **HTML、Markdown 和 DOCX。** 以编程方式执行 `serializeHtml(editor)` 和 `parseHtml(html, editor)` 会往返支持 `data-editor-html-locked="true"`。剪贴板粘贴会丢弃 `locked`。Markdown 序列化会报告 `markdown-property-omitted` 警告，而 `exportDocx` 会针对锁定块报告 `property-dropped` 警告。
+
+## 插件 [#plugins]
+
+### `LockPlugin`
+
+来自 `platejs/lock` 的无头插件。在块元素上声明可选的布尔值 `locked` 属性，在本地编辑、撤销重放和 MIT `SyncServer` 对等端准入（`'sync-admit'`）中强制执行分节提交保护，强制执行结构性/传输否决，处理边缘 `Enter` 插入，映射 HTML/DOCX 格式，并向屏幕阅读器播报节流拒绝消息。
+
+### `LockPlugin`
+
+来自 `platejs/lock/react` 的 React 插件，为客户端编辑器封装了 `LockPlugin`，带有可配置的 `Mod+Shift+L` 切换快捷键（`shortcuts.toggle`）。在未锁定或自身锁定的表格单元格内按 `Mod+Shift+L` 会切换外层 `tableCell`（或多单元格选区中的所有选定单元格），而在继承锁定的子项内按此快捷键会被拒绝，以避免对子项进行二次锁定。
+
+## API 参考 [#api-reference]
+
+从 `platejs/lock` 导入独立的锁定辅助函数。
+
+### `lockNodes(editor, options?)`
+
+锁定目标块或当前选区。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `LockTargetOptions` *(可选)* | 目标块位置、`Selection` 或 `NodeKey`（`{ at?: Location \| NodeKey \| Selection }`）。默认为当前选区。 |
+
+### `unlockNodes(editor, options?)`
+
+解锁目标块或当前选区。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `LockTargetOptions` *(可选)* | 目标块位置、`Selection` 或 `NodeKey`（`{ at?: Location \| NodeKey \| Selection }`）。默认为当前选区。 |
+
+### `toggleLock(editor, options?)`
+
+在目标块或当前选区上切换 `locked`。
+
+**参数**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `editor` | `Editor \| EditorTransaction` | 目标编辑器或事务。 |
+| `options` | `LockTargetOptions` *(可选)* | 目标块位置、`Selection` 或 `NodeKey`（`{ at?: Location \| NodeKey \| Selection }`）。默认为当前选区。 |
+
+### `isLocked(editor, at?)`
+
+当 `at` 处的块（或当前选区）拥有 `locked: true`、位于锁定祖先内部或属于锁定内容根时，返回 `true`。
+
+### `containsLocked(editor, at?)`
+
+当目标位置、`NodeKey`、`NodeKey[]` 或当前选区本身被锁定、位于锁定祖先内部，或包含任何锁定的后代或所属内容根时，返回 `true`。
+
+### `isOwnLocked(editor, at?)`
+
+仅当目标块本身拥有 `locked: true` 时返回 `true`。
+
+### `useIsLocked(at?)`
+
+来自 `platejs/lock/react` 的 React hook，返回 `at` 或当前选区的有效锁定状态。未安装 `LockPlugin` 时返回 `false`。
+
+### `useIsOwnLocked(at?)`
+
+来自 `platejs/lock/react` 的 React hook，返回 `at` 或当前选区的自身锁定状态。传入 `NodeKey` 仅订阅该节点。未安装 `LockPlugin` 时返回 `false`。
+
+### `lockWriteExemption`
+
+来自 `platejs/lock` 的插件扩展点，接受 `(input: LockWriteExemptionInput) => boolean` 断言函数，以批准锁定块内经过校验的元素属性写入。
+
+### `subscribeLockRefusals(editor, listener)`
+
+订阅在本地写入、原生剪切/输入法/拖拽拒绝、结构性否决或继承锁定快捷键拒绝被阻断后发出的规范化 `LockRefusal` 载荷（`{ blockingKeys?: readonly string[]; reason: 'block-locked' }`）。返回一个退订回调。服务器端 `SyncServer` 的 `'sync-admit'` 提交通过 `SyncServer` 的 `onRefused` 回调报告 `'policy'` / `'block-locked'` 回执，而不是通过 `subscribeLockRefusals`。
+
+### `isLockRefusal(value)`
+
+来自 `platejs/lock` 的类型守卫，当来自 `editor.updateResult(...)` 或 `subscribeLockRefusals(...)` 的拒绝载荷是 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
+
+### `hasEditableAISelection(editor, options)`
+
+来自 `platejs/ai` 的辅助函数，当活动选区在 `{ lens }` 下包含至少一个可写块或表格单元格时返回 `true`。
+
+### `serializeAIEditContext(editor, options)`
+
+来自 `platejs/ai` 的辅助函数，用于为多块 AI 编辑序列化选中的块，将每个不可写块替换为 `<Locked ref="id" />`，并连同 `markdown`、可选的 `cells` 和 `target` 一起返回只读的 `lockedContext` 行。
+
+### `serializeAISelectionMarkdown(editor, options)`
+
+来自 `platejs/ai` 的辅助函数，在不修改编辑器的情况下将活动选区序列化为 Markdown，当 `includeSelectionMarkers` 为 `true` 时将 `<Selection>` 标记拼接到克隆的 JSON 副本中。
+
+## Pro 与 Business [#pro-and-business]
+
+通过自托管治理切片和服务器强制执行的访问控制扩展 `LockPlugin`（参见[定价](/pricing)）：
+
+<Cards>
+  <Card href="/docs/pro/slices/governance" title="正式审批 (@plate-pro/governance)">
+    CODEOWNERS 法定人数签署、审批后自动锁定、具有有效期的 Verified 新鲜度 Cron 以及固定版本的阅读确认。
+  </Card>
+  <Card href="/docs/pro/slices/legal-redlines" title="受众披露 (@plate-pro/legal-redlines)">
+    跨标题和选项卡投影限定受众的视图、导出纯净的 DOCX/HTML/Markdown，并对齐交易对手子房间。
+  </Card>
+  <Card href="/docs/pro/slices/legal-redlines" title="条款规则库 (@plate-pro/legal-redlines)">
+    评估法律条款规则库，并使用带签名的 SHA-256 回执往返处理交易对手的 Word 修订。
+  </Card>
+  <Card href="/docs/business/security-kernel" title="安全内核 (@plate-business/security-kernel)">
+    强制执行服务器端分节和字段 ACL、防火墙隔离（ethical walls）、onAdmit 锁定权限、21 CFR Part 11 WORM 账本以及经过 plate verify 验证的传输级脱敏。
+  </Card>
+</Cards>

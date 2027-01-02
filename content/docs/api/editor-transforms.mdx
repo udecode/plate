@@ -1,0 +1,276 @@
+---
+title: Editor Transforms
+description: "Run atomic transaction transforms for nodes, text, marks, selections, and roots."
+---
+
+Transforms are transaction helpers used inside `editor.update(...)`.
+
+## Basic usage
+
+```typescript
+import { insertText } from "platejs";
+
+editor.update((tx) => {
+  insertText(tx, "Hello");
+});
+```
+
+## On this page
+
+- [Text methods](/docs/api/editor-transforms#text-methods)
+- [Block and node methods](/docs/api/editor-transforms#block-and-node-methods)
+- [Mark methods](/docs/api/editor-transforms#mark-methods)
+- [Selection methods](/docs/api/editor-transforms#selection-methods)
+- [Slice methods](/docs/api/editor-transforms#slice-methods)
+- [Value and root methods](/docs/api/editor-transforms#value-and-root-methods)
+- [Record methods](/docs/api/editor-transforms#record-methods)
+- [Overridable commands](/docs/api/editor-transforms#overridable-commands)
+
+## Text methods
+
+Import text verbs from `platejs` and pass `tx` as the first argument.
+
+#### `insertText(tx, text: string, target?: Span)`
+
+Insert `text` at `target` or the current selection. When the selection is expanded, the inserted text replaces it and inherits surrounding marks.
+
+```typescript
+import { insertText } from "platejs";
+
+editor.update((tx) => {
+  insertText(tx, "Hello");
+});
+```
+
+#### `deleteRange(tx, target?: Span)`
+
+Delete content across `target` or the current selection.
+
+#### `deleteUnit(tx, side: -1 | 1, unit?: 'character' | 'word' | 'block')`
+
+Delete one `character`, `word`, or `block` backward (`-1`) or forward (`1`) from a collapsed selection.
+
+```typescript
+import { deleteUnit } from "platejs";
+
+editor.update((tx) => {
+  deleteUnit(tx, -1, "word");
+});
+```
+
+## Block and node methods
+
+#### `insertBlocks(tx, nodes: readonly NodeJSON[], beside: NodeKey | Point, side?: 'before' | 'after')`
+
+Insert one or more blocks before or after `beside` (default `'after'`).
+
+```typescript
+import { type Editor, blockOf, insertBlocks } from "platejs";
+
+export function insertParagraphAfter(editor: Editor) {
+  editor.update((tx) => {
+    const block = blockOf(tx);
+    if (!block) return;
+    insertBlocks(tx, [{ type: "paragraph", children: [{ text: "" }] }], block.key);
+  });
+}
+```
+
+#### `setBlock(tx, props: Readonly<{ type: string }> & Props, target?: Span)`
+
+Change the type and properties of every text block touched by `target` or the current selection. Pass `null` for a property to unset it.
+
+```typescript
+import { setBlock } from "platejs";
+
+editor.update((tx) => {
+  setBlock(tx, { level: 2, type: "heading" });
+});
+```
+
+#### `setProps(tx, key: NodeKey, props: Props)`
+
+Set properties on a single element identified by `NodeKey`. Pass `null` to remove a property.
+
+```typescript
+import { type Editor, type NodeKey, setProps } from "platejs";
+
+export function setCalloutIcon(editor: Editor, key: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, key, { icon: "🔥" });
+  });
+}
+```
+
+#### `setEach(tx, blocks: readonly Block[], props: Props)`
+
+Apply the same property patch to multiple resolved blocks in one transaction.
+
+#### `split(tx, props?: Props, target?: Span)`
+
+Split the text block at `target` or the active selection. `props` sets properties on the trailing block.
+
+#### `merge(tx, block: Block, side: -1 | 1)`
+
+Merge `block` with the adjacent sibling on `side` (`-1` previous, `1` next).
+
+#### `move(tx, key: NodeKey, to: Point)`
+
+Move the node identified by `key` to `to`.
+
+#### `removeNode(tx, key: NodeKey)`
+
+Remove the node identified by `key`.
+
+#### `replace(tx, options?)`
+
+Replace positions `[from, to)` inside `root` with `children` via `replace(tx, from, to, root, children, fit?)`. `'fit'` fits nodes to the destination schema; `'precise'` refuses invalid placements.
+
+#### `exitBlock(tx, options?)`
+
+Leave an enclosing container block by calling `lift(tx, block)` or inserting a sibling block after the container with `insertBlocks(tx, [node], containerKey, 'after')`.
+
+#### `wrap(tx, shell: Readonly<{ type: string }> & Props, target?: Span)`
+
+Wrap the blocks in `target` or the current selection inside `shell`.
+
+#### `unwrap(tx, type: string | NodeKey, target?: Span)`
+
+Unwrap an ancestor matching `type` or `NodeKey` around `target` or the current selection.
+
+#### `lift(tx, block: Block)`
+
+Lift `block` out of its immediate container parent.
+
+## Mark methods
+
+#### `setMark(tx, name: string, value: Json, target?: Span)`
+
+Set mark `name` to `value` on `target` or the current selection. Pass `null` to remove the mark. At a collapsed caret, updates pending stored marks for the next typed text.
+
+```typescript
+import { setMark } from "platejs";
+
+editor.update((tx) => {
+  setMark(tx, "bold", true);
+});
+```
+
+#### `toggleMark(tx, name: string, value?: Json)`
+
+Toggle mark `name` across the active selection or pending stored marks (default `value` is `true`).
+
+```typescript
+import { toggleMark } from "platejs";
+
+editor.update((tx) => {
+  toggleMark(tx, "italic");
+});
+```
+
+## Selection methods
+
+#### `select(tx, target: Selection | Span | Point | null)`
+
+Set the selection to a `Point` (collapsed caret), `Span` (text range), full `Selection` (`text`, `multi-range`, `node`, `grid`, or `record`), or `null` to clear.
+
+```typescript
+import { point, select, span } from "platejs";
+
+editor.update((tx) => {
+  // Collapse caret at position 1
+  select(tx, point(1));
+
+  // Select text positions 1..6
+  select(tx, span(1, 6));
+
+  // Clear selection
+  select(tx, null);
+});
+```
+
+Select blocks by `NodeKey`:
+
+```typescript
+import { type NodeKey, select } from "platejs";
+
+export function selectBlocks(editor: { update: (fn: (tx: any) => void) => void }, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
+}
+```
+
+## Slice methods
+
+#### `insertSlice(tx, content: Slice, target?: Span)`
+
+Fit and insert a `Slice` at `target` or the current selection.
+
+```typescript
+import { type Slice, insertSlice } from "platejs";
+
+export function pasteSlice(editor: { update: (fn: (tx: any) => void) => void }, slice: Slice) {
+  editor.update((tx) => {
+    insertSlice(tx, slice);
+  });
+}
+```
+
+## Value and root methods
+
+#### `rootsReplace(tx, name: string | undefined, children: readonly NodeJSON[])`
+
+Replace all children of a named root, or of the primary document when `name` is `undefined`.
+
+```typescript
+import { rootsReplace } from "platejs";
+
+editor.update((tx) => {
+  rootsReplace(tx, undefined, [
+    { type: "paragraph", children: [{ text: "Fresh content" }] },
+  ]);
+});
+```
+
+#### `rootsCreate(tx, name: string, children: readonly NodeJSON[])`
+
+Create a named secondary root with initial `children`.
+
+#### `rootsDelete(tx, name: string)`
+
+Delete a named secondary root.
+
+## Record methods
+
+#### `recordSet(tx, collection: string, id: string, value: Props)`
+
+Write a document record in `collection` under `id`.
+
+#### `recordPatch(tx, collection: string, id: string, patch: Props)`
+
+Merge `patch` into an existing record in `collection` under `id`.
+
+#### `recordDelete(tx, collection: string, id: string)`
+
+Delete a record from `collection`.
+
+## Overridable commands
+
+Use `tx.run(Command, input)` when installed plugin overrides must run before the default transform:
+
+| Command       | Input                                              | Default behavior                 |
+| ------------- | -------------------------------------------------- | -------------------------------- |
+| `InsertText`  | `string`                                           | Calls `insertText(tx, text)`     |
+| `InsertBreak` | `{ soft: boolean }`                                | Inserts `'\n'` or calls `split`  |
+| `Delete`      | `{ backward: boolean; unit?: Unit }`               | Deletes range or unit            |
+| `InsertSlice` | `Slice`                                            | Calls `insertSlice(tx, slice)`   |
+
+```typescript
+import { InsertBreak, InsertText } from "platejs";
+
+editor.update((tx) => {
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+});
+```

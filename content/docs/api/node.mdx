@@ -1,0 +1,150 @@
+---
+title: Node
+description: "Inspect, locate, and read Plate document nodes by NodeKey and position."
+---
+
+Plate documents hold element nodes (`ElementNode`) and text leaves (`TextNode`) indexed by stable `NodeKey` handles and integer document positions.
+
+## Types
+
+```typescript
+import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
+```
+
+- `ElementNode`: `{ type: string; children: readonly NodeJSON[]; [prop: string]: Json }`
+- `TextNode`: `{ text: string; [mark: string]: Json }`
+- `NodeJSON`: `ElementNode | TextNode`
+- `Block`: Resolved element entry `{ key: NodeKey; node: ElementNode; at: number; start: number; end: number; root?: string }`
+
+## Type guards
+
+#### `isElementNode(node: unknown) => node is ElementNode`
+
+Check whether a value is an `ElementNode` with a string `type`.
+
+#### `isTextNode(node: unknown) => node is TextNode`
+
+Check whether a value is a `TextNode` with a string `text`.
+
+#### `isInline(state: EditorState, node: NodeJSON) => boolean`
+
+Check whether `node` is a text leaf or an inline element declared in `state.schema`.
+
+#### `isTextblock(state: EditorState, type: string) => boolean`
+
+Check whether `type` is a text block in `state.schema`.
+
+## Reading nodes
+
+#### `nodeOf(reader, key: NodeKey) => NodeJSON | null`
+
+Return the `NodeJSON` for a live `NodeKey`, or `null` when removed.
+
+#### `elementOf(reader, key: NodeKey) => Block | null`
+
+Return the resolved `Block` (`key`, `node`, `at`, `start`, `end`, `root`) for `key`, or `null`.
+
+#### `byId(reader, id: string, root?: string) => NodeKey | null`
+
+Find the `NodeKey` of the element whose persisted `id` matches `id`.
+
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
+
+Return the text block at `Point`, the element block for `NodeKey`, or the block at the active selection.
+
+#### `firstBlock(reader, root?: string) => Block | null`
+
+Return the first text block in the primary document or named `root`, stopping at the first match or returning `null` when none exists.
+
+#### `lastBlock(reader, root?: string) => Block | null`
+
+Return the last text block in the primary document or named `root`, stopping at the last match or returning `null` when none exists.
+
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
+
+Return all text blocks intersecting `range` (or the current selection) in document order. Pass `span(0, editor.doc.size(root), root)` to list every block in a root.
+
+#### `visitBlocks(reader, range: Span, fn: (block: Block, index: number) => unknown) => void`
+
+Stream text blocks in `range` without building an array; return `false` from `fn` to stop early. Pass an explicit `Span`, such as `span(0, editor.doc.size(root), root)`, for a full-root walk.
+
+#### `chainAt(reader, at: Point) => readonly Block[]`
+
+Return enclosing ancestor blocks around `at`, outermost first.
+
+```typescript
+import { type Editor, blockOf, chainAt, point } from "platejs";
+
+export function inspectBlock(editor: Editor) {
+  const block = blockOf(editor);
+  if (!block) return null;
+
+  const ancestors = chainAt(editor, point(block.start, block.root));
+  return { ancestors, block };
+}
+```
+
+## Text and traversal
+
+#### `textOf(reader, target?: NodeKey | Span) => string`
+
+Return plain text for a `NodeKey`, a `Span`, or the active block. Multiple blocks join with `'\n'`.
+
+#### `plainText(state: EditorState, node: NodeJSON) => string`
+
+Convert a standalone `NodeJSON` tree to plain text using `plainTextFacet` rules.
+
+#### `runsIn(doc: Doc, range: Span)`
+
+Iterate text runs `{ from, to, text, marks }` clipped to `range`.
+
+#### `doc.nodes(range: Span)`
+
+Iterate `[NodeKey, Point, NodeJSON]` entries inside `range`, outermost first. Pass `true` to the iterator's `next(true)` call to skip descending into the last yielded container:
+
+```typescript
+import { type Editor, isElementNode, span } from "platejs";
+
+export function listHeadingKeys(editor: Editor) {
+  const keys = [];
+  for (const [key, , node] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (isElementNode(node) && node.type === "heading") {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+```
+
+#### `doc.blocks(range: Span)`
+
+Return the top-level blocks that `range` touches as `{ key, pos, size, node, inside }` records. `pos` and `size` are document positions. Call `inside()` on a record to get the nodes in it as records of the same shape:
+
+```typescript
+import { type Editor, span } from "platejs";
+
+export function blockSizes(editor: Editor) {
+  const blocks = editor.doc.blocks(span(0, editor.doc.size()));
+  return blocks.map(({ key, size }) => ({ key, size }));
+}
+```
+
+#### `doc.splices(before: Doc, root?: string)`
+
+Return `[from, to, start, end]` top-level block index ranges where `root` (or the primary root) differs from `before`:
+
+```typescript
+import type { Receipt } from "platejs";
+
+export function changedBlockRanges(receipt: Receipt) {
+  return receipt.after.doc.splices(receipt.before.doc);
+}
+```
+
+#### `widthOf(state: EditorState, node: NodeJSON) => number`
+
+Return the position width of `node` in document coordinates.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'firstBlock', 'lastBlock', 'blocksIn', 'visitBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />

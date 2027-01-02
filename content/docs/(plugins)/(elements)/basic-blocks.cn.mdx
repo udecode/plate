@@ -1,73 +1,202 @@
 ---
-title: 基础元素
-description: 用于构建内容的常用块级元素。
+title: Basic Blocks
+description: 段落、标题、引用块和水平分割线。
+docs:
+  - route: /docs/components/paragraph
+    title: 段落元素
 ---
 
-<Cards>
+Basic Blocks 是用于 Plate 编辑器中常用结构块的 Registry Kit。它将段落、六级标题（H1 到 H6）、引用块以及水平分割线连接到 Plate UI 组件。
 
-<Card icon="heading" title="标题" href="/docs/heading">
-创建不同层级的标题来组织内容结构。
-</Card>
+<ComponentPreview name="basic-blocks-demo" caption="Switch between paragraphs, headings, blockquotes, and horizontal rules using the toolbar or markdown shortcuts." />
 
-<Card icon="blockquote" title="引用块" href="/docs/blockquote">
-通过样式化引用来强调重要信息。
-</Card>
+<PackageInfo>
 
-<Card icon="horizontal-rule" title="水平分割线" href="/docs/horizontal-rule">
-插入水平线来分隔内容。
-</Card>
+## 特性 [#features]
 
-</Cards>
+- 段落、H1-H6、引用块以及水平分割线组件。
+- 适用于标题、引用块和水平分割线的 Markdown 快捷输入。
+- 用于切换标题和切换引用块的键盘快捷键。
+- 通过 `basic-blocks-static` 提供静态渲染配套支持。
 
-<ComponentPreview name="basic-blocks-demo" />
+</PackageInfo>
 
-## 套件使用
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 添加 Kit [#add-the-kit]
 
-`BasicBlocksKit` 捆绑了段落、标题（H1、H2、H3）、引用块和水平分割线的插件，以及它们对应的 [Plate UI](/docs/installation/plate-ui) 组件。同时也注册了标题、引用块和水平分割线自带的 Markdown input rules。
+`BasicBlocksKit` 是常规的应用/编辑器 Kit。它会安装 React 插件及对应的 registry UI 组件。
 
-<ComponentSource name="basic-blocks-kit" />
-
-- [`ParagraphElement`](/docs/components/paragraph-node): 渲染段落元素。
-- [`H1Element`](/docs/components/heading-node): 渲染 H1 元素。
-- [`H2Element`](/docs/components/heading-node): 渲染 H2 元素。
-- [`H3Element`](/docs/components/heading-node): 渲染 H3 元素。
-- [`BlockquoteElement`](/docs/components/blockquote-node): 渲染引用块元素。
-- [`HrElement`](/docs/components/hr-node): 渲染水平分割线元素。
-
-### 添加套件
-
-将套件添加到你的插件中：
+<ComponentSource name="basic-blocks" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { BasicBlocksKit } from '@/components/editor/plugins/basic-blocks-kit';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    ...BasicBlocksKit,
-  ],
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+export const editor = createEditor({
+  plugins: [...BasicBlocksKit],
+});
+```
+
+### 添加静态渲染 [#add-static-rendering]
+
+在静态或服务端安全渲染路径中使用 `BaseBasicBlocksKit`。
+
+<ComponentSource name="basic-blocks-static" />
+
+```tsx
+import { createEditor } from 'platejs';
+
+import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
+
+const value = [
+  {
+    children: [{ text: 'Static content' }],
+    type: 'paragraph',
+  },
+];
+
+export const editor = createEditor({
+  plugins: [...BaseBasicBlocksKit],
+  initialValue: value,
 });
 ```
 
 </Steps>
 
-该套件默认启用常见的块级 Markdown 快捷输入：
+## 归属划分 [#ownership]
 
-- `# `、`## `、`### ` 用于标题
-- `> ` 用于引用块
-- `---` 和 `___` 用于水平分割线
+| 层级 | 归属 | 功能说明 |
+|-------|-------|--------------|
+| `platejs/react` | Package | 导出 `ParagraphPlugin`。 |
+| `platejs` | Package | 导出块规则和独立的 base 块插件。 |
+| `platejs/react` | Package | 导出独立的 React 块插件。 |
+| `basic-blocks` | Registry | 添加 React UI 组件、输入规则、换行规则和快捷键。 |
+| `basic-blocks-static` | Registry | 为静态渲染添加静态 UI 组件。 |
 
-完整运行时模型请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
+Package 拥有各项能力。Registry 拥有应用预设，并保持其插件选择、渲染、输入规则和快捷键可自由编辑。
 
-## 手动安装
+## 包含的插件 [#included-plugins]
+
+| 块类型 | 插件 | Registry 组件 | 备注 |
+|-------|--------|--------------------|-------|
+| 段落 | `ParagraphPlugin` | `ParagraphElement` | 来自 `platejs/react`；Registry Kit 负责添加 UI 组件。 |
+| 标题 1-6 | `HeadingPlugin` | `HeadingElement` | 接受 `level` 1 到 6；每个级别都有 `mod+alt+<level>` 快捷键。 |
+| 引用块 | `BlockquotePlugin` | `BlockquoteElement` | 使用包裹转换和 `mod+shift+period`。 |
+| 水平分割线 | `HorizontalRulePlugin` | `HrElement` | Void 块；支持短横线、下划线和星号的 Markdown 规则。 |
+
+## Markdown 快捷输入 [#markdown-shortcuts]
+
+| 快捷输入 | 结果 |
+|----------|--------|
+| `# ` 到 `###### ` | 将当前段落转换为 H1 到 H6。 |
+| `> ` | 将当前块包裹在引用块中。 |
+| `---` | 将当前块转换为水平分割线，并在其后插入一个段落。 |
+| `___ ` | 将当前块转换为水平分割线，并在其后插入一个段落。 |
+| `*** ` | 将当前块转换为水平分割线，并在其后插入一个段落。 |
+
+有关规则引擎和触发器模型的详细信息，请参阅 [`Plugin Input Rules`](/docs/plugin-input-rules)。
+
+## 手动用法 [#manual-usage]
+
+当你需要使用 Package 插件而不使用 Registry Kit 时，请采用手动配置。
 
 ```bash
-npm install @platejs/basic-nodes
+npm install platejs
 ```
 
-如需单独配置插件，请查看上方链接对应的具体插件文档页面。
+```tsx
+import {
+  BlockquoteRules,
+  HeadingRules,
+  HorizontalRuleRules,
+  provide,
+  commandFacet,
+  keymap,
+} from 'platejs';
+import {
+  BlockquotePlugin,
+  createEditor,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  ParagraphPlugin,
+  headingToggle,
+} from 'platejs';
+
+export const editor = createEditor({
+  plugins: [
+    ParagraphPlugin,
+    HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
+    keymap(HeadingPlugin.key, {
+                toggleHeading1: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 1 });
+                  },
+                  keys: 'mod+alt+digit1',
+                },
+                toggleHeading2: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 2 });
+                  },
+                  keys: 'mod+alt+digit2',
+                },
+                toggleHeading3: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 3 });
+                  },
+                  keys: 'mod+alt+digit3',
+                },
+                toggleHeading4: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 4 });
+                  },
+                  keys: 'mod+alt+digit4',
+                },
+                toggleHeading5: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 5 });
+                  },
+                  keys: 'mod+alt+digit5',
+                },
+                toggleHeading6: {
+                  handler: ({ editor }) => {
+                    headingToggle(editor, { level: 6 });
+                  },
+                  keys: 'mod+alt+digit6',
+                },
+              }),
+        BlockquotePlugin.configure({ inputRules: [BlockquoteRules.markdown()] }),
+        keymap(BlockquotePlugin.key, { toggle: { keys: 'mod+shift+period' } }),
+        HorizontalRulePlugin.configure({
+      inputRules: [HorizontalRuleRules.markdown()],
+    }),
+  ],
+});
+```
+
+## 组件 [#components]
+
+安装复制的块组件：
+
+```bash
+npx shadcn@latest add @plate/blockquote @plate/heading @plate/horizontal-rule
+```
+
+<ComponentProps name="blockquote" />
+
+<ComponentProps name="heading" />
+
+<ComponentProps name="horizontal-rule" />
+
+## API 参考 [#api-reference]
+
+| API | 用途 |
+|-----|-----|
+| `@/components/editor/basic-blocks` 中的 `BasicBlocksKit` | 应用自有的 React 预设，用于段落、引用块、H1-H6 和水平分割线行为。 |
+| `@/components/editor/basic-blocks-spec` 中的 `BaseBasicBlocksKit` | 应用自有的静态/base 预设，用于相同的块系列。 |
+| `HeadingRules.markdown()` | 为 `# ` 到 `###### ` 创建一个块起始规则，以设置对应的标题级别。 |
+| `BlockquoteRules.markdown()` | 创建 `> ` 块起始规则。 |
+| `HorizontalRuleRules.markdown({ variants })` | 为 `---`、`___ ` 和 `*** ` 创建一个主题分隔规则（由 `variants` 过滤）。 |

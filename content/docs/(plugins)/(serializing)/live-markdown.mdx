@@ -1,0 +1,198 @@
+---
+title: Live Markdown
+description: Edit plain-text Markdown with cursor-revealed syntax and view modes.
+---
+
+<ComponentPreview
+  name="live-markdown-demo"
+  caption="Click any formatted span to reveal its Markdown delimiters in place, click checkboxes to toggle tasks, or switch between Live, Source, and Read modes without mutating the document."
+/>
+
+<PackageInfo>
+
+## Features
+
+- Keeps plain-text `paragraph` nodes with untouched Markdown source while hiding syntax delimiters (`# `, `**`, `_`, `` ` ``, `~~`, `[label](url)`, `> `, `- [ ] `, `---`) when the caret leaves a token and revealing them on caret entry.
+- Switches between `Live`, `Source`, and `Read` per mounted view through `viewStore` (`useViewStore(LiveMarkdownPlugin, 'mode')`) so split panes show independent views over one document and `Read` mode enforces view read-only.
+- Reads the blocks that an edit can change, not the whole document, and updates at most two blocks when a collapsed caret moves.
+- Supports headings, bold, italic, bold-italic, inline code, strikethrough, links, reference links across blocks, images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, auto-closing fenced code blocks, aligned GFM pipe tables (`:---`, `:---:`, `---:`), soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
+- Continues lists, ordered lists (incrementing ordinals), tasks, and blockquotes on `Enter`, exits or outdents empty items on `Enter`, indents and outdents lists or navigates table cells on `Tab` / `Shift+Tab`, and strips block prefixes in one press on `Backspace` in `live` mode.
+- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, preserves caret and scroll position across mode switches, and renders clean Read output in `EditorStatic` and `renderStaticHtml`.
+
+</PackageInfo>
+
+## Choosing a Markdown mode
+
+Plate ships three distinct Markdown approaches:
+
+| Approach | Document model | Best for |
+| --- | --- | --- |
+| `LiveMarkdownPlugin` (`platejs/markdown/react`) | Plain-text Markdown paragraphs | Bear 2 and Obsidian Live Preview editing with exact `.md` text and cursor-revealed delimiters |
+| [`MarkdownPlugin`](/docs/markdown) (`platejs/markdown`) | Rich Plate AST (`heading`, `table`, `codeBlock`, marks) | Notion-style WYSIWYG editing with lossless Markdown import and export |
+| [Custom `decoration` source](/docs/decorations) (`/blocks/preview-markdown-demo`) | Plain-text paragraphs with always-visible styled markers | Custom syntax highlighting or minimal reader examples |
+
+## Kit usage
+
+<Steps>
+
+### Installation
+
+```bash
+npx shadcn@latest add @plate/live-markdown
+```
+
+### Add kit
+
+Register `LiveMarkdownKit` with `ParagraphPlugin` and render `<LiveMarkdownModeToolbarButton />` in your toolbar:
+
+```tsx
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+} from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
+
+import {
+  LiveMarkdownKit,
+  LiveMarkdownModeToolbarButton,
+} from '@/components/editor/live-markdown';
+import { Toolbar } from '@/components/editor/toolbar';
+
+export function NotesEditor() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: '# Release 4.2' }], type: 'paragraph' },
+      {
+        children: [{ text: 'Ships **Thursday** behind `sync-v2`.' }],
+        type: 'paragraph',
+      },
+    ],
+    plugins: [ParagraphPlugin, ...LiveMarkdownKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <Toolbar>
+        <LiveMarkdownModeToolbarButton />
+      </Toolbar>
+      <PlateView />
+    </EditorRoot>
+  );
+}
+```
+
+`LiveMarkdownKit` styles every `data-live-markdown*` attribute through `render.contentAttributes`, toggles `- [ ] ` checkboxes in one transaction on `pointerdown` (or `click` on touch, disabled in `read` mode), opens sanitized links on `Mod+Click` in editing modes and plain click/tap in `read` mode, and wraps or unwraps words, selections, and empty pairs with `Mod+B`, `Mod+I`, and `Mod+E`.
+
+<ComponentSource name="live-markdown" />
+
+</Steps>
+
+## Manual usage
+
+Mount `LiveMarkdownPlugin` from `platejs/markdown/react` directly on a bare `EditorRoot` without extra stages or application providers:
+
+```tsx
+import { liveMarkdownSetMode } from 'platejs/markdown';
+import { LiveMarkdownPlugin } from 'platejs/markdown';
+import {
+  PlateView,
+  EditorRoot,
+  useCreateEditor,
+  useViewStore,
+} from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
+
+export function BareLiveMarkdown() {
+  const editor = useCreateEditor({
+    initialValue: [
+      { children: [{ text: 'Hello **world**' }], type: 'paragraph' },
+    ],
+    plugins: [ParagraphPlugin, LiveMarkdownPlugin],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <ModeControls />
+      <PlateView />
+    </EditorRoot>
+  );
+}
+
+function ModeControls() {
+  const mode = useViewStore(LiveMarkdownPlugin, 'mode');
+
+  return <span>{mode}</span>;
+}
+```
+
+For headless, SSR, or `renderStaticHtml` usage without React or DOM imports, import `LiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
+
+### Options
+
+Configure reveal granularity, default view mode, and optional dialects with `.configure()`:
+
+```tsx
+LiveMarkdownPlugin.configure({
+  defaultMode: 'live',
+  reveal: 'token',
+  syntax: {
+    highlight: true,
+    math: true,
+    wikilink: true,
+  },
+});
+```
+
+- `defaultMode`: Initial view-local mode (`'live' | 'source' | 'read'`). Defaults to `'live'`.
+- `reveal`: Delimiter reveal granularity in `'live'` mode: `'token'` (Bear 2 / Obsidian, inclusive outer edges), `'line'` (active line), or `'always'` (always-visible muted markers). Defaults to `'token'`.
+- `syntax`: Toggles optional `==highlight==`, `$math$` / `$$math$$`, and `[[wikilink]]` parsing. All three default to `true`.
+
+### View scope and styling contract
+
+Mode lives in each view's `viewStore`. Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation without affecting sibling views over the same document.
+
+`LiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
+
+- Block attributes (`kind: 'node'`): `data-live-markdown-block` (`heading`, `blockquote`, `task`, `list-item`, `hr`, `code-fence`, `code-block`, `math-fence`, `math-block`, `table-header`, `table-delimiter`, `table-row`, `paragraph`), `data-live-markdown-level`, `data-live-markdown-quote-depth`, `data-live-markdown-checked`, `data-live-markdown-indent`, `data-live-markdown-lang`, `data-live-markdown-mode`, and `data-live-markdown-active`.
+- Inline marks (`kind: 'mark'`): `data-live-markdown="syntax"`, `data-live-markdown="list-number"`, `data-live-markdown="table-cell"`, `data-live-markdown-align` (`center`, `right`), `data-live-markdown-table-pipe` (`start`, `inner`, `end`), `data-live-markdown-heading`, `data-live-markdown-bold`, `data-live-markdown-italic`, `data-live-markdown-strike`, `data-live-markdown-code`, `data-live-markdown-highlight`, `data-live-markdown-math`, `data-live-markdown-math-var`, `data-live-markdown-link`, `data-live-markdown-href` (only an address that may open), `data-live-markdown-wikilink`, `data-live-markdown-target`, and `data-live-markdown-task-done`.
+- Inline hidden delimiters (`kind: 'replace'`, `atomic: false`): `data-live-markdown="hidden"`, `data-live-markdown="task-marker"` (with `data-checked` and `data-live-markdown-task-offset`), and `data-live-markdown="list-bullet"`.
+
+A link opens when Link's `allowedSchemes` admits its address. Without `LinkPlugin`, `http`, `https`, `mailto`, and `tel` addresses open.
+
+## Keyboard behavior
+
+| Key | Behavior |
+| --- | --- |
+| `Enter` | Continue unordered lists (`- `, `* `, `+ `), ordered lists (incrementing ordinal), tasks (`- [ ] `), and blockquotes (`> `, `> > `); outdent or exit empty items; auto-close opening code fences; add or exit GFM table rows. |
+| `Shift+Enter` | Insert a soft line break (`\n`) inside the current block without splitting it. |
+| `Tab` / `Shift+Tab` | Indent or outdent list and task lines, or move across GFM table cells (inserting a new row after the final cell). |
+| `Backspace` | At the start of content after `# `, `- `, `1. `, `- [ ] `, or `> ` in `Live` mode, remove the block prefix (or peel one indent/quote level) as one unit; deletes one character in `Source` mode. |
+| `Mod+B` | Wrap or unwrap the current word, selection, or empty pair (`**`) in `Live` and `Source` modes without parsing `****` as a horizontal rule. |
+| `Mod+I` | Wrap or unwrap the current word, selection, or empty pair (`_`, switching to `*` inside words) in `Live` and `Source` modes. |
+| `Mod+E` | Wrap or unwrap the current word, selection, or empty pair (`` ` ``) in `Live` and `Source` modes. |
+| `Mod+Shift+E` | Cycle the current view between `Live`, `Source`, and `Read` modes while preserving caret and scroll position. |
+| `Mod+Click` / `Click` | Open a `[label](url)` link in a new tab on `Mod+Click` in `Live` and `Source` modes, or plain click/tap in `Read` mode. |
+
+## API Reference
+
+Import standalone helpers from `platejs/markdown` alongside `LiveMarkdownPlugin` (`platejs/markdown/react`) or `LiveMarkdownPlugin` (`platejs/markdown`).
+
+| Method | Result | Purpose |
+| --- | --- | --- |
+| `liveMarkdownGetMode(editor)` | `LiveMarkdownMode` | Read the active view-local mode (`'live' \| 'source' \| 'read'`). |
+| `liveMarkdownSetMode(editor, mode)` | `LiveMarkdownMode` | Set the active view-local mode and synchronize view read-only state for `'read'`. |
+
+## Exports
+
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+<ApiReference entrypoint="platejs/markdown/react" runtimeOnly />
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for diff-minimal GitHub and GitLab `.md`/`.mdx` pull requests, local Markdown vault bridges, and frontmatter preservation, plus [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt` and per-page `.md` publishing. See [Pricing](/pricing).

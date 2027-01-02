@@ -1,0 +1,243 @@
+---
+title: Quill
+description: 将 Quill Delta JSON 文档导入 Plate，支持行属性分组、嵌入映射、自定义 blot 处理程序以及严格的批量迁移。
+docs:
+  - route: /docs/migrate
+    title: 切换编辑器
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+使用 `platejs/migrations` 中的 `importQuillDelta` 将 Quill Delta JSON（`quill.getContents()`，结构为 `{ ops }`）转换为规范的 Plate 文档。
+
+在浏览器中使用[预选为 Quill 的文档迁移转换器](/blocks/document-migration?format=quill)试用你的 Quill Delta JSON。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="quill" />
+
+## 快速入门 [#quick-start]
+
+```ts title="src/migrations/quill-basic.ts"
+import {
+  BlockquotePlugin,
+  BoldPlugin,
+  CodeBlockPlugin,
+  CodePlugin,
+  createEditor,
+  HeadingPlugin,
+  HorizontalRulePlugin,
+  InlineEquationPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  StrikethroughPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
+import { importQuillDelta } from 'platejs/migrations';
+import { TablePlugin } from 'platejs/table';
+
+export function openQuillDocument(rawDelta: unknown) {
+  const result = importQuillDelta(rawDelta);
+
+  if (!result.ok) {
+    throw new Error(
+      result.diagnostics.map((d) => `${d.path}: ${d.message}`).join('\n')
+    );
+  }
+
+  return createEditor({
+    initialValue: result.document,
+    plugins: [
+      ParagraphPlugin,
+      HeadingPlugin,
+      BlockquotePlugin,
+      CodeBlockPlugin,
+      HorizontalRulePlugin,
+      LinkPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      StrikethroughPlugin,
+      CodePlugin,
+      TablePlugin,
+      ImagePlugin,
+      MediaEmbedPlugin,
+      InlineEquationPlugin,
+    ],
+  });
+}
+```
+
+## 格式检测 [#format-detection]
+
+当输入是一个普通对象，且包含一个 `ops` 数组，其条目（最多检查 16 个 op）均带有 `insert`、`retain` 或 `delete`，且没有冲突的顶层键（`blocks`、`root`、`children`、`content`、`type`）时，`detectDocumentFormat` 会自动返回 `'quill'`。
+
+## Delta op、属性与嵌入映射 [#delta-op-attribute-and-embed-mapping]
+
+`importQuillDelta` 仅导入纯 insert 的文档快照。带有 `retain` 或 `delete` 且不包含 `insert` 的 op 会触发 `unsupported-node`。
+
+### 行属性（附加在 `\n` 上） [#line-attributes-attached-to-n]
+
+| Quill 行属性 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `header: 1..6` | `{ type: 'heading', level: 1..6, textAlign? }` | `HeadingPlugin` (`platejs`), `TextAlignPlugin` (`platejs/react`) | `indent` 或 `list` 与 `header` 组合会触发 `dropped-property`。 |
+| `list: 'bullet' \| 'ordered' \| 'checked' \| 'unchecked'` + `indent` | 缩进的 `paragraph`（`listType: 'bulleted' \| 'numbered' \| 'task'`, `indent: (attrs.indent ?? 0) + 1`, `checked?`） | `ListPlugin`, `IndentPlugin` (`platejs/react`) | 未知的 `list` 值会触发 `dropped-property`。 |
+| `indent`（不带 `list`） | `{ type: 'paragraph', indent, textAlign? }` | `ParagraphPlugin` (`platejs`), `IndentPlugin` (`platejs/react`) | 非整数或负数 `indent` 会触发 `dropped-property`。 |
+| `align` | `paragraph` 或 `heading` 上的 `textAlign` | `TextAlignPlugin` (`platejs/react`) | 应用于段落、标题、引用块段落和表格单元格段落。 |
+| `blockquote: true` | 相邻的引用块行合并为 `{ type: 'blockquote', children }` | `BlockquotePlugin` (`platejs`) | 引用块行上的 `header`、`indent` 或 `list` 会触发 `dropped-property`。 |
+| `code-block: true \| string` | 具有匹配语言的相邻行合并为 `{ type: 'codeBlock', language?, children: [{ text }] }` | `CodeBlockPlugin` (`platejs`) | `'plain'` 会清除 `language`；代码行内部的行内标记会触发 `dropped-mark`。 |
+| `table: '<rowId>'` | 按 `rowId` 分组的连续表格行，结构为 `table` -> `tableRow` -> `tableCell` | `TablePlugin` (`platejs/table`) | 表格行上的 `blockquote`、`header`、`indent` 或 `list` 会触发 `dropped-property`。 |
+
+### 行内文本属性 [#inline-text-attributes]
+
+| Quill 文本属性 | Plate 文本标记 / 行内元素 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `bold`, `italic`, `underline`, `strike`, `code` | `{ bold: true }`, `{ italic: true }`, `{ underline: true }`, `{ strikethrough: true }`, `{ code: true }` | `BoldPlugin`, `ItalicPlugin`, `UnderlinePlugin`, `StrikethroughPlugin`, `CodePlugin` (`platejs`) | 非布尔真值会触发 `dropped-mark`。 |
+| `script: 'sub' \| 'sup'` | `{ script: 'sub' \| 'sup' }` | `ScriptPlugin` (`platejs/react`) | 无效值会触发 `dropped-mark`。 |
+| `color`, `background`, `font`, `size` | `{ color?, backgroundColor?, fontFamily?, fontSize? }` | `FontColorPlugin`, `FontBackgroundColorPlugin`, `FontFamilyPlugin`, `FontSizePlugin` (`platejs/react`) | 不安全的 CSS 值会触发 `dropped-property`。 |
+| `link` | `{ type: 'link', url, children }` | `LinkPlugin` (`platejs`) | 具有相同 `url` 的相邻链接会合并；不安全的 URL 会触发 `unsafe-url`。 |
+
+### 嵌入项（`{ insert: { ... } }`） [#embeds--insert----]
+
+| Quill 嵌入项 | Plate 元素结构 | Plate 插件导入 | 说明与有损诊断 |
+| --- | --- | --- | --- |
+| `{ formula: string }` | `{ type: 'inlineEquation', latex }` | `InlineEquationPlugin` (`platejs`) | formula op 上的额外 `attributes` 会触发 `dropped-mark`。 |
+| `{ image: url }`（`attributes.alt`, `attributes.width`） | `{ type: 'image', url, alt?, width?, children: [{ text: '' }] }` | `ImagePlugin` (`platejs/media`) | 行中图片会拆分该行并触发 `fallback-block`（`Split mid-line block embed`）。 |
+| `{ video: url }`（`attributes.width`） | `{ type: 'mediaEmbed', url, width?, children: [{ text: '' }] }` | `MediaEmbedPlugin` (`platejs/media`) | 行中嵌入项会拆分该行并触发 `fallback-block`。 |
+| `{ divider: true }` 或 `{ hr: true }` | `{ type: 'horizontalRule', children: [{ text: '' }] }` | `HorizontalRulePlugin` (`platejs`) | 行首的独立分割线会消耗一个可选的尾随 `\n`。 |
+
+## 映射自定义 Quill 嵌入项与 blot [#map-custom-quill-embeds-and-blots]
+
+对于对象插入（`{ insert: { mention: { id, value } }, attributes? }`），`customNodes` 以嵌入项名称为键（例如 `'mention'`），并接收完整的 op 对象。返回行内元素或文本叶节点以保持嵌入项行内展示，或返回块级元素将其拆分为块：
+
+```ts showLineNumbers title="src/migrations/quill-custom.ts"
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
+import {
+  importQuillDelta,
+  type ExternalMarkMapper,
+  type ExternalNodeMapper,
+} from 'platejs/migrations';
+
+export const TagChipPlugin = definePlugin({
+  key: 'tagChip',
+  build: () => [
+    nodeSchema(
+      {
+        inline: true,
+        properties: {
+          tagId: { kind: 'string', required: true },
+          tagLabel: { kind: 'string', required: true },
+        },
+        type: 'tagChip',
+        void: true,
+      },
+      'tagChip'
+    ),
+  ],
+});
+
+const mapMentionEmbed: ExternalNodeMapper = (op) => {
+  const insert = op.insert as Record<string, unknown> | undefined;
+  const payload = insert?.mention as Record<string, unknown> | undefined;
+  const ref = typeof payload?.id === 'string' ? payload.id : '';
+  const label = typeof payload?.value === 'string' ? payload.value : undefined;
+
+  if (!ref) return null;
+
+  return {
+    children: [{ text: '' }],
+    label,
+    ref,
+    type: 'mention',
+  };
+};
+
+const mapTagEmbed: ExternalNodeMapper = (op) => {
+  const insert = op.insert as Record<string, unknown> | undefined;
+  const payload = insert?.tag as Record<string, unknown> | undefined;
+  if (typeof payload?.id !== 'string' || typeof payload?.label !== 'string') {
+    return null;
+  }
+
+  return {
+    children: [{ text: '' }],
+    tagId: payload.id,
+    tagLabel: payload.label,
+    type: 'tagChip',
+  };
+};
+
+const mapHighlightAttr: ExternalMarkMapper = (mark) => {
+  if (mark.value !== true) return null;
+  return { highlight: true };
+};
+
+export function importCustomQuill(rawDelta: unknown) {
+  return importQuillDelta(rawDelta, {
+    customMarks: {
+      'custom-highlight': mapHighlightAttr,
+    },
+    customNodes: {
+      mention: mapMentionEmbed,
+      tag: mapTagEmbed,
+    },
+    lossPolicy: 'reject',
+  });
+}
+```
+
+## 批量数据库迁移与 `migrateDocument` [#batch-database-migration-and-migratedocument]
+
+在 `lossPolicy: 'reject'` 下转换存储的 Quill Delta，以便在整合进 `migrateDocument` 之前捕获非 insert 操作（`retain`/`delete`）、行中块拆分或未知的自定义 blot：
+
+```ts showLineNumbers title="src/migrations/quill-batch.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import {
+  defineDocumentMigrations,
+  importQuillDelta,
+  migrateDocument,
+  type ImportDiagnostic,
+} from 'platejs/migrations';
+
+interface StoredQuillRow {
+  readonly delta: unknown;
+  readonly id: string;
+}
+
+const quillMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  schema: { id: 'post-doc', version: 2 },
+  steps: {
+    2: ({ document }) => ({
+      document: {
+        ...document,
+        meta: { ...document.meta, migratedFrom: 'quill' },
+      },
+    }),
+  },
+});
+
+export function migrateQuillRows(rows: readonly StoredQuillRow[]) {
+  const migrated: Array<{ id: string; persisted: unknown }> = [];
+  const quarantined: Array<{
+    diagnostics: readonly ImportDiagnostic[];
+    id: string;
+  }> = [];
+
+  for (const row of rows) {
+    const imported = importQuillDelta(row.delta, { lossPolicy: 'reject' });
+    if (!imported.ok) {
+      quarantined.push({ diagnostics: imported.diagnostics, id: row.id });
+      continue;
+    }
+
+    const enveloped = migrateDocument(imported.document, {
+      migrations: quillMigrations,
+      source: 1,
+    });
+    migrated.push({ id: row.id, persisted: enveloped.output });
+  }
+
+  return { migrated, quarantined };
+}
+```

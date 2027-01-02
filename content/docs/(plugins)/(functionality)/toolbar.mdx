@@ -2,29 +2,27 @@
 title: Toolbar
 description: Fixed and floating toolbars for your editor.
 docs:
-  - route: https://pro.platejs.org/docs/examples/floating-toolbar
-    title: Plus
   - route: /docs/components/fixed-toolbar
     title: Fixed Toolbar
   - route: /docs/components/floating-toolbar
     title: Floating Toolbar
 ---
 
-<ComponentPreview name="basic-nodes-demo" />
+<ComponentPreview name="basic-nodes-demo" caption="Select text to open the floating toolbar or use the fixed toolbar to format blocks and inline marks." />
 
 <PackageInfo>
 
 ## Features
 
-- **Fixed Toolbar**: Persistent toolbar that sticks to the top of the editor
-- **Floating Toolbar**: Contextual toolbar that appears on text selection
-- **Customizable Buttons**: Easily add, remove, and reorder toolbar buttons
+- **Fixed Toolbar**: Persistent toolbar above the editor's scrollable content
+- **Floating Toolbar**: Contextual toolbar that appears on text selection, docked above the keyboard on touch screens
+- **Customizable Buttons**: Add, remove, and reorder toolbar buttons
 - **Responsive Design**: Adapts to different screen sizes and content
-- **Plugin Integration**: Seamless integration with Plate plugins and UI components
+- **Plugin Integration**: Uses Plate plugins and copied UI components
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
@@ -32,22 +30,22 @@ docs:
 
 The fastest way to add toolbar functionality is with the `FixedToolbarKit` and `FloatingToolbarKit`, which include pre-configured toolbar plugins along with their [Plate UI](/docs/installation/plate-ui) components.
 
-<ComponentSource name="fixed-toolbar-kit" />
-<ComponentSource name="floating-toolbar-kit" />
+<ComponentSource name="fixed-toolbar-buttons" />
+<ComponentSource name="floating-toolbar-buttons" />
 
 - [`FixedToolbar`](/docs/components/fixed-toolbar): Renders a persistent toolbar above the editor
-- [`FixedToolbarButtons`](/docs/components/fixed-toolbar-buttons): Pre-configured button set for the fixed toolbar
+- [`FixedToolbarButtons`](/docs/components/fixed-toolbar-buttons): Pre-configured button set and kit for the fixed toolbar
 - [`FloatingToolbar`](/docs/components/floating-toolbar): Renders a contextual toolbar on text selection
-- [`FloatingToolbarButtons`](/docs/components/floating-toolbar-buttons): Pre-configured button set for the floating toolbar
+- [`FloatingToolbarButtons`](/docs/components/floating-toolbar-buttons): Pre-configured button set and kit for the floating toolbar
 
-### Add Kit
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { FixedToolbarKit } from '@/components/editor/plugins/fixed-toolbar-kit';
-import { FloatingToolbarKit } from '@/components/editor/plugins/floating-toolbar-kit';
+import { createEditor } from 'platejs';
+import { FixedToolbarKit } from '@/components/editor/fixed-toolbar-buttons';
+import { FloatingToolbarKit } from '@/components/editor/floating-toolbar-buttons';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...FixedToolbarKit,
@@ -58,42 +56,24 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
 <Steps>
 
-### Create Plugins
+### Create plugins
 
 ```tsx
-import { createPlatePlugin } from 'platejs/react';
-import { FixedToolbar } from '@/components/ui/fixed-toolbar';
-import { FixedToolbarButtons } from '@/components/ui/fixed-toolbar-buttons';
-import { FloatingToolbar } from '@/components/ui/floating-toolbar';
-import { FloatingToolbarButtons } from '@/components/ui/floating-toolbar-buttons';
+import { definePlugin } from 'platejs';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
+import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const fixedToolbarPlugin = createPlatePlugin({
-  key: 'fixed-toolbar',
-  render: {
-    beforeEditable: () => (
-      <FixedToolbar>
-        <FixedToolbarButtons />
-      </FixedToolbar>
-    ),
-  },
-});
+const fixedToolbarPlugin = definePlugin({ key: 'fixedToolbar', build() { return []; } });
 
-const floatingToolbarPlugin = createPlatePlugin({
-  key: 'floating-toolbar',
-  render: {
-    afterEditable: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const floatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     fixedToolbarPlugin,
@@ -102,51 +82,142 @@ const editor = createPlateEditor({
 });
 ```
 
-- `render.beforeEditable`: Renders [`FixedToolbar`](/docs/components/fixed-toolbar) above the editor content
-- `render.afterEditable`: Renders [`FloatingToolbar`](/docs/components/floating-toolbar) as an overlay after the editor
+- `slots.beforeContainer`: Renders [`FixedToolbar`](/docs/components/fixed-toolbar) before the editor scroll container
+- `slots.caret`: Renders [`FloatingToolbar`](/docs/components/floating-toolbar) as an overlay after the editor, on the view that holds the caret
 
-### Customizing Fixed Toolbar Buttons
+Place the editor container in an `EditorFrame`. The fixed toolbar and scroll
+container then occupy separate rows inside the same bounded layout.
+
+```tsx
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/components/editor/editor';
+
+export function FramedEditor() {
+  return (
+    <EditorFrame className="h-[650px]">
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorFrame>
+  );
+}
+```
+
+The floating toolbar hides when its text scrolls out of the editor's visible
+part in the window or in a clipping scroll ancestor, and shows again when the
+text scrolls back. While an owned menu such as **Turn into** is open, the
+toolbar stays shown so the open menu stays anchored. A scroll area inside the
+document, such as a wide code block or table, does not hide it.
+
+Custom floating controls can use the copied `useFloatingRect` hook with
+`useSelectionGeometry({ editableRef })` to position a popup beside the selection
+and follow the same clipping rule (`hideWhenClipped` defaults to `true`):
+
+```tsx
+import { getEditableElement } from 'platejs/dom';
+import { useEditor, useSelectionGeometry } from 'platejs/react';
+
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+
+function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
+  const editor = useEditor();
+  const editableRef = React.useRef<HTMLElement | null>(null);
+  editableRef.current = getEditableElement(editor);
+  const geometry = useSelectionGeometry({ editableRef });
+  const floating = useFloatingRect(geometry, {
+    hideWhenClipped: !keepShown,
+    open: true,
+  });
+
+  return <div ref={floating.refs.setFloating} style={floating.style} />;
+}
+```
+
+On a touch screen, the floating toolbar docks as a bar along the bottom of the
+visible page, above the on-screen keyboard, and shows while the editor has
+focus. A phone opens its own Copy and Paste menu above the selection, and a page
+cannot move that menu, so a toolbar at the selection and that menu would cover
+each other. When the bar would cover the caret, it scrolls the caret above itself. A
+screen counts as touch when its primary pointer is coarse, as the
+`(pointer: coarse)` media query reports; a mouse or trackpad screen keeps the
+floating toolbar at any width.
+
+### Customizing fixed toolbar buttons
 
 The `FixedToolbarButtons` component contains the default set of buttons for the fixed toolbar.
 
 <ComponentSource name="fixed-toolbar-buttons" />
 
-To customize it, you can edit `components/ui/fixed-toolbar-buttons.tsx`.
+To customize it, you can edit `components/editor/fixed-toolbar-buttons.tsx`.
 
-### Customizing Floating Toolbar Buttons
+### Customizing floating toolbar buttons
 
-Similarly, you can customize the floating toolbar by editing `components/ui/floating-toolbar-buttons.tsx`.
+Similarly, you can customize the floating toolbar by editing `components/editor/floating-toolbar-buttons.tsx`.
 
 <ComponentSource name="floating-toolbar-buttons" />
 
+### Act where the caret is
 
-### Creating Custom Button
+A nested view, such as the text of a [board](/docs/board) note, is an Editable
+of its own inside the page's Editable. Where a toolbar renders decides the view
+it acts on:
+
+- Outside every editing area, such as in `beforeContainer` where the fixed
+  toolbar renders, `useEditor()` returns the editor of the root that holds the
+  caret. With the caret in a note, the copied fixed toolbar's mark buttons
+  change the note.
+- A plugin's `caret` slot renders after the Editable and follows the caret into
+  the views mounted inside its editing area. The copied floating toolbar, link
+  toolbar and AI menu render there, so they open beside selected note text.
+- Inside an editing area, every other slot, such as `afterEditable`, keeps that
+  area's view.
+
+```tsx
+import { definePlugin } from 'platejs';
+import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
+
+const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
+```
+
+In the `caret` slot, `useEditor()`, `getEditableElement()`, `useEditorFocused()`
+and `useEditorFocused()` answer for the view that holds the caret while that view
+is mounted inside the slot's editing area, and for the slot's own view
+otherwise. So a header `PlateView`'s floating toolbar stays on the header
+while the caret is in the body.
+
+### Creating custom button
 
 This example shows a button that inserts custom text into the editor.
 
 ```tsx
-import { useEditorRef } from 'platejs/react';
-import { CustomIcon } from 'lucide-react';
-import { ToolbarButton } from '@/components/ui/toolbar';
+import { useEditor } from 'platejs/react';
+import { SparklesIcon } from 'lucide-react';
+import { ToolbarButton } from '@/components/editor/toolbar';
+import { insertText } from 'platejs';
 
 export function CustomToolbarButton() {
-  const editor = useEditorRef();
+  const editor = useEditor();
 
   return (
     <ToolbarButton
       onClick={() => {
-        // Custom action
-        editor.tf.insertText('Custom text');
+        editor.update((tx) => {
+          insertText(tx, 'Custom text');
+        });
       }}
       tooltip="Custom Action"
     >
-      <CustomIcon />
+      <SparklesIcon />
     </ToolbarButton>
   );
 }
 ```
 
-### Creating Mark Button
+### Creating mark button
 
 For toggling marks like bold or italic, you can use the [`MarkToolbarButton`](/docs/components/mark-toolbar-button) component. It simplifies the process by handling the toggle state and action automatically.
 
@@ -154,97 +225,99 @@ This example creates a "Bold" button.
 
 ```tsx
 import { BoldIcon } from 'lucide-react';
+import { BoldPlugin } from 'platejs';
 
-import { MarkToolbarButton } from '@/components/ui/mark-toolbar-button';
+import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
 
 export function BoldToolbarButton() {
   return (
-    <MarkToolbarButton nodeType="bold" tooltip="Bold (⌘+B)">
+    <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
       <BoldIcon />
     </MarkToolbarButton>
   );
 }
 ```
 
-- `nodeType`: Specifies the mark to toggle (e.g., `bold`, `italic`).
+- `plugin`: Specifies the mark plugin to toggle (for example, `BoldPlugin`).
 - `tooltip`: Provides a helpful tooltip for the button.
-- The `MarkToolbarButton` uses `useMarkToolbarButtonState` to get the toggle state and `useMarkToolbarButton` to get the `onClick` handler and other props.
+- `MarkToolbarButton` adds the plugin's own shortcut to the tooltip, such as
+  `Bold (⌘B)` on a Mac and `Bold (Ctrl+B)` elsewhere, and sets
+  `aria-keyshortcuts` from it. A rebound shortcut shows its new keys.
+- `MarkToolbarButton` reads mark state and handles toggling directly in the component.
 
-### Turn Into Toolbar Button
+### Turn into toolbar button
 
-The [`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button) provides a dropdown menu to convert the current block into different types (headings, lists, quotes, etc.).
+The [`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button) provides a dropdown menu for leaf formats and structural block actions.
 
 <ComponentSource name="turn-into-toolbar-button" />
 
-To add a new block type to the turn-into options, edit the `turnIntoItems` array:
+Each item calls its feature directly. Keep mutually exclusive text, heading, and list formats in the radio group. Render wrappers and layouts as separate actions with their own selection checks.
 
 ```tsx
-const turnIntoItems = [
-  // ... existing items
-  {
-    icon: <CustomIcon />,
-    keywords: ['custom', 'special'],
-    label: 'Custom Block',
-    value: 'custom-block',
-  },
-];
+import { BlockquotePlugin, blockquoteToggle, hasPlugin } from 'platejs';
+
+if (hasPlugin(editor, BlockquotePlugin)) {
+  editor.update((tx) => {
+    blockquoteToggle(tx);
+  });
+}
 ```
 
-### Insert Toolbar Button
+### Insert toolbar button
 
 The [`InsertToolbarButton`](/docs/components/insert-toolbar-button) provides a dropdown menu to insert various elements (blocks, lists, media, inline elements).
 
 <ComponentSource name="insert-toolbar-button" />
 
-To add a new insertable item, add it to the appropriate group in the `groups` array:
+To add an insertable item, define its typed operation in `getGroups`. The local `value` identifies the menu item; it does not dispatch the edit.
 
 ```tsx
-{
-  group: 'Basic blocks',
-  items: [
-    // ... existing items
-    {
-      icon: <CustomIcon />,
-      label: 'Custom Block',
-      value: 'custom-block',
-    },
-  ].map((item) => ({
-    ...item,
-    onSelect: (editor, value) => {
-      insertBlock(editor, value);
-    },
-  })),
-}
+import { Heading2Icon } from 'lucide-react';
+import { type Transaction, headingInsert } from 'platejs';
+
+const heading2Item = {
+  icon: <Heading2Icon />,
+  label: 'Heading 2',
+  value: 'heading-2',
+  insert: (tx: Transaction) =>
+    headingInsert(tx, { level: 2 }, { select: true }),
+};
 ```
 
 </Steps>
-
-## Plate Plus
-
-<ComponentPreviewPro name="floating-toolbar-pro" />
 
 ## Plugins
 
 ### `FixedToolbarKit`
 
-Plugin that renders a fixed toolbar above the editor content.
+Plugin that renders a fixed toolbar before the editor scroll container.
 
-<API name="FixedToolbarKit">
-<APIOptions>
-  <APIItem name="render.beforeEditable" type="() => ReactNode">
-    Renders the fixed toolbar before the editor content. Contains FixedToolbarButtons by default.
-  </APIItem>
-</APIOptions>
-</API>
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `slots.beforeContainer` | `ContainerSiblingComponent` | Renders the fixed toolbar before the editor scroll container. Contains FixedToolbarButtons by default. |
 
 ### `FloatingToolbarKit`
 
-Plugin that renders a floating toolbar that appears on text selection.
+Plugin that renders a floating toolbar that appears on text selection, or a bar above the keyboard on touch screens.
 
-<API name="FloatingToolbarKit">
-<APIOptions>
-  <APIItem name="render.afterEditable" type="() => ReactNode">
-    Renders the floating toolbar as an overlay after the editor. Contains FloatingToolbarButtons by default.
-  </APIItem>
-</APIOptions>
-</API> 
+**Options**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `slots.caret` | `EditableSiblingComponent` | Renders the floating toolbar as an overlay after the editor, on the view that holds the caret. Contains FloatingToolbarButtons by default. |
+
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/toolbar
+```
+
+<ComponentProps name="toolbar" />
+## Pro and Business
+
+Plate Pro ships the `Plate Space`, `Paper`, and `Plate Agent` flagship templates with fixed and floating toolbars wired to AI menus, review controls, and export actions, plus `@plate-pro/playwright-suite` ([Playwright Suite](/docs/pro/slices/playwright-suite)) for browser toolbar verification. Plate Business adds `plate verify` ([Plate Verify](/docs/business/verify)) CI checks. See [Pricing](/pricing).

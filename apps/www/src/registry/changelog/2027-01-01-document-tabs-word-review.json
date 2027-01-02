@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-01-document-tabs-word-review",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-01-document-tabs-word-review.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-01",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep tracked changes and comments on their words when all document tabs export to Word",
+  "targets": [
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-shell.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-01-document-tabs-keep-tracked-changes-comments-a15e922a",
+      "kind": "fix",
+      "summary": "Keep tracked changes and comments on their words when all document tabs export to Word",
+      "details": [],
+      "migrationNotes": [
+        "Replace `remapExportRangesForAssembledTabs(comments, offsetsByRoot)` with `remapExportForAssembledTabs(editor, assembled, comments)`, and assemble the tabs from the document of `projectDocxDocument`."
+      ],
+      "targets": ["document-tabs"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-01",
+          "entry": "2027-01-01-document-tabs-word-review",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

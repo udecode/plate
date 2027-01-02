@@ -1,0 +1,47 @@
+{
+  "extends": "../tsconfig.type-tests.json",
+  "references": [
+    {
+      "path": "./authored.json"
+    },
+    {
+      "path": "./code-block-codemirror.json"
+    },
+    {
+      "path": "./docx.json"
+    },
+    {
+      "path": "./dom.json"
+    },
+    {
+      "path": "./field.json"
+    },
+    {
+      "path": "./field-react.json"
+    },
+    {
+      "path": "./html.json"
+    },
+    {
+      "path": "./ink-react.json"
+    },
+    {
+      "path": "./markdown.json"
+    },
+    {
+      "path": "./migrations.json"
+    },
+    {
+      "path": "./pagination-react.json"
+    },
+    {
+      "path": "./react.json"
+    },
+    {
+      "path": "./root.json"
+    },
+    {
+      "path": "./static.json"
+    }
+  ]
+}

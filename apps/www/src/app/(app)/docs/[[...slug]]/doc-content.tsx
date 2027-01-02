@@ -5,22 +5,28 @@ import React from 'react';
 import type { TocItem } from '@/lib/toc';
 import type { RegistryItem } from 'shadcn/schema';
 
-import { IconArrowLeft, IconArrowRight } from '@tabler/icons-react';
 import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DocsCopyPage } from '@/components/docs-copy-page';
-import { DocsTableOfContents } from '@/components/docs-toc';
+import { resolveSiteUrl } from '@/config/site';
+import { DocsScrollToTop, DocsTableOfContents } from '@/components/docs-toc';
+import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
 import { badgeVariants } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { useLocale } from '@/hooks/useLocale';
+import { setActiveDocMarkdown } from '@/lib/docs-active-markdown';
 import { getDocTitle, getRegistryTitle } from '@/lib/registry-utils';
 import { cn } from '@/lib/utils';
+import { toLinkHref } from '@/lib/withLocale';
+
+import { NeighbourButton, NeighbourLink } from './doc-neighbours';
 
 export type DocContentDoc = {
-  copyMarkdown?: string;
+  copyPage?: { markdown: string; product: string; url?: string };
   description?: string;
-  docs?: { route?: string; title?: string }[];
+  docs?: Array<{ route?: string; title?: string }>;
+  experimental?: true;
   links?: {
     api?: string;
     doc?: string;
@@ -31,269 +37,238 @@ export type DocContentDoc = {
   toc?: boolean;
 };
 
-// import { formatBytes, getPackageData } from '@/lib/bundlephobia';
+type DocLink = NonNullable<DocContentDoc['docs']>[number];
+type DocNeighbours = {
+  next: { href?: string; title?: string; titleCn?: string } | null;
+  previous: { href?: string; title?: string; titleCn?: string } | null;
+};
 
-const getItemVariant = (item: any) => {
-  const allowedHosts = ['pro.platejs.org'];
+const defaultDocNeighbours: DocNeighbours = { next: null, previous: null };
+const MAX_RELATED_DOCS = 6;
 
-  try {
-    const url = new URL(item.route);
-
-    if (allowedHosts.includes(url.hostname)) return 'plus';
-  } catch (_error) {
-    // console.error('Invalid URL:', item.route, error);
-  }
-
-  // if (item.route?.includes('components')) return 'default';
+const getItemVariant = (item: DocLink) => {
   if (item.route?.includes('components')) return 'secondary';
 
   return 'outline';
-};
-
-const _searchCategories = {
-  api: 'Search API',
-  component: 'Search components',
-  example: 'Search examples',
-  guide: 'Search guides',
-  plugin: 'Search plugins',
 };
 
 export function DocContent({
   category,
   children,
   doc,
-  neighbours = { next: null, previous: null },
+  neighbours = defaultDocNeighbours,
   toc,
   ...file
 }: {
   category: 'api' | 'component' | 'example' | 'guide' | 'plugin';
   children: React.ReactNode;
   doc: DocContentDoc;
-  neighbours?: {
-    next: { href?: string; title?: string; titleCn?: string } | null;
-    previous: { href?: string; title?: string; titleCn?: string } | null;
-  };
+  neighbours?: DocNeighbours;
   toc?: TocItem[];
 } & Partial<RegistryItem>) {
+  const locale = useLocale();
   const title = doc?.title ?? getRegistryTitle(file);
-  const hasToc = doc?.toc && toc;
+  const hasToc = doc?.toc !== false && Boolean(toc?.length);
+  const showRightRail = hasToc || Boolean(doc?.slug);
   const isWideContent = category === 'component' || category === 'example';
+  // Wide demos keep the full column until 1400px; the rail and the dropdown it
+  // replaces must switch at the same width.
+  const railClassName = isWideContent ? 'min-[1400px]:flex' : 'xl:flex';
+  const belowRailClassName = isWideContent
+    ? 'min-[1400px]:hidden'
+    : 'xl:hidden';
+  const relatedDocs = (doc?.docs ?? [])
+    .filter((item) => Boolean(item.route))
+    .slice(0, MAX_RELATED_DOCS);
+
+  React.useEffect(() => {
+    setActiveDocMarkdown(doc?.slug, doc?.copyPage?.markdown);
+
+    return () => {
+      setActiveDocMarkdown(undefined, undefined);
+    };
+  }, [doc?.copyPage?.markdown, doc?.slug]);
+
+  const { next, previous } = neighbours;
+  const previousTitle =
+    locale === 'cn' ? (previous?.titleCn ?? previous?.title) : previous?.title;
+  const nextTitle =
+    locale === 'cn' ? (next?.titleCn ?? next?.title) : next?.title;
+  const hasRelatedLinks = Boolean(doc?.links) || relatedDocs.length > 0;
+  const copyPage =
+    doc?.slug && doc?.copyPage ? (
+      <DocsCopyPage
+        page={doc.copyPage.markdown}
+        product={doc.copyPage.product}
+        sourcePath={doc.sourcePath}
+        url={doc.copyPage.url ?? `${resolveSiteUrl()}${doc.slug}`}
+      />
+    ) : null;
 
   return (
     <div
-      className="flex scroll-mt-24 items-stretch pb-8 text-[1.05rem] sm:text-[15px] xl:w-full"
+      className="flex scroll-mt-24 items-stretch text-[1.05rem] sm:text-[15px] xl:w-full"
       data-slot="docs"
     >
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="h-(--top-spacing) shrink-0" />
-        <div
+      <div className="flex min-w-0 flex-1 flex-col pb-8">
+        <article
           className={cn(
-            'mx-auto flex w-full min-w-0 flex-1 flex-col px-4 py-6 text-foreground lg:py-8 dark:text-foreground',
-            isWideContent
-              ? 'max-w-[64rem] gap-8 lg:px-0'
-              : 'max-w-[56rem] gap-6 md:px-0'
+            'mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
+            isWideContent ? 'gap-8' : 'gap-6'
           )}
         >
-          <div className="flex flex-col gap-2">
+          <header className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <div
-                className={cn(
-                  'flex justify-between',
-                  isWideContent ? 'items-start' : 'items-center md:items-start'
-                )}
-              >
-                <h1
-                  className={cn(
-                    'font-semibold tracking-tight sm:text-3xl',
-                    isWideContent
-                      ? 'scroll-m-20 text-4xl lg:text-4xl'
-                      : 'scroll-m-24 text-3xl'
-                  )}
-                >
-                  {title}
-                </h1>
-                <div
-                  className={cn(
-                    'docs-nav flex items-center gap-2',
-                    isWideContent && 'pt-1.5'
-                  )}
-                >
-                  {doc?.slug && doc?.copyMarkdown && (
-                    <div className="hidden sm:block">
-                      <DocsCopyPage
-                        page={doc.copyMarkdown}
-                        sourcePath={doc.sourcePath}
-                        url={`https://platejs.org${doc.slug}`}
-                      />
-                    </div>
-                  )}
-                  {neighbours.previous?.href && (
-                    <Button
-                      asChild
-                      size="icon"
-                      variant="secondary"
-                      className="extend-touch-target size-8 shadow-none md:size-7"
-                    >
-                      <Link href={neighbours.previous.href}>
-                        <IconArrowLeft />
-                        <span className="sr-only">Previous</span>
-                      </Link>
-                    </Button>
-                  )}
-                  {neighbours.next?.href && (
-                    <Button
-                      asChild
-                      size="icon"
-                      variant="secondary"
-                      className="extend-touch-target size-8 shadow-none md:size-7"
-                    >
-                      <Link href={neighbours.next.href}>
-                        <span className="sr-only">Next</span>
-                        <IconArrowRight />
-                      </Link>
-                    </Button>
-                  )}
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 className="min-w-0 scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance break-words sm:text-3xl">
+                    {title}
+                  </h1>
+                  {doc?.experimental && <ExperimentalBadge />}
+                </div>
+                <div className="docs-nav hidden shrink-0 items-center gap-1.5 pt-0.5 sm:flex md:pt-1">
+                  {copyPage}
+                  {previous?.href ? (
+                    <NeighbourButton
+                      direction="previous"
+                      href={previous.href}
+                      locale={locale}
+                      title={previousTitle}
+                    />
+                  ) : null}
+                  {next?.href ? (
+                    <NeighbourButton
+                      direction="next"
+                      href={next.href}
+                      locale={locale}
+                      title={nextTitle}
+                    />
+                  ) : null}
                 </div>
               </div>
               {doc.description && (
-                <p className="text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base md:max-w-[80%]">
+                <p className="max-w-[75ch] text-[1.05rem] text-pretty text-muted-foreground sm:text-base">
                   {doc.description}
                 </p>
               )}
             </div>
 
-            {/* {links ? (
-              <div className="flex items-center space-x-2 pt-4">
-                {links?.doc && (
-                  <Badge asChild variant="secondary">
-                    <Link href={links.doc} rel="noreferrer" target="_blank">
-                      Docs <IconArrowUpRight />
-                    </Link>
-                  </Badge>
+            {hasToc || hasRelatedLinks || copyPage ? (
+              <div
+                className={cn(
+                  'flex flex-wrap items-center gap-2',
+                  !hasRelatedLinks &&
+                    (hasToc ? belowRailClassName : 'sm:hidden')
                 )}
-                {links?.api && (
-                  <Badge asChild variant="secondary">
-                    <Link href={links.api} rel="noreferrer" target="_blank">
-                      API Reference <IconArrowUpRight />
-                    </Link>
-                  </Badge>
-                )}
-              </div>
-            ) : null} */}
-            {doc?.links || doc?.docs ? (
-              <div className="flex flex-wrap items-center gap-1">
-                {doc?.links?.doc && (
-                  <Link
+                data-slot="docs-utility-bar"
+              >
+                {hasToc ? (
+                  <DocsTableOfContents
                     className={cn(
-                      badgeVariants({ variant: 'secondary' }),
-                      'gap-1'
+                      'shrink-0 max-sm:order-1',
+                      belowRailClassName
                     )}
-                    href={doc?.links.doc}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    Docs
-                    <ExternalLinkIcon className="size-3" />
-                  </Link>
-                )}
-                {doc?.links?.api && (
-                  <Link
-                    className={cn(
-                      badgeVariants({ variant: 'secondary' }),
-                      'gap-1'
+                    toc={toc ?? []}
+                    variant="dropdown"
+                  />
+                ) : null}
+                {hasRelatedLinks ? (
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 max-sm:order-3 max-sm:basis-full">
+                    {doc?.links?.doc && (
+                      <Link
+                        className={cn(
+                          badgeVariants({ variant: 'secondary' }),
+                          'gap-1 font-normal'
+                        )}
+                        href={toLinkHref(doc.links.doc)}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        {locale === 'cn' ? '文档' : 'Docs'}
+                        <ExternalLinkIcon className="size-3" />
+                      </Link>
                     )}
-                    href={doc?.links.api}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    API Reference
-                    <ExternalLinkIcon className="size-3" />
-                  </Link>
-                )}
-                {doc?.docs?.map((item: any) => (
-                  <Link
-                    key={item.route}
-                    className={cn(
-                      badgeVariants({
-                        variant: getItemVariant(item),
-                      })
+                    {doc?.links?.api && (
+                      <Link
+                        className={cn(
+                          badgeVariants({ variant: 'secondary' }),
+                          'gap-1 font-normal'
+                        )}
+                        href={toLinkHref(doc.links.api)}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        {locale === 'cn' ? 'API 参考' : 'API Reference'}
+                        <ExternalLinkIcon className="size-3" />
+                      </Link>
                     )}
-                    href={item.route as any}
-                    // rel={item.route?.includes('https') ? 'noreferrer' : undefined}
-                    // target={item.route?.includes('https') ? '_blank' : undefined}
-                  >
-                    {getDocTitle(item)}
-                  </Link>
-                ))}
+                    {relatedDocs.map(
+                      (item) =>
+                        item.route && (
+                          <Link
+                            key={`${item.route}:${getDocTitle(item)}`}
+                            className={cn(
+                              badgeVariants({
+                                variant: getItemVariant(item),
+                              }),
+                              'font-normal'
+                            )}
+                            href={toLinkHref(item.route)}
+                          >
+                            {getDocTitle(item)}
+                          </Link>
+                        )
+                    )}
+                  </div>
+                ) : null}
+                {copyPage ? (
+                  <div className="ml-auto shrink-0 first:ml-0 max-sm:order-2 sm:hidden">
+                    {copyPage}
+                  </div>
+                ) : null}
               </div>
             ) : null}
-          </div>
-          <div className="w-full flex-1 pb-16 *:data-[slot=alert]:first:mt-0 sm:pb-0">
-            {/* <MDX components={mdxComponents} /> */}
+          </header>
+          <div className="w-full flex-1 *:data-[slot=alert]:first:mt-0">
             {children}
           </div>
-        </div>
-        <div
+
+          {previous?.href || next?.href ? (
+            <nav
+              aria-label={locale === 'cn' ? '页面导航' : 'Pages'}
+              className="mt-14 grid grid-cols-2 items-start gap-4 border-t border-border/70 pt-5 sm:gap-6"
+            >
+              {previous?.href ? (
+                <NeighbourLink
+                  direction="previous"
+                  href={previous.href}
+                  locale={locale}
+                  title={previousTitle}
+                />
+              ) : null}
+              {next?.href ? (
+                <NeighbourLink
+                  direction="next"
+                  href={next.href}
+                  locale={locale}
+                  title={nextTitle}
+                />
+              ) : null}
+            </nav>
+          ) : null}
+        </article>
+      </div>
+      {showRightRail && (
+        <aside
           className={cn(
-            'mx-auto hidden h-16 w-full items-center gap-2 px-4 sm:flex',
-            isWideContent ? 'max-w-[64rem] lg:px-0' : 'max-w-[56rem] sm:px-0',
-            // no footer
-            'mb-12'
+            'sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-10.5 pb-8 no-scrollbar',
+            railClassName
           )}
         >
-          {neighbours.previous?.href && (
-            <Button
-              asChild
-              size="sm"
-              variant="secondary"
-              className="shadow-none"
-            >
-              <Link href={neighbours.previous.href}>
-                <IconArrowLeft /> {neighbours.previous.title}
-              </Link>
-            </Button>
-          )}
-          {neighbours.next?.href && (
-            <Button
-              asChild
-              size="sm"
-              variant="secondary"
-              className="ml-auto shadow-none"
-            >
-              <Link href={neighbours.next.href}>
-                {neighbours.next.title} <IconArrowRight />
-              </Link>
-            </Button>
-          )}
-        </div>
-      </div>
-      {hasToc && (
-        <div className="sticky top-[calc(var(--header-height)+1px)] z-30 ml-auto hidden h-[90svh] w-(--sidebar-width) flex-col gap-4 overflow-hidden overscroll-none pb-8 xl:flex">
-          <div className="h-(--top-spacing) shrink-0" />
-          {toc?.length ? (
-            <div className="no-scrollbar flex flex-col gap-8 overflow-y-auto px-8">
-              <DocsTableOfContents toc={toc} />
-            </div>
-          ) : null}
-          <div className="hidden flex-1 flex-col gap-6 px-6 xl:flex">
-            <OpenInPlus />
-          </div>
-        </div>
-
-        // <div className="hidden text-sm lg:block">
-        //   <div className="sticky top-20 -mt-6 flex h-[calc(100vh-100px)] flex-col pt-4">
-        //     <ScrollArea className="grow pb-2">
-        //       <div className="sticky top-0 flex w-[230px] flex-col">
-        //         <DashboardTableOfContents toc={toc} />
-        //       </div>
-        //     </ScrollArea>
-        //     <div className="mt-2 shrink-0">
-        //       <Suspense fallback={null}>
-        //         <OpenInPlus />
-        //       </Suspense>
-        //     </div>
-        //   </div>
-        // </div>
+          <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
+          <OpenInPlus />
+          <DocsScrollToTop />
+        </aside>
       )}
     </div>
   );

@@ -1,145 +1,212 @@
 ---
 title: Emoji
+description: 行内 emoji 搜索与工具栏 emoji 选择器。
 docs:
   - route: /docs/combobox
-    title: 组合框
-  - route: /docs/components/emoji-node
-    title: Emoji输入元素
-  - route: /docs/components/emoji-dropdown-menu
-    title: Emoji工具栏按钮
+    title: Combobox
+  - route: /docs/components/emoji-toolbar-button
+    title: Emoji Toolbar Button
 ---
 
-<ComponentPreview name="emoji-demo" />
+Emoji 提供了两种插入方式。键入 `:` 会打开一个弹出菜单，搜索其后输入的 shortcode，并自动转换诸如 `:fire:` 闭合的 shortcode；工具栏选择器则可用于浏览和搜索所有 emoji。两者都是基于 [Emojibase](https://emojibase.dev) 数据的 registry 组件，选择器网格基于 [frimousse](https://frimousse.liveblocks.io) 构建。两者都将 emoji 作为纯文本插入。
+
+<ComponentPreview name="emoji-demo" caption="Type : followed by a keyword to filter and insert an emoji from the inline combobox." />
 
 <PackageInfo>
 
-## 功能特性
+## 特性 [#features]
 
-- 通过自动补全建议内联插入表情符号
-- 通过输入`:`字符后跟表情名称触发（例如`:apple:` 🍎）
-- 可自定义的表情数据源和渲染方式
+- 通过 [Combobox](/docs/combobox) 在输入 `:` 后的 shortcode 上方弹出提示，显示每个匹配项的 `:shortcode:`。
+- 对精确匹配的 shortcode（如 `:smile:`、`:fire:` 和 `:+1:`）进行即时闭合冒号转换，支持单步撤销。
+- 支持多词选择器搜索以及对分隔符容错的 shortcode 搜索（`thumbs_up`、`thumbs-up`），GitHub shortcode 排名优先于标签和 tag 匹配。
+- 代码块或行内代码内不会触发弹出层或 shortcode 转换。
+- 作为 Unicode 文本插入。
+- 工具栏选择器具备分类标签、搜索、持久化肤色选择、保持搜索焦点的键盘浏览以及共享的常用行。
+- Emojibase 数据在首次使用时加载并在浏览器中缓存，当前设备无法渲染的 emoji 会被过滤排除。
+- Markdown shortcode 反序列化为 Unicode 文本。
 
 </PackageInfo>
 
-## 套件使用方式
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 添加 Kit [#add-the-kit]
 
-最快捷的添加表情功能方式是使用`EmojiKit`，它包含预配置的`EmojiPlugin`和`EmojiInputPlugin`以及它们的[Plate UI](/docs/installation/plate-ui)组件。
+`EmojiKit` 会安装 `EmojiPlugin` 并挂载 emoji 弹出层。
 
-<ComponentSource name="emoji-kit" />
-
-- [`EmojiInputElement`](/docs/components/emoji-node): 渲染表情输入组合框
-
-### 添加套件
+<ComponentSource name="emoji" />
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { EmojiKit } from '@/components/editor/plugins/emoji-kit';
+import { createEditor } from 'platejs';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    ...EmojiKit,
-  ],
+import { EmojiKit } from '@/components/editor/emoji';
+
+export const editor = createEditor({
+  plugins: EmojiKit,
 });
 ```
 
+### 加载 emoji 数据 [#load-emoji-data]
+
+`emoji-data` 通过 frimousse 加载 Emojibase，关联 GitHub shortcode，对搜索结果进行排序，并在浏览器本地存储常用选项和肤色偏好。弹出层与所有选择器共享这单次加载。
+
+<ComponentSource name="emoji-data" />
+
+### 添加工具栏选择器 [#add-toolbar-picking]
+
+`emoji-picker` 负责管理选择器 popover、分类标签、搜索、肤色选择器和常用项。`emoji-toolbar-button` 在当前选区插入选中的 emoji。
+
+<ComponentSource name="emoji-picker" />
+<ComponentSource name="emoji-toolbar-button" />
+
 </Steps>
 
-## 手动配置方式
+## 归属与职责 [#ownership]
+
+| 层级 | 所有者 | 作用 |
+|------|-------|------|
+| `emoji` | Registry | 定义 `EmojiPlugin`（包含闭合冒号 `:shortcode:` 输入规则）和 `EmojiCombobox`（包含其 `:` 触发策略）。 |
+| `emoji-data` | Registry | 一次性加载 Emojibase，关联 GitHub shortcode，对搜索排序，并存储浏览器本地常用项和肤色。 |
+| `emoji-picker` | Registry UI | 拥有 popover、分类标签、搜索结果、frimousse 网格、肤色选择器和常用项。 |
+| `emoji-toolbar-button` | Registry UI | 从工具栏打开 `EmojiPicker` 并插入选中的内容。 |
+| `inline-combobox` | Registry UI | 在触发位置渲染 listbox 和 popover 原语。 |
+| `platejs/react` | Package | 导出 `useCombobox`，在键入 `:` 时打开弹出层。 |
+| `platejs/markdown` | Package | 将诸如 `:fire:` 等 emoji shortcode 反序列化为 Unicode 文本。 |
+
+`EmojiPlugin` 仅用于编辑态。弹出层补全和闭合冒号转换都可以在一步撤销操作中将键入的 `:` 和 shortcode 替换为 emoji。
+
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 安装
+### 安装依赖包 [#install-packages]
 
 ```bash
-npm install @platejs/emoji @emoji-mart/data
+npm install platejs frimousse@0.4.0
 ```
 
-### 添加插件
+### 添加 Registry 组件 [#add-the-registry-items]
+
+将弹出层、数据加载器和选择器复制到您的应用中。
+
+```bash
+npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-button
+```
+
+### 添加插件 [#add-plugins]
+
+在 `EmojiPlugin` 的 `afterEditable` 插槽中挂载 `EmojiCombobox`。`EmojiCombobox` 将 `:` 触发策略传递给 `InlineCombobox`，而 `EmojiPlugin` 注册闭合冒号 shortcode 输入规则。
 
 ```tsx
-import { EmojiPlugin, EmojiInputPlugin } from '@platejs/emoji/react';
-import { createPlateEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { slotView } from 'platejs/react';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    EmojiPlugin,
-    EmojiInputPlugin,
-  ],
+import { EmojiCombobox, EmojiPlugin } from '@/components/editor/emoji';
+
+export const editor = createEditor({
+  plugins: [EmojiPlugin, slotView('afterEditable', EmojiCombobox)],
 });
 ```
 
-### 配置插件
+### 添加工具栏按钮 [#add-a-toolbar-button]
+
+当用户需要无需键入 `:` 即可浏览 emoji 时，在工具栏中渲染 `EmojiToolbarButton`。
 
 ```tsx
-import { EmojiPlugin, EmojiInputPlugin } from '@platejs/emoji/react';
-import { createPlateEditor } from 'platejs/react';
-import { EmojiInputElement } from '@/components/ui/emoji-node';
-import emojiMartData from '@emoji-mart/data';
+import { EmojiToolbarButton } from '@/components/editor/emoji-toolbar-button';
 
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    EmojiPlugin.configure({
-      options: {
-        data: emojiMartData,
-        trigger: ':',
-        triggerPreviousCharPattern: /^\s?$/,
-        createEmojiNode: (emoji) => ({ text: emoji.skins[0].native }),
-      },
-    }),
-    EmojiInputPlugin.withComponent(EmojiInputElement),
-  ],
-});
+export function EditorToolbar() {
+  return <EmojiToolbarButton />;
+}
 ```
-
-- `options.data`: 来自@emoji-mart/data包的表情数据
-- `options.trigger`: 触发表情组合框的字符（默认：`:`）
-- `options.triggerPreviousCharPattern`: 匹配触发字符前一个字符的正则表达式
-- `options.createEmojiNode`: 选择表情时创建表情节点的函数。默认插入Unicode字符作为文本
-- `withComponent`: 为表情输入组合框分配UI组件
-
-### 添加工具栏按钮
-
-您可以在[工具栏](/docs/toolbar)中添加[`EmojiToolbarButton`](/docs/components/emoji-toolbar-button)来插入表情符号。
 
 </Steps>
 
-## 插件说明
+## 行内流程 [#inline-flow]
 
-### EmojiPlugin
+行内路径将 [combobox](/docs/combobox) 流程与闭合冒号输入规则结合。
 
-提供表情功能的核心插件。扩展自[TriggerComboboxPluginOptions](/docs/combobox#triggercomboboxpluginoptions)。
+| 步骤 | 来源 |
+|------|------|
+| 键入 `:` | `EmojiCombobox` 的 `trigger` 属性。 |
+| 前一个字符必须匹配 `/^\s?$/` | 默认为块开头或空白字符。 |
+| 不在代码内 | Plate 的 `inputRuleVeto` 会在代码块和行内代码内阻止 `:` 弹出层和闭合冒号转换。 |
+| 键入 shortcode | `queryPattern` 允许字母、数字、`_`、`+`、`-` 和 `:`；空格会关闭弹出层。 |
+| 以 `:` 闭合 | `EmojiPlugin` 的输入规则会立即替换已加载的精确 shortcode（如 `:smile:`），支持一步撤销。 |
+| 搜索 emoji 数据 | `:` 弹出层调用 `useEmojiSearch(query)`，应用持久化的肤色，并显示每个匹配项的 `:shortcode:`。 |
+| 选择结果 | `InlineComboboxItem` 通过 `tx.text.insert(emoji)` 替换 `:` 和 shortcode，并将该选择记录为常用项。 |
 
-<API name="EmojiPlugin">
-<APIOptions>
-  <APIItem name="data" type="EmojiMartData" optional>
-    来自@emoji-mart/data包的表情数据。
-    - **默认值:** 内置表情库
-  </APIItem>
-  <APIItem name="createEmojiNode" type="(emoji: Emoji) => Descendant" optional>
-    指定选择表情时插入节点的函数。
-    - **默认行为:** 插入包含表情Unicode字符的文本节点
-  </APIItem>
-  <APIItem name="trigger" type="string" optional>
-    触发表情组合框的字符。
-    - **默认值:** `':'`
-  </APIItem>
-  <APIItem name="triggerPreviousCharPattern" type="RegExp" optional>
-    匹配触发字符前一个字符的模式。
-    - **默认值:** `/^\s?$/`
-  </APIItem>
-  <APIItem name="createComboboxInput" type="() => TElement" optional>
-    创建触发激活时输入元素的函数。
-  </APIItem>
-</APIOptions>
-</API>
+搜索排序首先匹配完全相同的 shortcode，然后是以查询词开头的最短 shortcode，接着是标签词前缀，之后是连续子字符串，最后是跨标签、tag 和 shortcode 的多词或分隔符规范化匹配。最多返回 60 条结果。
 
-### EmojiInputPlugin
+`EmojiCombobox` 设置了 `hideWhenNoValue`，因此在用户于 `:` 后键入内容之前弹出层保持关闭。数据加载期间，弹出层显示加载行并拦截 Enter 键，这样按下 Enter 时保留键入的 shortcode。当数据加载失败时，弹出层会给出提示，并在下一次击键时重试。
 
-处理表情插入的输入行为。
+## 工具栏选择器 [#toolbar-picker]
+
+`EmojiPicker` 将触发器作为子元素，并将选取的 emoji 传递给 `onEmojiSelect`。它既可以在编辑器内部使用（选择后将焦点返回到编辑器选区），也可以在编辑器外部使用。`EmojiToolbarButton` 负责插入选取的 emoji；其他组件（如 callout）可以按任意方式使用该 emoji。
+
+```tsx
+import * as React from 'react';
+import { Button } from '@/components/ui/button';
+import { EmojiPicker } from '@/components/editor/emoji-picker';
+
+export function IconPicker() {
+  const [icon, setIcon] = React.useState('🔥');
+
+  return (
+    <EmojiPicker onEmojiSelect={setIcon}>
+      <Button>{icon} Choose icon</Button>
+    </EmojiPicker>
+  );
+}
+```
+
+当搜索框为空时，选择器会显示分类跳转栏、“常用”行以及 frimousse 分类网格。方向键可在网格中浏览，同时将焦点保持在搜索输入框中，以便键入时立即进行过滤。键入搜索内容会显示与弹出层相同的排序结果，并支持使用方向键和 Enter。确认输入法（IME）合成的 Enter 不会选取 emoji。
+
+页脚会预览当前高亮 emoji 的标签和 `:shortcode:`，并附带肤色选择器。常用选项（`emoji-frequent:v1`，同时从选择器和 `:` 弹出层记录）与选定的肤色（`emoji-skin-tone:v1`）按浏览器持久化保存在 `window.localStorage` 中。
+
+## Emoji 数据 [#emoji-data]
+
+当弹出层或选择器首次需要数据时，`emoji-data` 会从 jsDelivr CDN 获取 `emojibase-data@17.0.0`。frimousse 会将 emoji 缓存到 `localStorage` 中并剔除设备无法渲染的 emoji，GitHub shortcode 也会与其并存，因此后续页面加载同样支持离线工作。
+
+要自行托管数据，请从 `emojibase-data` 17.0.0 包中托管 `en/data.json`、`en/messages.json` 和 `en/shortcodes/github.json`，并将 `emoji-data` 中的 `EMOJIBASE_URL` 指向该位置。
+
+## Markdown
+
+`platejs/markdown` 将 emoji shortcode 解析为 Unicode 文本。
+
+```md
+Launch :fire: soon
+```
+
+序列化生成的 value 会输出 Unicode emoji：
+
+```md
+Launch 🔥 soon
+```
+
+## API 参考 [#api-reference]
+
+| API | 来源 | 用途 |
+|-----|------|------|
+| `EmojiPlugin` | `emoji` registry | 用于 `EmojiCombobox` 和闭合冒号 `:shortcode:` 输入规则的纯编辑态插槽宿主插件。 |
+| `EmojiKit` | `emoji` registry | 在其 `afterEditable` 插槽中包含 `EmojiCombobox` 的 `EmojiPlugin`。 |
+| `useEmojiSearch(query)` | `emoji-data` registry | 为非空查询启动共享加载，并返回应用了持久化肤色的 `{ results, status }`。 |
+| `searchEmojis(entries, query)` | `emoji-data` registry | 对单词和多词查询的条目进行排序，最多返回 60 条结果。 |
+| `findExactShortcodeEmoji(code)` | `emoji-data` registry | 从已加载的目录中同步解析出精确匹配的 GitHub shortcode，并应用持久化的肤色。 |
+| `useEmojiSkinTone()` | `emoji-data` registry | 读取并持久化浏览器本地肤色（`emoji-skin-tone:v1`）。 |
+| `useFrequentEmojis(limit?)` | `emoji-data` registry | 读取浏览器本地常用 emoji 列表（`emoji-frequent:v1`）。 |
+| `recordFrequentEmoji(pick)` | `emoji-data` registry | 增加所选 emoji 的浏览器本地使用频次计数。 |
+| `resolveEmojiData` | `emoji-data` registry | 用于选择器的 frimousse 数据源，与弹出层共享。 |
+| `EmojiPicker` | `emoji-picker` registry UI | Popover 选择器；props 为触发器子元素和 `onEmojiSelect(emoji)`。 |
+| `EmojiToolbarButton` | `emoji-toolbar-button` registry UI | 工具栏触发按钮，在选区处插入选取的 emoji。 |
+
+## 组件 [#components]
+
+安装此插件所需的已复制代码 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/emoji
+```
+
+<ComponentProps name="emoji" />

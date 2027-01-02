@@ -1,0 +1,13 @@
+---
+id: 2026-12-31-fix-table-section-nesting
+date: 2026-12-31
+status: draft
+kind: fix
+summary: 'Move ledger totals into a table footer and accept footer rows in TableElement'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+- **`table`**: Add a `footer` prop to `TableElement` for rows below the document rows.
+- **`records`**: Render ledger totals in `<tfoot>`, below the document rows.

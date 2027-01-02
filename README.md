@@ -2,51 +2,152 @@
 Plate
 </h1>
 
-<p>
+<p align="center">
+  The document editor SDK with collaboration, AI, and shadcn/ui.
+</p>
+
 <div align="center">
-  <a href="https://www.npmjs.com/package/@platejs/core"><img src="https://img.shields.io/npm/dm/@platejs/core.svg" alt="Total Downloads"></a>
-  <a target="_blank" href="https://github.com/udecode/plate/releases/latest"><img src="https://img.shields.io/github/v/release/udecode/plate" /></a>
-  <a target="_blank" href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
-  <a target="_blank" href="https://discord.gg/mAZRuBzGM3"><img src="https://img.shields.io/badge/chat-on%20discord-7289da.svg?sanitize=true" /></a>
-  <a target="_blank" href="https://github.com/udecode/plate/blob/main/LICENSE"><img src="https://badgen.now.sh/badge/license/MIT" /></a>
+  <a href="https://www.npmjs.com/package/platejs"><img src="https://img.shields.io/npm/dm/platejs.svg" alt="Total Downloads" /></a>
+  <a target="_blank" href="https://github.com/udecode/plate/releases/latest"><img src="https://img.shields.io/github/v/release/udecode/plate" alt="Latest Release" /></a>
+  <a target="_blank" href="https://discord.gg/mAZRuBzGM3"><img src="https://img.shields.io/badge/chat-on%20discord-7289da.svg?sanitize=true" alt="Discord" /></a>
+  <a target="_blank" href="https://github.com/udecode/plate/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </div>
 
-[//]: # '  <a target="_blank" href="https://platejs.org/docs/playground" alt="Live Demo"><img src="https://img.shields.io/badge/Live%20Demo-blue" /></a>'
-[//]: # 'Welcome to Plate, a rich-text editor framework designed for simplicity and efficiency. Plate consists of four main parts:'
-[//]: #
-[//]: # "1. **Core**: This is the heart of Plate. It's a special plugin system just for `slate-react`. We've made sure everything is neat and tidy, so it's easier for you to develop your project."
-[//]: # '2. **Plugins**: We give you a big selection of plugin packages. They help make editor behaviors, hooks, serialization, and normalization better, among other things.'
-[//]: # '3. **Primitives**: Besides the headless plugins, we also provide primitive hooks and components built on top of [Radix UI](https://www.radix-ui.com/). These are **unstyled** and accessible parts for making great design systems.'
-[//]: # '4. **Components**: We know a good-looking start is important. So, we give you components created with Plate CLI and [shadcn/ui](https://ui.shadcn.com/). Use these as a starting point to create your own component library.'
+<p align="center">
+  <a href="https://platejs.org/docs">Docs</a> ·
+  <a href="https://platejs.org/bench">Benchmarks</a> ·
+  <a href="https://platejs.org/create">Starters</a> ·
+  <a href="https://platejs.org/pricing">Pro &amp; Business</a>
+</p>
 
-## Templates
+## Why Plate
 
-You can choose one of the following templates to get started:
+Plate ships as one zero-dependency TypeScript package (`platejs`) with explicit subpaths for browser, React, server, and edge runtimes.
 
-| Option                                                                            | Plate | Plugins | AI  | Backend |
-| --------------------------------------------------------------------------------- | ----- | ------- | --- | ------- |
-| [Notion-like template](https://pro.platejs.org/docs/templates/potion)             | ✅    | ✅      | ✅  | ✅      |
-| [Plate playground template](https://github.com/udecode/plate-playground-template) | ✅    | ✅      | ✅  |         |
-| [Plate minimal template](https://github.com/udecode/plate-template)               | ✅    |         |     |         |
+- **Headless core:** Typed plugins, declarative schemas, and direct commands in `platejs` with zero root runtime dependencies.
+- **Vanilla DOM and React:** Mount directly to the DOM with `platejs/dom` or render custom blocks in React 19 with `platejs/react`.
+- **Real pagination:** Multi-page flow layout, headers, footers, footnotes, and print geometry in `platejs/pagination`.
+- **Tracked authored changes:** Suggestion proposals, review decisions, and comments in `platejs/authored` and `platejs/comments`.
+- **Local-first offline sync:** IndexedDB, OPFS, and SQLite oplog sync with real-time multiplayer servers in `platejs/sync`.
+- **AI workflows:** Selection context, draft proposals, streaming edits, and editor agent tools in `platejs/ai`.
+- **Document codecs:** Round-trip Markdown, browser and server HTML, and Word DOCX import and export in `platejs/markdown`, `platejs/html`, and `platejs/docx`.
+- **Copy-owned shadcn/ui:** Add editable toolbars, menus, and kits directly into your app with the shadcn CLI.
+
+See live mount, typing, memory, and bundle measurements on the [benchmarks page](https://platejs.org/bench).
+
+## Quick start
+
+Install `platejs`:
+
+```bash
+npm install platejs
+```
+
+### React
+
+```tsx
+import type { NodeJSON } from 'platejs';
+import {
+  BoldPlugin,
+  ItalicPlugin,
+  ParagraphPlugin,
+  Plate,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+const initialValue: NodeJSON[] = [
+  {
+    type: 'paragraph',
+    children: [
+      { text: 'Hello ' },
+      { text: 'Plate', bold: true },
+      { text: '.' },
+    ],
+  },
+];
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [ParagraphPlugin, BoldPlugin, ItalicPlugin],
+  });
+
+  return (
+    <Plate editor={editor}>
+      <PlateView placeholder="Start typing..." />
+    </Plate>
+  );
+}
+```
+
+### Vanilla DOM
+
+```ts
+import { BoldPlugin, createEditor, ParagraphPlugin } from 'platejs';
+import { mountEditor } from 'platejs/dom';
+
+const editor = createEditor({
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello Plate.' }] }],
+  plugins: [ParagraphPlugin, BoldPlugin],
+});
+
+const mounted = mountEditor(document.getElementById('editor')!, editor);
+// Call mounted.destroy() when unmounting.
+```
+
+## Starters and templates
+
+Start a new project with the shadcn CLI or customize one at [platejs.org/create](https://platejs.org/create):
+
+```bash
+npx shadcn@latest create @plate/editor-markdown --preset b0 --base ui-sdk
+```
+
+| Option | Plate | Plugins | AI | Backend |
+| --- | --- | --- | --- | --- |
+| [Plate Space, Paper & Agent (Pro)](https://platejs.org/pricing) | ✅ | ✅ | ✅ | ✅ |
+| [AI editor starter (`@plate/editor-ai`)](https://platejs.org/create?editor=editor-ai) | ✅ | ✅ | ✅ |  |
+| [MIT editor starters (`/create`)](https://platejs.org/create) | ✅ | ✅ |  |  |
 
 ## Documentation
 
-You can learn more about Plate by checking out our [documentation](https://platejs.org/docs).
+Read the guides, API references, and migration docs at [platejs.org/docs](https://platejs.org/docs).
+
+## Versions
+
+Plate v54 ships as `platejs@latest` from the `main` branch, documented at [platejs.org/docs](https://platejs.org/docs).
 
 ## Contributing
 
-To get started, check out our [contributing guide](CONTRIBUTING.md).
+Found a bug or want a feature? File an issue with a reproduction, or open a **Draft PR into `next`** as intake for the team's test harness, as the [contributing guide](CONTRIBUTING.md) explains.
+
+Using a coding agent? Install our public skills (`npx skills add https://platejs.org`) or read [skills/plate/SKILL.md](skills/plate/SKILL.md) and [skills/plate-contribute/SKILL.md](skills/plate-contribute/SKILL.md).
 
 ### Contributors
 
-We'd love for you to join us! Whether it's through giving us a 🌟 star, making a 📥 pull request, or **sharing your plugins**, your help is always appreciated.
+We welcome stars, issue reproductions, and plugin contributions.
 
-[![Star History Chart](https://star-history.dera.page/svg?repos=udecode/plate&type=Date)](https://star-history.dera.page/#udecode/plate&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=udecode/plate&type=Date)](https://star-history.com/#udecode/plate&Date)
 
-Need more help? Join us on [Discord](https://discord.gg/mAZRuBzGM3). We're always here to guide you.
+Need help? Join us on [Discord](https://discord.gg/mAZRuBzGM3).
 
 ## 中文文档
 
 您可以通过查看我们的[中文文档](tooling/cn/README.md)了解更多关于Plate的信息。如果您需要中文支持，欢迎加入我们的[Discord](https://discord.gg/mAZRuBzGM3)中文频道，我们的社区成员将很乐意用中文为您解答问题。
 
 对于贡献者，我们也提供了[中文贡献指南](tooling/cn/CONTRIBUTING.md)，帮助您参与到Plate的开发中。
+
+## Credits
+
+- **Marijn Haverbeke:** [ProseMirror](https://prosemirror.net/), [CodeMirror](https://codemirror.net/), and [Wordgard](https://github.com/marijnh/wordgard).
+- **Ian Storm Taylor:** [Slate](https://github.com/ianstormtaylor/slate).
+- **Meta:** [Lexical](https://lexical.dev/).
+- **[shadcn/ui](https://ui.shadcn.com/):** Open-code component model and CLI.
+- **Third-party notices:** [KaTeX](https://katex.org/), [Excalidraw](https://excalidraw.com/), [perfect-freehand](https://github.com/steveruizok/perfect-freehand), and [Highlight.js](https://highlightjs.org/). See [THIRD_PARTY_NOTICES.md](packages/platejs/THIRD_PARTY_NOTICES.md).
+
+## License
+
+Open-source Plate packages, copied UI kits, and public skills in this repository are licensed under the [MIT License](LICENSE).
+
+Commercial templates, `@plate-pro/*` modules, `@plate-business/*` security modules, and `plate verify` CI are licensed by **UDECODE SRL** under the [Commercial License](https://platejs.org/docs/license) and [Terms of Service](https://platejs.org/terms). See our [Privacy Policy](https://platejs.org/privacy) and [Security](https://platejs.org/security) pages.

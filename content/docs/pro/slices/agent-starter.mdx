@@ -1,0 +1,70 @@
+---
+title: Plate Agent Starter
+description: Ship a complete, self-hosted Next.js 16, AI SDK v7, and @shadcn/react Agent Workspace with rich PromptEditor, live Docs, Board, Ink, and Table artifacts, persistence, auth, and deploy skills.
+---
+
+<ComponentPreview
+  name="agent-starter-demo"
+  height="720px"
+  caption="Try the two-pane Agent Workspace with PromptEditor, ask_user approvals, live Docs, Board, Ink, and Table artifacts, and per-turn checkpoints."
+/>
+
+<ProSliceInfo name="agent-starter" />
+
+## What it solves
+
+- Upgrades plain `<textarea>` and static Markdown chatbot templates (`shadcn-ui/chatbot-template`) to a two-pane agent workspace built on `@plate/agent-starter`.
+- Persists multi-tenant, owner-scoped threads, server-owned transcripts, single-owner Docs, Board, Ink, and Table artifacts with monotonic revision checkpoints, and multi-question `ask_user` HITL decisions in D1 or Postgres.
+- Runs one fail-closed authenticated and rate-limited Web-Standard API handler across both Next.js 16 App Router (`/api/agent/[...route]`) and Cloudflare Workers, with `@plate-pro/collab-do`-compatible tenant-scoped room tokens.
+- Generates deterministic Next.js 16 starter and guarded in-place upgrade files that replace unauthenticated `/api/chat` routes, paired with deploy and upgrade scripts in `plate-deploy-cloudflare`, `plate-deploy-vercel`, and `plate-upgrade`.
+
+## Quickstart
+
+```ts
+import {
+  type AgentStarterHandlerOptions,
+  createAgentStarterHandler,
+} from '@/lib/agent-starter/starter-api';
+import {
+  MemoryAgentStarterStore,
+  MemoryRateLimiter,
+} from '@/lib/agent-starter/starter-store';
+
+export function buildAgentStarterHandler(deps: {
+  readonly authenticate: AgentStarterHandlerOptions['authenticate'];
+  readonly runChatTurn: AgentStarterHandlerOptions['runChatTurn'];
+}) {
+  return createAgentStarterHandler({
+    allowedModels: [
+      {
+        id: 'anthropic/claude-sonnet-5',
+        label: 'Claude Sonnet 5',
+        maxOutputTokens: 8192,
+        provider: 'anthropic',
+      },
+    ],
+    authenticate: deps.authenticate,
+    basePath: '/api/agent',
+    rateLimiter: new MemoryRateLimiter(),
+    roomSigningSecret: process.env.ROOM_SIGNING_SECRET,
+    runChatTurn: deps.runChatTurn,
+    store: new MemoryAgentStarterStore(),
+  });
+}
+```
+
+## Private reference included
+
+Installing with `npx shadcn@latest add @plate-pro/agent-starter` or updating with `npx @platejs/cli sync @plate-pro/agent-starter` also copies `@lib/agent-starter/README.md` into your repository. That private reference lists the installed files and `plate-deploy-cloudflare`, `plate-deploy-vercel`, and `plate-upgrade` check commands.
+
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers with `deploy-agent-starter-worker.mjs` from `plate-deploy-cloudflare` (or pair with `plate-deploy-vercel`). For server trust boundaries, compose [`@plate-business/agent-security`](/docs/business/agent-security) onto [`@plate-business/security-kernel`](/docs/business/security-kernel).
+
+## Related
+
+- [Pro Templates](/docs/pro/templates)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

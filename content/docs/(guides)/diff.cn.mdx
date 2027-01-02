@@ -1,0 +1,156 @@
+---
+title: 差异与合并
+description: 比较不可变 Plate 文档、解决三方合并冲突，并在一次可撤销的操作中应用校验过的差异。
+docs:
+  - route: /pricing
+    title: Plate Pro
+---
+
+`platejs/diff` 可以在不修改编辑器状态的情况下比较符合 schema 规范的不可变 Plate 文档，并将校验后的差异直接应用到本地单人或协同同步的编辑器中。当用户需要审查修订版本或合并分叉草稿时，可搭配 Plate UI 注册表中的 `<DocumentDiff>` 和 `<MergeView>` 使用。
+
+<ComponentPreview name="version-history-demo" height="680px" caption="Edit the document, compare revisions in Unified or Split view, and restore all or selected changes." />
+
+## 安装 [#install]
+
+`platejs/diff` 没有必需或可选的 peer dependencies。
+
+```bash
+npm install platejs
+```
+
+如需复制差异与合并 UI 组件到项目中：
+
+```bash
+npx shadcn@latest add @plate/diff @plate/merge-view
+```
+
+## 比较两个修订版本 [#compare-two-revisions]
+
+将 `before`、`after` 以及编辑器编译后的 `schema` 传给 `compare`：
+
+```ts
+import { type DocumentJSON, type Editor, facet, schemaFacet } from 'platejs';
+import { compare } from 'platejs/diff';
+
+export async function compareRevisions(
+  editor: Editor,
+  previousDocument: DocumentJSON,
+  nextDocument: DocumentJSON
+) {
+  return compare({
+    before: previousDocument,
+    after: nextDocument,
+    identity: 'authoritative',
+    schema: facet(editor.state, schemaFacet),
+  });
+}
+```
+
+返回的每个 `Comparison` 包含：
+
+- `change`：从 `before` 到 `after` 的规范 `Change`。
+- `changes`：分组的 `ComparedChange` 条目，包含跨度（spans）、对应关系（correspondence）、副作用（effects，包括针对 `unit: "block" | "inline" | "row"`、`unit: "column"` 以及明确 1:1 `unit: "text"` 的可辨识 `kind: "move"` 移动效果）和 `requiredChangeIds`。
+- `diagnostics`：诊断通知，例如 `ambiguous`、`coarse-replacement`、`unsupported-structure` 或 `work-limit`。
+- `before` 和 `after`：`ComparisonSnapshot` 快照，包含经过验证的文档、schema 标识以及非内容信封指纹（envelope fingerprint）。
+
+当两个快照来自同一文档且携带元素 ID 时，传入 `identity: "authoritative"`，这样匹配过程会保留每个元素的所有者 ID，而不是仅仅通过纯文本进行对齐。传入 `signal` 可通过 `AbortSignal` 取消耗时较长的比较操作。若要比较带有待审阅标记的文档，请先使用来自 [Authored Changes](/docs/authored-changes) 的 `projectAuthoredDocument` 对两侧进行投影。
+
+## 直接应用全部或选中的更改 [#apply-all-or-selected-changes-directly]
+
+使用 `prepareDiff` 编译出不透明的 `PreparedDiff`，并通过 `applyDiff` 在一次可撤销的更新中提交它，无需安装 `AuthoredPlugin`：
+
+```ts
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
+import { applyDiff, compare, prepareDiff } from 'platejs/diff';
+
+export async function restoreRevision(
+  editor: Editor,
+  savedRevision: DocumentJSON,
+  selectedGroupIds?: readonly string[]
+) {
+  const schema = facet(editor.state, schemaFacet);
+  const comparison = await compare({
+    before: valueOf(editor),
+    after: savedRevision,
+    identity: 'authoritative',
+    schema,
+  });
+
+  const prepared = prepareDiff({
+    comparison,
+    groupIds: selectedGroupIds,
+    schema,
+  });
+
+  if (prepared.kind === 'ready') {
+    return applyDiff({
+      editor,
+      diff: prepared.diff,
+    });
+  }
+}
+```
+
+- `prepareDiff` 校验比较完整性、schema 标识、元素 ID 以及 `requiredChangeIds` 闭包（当 `editor` 关联到同步房间时，会捕获 `{ epoch, version }`），返回 `{ kind: "ready", diff }` 或 `{ kind: "blocked", reason }`。
+- `applyDiff` 会检查房间可用性、写入策略和基线完全一致性（`schema`、`document`、`envelope`），通过活动编辑器为新引入的元素重新生成 ID，保留实时文档的 `meta` 和 `records`，并在一次可撤销的步骤中完成提交。当关联到无未发送编辑且已连接的同步房间时，`applyDiff` 会通过条件 head 提交（conditional-head commit）原子化结算；如果房间发生了并发变更或本地编辑尚未发送，则返回 `{ kind: "stale", reason: "room-head" }`。当同步房间断开、停止或尚未同步完成时，返回 `{ kind: "blocked", reason: "room-unavailable" }`；在只读或提议视图中则返回 `{ kind: "blocked", reason: "write-policy" }`。
+
+打开独立的[版本历史演示](/blocks/version-history-demo)，体验 Unified（统一样式）和 Split（分屏样式）的 `<DocumentDiff>` 检查、未更改区域折叠、键盘块步进（`F7` / `Shift+F7` 与 `Mod+Alt+[` / `Mod+Alt+]`）以及选择性分组恢复。
+
+## 三方合并 [#three-way-merge]
+
+使用 `merge` 将公共 `base` 快照、活动的 `current` 快照以及 `incoming` 草稿（包括无 ID 的 AI 或 Markdown 输出）进行合并：
+
+```ts
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
+import { applyDiff, merge, type MergeResolution } from 'platejs/diff';
+
+export async function mergeIncomingDraft(
+  editor: Editor,
+  base: DocumentJSON,
+  aiDraft: DocumentJSON,
+  selectedResolutions: readonly MergeResolution[]
+) {
+  const result = await merge({
+    base,
+    current: valueOf(editor),
+    incoming: aiDraft,
+    resolutions: selectedResolutions,
+    schema: facet(editor.state, schemaFacet),
+  });
+
+  if (result.kind === 'ready') {
+    return applyDiff({ diff: result.diff, editor });
+  }
+}
+```
+
+互不重叠的编辑会自动合并（在并发插入和格式更改时遵循 schema 声明的文本标记 `expand` 边界策略和互斥标记组）；重叠的编辑则会返回带有确定性 ID 的结构化冲突，以便不相关的实时编辑不会影响已做出的冲突选择。不断传入 resolutions 直到 `result.kind === "ready"`，然后应用 `result.diff`。
+
+<ComponentPreview name="merge-demo" height="900px" caption="Resolve three-way merge conflicts between the live document and an incoming draft, then apply in one undoable step." />
+
+打开独立的[合并演示](/blocks/merge-demo)，体验 `<MergeView>` 实时预览冲突高亮、行内词级冲突差异、批量解决、键盘步进（`F7` / `Shift+F7`）、冲突卡片（**保留当前**、**采用传入**、**两者保留**、**自定义**）以及流式草稿合并。
+
+## 验证行为 [#verified-behavior]
+
+<SpecList spec="diff" />
+
+## 直接 Diff 与建议模式的选择 [#choose-between-direct-diff-and-suggestions]
+
+- 当用户比较已保存的快照或合并分叉的草稿，并希望在一次可撤销的操作中直接应用选定结果时，请使用 `platejs/diff`。
+- 当编辑内容必须作为带归属信息的审阅标记保留在文档内部以供协作接受/拒绝工作流使用时，请使用 [Authored Changes](/docs/authored-changes)（`authoredPropose(editor, ...)`）和 [Suggestions](/docs/suggestion)。
+
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供用于 Word `.docx` 跟踪修订引入的 [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines)（支持基于当前的提议和直接红线标出模式，并带有 `lossy-content` 诊断信息），以及基于 `platejs/diff` 和 `AuthoredPlugin` 构建的无头多作者变更请求审阅助手。Plate Business 增加了 [`@plate-business/security-kernel`](/docs/business/security-kernel)（`pcr1.` 签名比较收据、版本锁定的审批门禁和 WORM 审计日志）以及 `plate verify` CI 探针（`CHANGE-REQUEST-STALE-COMPARISON`、`CHANGE-REQUEST-RECEIPT-TAMPER`、`CHANGE-REQUEST-WORD-REDLINE-FIDELITY`）。详见[价格方案](/pricing)。

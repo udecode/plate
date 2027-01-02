@@ -1,0 +1,356 @@
+---
+title: 编辑行为
+description: 处理 Plate 插件中的 Enter、Backspace、合并、规范化和选区行为。
+---
+
+编辑行为是指从按键或事务命令到最终文档结构的执行路径。使用 [Plugin Rules](/docs/plugin-rules) 声明节点策略，并在需要显式 `editor.update(...)` 时使用 [Editor Methods](/docs/editor-methods)。本指南展示换行、删除、合并、规范化以及选区行为如何协同工作。
+
+## 本页导览 [#on-this-page]
+
+- [选择合适的实现层面](#choose-the-right-surface)
+- [运行时流水线](#runtime-pipeline)
+- [换行行为](#break-behavior)
+- [删除行为](#delete-behavior)
+- [合并行为](#merge-behavior)
+- [规范化行为](#normalize-behavior)
+- [选区行为](#selection-behavior)
+- [方案配方](#recipes)
+- [API 参考](#api-reference)
+
+## 选择合适的实现层面 [#choose-the-right-surface]
+
+大多数编辑行为都应归于 `plugin.rules`。仅在规则表无法表达所需行为时，才使用显式事务命令或 Plate 插件。
+
+| 需求 | 使用方式 |
+| --- | --- |
+| 更改节点中 `Enter` 的工作方式。 | `rules.break` |
+| 更改块起始处 `Backspace` 的工作方式。 | `rules.delete` |
+| 决定合并期间空同级节点是否消失。 | `rules.merge` |
+| 在规范化期间移除空节点。 | `rules.normalize` |
+| 在键入和移动时控制标记或内联节点的边界。 | `rules.selection` |
+| 对另一个插件的节点应用条件操作。 | 针对具体结构规则叶节点的解析器 (resolver) |
+| 运行规则无法表达的特定产品业务变更。 | 构造函数 `update` 贡献或显式 `editor.update(...)` |
+| 组合可重用的 Enter、Delete 或文本输入行为。 | 通过构造函数根 `commands` 字段声明的 Plate 命令处理器 |
+
+规则使通用的编辑器策略紧贴拥有该节点的插件。事务命令则是用于工具栏操作以及依赖应用状态行为的正确工具。
+
+## 运行时流水线 [#runtime-pipeline]
+
+Plate 首先解析插件，然后安装由这些插件贡献的 Plate 模式 (schema) 和插件片段。
+
+| 层级 | 所有者 | 处理内容 |
+| --- | --- | --- |
+| 结构规则运行时 | 核心运行时 | 换行规则、删除规则、合并规则和规范化规则。 |
+| `createEditor` | 核心运行时 | 用于标记和内联边界的 `rules.selection`。 |
+| 功能插件 | 功能包 | 标题、标注 (callout)、列表、链接、表格、标记及其他节点的默认规则。 |
+| 应用插件 | 你的应用 | 本地规则、显式事务命令以及 Plate 命令或修正 (correction) 插件。 |
+
+标准流程为：
+
+```txt
+key press or command
+  -> optional input rule for typed patterns
+  -> plugin rule lookup for the current node
+  -> tx command
+  -> merge guard when nodes are joined
+  -> normalization
+  -> selection affinity cleanup
+```
+
+输入规则 (Input rules) 适用于文本模式，如 markdown 快捷语法和自动链接。插件规则 (Plugin rules) 适用于节点行为，例如“标题在按 Backspace 时重置为段落”或“标注在按 Enter 时插入软换行”。
+
+每个结构规则叶节点都可以是直接值或解析器 (resolver)。解析器接收所属插件的上下文以及当前的 `node` 和 `path`。返回一个 action 来决定该叶节点的行为，或返回 `undefined` 进行委托。布尔值 `false` 是最终决定；它不会向下委托。这可以防止条件合并策略遮蔽不相关的换行或删除行为。
+
+## 换行行为 [#break-behavior]
+
+`rules.break` 控制由 `Enter` 调用的换行事务。
+
+Plate 会检查当前块并按顺序处理以下情况：
+
+| 情况 | 规则 | 执行操作 |
+| --- | --- | --- |
+| 空折叠块 | `break.empty` | 运行 `reset`、`exit`、`lift`、`deleteExit` 或向下传递。 |
+| 普通 Enter | `break.default` | 运行 `lineBreak`、`exit`、`deleteExit` 或向下传递。 |
+| 分割创建了新块 | `break.splitReset` | 将新块重置为默认类型。 |
+
+对于在普通分割后不应保留自身类型的块，请使用 `splitReset`。
+
+```tsx title="plugins.tsx" showLineNumbers
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
+
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeading',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const result = next();
+      if (blockOf(tx)?.node.type === HeadingPlugin.key) {
+        setBlock(tx, { type: 'paragraph' });
+      }
+      return result;
+    }),
+  ],
+});
+```
+
+对于在退出块之前需要软换行的容器类块，请使用 `override(InsertBreak, ...)`。
+
+```tsx title="plugins.tsx" showLineNumbers
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+} from 'platejs';
+
+export const AppCalloutPlugin = definePlugin({
+  key: 'appCallout',
+  requires: [CalloutPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      if (blockOf(tx)?.node.type === CalloutPlugin.key) {
+        return next({ soft: true });
+      }
+      return next();
+    }),
+  ],
+});
+```
+
+该标注将普通 Enter 保留在标注内部，将空标注重置为段落，并在末尾出现空行后退出标注。
+
+## 删除行为 [#delete-behavior]
+
+`rules.delete` 控制折叠状态下的 `Backspace` 行为。展开的选区仍通过普通片段路径删除，除非整个编辑器都被选中。
+
+Plate 按以下顺序检查折叠状态的 `deleteBackward`：
+
+| 情况 | 规则 | 执行操作 |
+| --- | --- | --- |
+| 光标在当前块的开头 | `delete.start` | 运行 `reset`、`lift` 或向下传递。 |
+| 当前块为空 | `delete.empty` | 运行 `reset` 或向下传递。 |
+| 光标在文档开头 | 核心默认行为 | 重置第一个块。 |
+| 未被任何规则处理 | Plate 命令 | 委托给内置删除命令。 |
+
+对于合并到上一块之前应先变为段落的带格式文本块，请使用 `start: 'reset'`。
+
+```tsx title="plugins.tsx" showLineNumbers
+import {
+  Delete,
+  HeadingPlugin,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
+
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeadingDelete',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(Delete, ({ input, next, tx }) => {
+      if (
+        input.backward &&
+        blockOf(tx)?.node.type === HeadingPlugin.key
+      ) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
+```
+
+对于应向外移出一层祖先级的嵌套块，请使用 `lift`。
+
+```tsx title="plugins.tsx" showLineNumbers
+import {
+  Delete,
+  blockOf,
+  definePlugin,
+  lift,
+  override,
+  schemaContribution,
+} from 'platejs';
+
+export const QuoteItemPlugin = definePlugin({
+  key: 'quoteItem',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          type: 'quote_item',
+        },
+      },
+      'quoteItem'
+    ),
+    override(Delete, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      if (input.backward && block?.node.type === 'quote_item') {
+        lift(tx, block);
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
+```
+
+当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `replace(tx, ...)`。这意味着跨块删除仍会进入下方的合并流水线。
+
+## 合并行为 [#merge-behavior]
+
+合并行为决定两个节点是否可以连接，以及边界处的空节点是否会消失。
+
+`replace(tx, ...)` 在应用合并之前会评估 Plate 的 `commandFacet` 合并规则（`rules.merge.removeEmpty`）。当前一个块为空且填充了必需的 `schema.content.prefix` 插槽（例如标题）时，它会跳过空块移除。下一个同级节点的内容也必须完全符合该插槽现状，无需构建其他必需块，并且更新操作不能将空块移入其插槽或替换它。下一个同级节点只能包含文本和内联元素，不能拥有内容根节点，两个块都不能是 void、atom 或只读，且空的下一个同级节点必须继承空块的文本属性。然后空块保留其插槽并接纳该内容。配置了 [`AuthoredPlugin`](/docs/authored-changes) 的编辑器仍会评估合并规则。Plate 的合并规则策略添加了三项重要防线：
+
+| 情况 | 行为 |
+| --- | --- |
+| 合并点前有空文本节点 | 如果它不是第一个子节点，则将其移除。 |
+| 上一个同级节点为空 | 仅在其所属插件配置了 `rules.merge.removeEmpty: true` 时才移除。接纳内容的空必需前缀块会予以保留。 |
+| 目标节点为 void | 默认情况下不删除 void 目标；在可行的情况下改为移除当前空节点。 |
+
+对段落和标题等文本类块使用 `removeEmpty: true`。位于必需标题插槽中的标题会保留该插槽。在标题开头按 Enter 后，按一次 `Backspace` 即可将分割出的标题重新合并回标题中。
+
+```tsx title="plugins.tsx" showLineNumbers
+import { Delete, HeadingPlugin, definePlugin, override } from 'platejs';
+
+export const AppHeadingMergePlugin = definePlugin({
+  key: 'appHeadingMerge',
+  requires: [HeadingPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
+```
+
+在合并过程中，应保持具有布局、子节点或包装器的结构节点完整无损。
+
+```tsx title="plugins.tsx" showLineNumbers
+import { CalloutPlugin, Delete, definePlugin, override } from 'platejs';
+
+export const StableCalloutPlugin = definePlugin({
+  key: 'stableCallout',
+  requires: [CalloutPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
+```
+
+<Callout>
+  合并规则不是单元格合并命令。`rules.merge` 在节点连接期间保护文档结构。表格单元格合并和拆分命令是来自 `platejs/table` 的 `tableMerge(tx)` 和 `tableSplit(tx)`（配合来自 `platejs/table/react` 的 `TablePlugin`）。
+</Callout>
+
+## 规范化行为 [#normalize-behavior]
+
+`rules.normalize` 在 Plate 规范化期间运行。
+
+对于没有文本内容就不应存在的元素，请使用 `normalize.removeEmpty`。链接采用了这种形式，因为空链接没有实用的编辑交互面。
+
+```tsx title="plugins.tsx" showLineNumbers
+import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
+
+export const AppLinkPlugin = definePlugin({
+  key: 'appLinkNormalize',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(correctionFacet, {
+      check: () => [],
+      id: 'app-link-normalize',
+      type: LinkPlugin.key,
+    }),
+  ],
+});
+```
+
+尽量保持规范化规则简单直观。如果某个节点需要更复杂的结构修复，请编写收敛的 Plate 修正 (correction)，并通过构造函数的根 `corrections` 字段进行提供，以确保行为明确且可测试。
+
+## 选区行为 [#selection-behavior]
+
+`rules.selection` 控制在键入、删除和移动光标时标记及内联类边界的行为。
+
+| 亲和性 (Affinity) | 适用场景 |
+| --- | --- |
+| `default` | 正常的 Plate 边界行为。 |
+| `directional` | 链接和高亮，光标方向决定输入的文本是否保留在内部。 |
+| `outward` | 批注标记，在边缘键入应跳出标记外部。 |
+| `hard` | 需要多按一次方向键才能穿过的边界。 |
+
+元素行为也会影响编辑。Plate 会在选区和事务逻辑运行之前，将 `schema.element.inline`、`schema.element.void`、`schema.element.selectable` 以及可标记内联 void 类型编译到 Plate 的模式中。
+
+## 方案配方 [#recipes]
+
+| 行为 | 配置 |
+| --- | --- |
+| 标题在按 Backspace 时重置为段落。 | `rules.delete.start: 'reset'` |
+| 标题在按 Enter 时分割为段落。 | `rules.break.splitReset: true` |
+| 标注将 Enter 保留在块内。 | `rules.break.default: 'lineBreak'` |
+| 空标注变为段落。 | `rules.break.empty: 'reset'` 或 `rules.delete.start: 'reset'` |
+| 嵌套项在按 Backspace 时减少缩进。 | `rules.delete.start: 'lift'` |
+| 空文本块在合并期间消失，除非它填充了必需的前缀插槽且直接接纳了下一个块的内容。 | `rules.merge.removeEmpty: true` |
+| 结构包装器在合并后保留。 | `rules.merge.removeEmpty: false` |
+| 空内联元素消失。 | `rules.normalize.removeEmpty: true` |
+| 链接边界遵循光标方向。 | `rules.selection.affinity: 'directional'` |
+
+对于列表元数据和代码块子节点，请将断言放在确切需要的叶节点上。例如，`rules.merge.removeEmpty: ({ node }) => isListItem(node) ? false : undefined` 允许列表功能保护列表项，同时将其他合并规则留给其标准所有者。
+
+## API 参考 [#api-reference]
+
+| 交互面 | 所有者 | 参考文档 |
+| --- | --- | --- |
+| `rules.break` | 核心规则引擎及功能插件定义 | [Plugin Rules](/docs/plugin-rules#rulesbreak) |
+| `rules.delete` | 核心规则引擎及功能插件定义 | [Plugin Rules](/docs/plugin-rules#rulesdelete) |
+| `rules.merge` | 核心规则引擎及功能插件定义 | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
+| `rules.normalize` | 核心规则引擎及功能插件定义 | [Plugin Rules](/docs/plugin-rules#rulesnormalize) |
+| `rules.selection` | 亲和性核心插件及功能插件定义 | [Plugin Rules](/docs/plugin-rules#rulesselection) |
+| `replace(tx, ...)` | Plate 事务动词 | [Transforms](/docs/api/editor-transforms#replacetx-options) |
+| `commandFacet` | 收集声明式换行、合并、规范化和选区规则的 Facet | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
+| `tableMerge(tx)` | 表格功能包 | [Table](/docs/table#editing-behavior) |
+
+## 修正时机 [#correction-timing]
+
+命令会读取自身草稿写入的内容。在再次读取之前，请先构造预期的有效结构；修正操作会在事务收尾时运行。相关的写入共享同一个 `editor.update(...)` 并发布一次不可变提交。
+
+每个修正都会声明可能使其规则失效的节点事件：`children`、`content` 或 `properties`。修正从受变更的范围开始。后续相关的写入会将受影响的条目排入有界工作列表中，因此局部编辑不需要进行全文档扫描。每个修正都必须收敛，并通过事务方法修复具体的违规问题。
+
+使用 `setProps(tx, 'url', { at })` 删除可选字段。有效的属性值由已安装的模式决定。导入的 `Change` 值必须符合该模式的校验；系统不接受留待后续修复的无效值。
+
+### 全文档修复 [#whole-document-repair]
+
+```ts
+import { rootsReplace, valueOf } from 'platejs';
+
+editor.update((tx) => {
+  rootsReplace(tx, undefined, valueOf(editor).children);
+});
+```
+
+当加载的数据或已安装的修正需要进行全根维护遍历时调用此方法。它会启动一个跳过历史记录的更新，扫描主文档和命名根，并且对于已经规范的值不发布任何内容。它不能在另一个更新内部运行。常规功能命令使用变更范围收尾。
+
+## 尾部块 [#trailing-block]
+
+`TrailingBlockPlugin` (`platejs`) 作为规范化器运行，用于在活动根的末尾保留一个必需块（默认为 `ParagraphPlugin`），以确保用户在表格、媒体、标题或多列之后始终有一个可以输入内容的安全段落：
+
+```tsx
+import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
+
+export const editor = createEditor({
+  plugins: [
+    TrailingBlockPlugin.configure({
+      initialState: {
+        type: ParagraphPlugin,
+      },
+    }),
+  ],
+});
+```
+
+传入 `initialState.match` 可以将尾部块插入限制在特定的前置节点类型。单块编辑器应省略 `TrailingBlockPlugin`。

@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-records-calendar-color-series-and-legend",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-27-records-calendar-color-series-and-legend.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-27",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align Records calendar bar colors and legend with Timeline series",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
+        "apps/www/src/registry/components/editor/records-shell.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-27-records-align-calendar-bar-colors-8883c088",
+      "kind": "fix",
+      "summary": "Align Records calendar bar colors and legend with Timeline series",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-27",
+          "entry": "2026-12-27-records-calendar-color-series-and-legend",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

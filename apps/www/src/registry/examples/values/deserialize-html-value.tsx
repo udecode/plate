@@ -1,14 +1,15 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import { jsx } from 'platejs/test';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const deserializeHtmlValue: any = (
+export const deserializeHtmlValue: readonly NodeJSON[] = (
   <fragment>
-    <hh2>HTML</hh2>
+    <hheading level={2}>HTML</hheading>
     <hp>
-      By default, when you paste content into the Slate editor, it will utilize
+      By default, when you paste content into the Plate editor, it will utilize
       the clipboard's <htext code>'text/plain'</htext>
       data. While this is suitable for certain scenarios, there are times when
       you want users to be able to paste content while preserving its

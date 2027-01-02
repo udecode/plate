@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-31-fix-dnd-handles-and-authored-roots",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-31-fix-dnd-handles-and-authored-roots.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-31",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix DnD handle key lookup and wrap authored EditorRoot views",
+  "targets": [
+    {
+      "name": "dnd",
+      "files": [
+        "apps/www/src/registry/components/editor/block-handle-menu.tsx",
+        "apps/www/src/registry/components/editor/dnd.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-studio",
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-io.ts",
+        "apps/www/src/registry/components/editor/agent-workspace-shell.tsx",
+        "apps/www/src/registry/components/editor/agent-workspace-types.ts",
+        "apps/www/src/registry/components/editor/artifact-chrome-menus.tsx",
+        "apps/www/src/registry/components/editor/artifact-doc-pane.tsx",
+        "apps/www/src/registry/components/editor/artifact-hydration.ts",
+        "apps/www/src/registry/components/editor/artifact-turn-controller.ts",
+        "apps/www/src/registry/components/editor/artifact-workspace-store.ts",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-verticals-agent.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-31-fix-dnd-handles-and-authored-roots-1",
+      "kind": "behavior",
+      "summary": "Match `data-editor-node-key` and `data-dnd-gutter-for` attributes directly when keys contain NUL separators so block drag handles stay visible and interactive on hover.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-fix-dnd-handles-and-authored-roots",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-31-fix-dnd-handles-and-authored-roots-2",
+      "kind": "behavior",
+      "summary": "Pass `authoredEditor(editor)` to `EditorRoot` when `AuthoredPlugin` is enabled so suggestion projections render without runtime errors.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio", "agent-artifact-workspace"],
+      "source": {
+        "line": 13,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-31",
+          "entry": "2026-12-31-fix-dnd-handles-and-authored-roots",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

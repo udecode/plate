@@ -1,30 +1,119 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
 import { siteConfig } from '@/config/site';
+import { cn } from '@/lib/utils';
 
 export function SiteFooter() {
+  const rawPathname = usePathname();
+  const isCn =
+    rawPathname === '/cn' || Boolean(rawPathname?.startsWith('/cn/'));
+  const pathname = rawPathname?.replace(/^\/cn(?=\/|$)/, '') || '/';
+
+  if (
+    pathname === '/docs' ||
+    pathname.startsWith('/docs/') ||
+    pathname === '/create' ||
+    pathname.startsWith('/create/')
+  ) {
+    return null;
+  }
+
   return (
-    <footer className="3xl:fixed:bg-transparent group-has-[[data-slot=designer]]/body:hidden group-has-[[data-slot=designer]]/layout:hidden group-has-[[data-slot=docs]]/body:hidden group-has-[[data-slot=docs]]/layout:hidden group-has-[.section-soft]/body:bg-surface/40 group-has-[[data-home-page]]/layout:bg-muted group-has-[.docs-nav]/body:pb-20 group-has-[.docs-nav]/body:sm:pb-0 dark:bg-transparent dark:group-has-[.section-soft]/body:bg-surface/40">
+    <footer
+      className={cn(
+        pathname === '/' ? 'bg-muted' : 'dark:bg-transparent',
+        '3xl:fixed:bg-transparent'
+      )}
+    >
       <div className="container-wrapper px-4 xl:px-6">
-        <div className="flex h-(--footer-height) items-center justify-center">
-          <p className="px-1 text-center text-muted-foreground text-sm leading-loose">
-            <span>From </span>
+        <div className="flex min-h-(--footer-height) flex-wrap items-center justify-center gap-x-4 gap-y-1 py-3">
+          <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-center text-sm leading-relaxed text-balance text-muted-foreground">
+            <span>
+              From{' '}
+              <a
+                className="font-medium underline underline-offset-4"
+                href={siteConfig.links.twitter}
+                rel="noreferrer"
+                target="_blank"
+              >
+                {siteConfig.author}
+              </a>
+              . Source on{' '}
+              <a
+                className="font-medium underline underline-offset-4"
+                href={siteConfig.links.github}
+                rel="noreferrer"
+                target="_blank"
+              >
+                GitHub
+              </a>
+            </span>
             <a
               className="font-medium underline underline-offset-4"
-              href={siteConfig.links.twitter}
+              href={siteConfig.links.discord}
               rel="noreferrer"
               target="_blank"
             >
-              {siteConfig.author}
+              Discord
             </a>
-            <span>. The source code is available on </span>
-            <a
+            <Link
               className="font-medium underline underline-offset-4"
-              href={siteConfig.links.github}
-              rel="noreferrer"
-              target="_blank"
+              href="/compare"
             >
-              GitHub
-            </a>
-            <span>.</span>
+              {isCn ? '对比' : 'Compare'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/bench"
+            >
+              {isCn ? '基准测试' : 'Benchmarks'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href={isCn ? '/cn/pricing' : '/pricing'}
+            >
+              {isCn ? '定价' : 'Pricing'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href={isCn ? '/cn/account' : '/account'}
+            >
+              {isCn ? '账户' : 'Account'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/llms.txt"
+              prefetch={false}
+            >
+              llms.txt
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href={isCn ? '/cn/docs/license' : '/docs/license'}
+            >
+              {isCn ? '许可证' : 'License'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/terms"
+            >
+              {isCn ? '条款' : 'Terms'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/privacy"
+            >
+              {isCn ? '隐私' : 'Privacy'}
+            </Link>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/security"
+            >
+              {isCn ? '安全' : 'Security'}
+            </Link>
           </p>
         </div>
       </div>

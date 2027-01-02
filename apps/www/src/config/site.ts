@@ -1,18 +1,33 @@
+export function resolveSiteUrl(env?: NodeJS.ProcessEnv): string {
+  // Direct process.env read lets Next.js inline NEXT_PUBLIC_SITE_URL into
+  // serverless bundles while still observing runtime process.env in tests.
+  const configured = (
+    env ? env.NEXT_PUBLIC_SITE_URL : process.env.NEXT_PUBLIC_SITE_URL
+  )
+    ?.trim()
+    .replace(/\/+$/u, '');
+
+  if (configured) return configured;
+
+  const nodeEnv = env ? env.NODE_ENV : process.env.NODE_ENV;
+
+  return nodeEnv === 'development'
+    ? 'http://localhost:3000'
+    : 'https://platejs.org';
+}
+
+const siteUrl = resolveSiteUrl();
+
 export const siteConfig = {
   author: 'zbeyens',
-  description: 'The rich-text editor framework for React.',
+  description: 'The document editor SDK with collaboration, AI, and shadcn/ui.',
   links: {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',
-    platePro: 'https://pro.platejs.org',
-    plateProIframe: 'https://pro.platejs.org/iframe',
-    // Quick fix: playground crashes on iOS
-    potionIframe: 'https://potion.platejs.org/ai?iframe=true',
-    potionTemplate: 'https://pro.platejs.org/docs/templates/potion',
+    spaceIframe: 'https://space.platejs.org/?embed=1',
+    spaceTemplate: '/pricing',
     profile: 'https://github.com/zbeyens',
     twitter: 'https://twitter.com/zbeyens',
-    plateProExample: (id: string) =>
-      `https://pro.platejs.org/docs/examples/${id}`,
   },
   name: 'Plate',
   navItems: [
@@ -22,21 +37,24 @@ export const siteConfig = {
       labelCn: '文档',
     },
     {
-      href: '/editors',
-      label: 'Editors',
-      labelCn: '编辑器',
+      href: '/blocks',
+      label: 'Blocks',
+      labelCn: '区块',
+    },
+    {
+      href: '/create',
+      label: 'Create',
+      labelCn: '创建',
+    },
+    {
+      href: '/pricing',
+      label: 'Pricing',
+      labelCn: '定价',
     },
   ],
-  ogImage: 'https://platejs.org/og.png',
-  registryUrl:
-    process.env.NODE_ENV === 'development'
-      ? 'http://localhost:3000/rd/'
-      : 'https://platejs.org/r/',
-  url:
-    process.env.NODE_ENV === 'development'
-      ? 'http://localhost:3000'
-      : 'https://platejs.org',
-};
+  ogImage: `${siteUrl}/og.png`,
+  url: siteUrl,
+} as const;
 
 export type SiteConfig = typeof siteConfig;
 

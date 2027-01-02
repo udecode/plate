@@ -1,0 +1,330 @@
+---
+title: 文件上传 (Upload Files)
+description: 使用 UploadPlugin 通过自定义上传处理程序或复制的 Files SDK 方案上传本地文件，并存储持久化的媒体 URL。
+---
+
+`UploadPlugin` 负责管理草稿插槽（draft slots）、验证规则和上传任务。你的 `upload` 处理程序负责传输字节并解析为持久化的 URL，无论是基于复制的 Files SDK 方案、UploadThing、S3 预签名 URL 还是你自己的接口端点。添加[媒体插件](/docs/media)以渲染完成后的图片、视频、音频和文件节点。
+
+## 预览 [#preview]
+
+<DevelopmentOnly>
+
+### Cloudflare R2
+
+此本地开发预览将文件存储在 `plate-dev` R2 存储桶中。
+
+<ComponentPreview name="upload-demo" provider="r2" caption="Drop or pick an image or file to see draft upload progress, retry, and insertion into the editor." />
+
+</DevelopmentOnly>
+
+### 浏览器本地 [#browser-local]
+
+此预览将文件保存在当前浏览器标签页中，并在编辑器卸载时释放它们。文档打开时包含一个失败的上传任务，你可以重试或替换。打开“Simulate”修改模拟的上传时间或使下一次上传失败，然后点击“Try sample”查看进度、取消和就地重试；“Instant”则会立即完成。
+
+<ComponentPreview name="upload-demo" provider="browser" caption="Drop, pick, or trigger a sample image or file to inspect draft progress, cancellation, inline link embedding, and in-place retry." />
+
+## 安装 [#installation]
+
+安装复制的媒体 UI，然后选择一个上传提供商。每个提供商都会安装共享的 `upload` UI：
+
+<ComponentInstallation name="media" inline />
+
+### 浏览器本地 [#browser-local-1]
+
+<ComponentInstallation name="upload-browser" inline />
+
+适用于演示和一次性编辑器。文件在当前浏览器标签页中转换为对象 URL（Object URL），在刷新、卸载或共享时消失。
+
+### Cloudflare R2
+
+<ComponentInstallation name="upload-r2" inline />
+
+### Amazon S3
+
+<ComponentInstallation name="upload-s3" inline />
+
+如果不需要提供商配方进行手动设置，请安装 `platejs`（仅在使用 Files SDK 配方时添加 `files-sdk`）：
+
+```bash
+npm install platejs
+```
+
+R2 配方设置了 `/api/files`。请设置 `FILES_R2_BUCKET`、`FILES_R2_ACCOUNT_ID`、`FILES_R2_ACCESS_KEY_ID`、`FILES_R2_SECRET_ACCESS_KEY`、至少 32 个字符的稳定 `FILES_API_SECRET` 以及正整数 `FILES_MAX_UPLOAD_SIZE`。在接受请求之前，在复制的 `lib/files.ts` 中针对你的会话和文档 ACL 实现 `resolveFilesAccess`。它会检查读写访问权限，包括代理上传 `PUT` 请求。路由的 `documentId` 是应用程序文档 ID，而不是授权令牌。该 ID 请使用 1 到 128 个字母、数字、下划线或连字符。返回由授权协作者共享的稳定租户/文档命名空间。
+
+S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`。通过 AWS 凭证链提供凭据。两个持久化提供商都在 `lib/files.ts` 中复用相同的复制网关策略；它们的路由文件仅构造所选的适配器。构建其他提供商方案时，直接安装 `files-api`。
+
+## 配置编辑器 [#configure-the-editor]
+
+在 `UploadPlugin` 上为编辑器的文档生命周期提供一个 `upload` 处理程序。该处理程序接收 `(file, { onProgress, signal })` 并解析为持久化媒体 URL。你可以调用任何上传后端，包括复制的 `files-sdk` 客户端：
+
+```tsx
+import { createFilesClient } from 'files-sdk/client';
+import { UploadPlugin } from 'platejs/upload';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+
+import { UploadElement } from '@/components/editor/upload';
+import { MediaKit } from '@/components/editor/media';
+
+export function createDocumentEditor(documentId: string, appOrigin: string) {
+  const endpoint = `/api/files?documentId=${encodeURIComponent(documentId)}`;
+  const client = createFilesClient({ endpoint });
+
+  return createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({ initialState: {
+                  onError: (failure) => console.error(failure),
+                  rules: {
+                    audio: { accept: ['audio/*'], maxBytes: 8 * 1024 * 1024, maxFiles: 1 },
+                    file: {
+                      accept: ['.pdf', '.txt', '.md', '.csv', '.docx'],
+                      maxBytes: 8 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    image: {
+                      accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                      maxBytes: 4 * 1024 * 1024,
+                      maxFiles: 3,
+                    },
+                    video: { accept: ['video/*'], maxBytes: 16 * 1024 * 1024, maxFiles: 1 },
+                  },
+                  upload: async (file, { onProgress, signal }) => {
+                    const { key } = await client.upload(file, { onProgress, signal });
+                    const url = new URL(endpoint, appOrigin);
+                    url.searchParams.set('op', 'download');
+                    url.searchParams.set('key', key);
+                    return url.href;
+                  },
+                } }),
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
+    ],
+  });
+}
+```
+
+`rules` 以 Plate 的四种上传类型（`audio`、`file`、`image`、`video`）为键。每个规则都接受可选的 `accept`（标准 HTML accept 标记，如 `'image/png'`、`'image/*'`、`'.pdf'` 或 `'*/*'`）、`maxBytes` 和 `maxFiles`。省略某种类型会禁用该类型的上传：复制的 `MediaToolbarButton` 会禁用其上传操作（保持“通过 URL 插入”处于激活状态），并且在安装了 `MediaUrlPlugin` 时，`SlashCombobox` 会回退到“通过 URL 插入”（否则隐藏该类型的选项）。在自动类型分类期间（未传递显式 `kind` 时），配置的媒体家族（`image`、`video`、`audio`）中未通过其规则的文件不会回退到 `file` 的 `*/*` 通配符中，除非 `file.accept` 显式匹配它们。
+
+使用 Files SDK 网关时，网关会授权每次下载，然后重定向到短期存储 URL 或代理受信任的内联媒体。从 `upload` 返回持久网关 URL，而不是签名的存储 URL。对浏览器媒体请求和代理上传使用同源 Cookie；这些请求不会继承 `FilesClient.headers`。要在内联显示私有媒体，请通过验证的字节或受信任的摄入记录配置复制网关的 `trustedInlineType`。如果没有该策略，文件将作为附件下载。
+
+如果使用复制的 `UploadKit`，请修改 `upload` 内部的端点以包含活动的 `documentId`，如上述配置所示。
+
+## 提交、重试和观察文件 [#submit-retry-and-observe-files]
+
+```tsx
+import {
+  type Editor,
+  getPluginStore,
+  type NodeKey,
+} from 'platejs';
+import {
+  uploadCancel,
+  uploadFitsAfter,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
+} from 'platejs/upload';
+
+export function manageUploads(
+  editor: Editor,
+  files: FileList | File[],
+  blockKey: NodeKey,
+  draftKey: NodeKey
+) {
+  uploadSubmit(editor, files, { after: blockKey });
+  uploadSubmit(editor, files, { kind: 'image' });
+  uploadSubmit(editor, files, { slot: draftKey });
+  uploadRetry(editor, draftKey);
+  uploadCancel(editor, draftKey);
+  getPluginStore(editor, UploadPlugin).get('rules');
+  uploadFitsAfter(editor, draftKey);
+}
+```
+
+`submit` 接受 `File[]` 或 `FileList`。它在更改文档之前验证整个批次，并在提交后为每个文件启动一次 `upload` 调用。在每个提交监听器都收到添加了草稿的提交之后，每个上传才会启动。在此之前的取消、草稿移除、后续替换整个文档的更新或销毁编辑器都不会发送请求，而撤销重新引入草稿也不会重新启动上传。`slot` 选项用于填充现有草稿；块放置选项用于插入新草稿，非插槽提交上的可选 `kind` 选项要求批次中的每个文件都符合该类型的规则。
+对插槽提交多个文件会将第一个文件分配给该草稿，并在其后为每个其他文件插入一个草稿。当这些草稿无法放置在该处时，`submit` 会将批次拒绝为 `does-not-fit`。
+没有放置选项时，`submit` 会在选区处插入，并在选区块为空时替换该块（与粘贴操作类似）。
+取消会留下一个空闲草稿。将文件拖动到空闲或失败的草稿上将就地填充该插槽，并且在安装了匹配的媒体插件时，空闲插槽会提供内联的 **嵌入链接** 操作。失败的活动任务会保留其 `File`，以便通过 `update.retry(draftKey)` 进行就地重试，这会跳过批次准入并在仅完成步骤失败时复用已上传的 URL。复制的 `UploadElement` 显示确定性的上传进度，保持失败的图片预览可见并显示失败原因，同时展示并排的 **重试** 和 **替换** 按钮。重新加载的草稿没有本地文件，需要重新选择文件。
+
+复制的 `UploadElement` 订阅以草稿元素为键的任务，并读取 `usePluginStore(UploadPlugin, 'accept', element.kind)`，以使文件选择器与 `rules` 保持同步。自定义渲染器可以读取 `uploadTask(editor, key)`（或 `getPluginStore(editor, UploadPlugin).get('task', key)`）并通过其 `getSnapshot` 和 `subscribe` 方法进行订阅。其进度为包含 `loaded`、`total` 和 `fraction`（`0` 到 `1`）的 `UploadProgress`。卸载渲染器不会重启上传。
+
+`api.fitsAfter(draftKey)` 指示相同类型的第二个草稿是否可以容纳在草稿之后（即插槽提交放置第二个文件草稿的位置）。它不执行写入操作，如果传入的键未指定任何上传草稿，则返回 `false`。它读取已提交的文档，因此在更新事务内部无法看到该更新插入的草稿。复制的 `UploadElement` 每次打开文件选择器时都会调用它，并且仅在结果为 `true` 时选择器才接受多个文件。因此，如果草稿是其容器容纳的唯一块（例如白板的[图片图形](/docs/board#picture-files)中的草稿），则只能选择一个文件。
+
+## 自行插入草稿 [#insert-drafts-yourself]
+
+`submit` 将其草稿作为块插入。如果容器需要将每个草稿包裹在自己的元素中（例如画廊卡片或白板的[图片图形](/docs/board#picture-files)），则会自行插入草稿。在单次更新中，先使用 `admit` 检查批次，插入其返回的草稿，然后使用 `fill` 指定每个文件的草稿：
+
+```ts
+import {
+  insertBlocks,
+  isElementNode,
+  point,
+  span,
+  type Editor,
+  type NodeKey,
+} from 'platejs';
+import { uploadAdmit } from 'platejs/upload';
+
+export function insertImageCards(editor: Editor, files: FileList | File[]) {
+  editor.update((tx) => {
+    const batch = uploadAdmit(tx, files, { kind: 'image' });
+
+    if (!batch || 'failure' in batch) return;
+
+    const draftType = batch.drafts[0]?.type;
+    if (!draftType) return;
+
+    const beforeSize = tx.state.doc.size();
+    insertBlocks(
+      tx,
+      batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
+      point(0)
+    );
+    const insertedSpan = span(0, tx.state.doc.size() - beforeSize);
+    const keys: NodeKey[] = [];
+    for (const [key, , node] of tx.state.doc.nodes(insertedSpan)) {
+      if (isElementNode(node) && node.type === draftType) {
+        keys.push(key);
+      }
+    }
+    batch.fill(keys);
+  });
+}
+```
+
+这里的 `card` 是应用程序中的一个元素，其内容接受一个 `image` 或 `upload` 元素。该示例将每个草稿放置在文档顶部的卡片中，然后从其所在的位置读取每个草稿的键。
+
+`admit(files, { kind })` 不执行写入操作，并返回以下三个值之一：
+
+| 值 | 条件 |
+| --- | --- |
+| `undefined` | 无事可做：列表为空、视图为预览模式，或者编辑器处于只读或销毁状态。 |
+| `{ failure }` | 上传拒绝该批次。在更新提交后，将 `failure` 传递给 `onError` 一次。 |
+| `{ drafts, fill }` | 批次通过。`drafts` 按文件顺序包含每个文件对应的一个新草稿。 |
+
+如果指定了 `kind`，在进行所有其他检查之前，不匹配 `rules[kind]` 的文件将导致批次被拒绝。失败原因为 `unsupported-file-type`。其 `files` 仅包含不匹配的文件，其 `kind` 为请求的类型，因此你可以排除这些文件后再次调用 `admit`。通过该检查后，`admit` 将运行与 `submit` 相同的检查：`rules`、`maxFiles`、`upload` 以及每种类型对应的已安装媒体插件。
+
+Upload 不会追踪 `admit` 返回的草稿。在同一更新中将它们插入到任意位置，然后按文件顺序使用每个文件草稿的节点键调用 `fill(keys)`。`fill` 在为任何文件分配草稿之前会检查每个键：
+
+- 每个文件对应一个键，且键不可重复。
+- 每个键都指向其文件类型对应的活动上传草稿，且位于只读元素之外。
+- 在同一更新中，指定的草稿此前未通过 `submit` 或 `fill` 获取过文件。
+- 该批次尚未被填充。
+
+检查失败会抛出标明 `fill` 的错误且不会给任何文件分配草稿，在捕获错误后可以执行正确的 `fill`。每次上传都在更新提交后开始，与 `submit` 一样。没有被 `fill` 指定的草稿保持为空闲草稿且不会上传任何内容。该批次仅在准入它的更新期间有效，因此请在该更新内部调用 `fill`。
+
+## 拖放文件 [#dropped-files]
+
+React `UploadPlugin` 会通过与[块拖拽](/docs/dnd)相同的落点规则，将拖入编辑器的文件放置在指针下方的块边缘。被拒绝的拖放不会插入任何内容。复制的拖拽套件会在文件悬停时绘制拖放指示线。仅包含 `UploadPlugin` 的编辑器会将拖放的文件视为粘贴文件。它会替换拖放点处的空块或在该块后插入，不包含落点规则或否决逻辑，且拖放中的 HTML 优先。
+
+若要保留上传功能但拒绝拖放文件，可以否决文件落点。否决需要使用 React `UploadPlugin`：
+
+```tsx
+import { definePlugin } from 'platejs';
+
+
+export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
+```
+
+要自行处理拖放文件，请在 `UploadPlugin` 之前声明一个同时接管 `dragover` 和 `drop` 的插件。插件处理程序按插件顺序运行，第一个返回 `true` 的处理程序将终止后续处理：
+
+```tsx
+import { definePlugin, provide, transferFacet } from 'platejs';
+
+export const MyFileDropPlugin = definePlugin({
+  key: 'myFileDrop',
+  build: () => [
+    provide(transferFacet, {
+      allow: (operation) => operation !== 'drop',
+      pluginKey: 'myFileDrop',
+    }),
+  ],
+});
+```
+
+## 粘贴图片 [#pasted-pictures]
+
+配置了 `upload` 处理程序和 `image` 规则的 `UploadPlugin` 编辑器，会上传粘贴随附字节的图片。这些包括粘贴 HTML 中或编辑器自身剪贴板中的光栅 `data` 地址、[Word 粘贴](/docs/docx#paste-from-word)从 RTF 副本重建的图片，以及带有 `blob` 地址的图片（例如在 Safari 中从 Word 复制的图片）。`blob` 地址仅在执行粘贴的标签页中有效，因此粘贴在运行时会读取其字节。每张图片都会在其落点生成一个上传草稿，因此文档永远不会存储其 `data` 或 `blob` 地址。其上传在粘贴提交后开始，完成后的图片会保留图片的 alt 文本、宽度和题注。如果未同时配置这两项设置，粘贴的图片将保持原样。复制的 `UploadKit` 对两者都进行了配置。
+
+`blob` 图片仅在其字节为 GIF、JPEG、PNG 或 WebP 图片时才会上传。其文件会从字节中提取该类型并命名为类似 `image.png` 的名称。读取失败或字节为其他类型（如 SVG）的 `blob` 图片将保留其粘贴地址，而其他图片继续上传。粘贴使用同步请求进行读取。因此，内容安全策略（CSP）设置了不包含 `blob:` 的 `connect-src` 的页面将保持所有 `blob` 图片为粘贴原样，Chromium 中权限策略阻止了 `sync-xhr` 的页面也是如此。Safari 中的实际 Word 粘贴尚未经过测试。
+
+粘贴操作会将图片作为一个批次按照 `rules` 和 `maxFiles` 进行检查，就像 `submit` 一样。当这些规则拒绝该批次时，每张图片都会保留其粘贴时的地址，并且 `onError` 会运行一次。粘贴按文档顺序读取图片，并在容纳数量超过批次允许的上限时停止读取，因此 `onError` 会接收到截至当时读取的图片。套件的图片规则允许三个文件，因此粘贴四个或更多图片将全部保持粘贴原样。地址无法解码或草稿无法放置在图片落点处的图片，也会在其他图片上传时保持粘贴原样。
+
+执行一次撤销操作会移除粘贴内容及其草稿并停止其上传。重做操作会恢复草稿但不会启动上传。在“建议（Suggesting）”视图或预览中粘贴将保留所有图片为粘贴原样。
+
+粘贴操作不会上传以下内容：
+
+- 带有 `http` 或 `https` 地址的图片。它会保持链接到该地址，并且图片插件会将纯文本图片链接转换为此类图片。
+- 粘贴前已存在于文档中的图片。
+- 粘贴添加的内容根节点内部的图片（例如复制卡片的主体）。添加此类根节点的粘贴也会保留所有 `blob` 图片为粘贴原样。
+
+HTML 拖放以上传图片的逻辑与之相同。使用 React `UploadPlugin` 时，带有文件的拖放将改为上传这些文件，如[拖放文件](#dropped-files)中所述。
+
+## 内容寻址工作区 Blob [#content-addressed-workspace-blobs]
+
+对于本地优先或多文档工作区，可以使用 `platejs/labs/workspace` 中的 `createBlobUploadHandler` 作为 `UploadPlugin` 的 `upload` 处理程序。它将浏览器 `File` 字节流式传输到基于内容寻址的 `BlobStore` 中，具有真实的字节进度和 `AbortSignal` 取消支持，然后将规范的 `blob:<sha256>` URI 写入完成的媒体节点，而不是临时标签页本地 URL 或外部存储桶 URL。请将大于 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资产保存在 blob 存储中，而不是内联在 CRDT 文档中。
+
+```tsx title="blob-upload-editor.tsx" showLineNumbers
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { browserStore } from 'platejs/sync';
+import { UploadPlugin } from 'platejs/upload';
+import {
+  createBlobStore,
+  createBlobUploadHandler,
+  createBlobUrlCache,
+  isBlobUri,
+} from 'platejs/labs/workspace';
+
+import { MediaKit } from '@/components/editor/media';
+import { UploadElement } from '@/components/editor/upload';
+
+export function createLocalBlobEditor() {
+  const store = createBlobStore({
+    storage: browserStore(),
+  });
+  const blobUrls = createBlobUrlCache(store);
+
+  const editor = createEditor({
+    plugins: [
+      ...MediaKit,
+      UploadPlugin.configure({
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            push: false,
+          }),
+        },
+      }),
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
+    ],
+  });
+
+  return { blobUrls, editor, isBlobUri, store };
+}
+```
+
+- **媒体和粘贴集成：** 媒体插件（`ImagePlugin`、`FilePlugin`、`BaseMediaPlugin`）默认接受规范的 `blob:<sha256>` URI，而不会暴露原始 SHA-256 摘要作为文件名；`UploadPlugin` 的粘贴拦截器保持规范的 `blob:<sha256>` 句柄不变，同时仍会上传临时的浏览器 `blob:<origin>/...` 和 `data:` 图片。
+- **渲染 `blob:<sha256>` 节点：** 在媒体组件中使用 `blobUrls.acquire(url, { signal })` 解析存储的 `blob:<sha256>` URL，并在卸载时调用 `handle.release()`。`createBlobUrlCache` 会合并并发读取，在创建对象 URL 之前运行 `sniffSafeBlobMimeType`，并在引用计数归零时撤销该 URL。
+- **存储、同步和垃圾回收：** 使用 `fileSystemBlobStorageAdapter(fs, '.workspace/blobs')` 处理磁盘库，使用 `scanDocumentBlobRefs` 检查文档引用，使用 `syncWorkspaceBlobs` 在 `BlobRemote` 上推送或拉取 blob，并使用 `collectWorkspaceBlobGarbage` 进行故障关闭清理。有关完整存储、URI 辅助函数（`isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`）和 E2EE 契约，请参阅[工作区 blob 存储](/docs/workspace#content-addressed-blob-store-platejslabsworkspace)。
+
+## API 参考 [#api-reference]
+
+| 接口 | 用途 |
+| --- | --- |
+| `platejs` 的 `UploadPlugin` | 无头草稿 Schema、准入、任务和完成状态的管理器。 |
+| `platejs` 的 `UploadPlugin` | React 适配器，将拖放的文件放置在指针下方的块边缘。 |
+| `UploadPlugin.configure({ initialState })` | 设置 `upload: UploadHandler \| null`、`rules`、`maxFiles` 和 `onError`。 |
+| `uploadSubmit(editor, files, options)` | 插入验证通过的批次或填充草稿插槽。插槽和块放置选项互斥；非插槽选项接受可选的 `kind`。 |
+| `uploadRetry(editor, key)` | 就地重试 `key` 处的失败活动任务，无需重新运行批次准入；在 `completion-error` 时复用 `url`。 |
+| `uploadAdmit(tx, files, { kind? })` | 为调用方自行插入的草稿检查批次。它不执行写入操作，并返回 `undefined`、`UploadRefusal` 或 `UploadAdmission`。 |
+| `UploadAdmission` 的 `fill(keys)` | 按文件顺序为每个文件分配其节点键所指定的草稿。当键未通过检查时抛出异常。 |
+| `uploadAccept(editor, kind)` | 返回 `kind` 的有效 HTML `accept` 标记，若 `rules` 省略该类型则返回 `null`。 |
+| `uploadCancel(editor, key)` | 中止单个草稿的活动任务。 |
+| `uploadFitsAfter(editor, key)` | 指示相同类型的第二个草稿是否可以容纳在 `key` 处的草稿之后。不执行写入操作。 |
+| `platejs/labs/workspace` 的 `createBlobUploadHandler(store, options?)` | 将 `BlobStore` 适配为 `UploadHandler`，支持流式传输文件并附带进度和 `AbortSignal` 支持，解析为 `blob:<sha256>`（`options`: `{ maxBytes?, push? }`）。 |
+
+草稿具有持久化的 `upload` 类型和必需的 `kind`，而其 `File`、进度和失败状态保存在编辑器状态中。已完成的媒体存储 URL 和普通媒体字段。JSON 会保留未解析的草稿；外部 HTML、Markdown 和静态渲染会忽略它们。加载草稿用于静态渲染的编辑器必须包含 `UploadPlugin`；仅渲染已完成的媒体只需要媒体插件。
+
+## Pro 与 Business [#pro-and-business]
+
+[Plate Pro](/docs/pro) 在 `Plate Space` 和 `Paper` [Pro 模板](/docs/pro/templates)以及 `plate-deploy-cloudflare` 部署技能中包含 Cloudflare R2 `files-sdk` 上传配置。[Plate Business](/docs/business) 增加了 [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf)，用于在零网络合规 PDF 中进行 SSRF 强化的光栅媒体内联，以及用于自动化远程媒体允许列表和导入隔离检查的 [Plate Verify CI](/docs/business/verify)。详情见[定价](/pricing)。

@@ -1,35 +1,37 @@
 ---
 title: Exit Break
+description: Exit nested blocks cleanly with configurable keyboard shortcuts.
 ---
 
-<ComponentPreview name="exit-break-demo" />
+<ComponentPreview name="exit-break-demo" caption="Place the caret inside the table or code block inside the columns and press Mod+Enter to break out into a new paragraph." />
 
 <PackageInfo>
 
 ## Features
 
-- Exit from nested block structures (like code blocks, tables, columns) using keyboard shortcuts.
-- Automatically determines the appropriate exit point based on block hierarchy.
+- Exit nested block structures (such as code blocks, tables, and columns) with keyboard shortcuts.
+- Leave only the nearest structure, so `Mod+Enter` in a code block, image, or divider inside a column inserts the new block in that column.
+- Insert the default block that the surrounding container declares, such as a paragraph in a column.
 
 </PackageInfo>
 
-## Kit Usage
+## Kit usage
 
 <Steps>
 
 ### Installation
 
-The fastest way to add exit break functionality is with the `ExitBreakKit`, which includes pre-configured `ExitBreakPlugin` with keyboard shortcuts.
+The fastest way to add exit break shortcuts is `ExitBreakKit`, which binds `Mod+Enter` and `Mod+Shift+Enter` to `tx.break.exit`.
 
-<ComponentSource name="exit-break-kit" />
+<ComponentSource name="exit-break" />
 
-### Add Kit
+### Add kit
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { ExitBreakKit } from '@/components/editor/plugins/exit-break-kit';
+import { createEditor } from 'platejs';
+import { ExitBreakKit } from '@/components/editor/exit-break';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ...ExitBreakKit,
@@ -39,164 +41,282 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## Manual Usage
+## Manual usage
 
-<Steps>
+Bind keyboard shortcuts directly to [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options) with `definePlugin`:
 
-### Add Plugin
+```tsx showLineNumbers
+import { createEditor, definePlugin } from 'platejs';
+import { blockOf, insertBlocks, keymap } from 'platejs';
 
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    ExitBreakPlugin,
-  ],
-});
-```
-
-### Configure Plugin
-
-```tsx
-import { ExitBreakPlugin } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ExitBreakPlugin.configure({
-      shortcuts: {
-        insert: { keys: 'mod+enter' },
-        insertBefore: { keys: 'mod+shift+enter' },
-      },
+    definePlugin({
+      key: 'exitBreak',
+      build: () => [
+        keymap('exitBreak', {
+          insert: {
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'after'
+                  )
+                ) !== null
+              );
+            },
+            keys: 'mod+enter',
+          },
+          insertBefore: {
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'before'
+                  )
+                ) !== null
+              );
+            },
+            keys: 'mod+shift+enter',
+          },
+        }),
+      ],
     }),
   ],
 });
 ```
 
-- `shortcuts.insert`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to exit and insert block after.
-- `shortcuts.insertBefore`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to exit and insert block before.
+`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `exitBlock(tx)` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
 
-</Steps>
-
-## Keyboard Shortcuts
+## Keyboard shortcuts
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + Enter">
-    Exit the current block structure and insert a new block after.
+    Exit the current block structure and insert a new block after it.
   </KeyTableItem>
   <KeyTableItem hotkey="Cmd + Shift + Enter">
-    Exit the current block structure and insert a new block before.
+    Exit the current block structure and insert a new block before it.
   </KeyTableItem>
 </KeyTable>
 
-## Plugins
+## Transform API
 
-### `ExitBreakPlugin`
+Call [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options) inside `editor.update((tx) => exitBlock(tx, options?))`. It returns `true` when it inserts the exit block and `false` otherwise.
 
-Provides transforms to exit nested block structures automatically. The plugin determines the appropriate exit point by finding the first ancestor that allows standard block siblings.
+- `before?: boolean`: Land before the exited structure instead of after it.
+- `match?: (node: ElementNode, path: Path) => boolean`: Filter which levels may be exited.
 
-<API name="ExitBreakPlugin">
-<APIOptions>
-  <APIItem name="shortcuts" type="object" optional>
-    Keyboard shortcuts configuration.
-    <APISubList>
-      <APISubListItem parent="shortcuts" name="insert" type="Shortcut" optional>
-        Shortcut to exit and insert block after.
-        - **Example:** `{ keys: 'mod+enter' }`
-      </APISubListItem>
-      <APISubListItem parent="shortcuts" name="insertBefore" type="Shortcut" optional>
-        Shortcut to exit and insert block before.
-        - **Example:** `{ keys: 'mod+shift+enter' }`
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIOptions>
-</API>
+## How exit break works
 
-## How Exit Break Works
+Exit break leaves the nearest structure around a collapsed text selection or a single-block node selection (such as a selected image, divider, or board). Expanded text selections and multi-block node selections return `false`.
 
-Exit break uses the [`isStrictSiblings`](/docs/api/core/plate-plugin#isstrictsiblings) property to determine where to insert new blocks when exiting nested structures.
+A code block, image, or divider is a structure of its own, so exit inserts the new block right after it inside the same container. From any other block, exit leaves the nearest container that can take a paragraph beside it: a paragraph in a quote or callout leaves that container, and a paragraph in a column leaves the whole column group, because the group holds only columns. The new block is the default that the structure's parent declares.
 
-### Exit Point Determination
+### Exit point determination
 
-When you trigger exit break:
+When you trigger exit break, Plate runs these steps:
 
-1. Starts from the current text block (e.g., paragraph inside a table cell)
-2. Traverses up the document tree looking at each ancestor
-3. Finds the first ancestor with `isStrictSiblings: false`
-4. Inserts a new paragraph as a sibling to that ancestor
+1. Start from the block that holds the caret or the selected block node.
+2. Stop at that block when it owns its exit: a void such as a divider, an object such as an image, or a text block that declares `ownsExit` (such as a code block).
+3. Otherwise walk up its ancestors (starting at the selected container itself for a non-text container node selection) and stop at the first ancestor that sits directly in the document, or whose parent can hold a text block such as a paragraph (including a parent that declares no explicit `content` constraint).
+4. Insert that parent's default block next to the exit point and move the caret into it. If no ancestor matches, fall back to inserting a default child beside the starting block.
+
+Exit passes over a block that owns its exit, and leaves its container instead, when its parent cannot put a plain text block beside it. That happens when the parent has no room or no default block, or when its default requires a property nothing supplies, holds no text, or owns its exit too. Below the top level, the walk also passes a container whose default would put the caret back into a container of the same type.
+
+Once exit stops at a container, it does not climb further. When that container's parent is read-only, declares no default block, has no room for another block, or has a default that requires a property nothing supplies or holds no text, `tx.break.exit()` changes nothing and returns `false`.
 
 ### Examples
 
-**Code Block:**
-```tsx
-<codeblock>                              // ← Exit point (top-level block)
-  <codeline>code|</codeline>             // ← Starting position
-</codeblock>
-<p>|</p>                                 // ← New paragraph inserted here
+The `|` marker shows the caret before and after pressing `Mod+Enter`.
+
+**Code block (top-level exit):**
+
+```text
+Before:
+<codeBlock>code|</codeBlock>
+
+After:
+<codeBlock>code</codeBlock>
+<paragraph>|</paragraph>
 ```
 
-**Table in Column (exits at table level):**
-```tsx
-// First exit
-<column_group>                           
-  <column>                               
-    <table>                              // ← Exit point (isStrictSiblings: false)
-      <tr>                               // isStrictSiblings: true
-        <td>                             // isStrictSiblings: true
-          <p>content|</p>                // ← Starting position
-        </td>
-      </tr>
-    </table>
-    <p>|</p>                             // ← New paragraph inserted here
-  </column>
-</column_group>
+**Code block in column (stays in the column because code blocks declare `ownsExit`):**
 
-// Second exit
-<column_group>                           // ← Exit point (isStrictSiblings: false)
-  <column>                               // isStrictSiblings: true
-    <table>                              
-      <tr>                               
-        <td>                             
-          <p>content</p>
-        </td>
-      </tr>
-    </table>
-    <p>|</p>                             // ← Starting position
+```text
+Before:
+<columnGroup>
+  <column>
+    <codeBlock>code|</codeBlock>
   </column>
-</column_group>
-<p>|</p>                                 // ← New paragraph inserted here
+</columnGroup>
+
+After:
+<columnGroup>
+  <column>
+    <codeBlock>code</codeBlock>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
 ```
 
-### Custom Plugin Configuration
+**Image or divider in column (stays in the column because objects and voids own their exit):**
 
-Configure [`isStrictSiblings`](/docs/api/core/plate-plugin#isstrictsiblings) for custom plugins:
+```text
+Before:
+<columnGroup>
+  <column>
+    <image url="...">caption|</image>
+  </column>
+</columnGroup>
 
-```tsx
-// Table structure
-const CustomTablePlugin = createSlatePlugin({
+After:
+<columnGroup>
+  <column>
+    <image url="...">caption</image>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
+```
+
+**Paragraph in column (leaves the column group because the group holds only columns):**
+
+```text
+Before:
+<columnGroup>
+  <column>
+    <paragraph>content|</paragraph>
+  </column>
+</columnGroup>
+
+After:
+<columnGroup>
+  <column>
+    <paragraph>content</paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
+```
+
+**Table in column (first exit leaves the table into the column; second exit leaves the column group):**
+
+```text
+First exit:
+<columnGroup>
+  <column>
+    <table>
+      <tableRow>
+        <tableCell>
+          <paragraph>content</paragraph>
+        </tableCell>
+      </tableRow>
+    </table>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
+
+Second exit:
+<columnGroup>
+  <column>
+    <table>
+      <tableRow>
+        <tableCell>
+          <paragraph>content</paragraph>
+        </tableCell>
+      </tableRow>
+    </table>
+    <paragraph></paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
+```
+
+### Custom plugin configuration
+
+Declare each custom element's allowed child content and its default. An exit passes ancestors whose parent cannot hold a paragraph, such as a cell in a row, and inserts the default that the landing parent declares:
+
+```tsx showLineNumbers
+import { definePlugin, schemaContribution } from 'platejs';
+
+const CustomTablePlugin = definePlugin({
   key: 'table',
-  node: {
-    isElement: true,
-    // isStrictSiblings: false (default) - allows paragraph siblings
-  },
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'tr+',
+        },
+      },
+      'table'
+    ),
+  ],
 });
 
-const CustomTableRowPlugin = createSlatePlugin({
-  key: 'tr',
-  node: {
-    isElement: true,
-    isStrictSiblings: true, // Only allows tr siblings
-  },
+const CustomTableRowPlugin = definePlugin({
+  key: 'tableRow',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'tableCell+',
+        },
+      },
+      'tableRow'
+    ),
+  ],
 });
 
-const CustomTableCellPlugin = createSlatePlugin({
-  key: 'td',
-  node: {
-    isElement: true,
-    isStrictSiblings: true, // Only allows td/th siblings
-  },
+const CustomTableCellPlugin = definePlugin({
+  key: 'tableCell',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'block+',
+        },
+      },
+      'tableCell'
+    ),
+  ],
 });
+```
+
+A text block that exit should leave before its container, such as a custom code-like block or a single-block notice, can override `InsertBreak`:
+
+```tsx
+import {
+  InsertBreak,
+  definePlugin,
+  override,
+  schemaContribution,
+} from 'platejs';
+
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+        },
+      },
+      'notice'
+    ),
+    override(InsertBreak, ({ next }) => next()),
+  ],
+});
+```
+
+Only a text block can declare `ownsExit`; declaring it on a non-text block throws during schema compilation. Voids and objects always own their exit.

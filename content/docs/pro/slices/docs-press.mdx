@@ -1,0 +1,40 @@
+---
+title: Docs Press
+description: Publish workspaces as /llms.txt, Markdown, print HTML, Typst, and PDF with BibTeX/CSL citations, org Building Blocks and style transfer, and EmailPress dual web and email output.
+---
+
+<ProSliceInfo name="docs-press" />
+
+## What it includes
+
+- **Docs publisher & PDF press:** Publishes `/llms.txt` and Markdown with `Accept` content negotiation, CSS `@page` print styles, multi-section Page Chrome routes with captions, cross-references, and line numbers, and PDF export via Cloudflare Browser Rendering, self-hosted Gotenberg v9 Docker, or Typst WASM/CLI.
+- **Multi-target citations:** BibTeX and CSL-JSON parser, cross-reference indexer, and compiler targeting Typst, CSP-locked Tufte HTML, and Word OOXML `SEQ`/`REF` fields.
+- **Org Building Blocks & style transfer:** D1-backed organization Building Blocks with two-person approval, shared dropdown status presets, structure-only `StyleBlueprint` extraction, and leak-scanned format and writing-style transfer using your own AI key.
+- **Dual web & email newsletter publisher:** Compiles web HTML alongside Outlook, Gmail, and dark-mode email HTML with Resend Batch/Broadcast adapters, subscriber gating, and RFC 8058 unsubscribe handling.
+
+## Install and deploy
+
+```bash
+npx shadcn@latest add @plate-pro/docs-press
+npx @platejs/cli sync @plate-pro/docs-press
+```
+
+Deploy on Cloudflare Workers with `deploy-docs-press-worker.mjs` from the `plate-deploy-cloudflare` Pro skill.
+
+## Private reference included
+
+Installing or syncing copies `@lib/press/README.md` with the installed file map, Worker route prefixes (Docs Press and Page Chrome, Citations, Format Blocks, and EmailPress), dependencies, and the `deploy-docs-press-worker.mjs --check` command.
+
+## Pairing Business packs
+
+- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): wire and export redaction, SSRF-hardened outbound checks, and append-only audit chains.
+- [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf): zero-network redacted PDF/A-2b exports with signed attestations.
+
+## Related
+
+- [Static Rendering](/docs/static)
+- [Format Blocks](/docs/format-blocks)
+- [Footnote](/docs/footnote)
+- [Import & Export](/docs/serializing)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)

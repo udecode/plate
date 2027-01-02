@@ -1,0 +1,63 @@
+---
+title: Records Security
+description: 将 withRecordsSecurity(policy) 组合到 Security Kernel，用于记录字段 ACL、关系汇总、门户、行自动化、隔离表 I/O、AI 自动填充增强以及 supertag 架构。
+---
+
+<BusinessModuleInfo name="records-security" />
+
+`@plate-business/records-security` 安装至 `src/server/plate-security/records-security/`，并通过 `withRecordsSecurity(policy)` 扩展 `@plate-business/security-kernel`。
+
+## 包含的策略模块 [#included-policy-modules]
+
+| 子模块 | 执行内容 |
+| --- | --- |
+| `records` | 行优先于列的字段 ACL 脱敏、零预言机（zero-oracle）过滤、排序与分组拒绝、公式污染防御、账本基线验证、OWASP CSV 中和，以及 `AggregateOracleGuard` 小分桶与互补透视抑制。 |
+| `relations` | 双世界（two-world）关系连接与汇总互不干扰、拒绝列汇总拒绝、服务端多工作表工作簿验证，以及签名认证凭据。 |
+| `portals` | 基于角色的数据库门户、双世界 Row Owner 传输互不干扰、单元格条件转换、转换级别审批职责分离、硬架构锁定、仅管理员 View As 隔离，以及条件录入防伪造。 |
+| `row-automations` | 职责分离行审批锁（阻止自我审批、代理审批和管理员覆盖）、循环与跃点上限、Update Request 字段防火墙与投影脱敏、SSRF 防护的签名 webhook，以及仅追加审计凭据。 |
+| `tableio` | 隔离的 `.csv`、`.xlsx` 和 Airtable 导入（ZIP 炸弹、XXE、外部关系、零回显 DLP、列/主键/替换/架构演进 ACL），以及带有公式和 DDE 中和的双世界字节级一致脱敏多工作表 `.xlsx` 导出。 |
+| `enrichment` | 列 ACL 与传递派生列提示词作用域限定、出站前 PII 脱敏、`CloudSafe` 外部 LLM 拒绝、持久原子消耗与行上限，以及脱敏优先的 Linked View、条件着色、Map 和 Dashboard 互不干扰。 |
+| `workspace-schemas` | 跨同步与工作区钩子的服务端权威 supertag 架构准入锁、双世界字节级一致文档/`.base`/FTS5 字段脱敏、`CloudSafe` 排除、有界 `/=` 公式沙箱，以及签名的 `/button` 执行凭据。 |
+
+## 快速入门 [#quickstart]
+
+从已安装的 `@/server/plate-security/security-kernel` 副本中导入 `createPlateSecurity`，从 `@/server/plate-security/records-security` 导入 `withRecordsSecurity`，然后将它们与你的策略组合：
+
+```ts
+import {
+  type RecordsSecurityPolicy,
+  withRecordsSecurity,
+} from '@/server/plate-security/records-security';
+import {
+  createPlateSecurity,
+  type PlateSecurityPolicy,
+} from '@/server/plate-security/security-kernel';
+
+const corePolicy: PlateSecurityPolicy = { policyVersion: '2026-01' };
+const recordsPolicy: RecordsSecurityPolicy = {
+  recordsAccess: {
+    canReadField: (grant, field) =>
+      field !== 'salary' || grant.meta?.role === 'hr',
+    canReadRow: (grant, row) =>
+      row.properties.tenantId === grant.meta?.tenantId,
+    deniedFieldMode: 'omit',
+  },
+};
+
+export const kernel = createPlateSecurity(
+  corePolicy,
+  withRecordsSecurity(recordsPolicy)
+);
+```
+
+## 配套 Pro 组件包 [#pairing-pro-pack]
+
+搭配 `@plate-pro/database-block` 一起使用。
+
+## 相关内容 [#related]
+
+- [Plate Business](/docs/business)
+- [Security Kernel](/docs/business/security-kernel)
+- [Agent Security](/docs/business/agent-security)
+- [Plate Verify CI](/docs/business/verify)
+- [定价](/pricing)

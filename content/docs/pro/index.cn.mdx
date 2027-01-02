@@ -1,0 +1,88 @@
+---
+title: Plate Pro
+description: 借助 3 个 Web 应用模板、20 个 TypeScript 源码包以及 4 个部署与升级技能构建工作区。
+---
+
+<TierCallout tier="pro" />
+
+- **编辑器保持免费且采用 MIT 协议。** Plate Pro 在 MIT `platejs` 核心之上，增加了完整的工作区模板、可部署的后端与 UI 源码包，以及部署/升级技能。
+- **完全掌握源码。** 将模板和源码包复制到你的仓库中，自由修改，并通过 `plate sync` 合并更新。
+- **自主托管。** 使用你自己的 LLM Key 和云账户，部署到你自己的 Cloudflare、Vercel 或私有基础设施。
+- **平滑升级。** 请使用 `plate-upgrade` 技能并关注[发布说明](/docs/releases)。
+
+## 旗舰模板 [#flagship-templates]
+
+| 模板 | 你可以构建的内容 | 在线演示 |
+| --- | --- | --- |
+| [Plate Space](/docs/pro/templates#plate-space) | 包含嵌套页面、评论与 AI 的共享工作区。 | [打开 Space](https://space.platejs.org) |
+| [Paper](/docs/pro/templates#paper) | 支持修改建议和评论的分页 DOCX 编辑器。 | [打开 Paper](https://paper.platejs.org) |
+| [Plate Agent](/docs/pro/templates#plate-agent) | Agent 可编辑文档、画板和表格的聊天应用。 | [打开 Agent](https://agent.platejs.org) |
+
+Space 还包含处于 Early preview（早期预览）阶段的[桌面端和移动端配套应用](/docs/pro/templates#plate-space)。
+
+## 20 个源码包 [#20-source-packs]
+
+逐步向现有应用添加单个源码包：
+
+```bash
+npx shadcn@latest add @plate-pro/collab-do
+```
+
+[安装指南](/docs/pro/installation)涵盖了 API Key、Registry 配置以及使用 `plate sync` 合并更新的相关说明。
+
+### 协作与同步 [#collaboration-and-sync]
+
+| 源码包 | 功能介绍 | 演示 |
+| --- | --- | --- |
+| [@plate-pro/collab-do](/docs/pro/slices/collab-do) | 基于 MIT `platejs/sync` 构建，在 Cloudflare Durable Objects 上部署实时协作房间和端到端加密中继。 | 暂无演示 |
+| [@plate-pro/doc-share](/docs/pro/slices/doc-share) | 设置访客权限、链接有效期以及版本对比。 | [演示](/blocks/doc-share-demo) |
+| [@plate-pro/workspace-graph](/docs/pro/slices/workspace-graph) | 基于 MIT `platejs/labs/workspace` 构建，在 Cloudflare Workers 和 D1 上跨页面同步块、索引反向链接以及嵌套文档标签页。 | [演示](/blocks/synced-block-demo) |
+| [@plate-pro/vault-git](/docs/pro/slices/vault-git) | 基于 MIT `platejs/labs/workspace` 构建，将知识库（Vault）同步到 GitHub 或 GitLab，通过 MCP 提供给 Agent，并备份至 R2 和 D1。 | [演示](/blocks/vault-bridge-workbench-demo) |
+| [@plate-pro/connectors](/docs/pro/slices/connectors) | 连接实时 CRM 和 Issue 数据，或迁移工作区。 | [演示](/blocks/smart-chip-demo) |
+| [@plate-pro/mobile-sync](/docs/pro/slices/mobile-sync) | 在 Expo 应用中离线编辑，重新联网时自动同步。 | 暂无演示 |
+
+### AI Agent [#ai-agents]
+
+| 源码包 | 功能介绍 | 演示 |
+| --- | --- | --- |
+| [@plate-pro/agent-starter](/docs/pro/slices/agent-starter) | 快速搭建包含登录、对话与审批流程的 Next.js Agent 应用。 | [演示](/blocks/agent-starter-demo) |
+| [@plate-pro/agent-runtime](/docs/pro/slices/agent-runtime) | 恢复 Agent 任务、撤销更改并限制 Connector 权限。 | [演示](/blocks/agent-skills-tasks-demo) |
+| [@plate-pro/workspace-ai](/docs/pro/slices/workspace-ai) | 基于选定页面进行对话，并安排定时内容更新。 | [演示](/blocks/context-chips-demo) |
+| [@plate-pro/deep-research](/docs/pro/slices/deep-research) | 在预算范围内开展深度调研（Deep Research）并核实引用来源。 | [演示](/blocks/deep-research-demo) |
+| [@plate-pro/live-blocks](/docs/pro/slices/live-blocks) | 流式传输交互式图表、表格与清单。 | [演示](/blocks/live-explainer-demo) |
+| [@plate-pro/mcp-apps](/docs/pro/slices/mcp-apps) | 在独立源（Origin）上通过签名访问运行 MCP 小部件。 | [演示](/blocks/mcp-app-artifact-demo) |
+
+### 数据与发布 [#data-and-publishing]
+
+| 源码包 | 功能介绍 | 演示 |
+| --- | --- | --- |
+| [@plate-pro/database-block](/docs/pro/slices/database-block) | 将数据记录转换为看板、日历和图表。 | [演示](/blocks/records-demo) |
+| [@plate-pro/board-workspace](/docs/pro/slices/board-workspace) | 为白板添加 AI 工具和实时光标。 | [演示](/blocks/board-demo) |
+| [@plate-pro/docs-press](/docs/pro/slices/docs-press) | 发布网站、简讯（Newsletter）、Markdown 或 PDF。 | [演示](/blocks/emailpress-demo) |
+| [@plate-pro/deck](/docs/pro/slices/deck) | 实时演示并将幻灯片导出为 PDF 或 `.pptx`。 | [演示](/blocks/deck-demo) |
+| [@plate-pro/doc-voice](/docs/pro/slices/doc-voice) | 无需会议 Bot 即可记录会议，或朗读文档。 | [演示](/blocks/doc-audio-demo) |
+
+### 审查与测试 [#review-and-testing]
+
+| 源码包 | 功能介绍 | 演示 |
+| --- | --- | --- |
+| [@plate-pro/governance](/docs/pro/slices/governance) | 在发布前要求审批并检查写作规则。 | [演示](/blocks/approvals-demo) |
+| [@plate-pro/legal-redlines](/docs/pro/slices/legal-redlines) | 根据条款手册（Playbook）审查 Word 标红修订（Redline）。 | [演示](/blocks/playbook-demo) |
+| [@plate-pro/playwright-suite](/docs/pro/slices/playwright-suite) | 运行涵盖编辑、同步与 Agent 工作流的 16 个测试套件。 | 暂无演示 |
+
+## 技能 [#skills]
+
+| 技能 | 自动化内容 |
+| --- | --- |
+| `plate-deploy-cloudflare` | 部署 Workers 和存储，然后运行冒烟测试。 |
+| `plate-deploy-expo` | 为 Expo 应用接入离线同步并配置 EAS 构建。 |
+| `plate-deploy-vercel` | 在 Vercel 上部署 Next.js，并搭配 Cloudflare 或 Postgres 同步服务器。 |
+| `plate-upgrade` | 合并更新、运行迁移并测试定制应用。 |
+
+[安装指南](/docs/pro/installation)中提供了将这些技能同步到编码 Agent 的命令。
+
+## 快速开始 [#get-started]
+
+1. 在[定价页面](/pricing?from=docs&tier=pro#pro)订阅，然后在[账户中心](/account)创建 `PLATE_API_KEY` 并邀请团队成员。
+2. 按照[安装指南](/docs/pro/installation)操作，然后克隆[模板](/docs/pro/templates)或添加源码包。
+3. 在正式上线前查阅[许可证](/docs/license)；如需服务端内容脱敏与安全审查，可添购 [Plate Business](/docs/business)。

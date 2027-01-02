@@ -1,90 +1,136 @@
 ---
-title: Plate 工具集
-description: \@platejs/utils 的 API 参考文档。
+title: 实用工具
+description: 使用共享的框架实用工具、节点辅助函数和插件标识类型。
 ---
 
-`@platejs/utils` 包含用于 Plate 的实用工具函数。
+`platejs` 包含 Plate 的共享框架实用工具和插件标识。
+`platejs/react` 包含仅限 React 的 Hook 和实用工具插件。
 
-## Hooks
+## 安装 [#installation]
 
-### `useEditorString`
+```bash
+npm install platejs
+```
 
-<API name="useEditorString">
-<APIReturns type="string">
-  编辑器中所有文本节点拼接后的文本内容。
-</APIReturns>
-</API>
+从 `platejs` 导入无头实用工具，从 `platejs/react` 导入 React 实用工具。
 
-### `useMarkToolbarButtonState`
+## 导入路径 [#import-paths]
 
-生成标记工具栏按钮的状态。
+| 导入路径 | 导出内容 | 用途 |
+| --- | --- | --- |
+| `platejs` | URL 辅助函数、共享对象类型、`PLUGINS`、实用工具插件 | 框架通用的无头契约和官方标识。 |
+| `platejs/react` | Ref/effect Hook、`useSelectionFragmentProp`、`BlockPlaceholderPlugin` | 仅限 React 的框架和 registry 行为。 |
 
-<API name="useMarkToolbarButtonState">
-<APIParameters>
-  <APIItem name="nodeType" type="string">
-    要检查活动标记的节点类型。
-  </APIItem>
-  <APIItem name="clear" type="string | string[]" optional>
-    应用标记时要清除的节点类型或类型数组。
-  </APIItem>
-</APIParameters>
+## 共享实用工具 [#shared-utilities]
 
-<APIReturns type="object">
-  <APIItem name="pressed" type="boolean">
-    当前选中内容中 `nodeType` 标记是否处于活动状态。
-  </APIItem>
-  <APIItem name="nodeType" type="string">
-    节点类型。
-  </APIItem>
-  <APIItem name="clear" type="string | string[]" optional>
-    切换此标记时要清除的类型或类型数组。
-  </APIItem>
-</APIReturns>
-</API>
+| 导出项 | 约定 |
+| --- | --- |
+| `isDefined(value)` | 从值中排除 `null` 和 `undefined` 进行类型收窄。 |
+| `isUrl(value)` | 宽松验证具有可识别协议和域名的 URL 字符串。 |
+| `UnknownObject` | 键为字符串、值需要收窄的对象类型。 |
+| `Nullable<T>` | 为 `T` 的每个属性添加 `null`。 |
 
-### `useMarkToolbarButton`
+`isUrl` 并不决定编辑器接受哪些链接，这由 [`getLinkHref`](/docs/link#getlinkhref) 决定。当编辑器安装了 `LinkPlugin` 时，请将该插件的 `allowedSchemes` 传递给它。
 
-使用 `useMarkToolbarButtonState` 创建的状态生成标记工具栏按钮的属性。
+## 插件标识 [#plugin-identities]
 
-<API name="useMarkToolbarButton">
-<APIParameters>
-  <APIItem name="state" type="ReturnType<typeof useMarkToolbarButtonState>">
-    由 `useMarkToolbarButtonState` 生成的标记工具栏按钮状态。
-  </APIItem>
-</APIParameters>
+`PLUGINS` 是复制的 registry 代码所使用的官方功能名称目录。元素插件分别公开其持久化的 `type`；属性插件公开其持久化的 `key`。两者默认均为插件的 `name`，但插件作者可以在创建时声明不同的值。
 
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    <APISubList>
-      <APISubListItem parent="props" name="pressed" type="boolean">
-        标记工具栏按钮是否处于活动状态。
-      </APISubListItem>
-      <APISubListItem parent="props" name="onClick" type="React.MouseEventHandler<HTMLButtonElement>">
-        切换标记并聚焦编辑器。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+| 导出项 | 包含内容 | 用途 |
+| --- | --- | --- |
+| `PLUGINS` | 诸如 `paragraph`、`codeBlock`、`bold` 和 `fixedToolbar` 等官方功能名称 | 插件查找、依赖关系、目标以及复制的 registry 插件引用。持久化标识来自 `pluginElementType(editor, Plugin)`、生成的 schema 句柄或显式文档字面量。 |
 
-### `useRemoveNodeButton`
+```ts title="Use one identity"
+const value = [
+  {
+    type: 'paragraph',
+    children: [{ bold: true, text: 'Hello' }],
+  },
+];
+```
 
-生成用于移除编辑器中节点的按钮属性。
+仅包含行为的插件（如 `PLUGINS.fixedToolbar`）虽然具有名称，但不会创建文档节点或属性。
 
-<API name="useRemoveNodeButton">
-<APIParameters>
-  <APIItem name="element" type="TElement">
-    要移除的节点元素。
-  </APIItem>
-</APIParameters>
+```ts title="Configure a target identity"
+import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
 
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    <APISubList>
-      <APISubListItem parent="props" name="onClick" type="() => void">
-        移除节点并聚焦编辑器。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+export const trailingBlock = TrailingBlockPlugin.configure({
+  initialState: {
+    type: ParagraphPlugin,
+  },
+});
+```
+
+## Schema 衍生类型 [#schema-derived-types]
+
+功能包拥有自己的持久化类型。它们的可读别名派生自运行时使用的相同插件 schema，因此 `platejs` 不包含集中的 AST 映射表。
+
+```ts title="Use an owner-derived element type"
+import type { ImageElement } from 'platejs/media';
+
+export function getImageUrl(element: ImageElement) {
+  return element.url;
+}
+```
+
+如需完整的已安装文档词汇表，请导入从你编写的插件模块所生成的 `Value` 和 `Document` 类型；`@plate/editor-plugins` 不会安装生成的文件。请遵循[精确生成的编辑器类型](/docs/editor#exact-generated-editor-types)，并在 CI 中强制执行 `plate generate --check <entry>`。
+
+```ts title="Use generated document types"
+import type { Document, Value } from '@/components/editor/plugins.generated';
+
+export function saveDocument(value: Value, document: Document) {
+  return { document, value };
+}
+```
+
+## 实用工具插件和套件 [#utility-plugins-and-kits]
+
+| 导出项 | 名称 | 行为 |
+| --- | --- | --- |
+| `SingleBlockPlugin` | `PLUGINS.singleBlock` | 强制编辑器内容保持在单个块级节点中，并将硬换行转为软换行。 |
+| `SingleLinePlugin` | `PLUGINS.singleLine` | 强制保持单块，并从文本节点中移除换行字符。 |
+| `TrailingBlockPlugin` | `PLUGINS.trailingBlock` | 确保当前活动文档根节点始终以配置的块级插件结尾。 |
+
+有关选项和示例，请参阅插件指南页面：
+[Exit Break](/docs/exit-break)、[Schema](/docs/schema#require-a-title)、[Single Block](/docs/single-block) 和 [Trailing Block](/docs/editing-behavior#trailing-block)。
+
+## React Hook [#react-hooks]
+
+| Hook | 返回值 | 用途 |
+| --- | --- | --- |
+| `useSelectionFragmentProp(options?)` | `unknown` | 从选中文档片段中读取属性。 |
+
+## React 插件 [#react-plugins]
+
+| 插件 | 名称 | 行为 |
+| --- | --- | --- |
+| `BlockPlaceholderPlugin` | `PLUGINS.blockPlaceholder` | 追踪当前的空块，并向匹配的块组件注入 `placeholder` 以及可选的 `className` prop。 |
+
+`BlockPlaceholderPlugin` 默认配置为中性的 `placeholder: null`，且仅针对处于聚焦、可编辑、折叠状态的空块。可将 `placeholder` 配置为静态字符串或针对每个块的解析回调函数。
+
+```tsx title="components/editor/block-placeholder.tsx"
+import { BlockPlaceholderPlugin } from 'platejs/react';
+
+export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
+  initialState: {
+    placeholder: ({ type }) =>
+      type === 'paragraph' ? 'Type something...' : undefined,
+  },
+});
+```
+
+## Resizable
+
+`platejs/react` 导出了无头的 `Resizable` 和 `ResizeHandle` 组件（以及 `ResizeDirection`、`ResizeLength`、`ResizeEvent`），支持指针、触摸、键盘、RTL 和 ARIA 滑块交互。可向 `Resizable` 传递 `align`、`minWidth`、`maxWidth`、`width` 和 `onResizeEnd`，并在其内部渲染 `<ResizeHandle direction="left" | "right" />`。样式化的 registry 包装器请参阅 [Resize Handle](/docs/components/resize-handle)。
+
+## 导出项 [#exports]
+
+<ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'getLinkHref', 'transformTextCapitalization', 'createEditor', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
+
+<ApiReference entrypoint="platejs/react" runtimeOnly />
+
+## 相关 API [#related-apis]
+
+- [Plate](/docs/api/plate) 介绍了重新导出这些 API 的主集成包。
+- [Plate Core](/docs/api/core) 介绍了编辑器创建、插件契约和 store。
+- [Toolbar](/docs/toolbar) 介绍了使用这些 React Hook 辅助函数的 registry 控件。

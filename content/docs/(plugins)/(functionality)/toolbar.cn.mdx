@@ -1,53 +1,53 @@
 ---
-title: 工具栏
-description: 为编辑器提供固定和浮动工具栏。
+title: Toolbar
+description: 适用于编辑器的固定与浮动工具栏。
 docs:
   - route: /docs/components/fixed-toolbar
-    title: 固定工具栏
+    title: Fixed Toolbar
   - route: /docs/components/floating-toolbar
-    title: 浮动工具栏
+    title: Floating Toolbar
 ---
 
-<ComponentPreview name="basic-nodes-demo" />
+<ComponentPreview name="basic-nodes-demo" caption="Select text to open the floating toolbar or use the fixed toolbar to format blocks and inline marks." />
 
 <PackageInfo>
 
-## 功能特性
+## 功能特性 [#features]
 
-- **固定工具栏**: 持久固定在编辑器顶部的工具栏
-- **浮动工具栏**: 文本选中时出现的上下文工具栏
-- **可定制按钮**: 轻松添加、删除和重新排序工具栏按钮
-- **响应式设计**: 适配不同屏幕尺寸和内容
-- **插件集成**: 与Plate插件和UI组件无缝集成
+- **固定工具栏（Fixed Toolbar）**：常驻于编辑器可滚动内容上方的工具栏
+- **浮动工具栏（Floating Toolbar）**：选中文本时出现的上下文工具栏，在触屏设备上停靠在键盘上方
+- **可自定义按钮**：支持添加、移除和重新排序工具栏按钮
+- **响应式设计**：适配不同的屏幕尺寸和内容
+- **插件集成**：基于 Plate 插件与已复制的 UI 组件构建
 
 </PackageInfo>
 
-## 套件使用
+## 套件用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-最快捷的方式是使用`FixedToolbarKit`和`FloatingToolbarKit`，它们包含预配置的工具栏插件及其[Plate UI](/docs/installation/plate-ui)组件。
+添加工具栏功能最快的方式是使用 `FixedToolbarKit` 和 `FloatingToolbarKit`，它们包含了预配置的工具栏插件以及对应的 [Plate UI](/docs/installation/plate-ui) 组件。
 
-<ComponentSource name="fixed-toolbar-kit" />
-<ComponentSource name="floating-toolbar-kit" />
+<ComponentSource name="fixed-toolbar-buttons" />
+<ComponentSource name="floating-toolbar-buttons" />
 
-- [`FixedToolbar`](/docs/components/fixed-toolbar): 在编辑器上方渲染固定工具栏
-- [`FixedToolbarButtons`](/docs/components/fixed-toolbar-buttons): 固定工具栏的预配置按钮集
-- [`FloatingToolbar`](/docs/components/floating-toolbar): 文本选中时渲染浮动工具栏
-- [`FloatingToolbarButtons`](/docs/components/floating-toolbar-buttons): 浮动工具栏的预配置按钮集
+- [`FixedToolbar`](/docs/components/fixed-toolbar)：在编辑器上方渲染常驻工具栏
+- [`FixedToolbarButtons`](/docs/components/fixed-toolbar-buttons)：用于固定工具栏的预配置按钮组与套件
+- [`FloatingToolbar`](/docs/components/floating-toolbar)：在选中文本时渲染上下文工具栏
+- [`FloatingToolbarButtons`](/docs/components/floating-toolbar-buttons)：用于浮动工具栏的预配置按钮组与套件
 
-### 添加套件
+### 添加套件 [#add-kit]
 
 ```tsx
-import { createPlateEditor } from 'platejs/react';
-import { FixedToolbarKit } from '@/components/editor/plugins/fixed-toolbar-kit';
-import { FloatingToolbarKit } from '@/components/editor/plugins/floating-toolbar-kit';
+import { createEditor } from 'platejs';
+import { FixedToolbarKit } from '@/components/editor/fixed-toolbar-buttons';
+import { FloatingToolbarKit } from '@/components/editor/floating-toolbar-buttons';
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ...FixedToolbarKit,
     ...FloatingToolbarKit,
   ],
@@ -56,189 +56,240 @@ const editor = createPlateEditor({
 
 </Steps>
 
-## 手动配置
+## 手动用法 [#manual-usage]
 
 <Steps>
 
-### 创建插件
+### 创建插件 [#create-plugins]
 
 ```tsx
-import { createPlatePlugin } from 'platejs/react';
-import { FixedToolbar } from '@/components/ui/fixed-toolbar';
-import { FixedToolbarButtons } from '@/components/ui/fixed-toolbar-buttons';
-import { FloatingToolbar } from '@/components/ui/floating-toolbar';
-import { FloatingToolbarButtons } from '@/components/ui/floating-toolbar-buttons';
+import { definePlugin } from 'platejs';
+import { FixedToolbar } from '@/components/editor/fixed-toolbar';
+import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
+import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
-const fixedToolbarPlugin = createPlatePlugin({
-  key: 'fixed-toolbar',
-  render: {
-    beforeEditable: () => (
-      <FixedToolbar>
-        <FixedToolbarButtons />
-      </FixedToolbar>
-    ),
-  },
-});
+const fixedToolbarPlugin = definePlugin({ key: 'fixedToolbar', build() { return []; } });
 
-const floatingToolbarPlugin = createPlatePlugin({
-  key: 'floating-toolbar',
-  render: {
-    afterEditable: () => (
-      <FloatingToolbar>
-        <FloatingToolbarButtons />
-      </FloatingToolbar>
-    ),
-  },
-});
+const floatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 
-const editor = createPlateEditor({
+const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     fixedToolbarPlugin,
     floatingToolbarPlugin,
   ],
 });
 ```
 
-- `render.beforeEditable`: 在编辑器内容上方渲染[`FixedToolbar`](/docs/components/fixed-toolbar)
-- `render.afterEditable`: 在编辑器后渲染[`FloatingToolbar`](/docs/components/floating-toolbar)作为覆盖层
+- `slots.beforeContainer`：在编辑器滚动容器之前渲染 [`FixedToolbar`](/docs/components/fixed-toolbar)
+- `slots.caret`：将 [`FloatingToolbar`](/docs/components/floating-toolbar) 作为覆盖层渲染在编辑器之后，挂载在容纳光标的视图上
 
-### 自定义固定工具栏按钮
+将编辑器容器放置在 `EditorFrame` 中。固定工具栏和滚动容器随后会在同一个有界布局内占据不同的行。
 
-`FixedToolbarButtons`组件包含固定工具栏的默认按钮集。
+```tsx
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/components/editor/editor';
+
+export function FramedEditor() {
+  return (
+    <EditorFrame className="h-[650px]">
+      <EditorContainer>
+        <Editor />
+      </EditorContainer>
+    </EditorFrame>
+  );
+}
+```
+
+当选中文本滚动到编辑器在窗口或裁剪滚动祖先中的可见区域之外时，浮动工具栏会自动隐藏；当文本重新滚入视野时再次显示。当像 **Turn into** 这样的从属菜单打开时，工具栏会保持显示，以确保打开的菜单保持锚定状态。文档内部的滚动区域（例如宽代码块或表格）不会导致其隐藏。
+
+自定义浮动控件可以使用复制的 `useFloatingRect` Hook 配合 `useSelectionGeometry({ editableRef })`，在选区旁定位弹出层并遵循相同的裁剪规则（`hideWhenClipped` 默认为 `true`）：
+
+```tsx
+import { getEditableElement } from 'platejs/dom';
+import { useEditor, useSelectionGeometry } from 'platejs/react';
+
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+
+function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
+  const editor = useEditor();
+  const editableRef = React.useRef<HTMLElement | null>(null);
+  editableRef.current = getEditableElement(editor);
+  const geometry = useSelectionGeometry({ editableRef });
+  const floating = useFloatingRect(geometry, {
+    hideWhenClipped: !keepShown,
+    open: true,
+  });
+
+  return <div ref={floating.refs.setFloating} style={floating.style} />;
+}
+```
+
+在触摸屏上，浮动工具栏会作为一条工具栏停靠在可见页面的底部、屏幕键盘的上方，并在编辑器获得焦点时显示。手机会在选区上方弹出系统自带的“拷贝”和“粘贴”菜单，而网页无法移动该菜单，因此位于选区处的工具栏会与系统菜单重叠。当工具栏遮挡光标时，它会自动将光标滚动到自身上方。当主指针为粗略指针时（即 `(pointer: coarse)` 媒体查询所报告的情况），屏幕将被视为触摸屏；鼠标或触控板屏幕则在任何宽度下都保持浮动工具栏形态。
+
+### 自定义固定工具栏按钮 [#customizing-fixed-toolbar-buttons]
+
+`FixedToolbarButtons` 组件包含固定工具栏的默认按钮集合。
 
 <ComponentSource name="fixed-toolbar-buttons" />
 
-可以通过编辑`components/ui/fixed-toolbar-buttons.tsx`来自定义。
+如需自定义，可以编辑 `components/editor/fixed-toolbar-buttons.tsx`。
 
-### 自定义浮动工具栏按钮
+### 自定义浮动工具栏按钮 [#customizing-floating-toolbar-buttons]
 
-同样地，可以通过编辑`components/ui/floating-toolbar-buttons.tsx`来自定义浮动工具栏。
+类似地，你可以通过编辑 `components/editor/floating-toolbar-buttons.tsx` 来定制浮动工具栏。
 
 <ComponentSource name="floating-toolbar-buttons" />
 
+### 在光标所在处操作 [#act-where-the-caret-is]
 
-### 创建自定义按钮
+嵌套视图（例如[画板](/docs/board)便签中的文本）是页面 Editable 内部自身独立的 Editable。工具栏渲染的位置决定了它所操作的视图：
 
-这个示例展示了一个向编辑器插入自定义文本的按钮。
+- 在所有编辑区域之外（例如固定工具栏渲染所在的 `beforeContainer`），`useEditor()` 返回包含光标的根节点的编辑器。当光标位于便签中时，复制的固定工具栏中的标记按钮会修改该便签。
+- 插件的 `caret` 插槽渲染在 Editable 之后，并跟随光标进入挂载在其编辑区域内部的视图中。复制的浮动工具栏、链接工具栏和 AI 菜单均渲染于此处，因此它们会打开在选中的便签文本旁。
+- 在编辑区域内部，其他所有插槽（例如 `afterEditable`）均保持该区域的视图。
 
 ```tsx
-import { useEditorRef } from 'platejs/react';
-import { CustomIcon } from 'lucide-react';
-import { ToolbarButton } from '@/components/ui/toolbar';
+import { definePlugin } from 'platejs';
+import { FloatingToolbar } from '@/components/editor/floating-toolbar';
+import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
+
+const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
+```
+
+在 `caret` 插槽中，当容纳光标的视图挂载在插槽的编辑区域内部时，`useEditor()`、`getEditableElement()`、`useEditorFocused()` 和 `useEditorFocused()` 响应持有光标的视图；否则响应插槽自身的视图。因此，当光标位于正文时，页眉 `PlateView` 的浮动工具栏仍会停留在页眉上。
+
+### 创建自定义按钮 [#creating-custom-button]
+
+以下示例展示了一个向编辑器插入自定义文本的按钮。
+
+```tsx
+import { useEditor } from 'platejs/react';
+import { SparklesIcon } from 'lucide-react';
+import { ToolbarButton } from '@/components/editor/toolbar';
+import { insertText } from 'platejs';
 
 export function CustomToolbarButton() {
-  const editor = useEditorRef();
+  const editor = useEditor();
 
   return (
     <ToolbarButton
       onClick={() => {
-        // 自定义操作
-        editor.tf.insertText('自定义文本');
+        editor.update((tx) => {
+          insertText(tx, 'Custom text');
+        });
       }}
-      tooltip="自定义操作"
+      tooltip="Custom Action"
     >
-      <CustomIcon />
+      <SparklesIcon />
     </ToolbarButton>
   );
 }
 ```
 
-### 创建标记按钮
+### 创建标记按钮 [#creating-mark-button]
 
-对于切换粗体或斜体等标记，可以使用[`MarkToolbarButton`](/docs/components/mark-toolbar-button)组件。它会自动处理切换状态和操作。
+对于切换粗体或斜体等标记，你可以使用 [`MarkToolbarButton`](/docs/components/mark-toolbar-button) 组件。它通过自动处理切换状态和操作来简化流程。
 
-这个示例创建了一个"粗体"按钮。
+以下示例创建了一个“加粗”按钮。
 
 ```tsx
 import { BoldIcon } from 'lucide-react';
+import { BoldPlugin } from 'platejs';
 
-import { MarkToolbarButton } from '@/components/ui/mark-toolbar-button';
+import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
 
 export function BoldToolbarButton() {
   return (
-    <MarkToolbarButton nodeType="bold" tooltip="粗体 (⌘+B)">
+    <MarkToolbarButton plugin={BoldPlugin} tooltip="Bold">
       <BoldIcon />
     </MarkToolbarButton>
   );
 }
 ```
 
-- `nodeType`: 指定要切换的标记类型(如`bold`、`italic`)
-- `tooltip`: 为按钮提供提示信息
-- `MarkToolbarButton`使用`useMarkToolbarButtonState`获取切换状态，使用`useMarkToolbarButton`获取`onClick`处理器和其他属性
+- `plugin`：指定要切换的标记插件（例如 `BoldPlugin`）。
+- `tooltip`：为按钮提供实用的工具提示。
+- `MarkToolbarButton` 会将插件自身的快捷键添加到工具提示中，例如 Mac 上的 `Bold (⌘B)` 和其他系统上的 `Bold (Ctrl+B)`，并据此设置 `aria-keyshortcuts`。重新绑定的快捷键会显示其新按键。
+- `MarkToolbarButton` 直接在组件内部读取标记状态并处理切换。
 
-### 转换工具栏按钮
+### 转换为工具栏按钮 [#turn-into-toolbar-button]
 
-[`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button)提供下拉菜单将当前块转换为不同类型(标题、列表、引用等)。
+[`TurnIntoToolbarButton`](/docs/components/turn-into-toolbar-button) 为叶子节点格式和结构性块级操作提供了下拉菜单。
 
 <ComponentSource name="turn-into-toolbar-button" />
 
-要添加新的块类型选项，编辑`turnIntoItems`数组:
+每个项目直接调用其对应的功能。将互斥的文本、标题和列表格式保留在单选组中。将包裹器和布局渲染为带有自身选区检查的独立操作。
 
 ```tsx
-const turnIntoItems = [
-  // ... 现有项
-  {
-    icon: <CustomIcon />,
-    keywords: ['custom', 'special'],
-    label: '自定义块',
-    value: 'custom-block',
-  },
-];
+import { BlockquotePlugin, blockquoteToggle, hasPlugin } from 'platejs';
+
+if (hasPlugin(editor, BlockquotePlugin)) {
+  editor.update((tx) => {
+    blockquoteToggle(tx);
+  });
+}
 ```
 
-### 插入工具栏按钮
+### 插入工具栏按钮 [#insert-toolbar-button]
 
-[`InsertToolbarButton`](/docs/components/insert-toolbar-button)提供下拉菜单插入各种元素(块、列表、媒体、内联元素)。
+[`InsertToolbarButton`](/docs/components/insert-toolbar-button) 提供了一个下拉菜单，用于插入各类元素（块级元素、列表、媒体、行内元素）。
 
 <ComponentSource name="insert-toolbar-button" />
 
-要添加新的可插入项，将其添加到`groups`数组的相应分组中:
+要添加可插入的项目，请在 `getGroups` 中定义其类型化操作。本地的 `value` 仅用于标识菜单项；它不会派发编辑操作。
 
 ```tsx
-{
-  group: '基础块',
-  items: [
-    // ... 现有项
-    {
-      icon: <CustomIcon />,
-      label: '自定义块',
-      value: 'custom-block',
-    },
-  ].map((item) => ({
-    ...item,
-    onSelect: (editor, value) => {
-      insertBlock(editor, value);
-    },
-  })),
-}
+import { Heading2Icon } from 'lucide-react';
+import { type Transaction, headingInsert } from 'platejs';
+
+const heading2Item = {
+  icon: <Heading2Icon />,
+  label: 'Heading 2',
+  value: 'heading-2',
+  insert: (tx: Transaction) =>
+    headingInsert(tx, { level: 2 }, { select: true }),
+};
 ```
 
 </Steps>
 
-## 插件
+## 插件 [#plugins]
 
 ### `FixedToolbarKit`
 
-在编辑器内容上方渲染固定工具栏的插件。
+在编辑器滚动容器之前渲染固定工具栏的插件。
 
-<API name="FixedToolbarKit">
-<APIOptions>
-  <APIItem name="render.beforeEditable" type="() => ReactNode">
-    在编辑器内容前渲染固定工具栏。默认包含FixedToolbarButtons。
-  </APIItem>
-</APIOptions>
-</API>
+**选项**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `slots.beforeContainer` | `ContainerSiblingComponent` | 在编辑器滚动容器之前渲染固定工具栏。默认包含 FixedToolbarButtons。 |
 
 ### `FloatingToolbarKit`
 
-在文本选中时渲染浮动工具栏的插件。
+在选中文本时渲染浮动工具栏，或在触屏设备上于键盘上方渲染工具栏的插件。
 
-<API name="FloatingToolbarKit">
-<APIOptions>
-  <APIItem name="render.afterEditable" type="() => ReactNode">
-    在编辑器后作为覆盖层渲染浮动工具栏。默认包含FloatingToolbarButtons。
-  </APIItem>
-</APIOptions>
-</API>
+**选项**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| `slots.caret` | `EditableSiblingComponent` | 将浮动工具栏作为覆盖层渲染在编辑器之后，挂载在容纳光标的视图上。默认包含 FloatingToolbarButtons。 |
+
+
+## 组件 [#components]
+
+安装用于此插件的复制版 UI 组件：
+
+```bash
+npx shadcn@latest add @plate/toolbar
+```
+
+<ComponentProps name="toolbar" />
+## Pro 与 Business [#pro-and-business]
+
+Plate Pro 提供了 `Plate Space`、`Paper` 和 `Plate Agent` 旗舰模板，其中包含与 AI 菜单、审阅控件和导出操作联动的固定与浮动工具栏，以及用于浏览器工具栏校验的 `@plate-pro/playwright-suite`（[Playwright Suite](/docs/pro/slices/playwright-suite)）。Plate Business 则增加了 `plate verify`（[Plate Verify](/docs/business/verify)）CI 检查。详见[定价](/pricing)。

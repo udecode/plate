@@ -1,0 +1,689 @@
+---
+title: 升级至 v54
+description: 使用自动化 codemod、包整合映射、复制 UI 工作流、概念映射和存储文档迁移，将 Plate v53 应用从 @platejs/* 包升级至 platejs v54。
+docs:
+  - route: /docs/installation
+    title: 安装
+  - route: /docs/document-model
+    title: 文档模型
+  - route: /docs/serializing
+    title: 导入与导出
+---
+
+Plate v54 将多包的 `@platejs/*` 生态整合为一个带有命名子路径的 `platejs` 单包，使用 `definePlugin`、`nodeView`、`markView`、`overlay`、`<EditorRoot>`、`<PlateView>` 和 `<EditorStatic>` 替代了旧版的 Shell 和插件构建器，并将读写操作迁移至扁平的查询辅助函数以及 `editor.update((tx) => ...)` 事务。
+
+在升级 v53 代码库时，请按顺序遵循本操作手册：运行 codemod，从 v54 registry 替换复制的 Plate UI 文件，根据概念对照表迁移自定义应用代码，并在数据加载边界迁移已存储的文档。
+
+<QuickstartPrompt defaultMode="migrate" defaultFrom="v53" />
+
+## 快速开始 [#quick-start]
+
+在修改文件前，首先使用 `--json` 参数运行自动化的 `v53-to-v54` codemod，以检查每次重写和需要手动跟进的项目：
+
+```bash
+npx @platejs/cli codemod v53-to-v54 ./src --dry --json
+```
+
+审查 JSON 诊断信息，然后就地应用 codemod（当 `postinstall` 脚本需要环境变量时传入 `--no-install`）：
+
+```bash
+npx @platejs/cli codemod v53-to-v54 ./src --no-install --json
+```
+
+常用标志：`--dry`、`--json`、`--print`、`--force`（跳过干净的 git 树检查）、`--no-install` 以及 `--no-package-json`。
+
+如果有残留的 `@platejs/*` 导入导致 `platejs` 保留在 v53 版本（出现 `platejs-version-unbumped` 警告），请在读取 `node_modules/platejs/dist/docs/llms.txt` 之前显式安装 `platejs`。
+
+Codemod 会自动处理安全的机械化重写：
+
+- 将 `@platejs/*` 导入整合至 `platejs`、`platejs/react` 以及功能子路径（包括将 `@platejs/test-utils` 整合至 `platejs/test`），同时保留 `type` 导入和别名。
+- 将核心创建函数、Hook 和 Shell 组件重命名为 `useCreateEditor`、`createEditor`、`definePlugin`、`useEditor`、`EditorRoot`、`PlateView`、`EditorElement`、`EditorLeaf`、`TextNode` 和 `EditorStatic`。
+- 重命名合并的功能插件（`CommentPlugin` -> `CommentsPlugin`，`SuggestionPlugin` -> `AuthoredReactPlugin`，`ColumnPlugin` -> `ColumnGroupPlugin`，`TogglePlugin` -> `DetailsPlugin`，`FindReplacePlugin` -> `FindPlugin`，`DocxPlugin` -> `WordPastePlugin`，`ExcalidrawPlugin` -> `BoardPlugin`，`YjsPlugin` -> `SyncReactPlugin`，以及 `SubscriptPlugin` / `SuperscriptPlugin` -> `ScriptPlugin`）。
+- 重写字面量 v53 元素类型（`'p'` -> `'paragraph'`，`'a'` -> `'link'`，`'hr'` -> `'horizontalRule'`，`'code_block'` -> `'codeBlock'`，`'column_group'` -> `'columnGroup'`，`'inline_equation'` -> `'inlineEquation'`，`'tr'` -> `'tableRow'`，`'td'` / `'th'` -> `'tableCell'`，以及 `'h1'`..`'h6'` -> 带数字 `level` 的 `'heading'`）。执行后请对非 Plate 文件（如侧边栏或新建文档工厂）全文搜索字面量 `type: 'p'`，因为没有 Plate 导入的文件会被跳过。
+- 更新 `package.json`：添加或升级 `platejs`，移除未使用的 `@platejs/*` 包，保留 `@platejs/cli`，并为剩余的手动迁移项输出结构化诊断信息（包括旧版插件构建器键、`editor.children`、`editor.selection`、`editor.undo()`、`editor.redo()`、`.overrideEditor(...)` 和未升级的 `platejs`）。
+
+## 包整合 [#package-consolidation]
+
+只需安装一次 `platejs`。仅 `@platejs/cli` 保留为作用域包。
+
+```bash
+npm install platejs
+```
+
+| v53 包 | v54 子路径 | 主要导出 / 说明 |
+| --- | --- | --- |
+| `@platejs/core`, `@platejs/slate`, `@platejs/utils` | `platejs` | `createEditor`、`definePlugin`、`createEditor`、`setPlugins`、`SingleBlockPlugin`、`TrailingBlockPlugin`、`PLUGINS`、扁平查询与操作谓词 |
+| `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`、`createEditor`、`EditorRoot`、`Plate`、`PlateView`、`EditorElement`、`EditorLeaf`、`TextNode`、`nodeView`、`markView`、`overlay`、`useEditor`、`useEditorSelector`、`usePluginStore`、`useViewStore`、标准插件 |
+| `@platejs/core/static` | `platejs/static` | `EditorStatic`、`EditorElement`、`EditorLeaf`、`renderStaticHtml`；HTML 编解码器 `serializeHtml` 移至 `platejs/html` |
+| `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list`, `@platejs/list-classic` | `platejs` / `platejs/react` | 标准插件（`ParagraphPlugin`、`HeadingPlugin`、`BlockquotePlugin`、`CodeBlockPlugin`、`LinkPlugin`、`ListPlugin`、`IndentPlugin`、`ScriptPlugin`、marks、styles）直接在根路径和 `/react` 下提供。传统的嵌套 `ul`/`ol`/`li`/`lic` 列表被扁平化为 `ListPlugin` + `IndentPlugin` |
+| `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAI`、`registerEditorTools`；React：`AIPlugin`、`CopilotPlugin`、`useInlineAI`、`useEditorAI`、`useAICaret`、`useWebMCP`；Workspace：`useWorkspaceAiSession`（`platejs/agent/react`） |
+| `@platejs/callout`, `@platejs/callout/react` | `platejs` | `CalloutPlugin` |
+| `@platejs/combobox/react` | `platejs/react` | 编辑器上方文本的 `useCombobox`、`openComboboxTrigger`、`getActiveCombobox` 以及复制的 `@plate/inline-combobox` UI |
+| `@platejs/comment`, `@platejs/comment/react` | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`、基于 Range 锚定的线程、`useCommentThreadIndex` |
+| `@platejs/date`, `@platejs/date/react` | `platejs` | `DatePlugin` |
+| `@platejs/diff` | `platejs/diff` | `compare`、`prepareDiff`、`applyDiff`、`merge`、`diffDocumentBlocks` |
+| `@platejs/dnd` | `platejs/dnd`, `platejs/dnd/react` | `DndPlugin`、`useDndDropIndicator`、`startNativeBlockDrag` 以及复制的 `@plate/dnd` UI |
+| `@platejs/docx` | `platejs/docx/paste` | `WordPastePlugin` |
+| `@platejs/docx-io` | `platejs/docx` | `importDocx`、`exportDocx` |
+| `@platejs/excalidraw`, `@platejs/excalidraw/react` | `platejs/board`, `platejs/board/react` | `BoardPlugin`（`migrateV54` 会转换存储的 `excalidraw` 块） |
+| `@platejs/find-replace` | `platejs` | `FindPlugin` |
+| `@platejs/footnote`, `@platejs/footnote/react` | `platejs`, `platejs/react` | `FootnotePlugin`、`FootnoteDefinitionPlugin` |
+| `@platejs/juice` | 内置（`platejs/html`, `platejs/docx/paste`） | CSS 内联已内置于 `platejs/html` 和 `WordPastePlugin`；删除 `@platejs/juice` |
+| `@platejs/layout`, `@platejs/layout/react` | `platejs` | `ColumnGroupPlugin`、`ColumnItemPlugin` |
+| `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`、`LiveMarkdownPlugin`、`parseMarkdown`、`serializeMarkdown`、`useMarkdownSpanSession` |
+| `@platejs/math`, `@platejs/math/react` | `platejs` | `EquationPlugin`、`InlineEquationPlugin`（属性 `texExpression` 重命名为 `latex`） |
+| `@platejs/media`, `@platejs/media/react` | `platejs/media`, `platejs` | `ImagePlugin`、`VideoPlugin`、`AudioPlugin`、`FilePlugin`、`MediaEmbedPlugin`；v53 上传占位符和 `ImagePlugin` 的 `uploadImage` 移至 `UploadPlugin`（来自 `platejs` 的 `uploadSubmit`、`uploadAdmit`、`uploadInsertDraft`） |
+| `@platejs/mention`, `@platejs/mention/react` | `platejs` | `MentionPlugin`（用编辑器上方文本的 `useCombobox` 替换 `MentionInputPlugin`） |
+| `@platejs/resizable` | `platejs/react` | Resizable hooks 及复制的 `@plate/resize-handle` UI |
+| `@platejs/suggestion`, `@platejs/suggestion/react` | `platejs/authored`, `platejs/authored/react` | `AuthoredPlugin`、`AuthoredReactPlugin`、`authoredPropose`、`authoredAccept`、`useAuthoredChanges`、`useActiveAuthored` |
+| `@platejs/tabbable`, `@platejs/tabbable/react` | `platejs/react` | `TabbablePlugin` |
+| `@platejs/table`, `@platejs/table/react` | `platejs/table`, `platejs/table/react` | `TablePlugin`、`TableRowPlugin`、`TableCellPlugin`（`header: true` 替换 `TableCellHeaderPlugin`）、`useTableSurface`、`useTableToolbarState` |
+| `@platejs/toc`, `@platejs/toc/react` | `platejs`, `platejs/react` | `TocPlugin`、`useTocHeadings`、`useTocActiveHeading` |
+| `@platejs/toggle`, `@platejs/toggle/react` | `platejs` | `DetailsPlugin`、`DetailsSummaryPlugin` |
+| `@platejs/yjs`, `@platejs/yjs/react`, `@hocuspocus/*` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`、`SyncReactPlugin`、`useSyncStatus`、`useSyncSelection`、`createSyncServer` |
+| `@platejs/playwright`, `@platejs/test-utils` | `platejs/test` + `@playwright/test` | 无头单元测试/hyperscript/arbitrary fixtures 与 `browserHandle`（`platejs/test`），配合标准 `@playwright/test` 使用 |
+| `@platejs/autoformat`, `@platejs/caption`, `@platejs/emoji`, `@platejs/floating`, `@platejs/selection`, `@platejs/slash-command`, `@platejs/tag` | 内置规则或复制的 `@plate/*` kit | 内置 `Selection` 和输入规则（`BoldRules`、`HeadingRules` 等）加上 `npx shadcn@latest add @plate/<kit>` |
+| `@udecode/cn` | 普通 React 组件 + `cva` / `cn` | 移除了 `withVariants`、`withCn`、`withProps` 和 `createPrimitiveElement`；替换为普通 React 组件和 `cn(...)` |
+
+导入整合前后的对比：
+
+```diff
+- import { Plate, PlateContent, usePlateEditor } from '@platejs/core/react';
+- import { BoldPlugin, HeadingPlugin } from '@platejs/basic-nodes/react';
+- import { LinkPlugin } from '@platejs/link/react';
+- import { TablePlugin } from '@platejs/table/react';
+- import { CommentPlugin } from '@platejs/comment/react';
+- import { SuggestionPlugin } from '@platejs/suggestion/react';
++ import { AuthoredReactPlugin } from 'platejs/authored/react';
++ import { CommentsPlugin } from 'platejs/comments/react';
++ import {
++   BoldPlugin,
++   EditorRoot,
++   HeadingPlugin,
++   LinkPlugin,
++   PlateView,
++   useCreateEditor,
++ } from 'platejs/react';
++ import { TablePlugin } from 'platejs/table/react';
+```
+
+## 替换复制的 Plate UI 文件 [#replacing-copied-plate-ui-files]
+
+不要手动修改几十个复制的 v53 registry 文件（`*-node.tsx`、`*-kit.tsx`）。Plate v54 将 Kit 和 Node 整合到了扁平的 `components/editor/*` 文件中，并将简单 DOM 节点迁移至零 Fiber 的 `nodeView` spec。建议直接批量替换复制的 Plate UI，然后再重新应用真正属于应用程序的特定更改。
+
+<Steps>
+
+### 隔离并快照 Plate 拥有的复制 UI 文件 [#isolate-and-snapshot-plate-owned-copied-ui-files]
+
+在修改 UI 文件前，先提交（commit）或标记（tag）工作树，以便拥有干净的 diff 基准。将 Plate 拥有的复制文件（在 v53 中，复制的节点位于 `components/ui/`，如 `components/ui/heading-node.tsx` 和 `components/ui/table-node.tsx`；复制的 Kit 位于 `components/editor/plugins/`，如 `components/editor/plugins/table-kit.tsx`）与基础 shadcn/ui 原语（`button`、`dialog`、`dropdown-menu`、`popover`、`tooltip`、`separator`、`tabs`）分离开来。基础 shadcn/ui 原语保持不变。
+
+### 将 `@plate` 指向 v54 并重新安装扁平 Kit [#point-plate-to-v54-and-reinstall-flat-kits]
+
+将 `components.json` 中的 `@plate` registry 条目更新为 v54 registry URL，然后将扁平的 v54 `components/editor/*` Kit 重新安装并覆盖旧的 Plate 文件：
+
+```bash
+npx shadcn@latest add @plate/editor-markdown --overwrite
+```
+
+或者使用 `--overwrite` 安装单个 Kit（`@plate/basic-blocks`、`@plate/basic-marks`、`@plate/table`、`@plate/media`、`@plate/ai`、`@plate/comment`、`@plate/suggestion`）。
+
+重新安装 Kit 后立即检查以下三项：
+
+- **共享 shadcn 原语：** `--overwrite` 也会更新基础 shadcn 原语（`button`、`select`、`switch`、`sheet`）。请比对修改过的原语，而不要盲目从 git 恢复，这样可以在保留新版 shadcn v4 属性（`size="sm"`、`showCloseButton`）的同时仅恢复您的样式定制。
+- **根 `TooltipProvider`：** 使用 `@/components/ui/tooltip` 中的 `TooltipProvider` 包裹应用布局，以确保 SSR 预渲染在使用 v54 Kit 时能正常执行。
+- **AI SDK 升级：** 安装 `@plate/ai` 会将 `ai` 更新到 v7，将 `@ai-sdk/react` 更新到 v4；请相应更新现有的 AI SDK v5 服务端路由。
+
+### 从 git 快照重新应用应用程序特定覆盖 [#re-apply-app-specific-overrides-from-your-git-snapshot]
+
+将 git 快照与新安装的 v54 Kit 进行比对，仅迁移真正属于应用程序的逻辑：
+
+- 应用适配器（`*-app.tsx` Kit 和 UI 包装器）
+- 数据获取、鉴权、上传和 AI Hook（例如 tRPC mutation、UploadThing 路由、自定义聊天传输等）
+- 自定义工具栏布局、品牌设计 token 和业务领域专用快捷键
+
+### 删除残留的 v53 孤立文件和废弃包 [#delete-orphaned-v53-files-and-obsolete-packages]
+
+删除 v54 中不再存在的遗留 v53 `*-kit.tsx`、`*-base-kit.tsx` 和 `*-node.tsx` 文件。然后清理 `package.json`：
+
+- 移除所有废弃的 `@platejs/*` UI、插件和测试依赖项（如果安装了 `@platejs/cli` 则予以保留）。
+- 从 `dependencies` 和 `overrides` / `resolutions` 中移除过期的 `slate`、`slate-react` 和 `slate-dom` 条目。
+- 在协作功能迁移至 `platejs/sync` 后，移除 `@slate-yjs/core`、`@slate-yjs/react` 和 `@hocuspocus/*`。
+
+</Steps>
+
+## 静默运行时与类型陷阱 [#silent-runtime-and-type-traps]
+
+请优先修复以下高频出现的 v53 模式。若忽略这些问题，部分代码可能在编译期完全正常，仅在运行时发生故障。
+
+- **`useEditorSelector(fn, [])` 抛出 `TypeError`：** 第二个参数是选项对象（`{ dependsOn }`），而不是 React 依赖项数组。请传入 `{ dependsOn: ['selection', 'marks'] }`（或其他显式依赖列表）或省略第二个参数。
+- **`<EditorRoot onValueChange>` 载荷结构变更：** `onValueChange={({ value }) => ...}` 接收的是 `DocumentJSON`（`{ children, ... }`），而不是原始的 `NodeJSON[]`。需要数组消费者的请传递 `value.children`，需要持久化到存储的请传递 `valueOf(editor)`。
+- **`useCreateEditor({ initialValue })` 工厂签名变更：** 回调工厂接收 `{ editor, schema }` 而不是 `(editor) => ...`。将 `value: (editor) => ...` 重写为 `initialValue: ({ editor }) => ...`。
+- **泛型 Hook 和属性类型收紧：** `useEditor()` 不接收类型参数（去掉 `<MyEditor>`）。`useElement(MyPlugin)` 接收一个插件参数，而非零参数泛型 `<MyElement>()`。`EditorElementProps.path` 为可选（`Path | undefined`），且 `Path` 为 `readonly number[]`。
+- **`<EditorElement>` 移除了 `asChild`：** 传入 `as="div"`（或其他元素标签）替代 `asChild`。
+- **DOM 选择器从 `data-slate-*` 迁移至 `data-editor-*`：** 将 `[data-slate-node="element"]`、`[data-slate-string]`、`[data-slate-void="true"]` 和 `[data-slate-leaf="true"]` 替换为 `[data-editor-node="element"]`、`[data-editor-string]`、`[data-editor-void="true"]` 和 `[data-editor-leaf="true"]`。在 v53 中，`isSlateElement` 和 `isSlateString` 检查的是 DOM 节点；请将其替换为 `[data-editor-*]` 检查或 `resolveNode(editor, domNode)`（`isElementNode` 和 `isTextNode` 仅用于 JSON AST 节点）。
+- **块查询返回 `Block | null`：** `blockOf(editor, at)`、`firstBlock(editor, root?)`、`lastBlock(editor, root?)` 和 `elementOf(editor, key)` 返回单个 `Block | null`。若要遍历多个块，请使用 `blocksIn(editor, range?)` 或 `visitBlocks(editor, span(0, editor.doc.size(root), root), fn)`。
+- **切片提取使用 `sliceOf`：** 调用 `sliceOf(editor, range)` 并传入显式的 `Span`（或省略以使用当前选区）。
+- **旧版 `editor.*` 实例属性和方法集合已被移除：** 将 `editor.children` 替换为 `valueOf(editor).children`（或 `valueOf(editor)`），`editor.selection` 替换为 `selectionOf(editor)`，`editor.undo()` / `editor.redo()` 替换为 `undo(editor)` / `redo(editor)`，`editor.getType(Plugin)` 替换为 `pluginElementType(editor, Plugin)`，`editor.getOption` / `setOption` / `getOptions` / `setOptions` 替换为 `getPluginStore` / `usePluginStore`，以及将 `editor.getApi` / `getTransforms` 替换为扁平的功能导出。若要禁用内置历史记录（例如在嵌套幻灯片或自定义历史界面中），请向 `createEditor` / `useCreateEditor` 传入 `history: false`。
+
+## 手动迁移的概念映射 [#concept-mappings-for-manual-porting]
+
+使用这些表格来迁移 codemod 标记为需要手动跟进的应用自定义插件、Hook、工具函数和自定义路由。
+
+### 插件编写 [#plugin-authoring]
+
+| v53 模式 | v54 替代方案 | 说明 |
+| --- | --- | --- |
+| 旧版插件构建器 (createPlatePlugin, createTPlatePlugin, createSlatePlugin, toPlatePlugin, toTPlatePlugin, toReactPlugin, ExtendConfig) | `definePlugin({ key, options?, requires?, build })` | 来自 `platejs` 的单一统一插件工厂 |
+| `.configure({ node, options, render, rules, shortcuts, inject, handlers, useHooks })` | `definePlugin({ key, options, build })` + 运行时 `.configure({ ...options })` | 在 v54 中，`.configure(...)` 仅接受插件声明的 options（外加 `enabled` 或 `component`）。请将 schema、slot、rule、shortcut 和事件处理函数移入 `build()` |
+| `.withComponent(Comp)` / `render.node` | `nodeView({ type, component, spec?, hydrate? })` 或 `markView({ mark, component?, spec? })` | 纯 DOM `spec` 渲染零 React Fiber；渐进式注水默认为 `'viewport'` |
+| `render.aboveNodes` / `render.belowNodes` / `render.belowRootNodes` / `render.aboveEditable` / `afterEditable` / `withHOC` | `provide(slotFacet, ...)` 或 `slotView(position, Component)` | 插槽位置包裹 `<PlateView>` 可编辑宿主或与其相邻 |
+| `handlers.onKeyDown` / DOM 事件 / `handlers.onChange` | `keyFacet` / `lifecycleFacet` | 在 `definePlugin({ build })` 中通过 `provide(...)` 注册 |
+| `.overrideEditor({ deleteBackward, insertBreak, ... })` | 在 `build` 内使用 `override(Command, ({ input, next, tx }) => ...)` | 可覆盖的命令 token（`Delete`、`InsertBreak`、`InsertText`、`insertSlice` 等）替代了猴子补丁式的编辑器方法 |
+| `.overrideEditor({ normalizeNode })` | `provide(correctionFacet, ...)` | 结构化文档规范化通过 `correctionFacet` 运行 |
+| `rules.break` / `rules.delete` / `isStrictSiblings` | `commandFacet`, `schema.element.textBlock({ ownsExit: true })`, `blockContent: false` + `schema.content.element(...)` | 在 `schemaContribution` 中表达结构化约束，在 `commandFacet` 中表达换行规则 |
+| `createRuleFactory` / `@platejs/autoformat` 规则 | `defineInputRule` + `inputRuleFacet` | 输入规则 `apply` 接收 `tx` 和 `decline()` |
+| `decorate` | `decoration({ pluginKey, ... })` | 声明类型化的修饰轨道（`block`、`container`、`nodes`、`ranges`、`folds`、`selections`、`overlays`、`observe`），无需修改文档 |
+| `shortcuts` / `useHotkeys` | `keymap(pluginKey, { 'mod+shift+k': ... })` | 键位映射绑定存在于 `build()` 内部，跨 React 和无头 DOM 宿主均可工作 |
+| `.extend(...)` / `withReact` 拆分 | `definePlugin({ key, build: () => [CorePlugin, ...] })` | 使用 React 视图、插槽和 DOM 处理函数扩展无头插件 |
+| `override.enabled: { [key]: false }` / `override.components` | 省略插件、`.configure({ enabled: false })` 或传入 `nodeView(...)` | 直接组合激活的插件数组 |
+| `KEYS.p`, `KEYS.img`, `KEYS.h1` | `PLUGINS.paragraph`, `PLUGINS.image`, `PLUGINS.heading`（或字符串字面量） | 规范的 v54 节点类型名称；`Base*Plugin` 导出已不再存在 |
+
+包含 schema、命令覆盖和 React `nodeView` 的最小自定义 v54 插件：
+
+```tsx title="src/editor/plugins/callout-badge.tsx"
+import {
+  InsertText,
+  definePlugin,
+  domElementSpecFacet,
+  draw,
+  insertText,
+  override,
+  provide,
+  schemaContribution,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
+} from 'platejs/react';
+
+function BadgeElement(props: EditorElementProps) {
+  return (
+    <EditorElement {...props} as="div" className="rounded border px-3 py-2">
+      {props.children}
+    </EditorElement>
+  );
+}
+
+const BaseBadgePlugin = definePlugin({
+  key: 'badge',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: '(text|inline)*' },
+      },
+      'badge'
+    ),
+    override(InsertText, ({ input, next, tx }) => {
+      if (input === ':ok:') {
+        insertText(tx, 'OK');
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
+
+export const BadgePlugin = definePlugin({
+  key: 'badgeReact',
+  requires: [BaseBadgePlugin],
+  build: () => [
+    provide(domElementSpecFacet, {
+      renderer: () => draw({ className: 'rounded border px-3 py-2', tag: 'div' }),
+      type: 'badge',
+    }),
+    nodeView({
+      component: BadgeElement,
+      type: 'badge',
+    }),
+  ],
+});
+```
+
+### React Hook、状态与 Shell [#react-hooks-state-and-shells]
+
+| v53 模式 | v54 替代方案 | 说明 |
+| --- | --- | --- |
+| 旧版 usePlateEditor / createPlateEditor | `useCreateEditor` / `createEditor` (`platejs/react`) | 传入 `initialValue`（而不是 `value`） |
+| 旧版 createSlateEditor | `createEditor` (`platejs`) | 无头服务端/Worker 编辑器创建 |
+| 旧版 Plate + PlateContent | `<EditorRoot editor={editor}>` + `<PlateView />` | 使用 `onValueChange`、`onSelectionChange` 或 `onCommit` 替代 `onChange` |
+| 旧版 PlateStatic / SlateElement / SlateLeaf | `<EditorStatic>` / `<EditorElement>` / `<EditorLeaf>` (`platejs/static`) | 服务端 HTML 字符串渲染使用来自 `platejs/static` 的 `renderStaticHtml` |
+| `useEditorRef` | `useEditor()` (`platejs/react`) | 稳定的编辑器实例引用 |
+| `useEditorState` | `useEditorSelector((editor) => ...)` (`platejs/react`) | 仅订阅派生切片 |
+| `usePluginOption` / `usePluginOptions` / `useEditorPlugin` | `usePluginStore`, `useViewStore`, `pluginOptions`, `getPluginStore`, `getPluginViewStore` | 显式的文档作用域与视图作用域 store |
+| `withHOC` | `slotView('wrapRoot', Component)` (`platejs/react`) | 无需 HOC 链即可包裹编辑器根节点 |
+| `useEditorVersion` / 词数遍历 | `useDocumentStats()` (`platejs/react`) | 增量字数、字符数和块计数 |
+
+最小 v54 React 编辑器 Shell：
+
+```tsx title="src/components/note-editor.tsx"
+'use client';
+
+import type { DocumentJSON } from 'platejs';
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  type NodeJSON,
+  ParagraphPlugin,
+  hasEdits,
+  valueOf,
+} from 'platejs';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+} from 'platejs/react';
+
+const initialValue: readonly NodeJSON[] = [
+  { type: 'heading', level: 2, children: [{ text: 'Summary' }] },
+  { type: 'paragraph', children: [{ text: 'Start writing here.' }] },
+];
+
+export function NoteEditor({
+  onSave,
+}: {
+  onSave: (value: readonly NodeJSON[]) => void;
+}) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin],
+  });
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onSave(valueOf(editor).children);
+      }),
+    [editor, onSave]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView placeholder="Write a note..." />
+    </EditorRoot>
+  );
+}
+```
+
+### 读取、写入与树辅助函数 [#reads-writes-and-tree-helpers]
+
+Plate v54 移除了旧版编辑器的读取/变换方法集合以及 `NodeApi` / `ElementApi` / `TextApi` / `PathApi` / `RangeApi` 命名空间。请导入扁平的查询辅助函数，并在 `editor.update((tx) => ...)` 内部执行变更。
+
+| v53 模式 | v54 替代方案 | 导入来源 |
+| --- | --- | --- |
+| 旧版编辑器读取集合（`nodes` 迭代器） | `blocksIn(editor, range)` 或 `visitBlocks(editor, span(0, editor.doc.size(root), root), fn)`。单个 `Block \| null` 请使用 `firstBlock` / `lastBlock` / `blockOf` / `elementOf` | `platejs` |
+| 旧版编辑器读取集合（`block`, `blocks`, `above`, `node`, `some`, `isExpanded`, `isCollapsed`, `isEmpty`, `isVoid`, `isBlock`, `findPath`, `fragment`） | `blockOf`, `firstBlock`, `lastBlock`, `blocksIn`, `visitBlocks`, `findAbove`, `nodeOf`, `isCollapsed`, `elementOf`, `byId`, `sliceOf`, `valueOf`, `selectionOf` | `platejs` |
+| 旧版 DOM 查找（`toDOMNode`, `toDOMRange`, `toSlateRange`, `isSlateElement`, `isSlateString`） | `resolveDOMNode`, `resolveDOMRange`, `mountedOf`, 或 `[data-node-type]` DOM 查询 | `platejs/dom` |
+| 旧版变换集合（focus, select, collapse, node prop updates, node insert/delete/replace, insertText, move, toggleBlock, insertExitBreak） | `focusEditor(editor)` + 带 `select`, `setProps`, `insertBlocks`, `deleteRange`, `replace`, `insertText`, `setBlock`, `headingToggle`, `blockquoteToggle`, `codeBlockToggle`, `exitBlock` 的 `editor.update((tx) => ...)` | `platejs` |
+| 旧版 `withoutSaving` | `editor.update((tx) => ..., { save: false })` | `platejs` |
+| 旧版工具栏与功能 Hook（`useMarkToolbarButton`, `useLinkToolbarButton`, `upsertLink`, `unwrapLink`, `useListToolbarButton`, `useTocSideBar`, `useMediaState`） | `useEditorSelector` + 扁平谓词（`toggleMark`, `boldToggle`, `linkUpsert`, `linkUnwrap`, `headingToggle`, `listToggle`, `indentIncrease`, `indentDecrease`, `useTocHeadings`, `useTocActiveHeading`） | `platejs` / `platejs/react` |
+| `NodeApi.string` / `get` / `texts` | `textOf(editor, at)` / `elementOf(editor, key)` / `runsIn(editor.doc, range)` | `platejs` |
+| `ElementApi.isElement` / `TextApi.isText` | `isElementNode(node)` / `isTextNode(node)` | `platejs` |
+| `PathApi.equals` / `next` / `isPath` / `isChild` | `samePoint` / `editor.doc.point(path, offset)` / `chainAt` | `platejs` |
+| `RangeApi.isCollapsed` / `edges` / `start` / `end` | `isCollapsed` / `ends` | `platejs` |
+| `BlockSelectionPlugin` / `useBlockSelected` / `selectedIds` | 内置 `Selection`（`select`, `selectionOf`, `useNodeSelection`） | `platejs` / `platejs/react` |
+| 从 `platejs` 重导出的 `nanoid` | 直接从 `nanoid` 导入 `nanoid` 或使用 `crypto.randomUUID()` | 外部 / 标准 |
+| 重置编辑器文档与历史记录 | `editor.update((tx) => rootsReplace(tx, nextDoc), { save: false })` | `platejs` |
+
+读写迁移前后的对比：
+
+```diff
+- const text = NodeApi.string(editor);
+- const block = editor.api.block();
+- editor.tf.insertText('Hello');
+- editor.tf.setNodes({ textAlign: 'center' });
++ const text = textOf(valueOf(editor));
++ const block = blockOf(editor);
++ editor.update((tx) => {
++   insertText(tx, 'Hello');
++   setProps(tx, { textAlign: 'center' });
++ });
+```
+
+### 协作、AI、评论与修订记录 [#collaboration-ai-comments-and-tracked-changes]
+
+| v53 子系统 | v54 替代方案 | 核心导出 |
+| --- | --- | --- |
+| `@platejs/yjs` + `@slate-yjs/core` + `@slate-yjs/react` + `@hocuspocus/server` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`, `SyncReactPlugin`, `useSyncStatus`, `useSyncSelection`, `createSyncServer` |
+| `@platejs/ai` + `AIChatPlugin` + `withAIBatch` + `streamInsertChunk` | `platejs/ai`, `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAI`, `useEditorAI`, `useInlineAI`, `aiOpen`, `aiStart`, `aiSet`, `aiFinish`, `aiAccept`, `aiReject` |
+| `@platejs/suggestion` (`getSuggestionKey`, `acceptSuggestion`, `rejectSuggestion`) | `platejs/authored`, `platejs/authored/react` | `AuthoredPlugin`, `AuthoredReactPlugin`, `authoredPropose`, `authoredAccept`, `useAuthoredChanges`, `useActiveAuthored` |
+| `@platejs/comment` (`getCommentKey`, `getDraftCommentKey`, text marks) | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, `commentsBegin`, `commentsGetThreads`, `useCommentThreadIndex` |
+| `@platejs/diff` (`computeDiff`) | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |
+
+### 功能子系统说明 [#feature-subsystem-notes]
+
+- **Combobox、提及（mention）和斜杠命令（slash command）：** v54 用编辑器上方文本的 combobox 模型替代了临时的 `mention_input` / `slash_input` 元素和 `useComboboxInput`。可以使用来自 `platejs/react` 的 `useCombobox`、`openComboboxTrigger` 和 `getActiveCombobox` 驱动自定义弹出层（或重新安装 `@plate/inline-combobox`、`@plate/mention` 和 `@plate/slash`）。
+- **经典嵌套列表（`@platejs/list-classic`）：** v54 使用由 `ListPlugin` + `IndentPlugin` 管理的、携带 `listType`（`'bulleted' | 'numbered' | 'task'`）和 `indent` 的扁平块替代了嵌套的 `ul`/`ol`/`li`/`lic` 树。请使用 `listToggle`、`indentIncrease` 和 `indentDecrease` 替换 `unwrapList` / `useListToolbarButton*`。如需自定义列表标记符，请通过 `nodeWrapperFacet` 搭配 `listMarker` 提供包装器，而不是使用 `validLiChildrenTypes`。
+- **代码块与公式：** `codeBlock` 存储单个以 `\n` 连接的文本子节点和 `language`（不再使用 `code_line` 子节点或 `lang`）。语法高亮通过 `CodeHighlightPlugin.configure({ lowlight })` 进行配置，而不是将 `lowlight` 传入 `CodeBlockPlugin`。公式将 `texExpression` 重命名为 `latex`。
+- **自定义格式编解码器与测试 Hyperscript：** 在 `definePlugin({ build })` 中使用来自 `platejs` 的 `markdownRule(key, codec, isMark?)`、`htmlRule(key, codec, isMark?)`、`docxRule(key, codec, isMark?)` 和 `plainTextRule(key, codec, isMark?)` 注册自定义 Markdown/HTML/DOCX/纯文本编解码器。对于 v53 的 `jsx` 测试 fixture（`hp`、`hh1`、`htable`、`himg`），可直接从 `platejs/test` 导入 `jsx`，或通过 `platejs/test` 中的 `createHyperscript({ elements, creators })` 注册自定义标签。
+
+## 存储文档迁移 [#stored-document-migrations]
+
+Plate v54 会根据已安装的插件派生文档 Schema。默认情况下，迁移 Schema 使用 `unknown: 'preserve'`，它会保留未知元素类型和未声明的属性而不是抛出异常（如果缺少某个插件，可能会静默地将未迁移的节点以版本 54 保存）。建议在迁移 Schema 上设置 `unknown: 'reject'`，以便在遇到未迁移的 v53 结构（`type: 'p'`、`'h1'`..`'h6'`、带 `'code_line'` 子节点的 `'code_block'`、带 `caption` 属性的 `'img'`、`'tr'`/`'td'`/`'th'`、`align`、`listStyleType`、`subscript`/`superscript`）或缺失插件时立即阻断报错（在 `migrateDocument` 或 `createEditor` 中抛出 `Error`），避免在版本 54 中残留异常数据行。
+
+| v53 存储结构 | v54 存储结构 | 说明 |
+| --- | --- | --- |
+| `type: 'p'` | `type: 'paragraph'` | 由 `ParagraphPlugin` 管理 |
+| `type: 'a'` | `type: 'link'` | 由 `LinkPlugin` 管理 |
+| `type: 'hr'` | `type: 'horizontalRule'` | 由 `HorizontalRulePlugin` 管理 |
+| `type: 'h1'`..`'h6'` | `type: 'heading', level: 1..6` | 单一 `HeadingPlugin`，附带数字 `level` |
+| `type: 'code_block'` + `code_line` 子节点, `lang` | `type: 'codeBlock'`, 单个 `\n` 连接的文本子节点, `language` | 扁平化 `code_line` 包装器 |
+| `type: 'column_group'` | `type: 'columnGroup'` | 由 `ColumnGroupPlugin` 管理 |
+| `type: 'inline_equation'` | `type: 'inlineEquation'` | 由 `InlineEquationPlugin` 管理 |
+| `type: 'img'` / `'media_embed'` + `caption` 属性 | `type: 'image'` / `'mediaEmbed'`，caption 行内节点位于 `children` 中 | 将 `initialWidth`/`initialHeight` 重命名为 `naturalWidth`/`naturalHeight` |
+| `type: 'tr'`, `'td'`, `'th'`, `colSizes`, `background` | `type: 'tableRow'`, `'tableCell'`（表头为 `header: true`）, `columnWidths`, `backgroundColor` | 行 `size` 变更为 `height`；边框 `size` 变更为 `width` |
+| 块上的 `align` | `textAlign` | 由 `TextAlignPlugin` 管理（裸 `TextAlignPlugin` 仅针对 `paragraph` 和 `heading`；如果 v53 文档中对图片、内嵌媒体、音频、视频或文件进行了对齐，请配置 `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })` 或复用 `components/editor/align-config.ts` 中的 `alignConfig`） |
+| `listStyleType` 或 `listType`（`'disc'`, `'decimal'`, `'todo'`） | `listType`（`'bulleted'`, `'numbered'`, `'task'`） + `listId` | 由 `ListPlugin` 管理；其他样式（如 `'lower-roman'`）写入 `listStyle` |
+| 带块或文本的 `type: 'list'` | 带 `listType` 和 `indent` 的扁平 `paragraph` 块 | 由 `ListPlugin` 管理；当列表块旁存在文本时将抛出异常 |
+| `type: 'footnote'`, `'footnote_definition'`, `footnoteId` | `type: 'footnoteReference'`, `'footnoteDefinition'`, `ref` | 由 `FootnotePlugin` 和 `FootnoteDefinitionPlugin` 管理 |
+| `subscript: true` / `superscript: true` | `script: 'sub'` / `script: 'sup'` | 由 `ScriptPlugin` 管理 |
+| `suggestion_*` 文本标记 | 原生 `AuthoredPlugin` 审查状态 | 需要在迁移目标插件中包含 `AuthoredPlugin` |
+
+### 标准加载边界命名 Schema 流程 [#standard-load-boundary-named-schema-flow]
+
+使用 `defineDocumentMigrations` 定义一个命名的迁移目标，在加载未指定版本的 v53 数据行时运行 `migrateDocument(stored, { migrations, source: 53 })`，并持久化 `valueOf(editor)` 返回的带版本封套（envelope）。`migrateDocument` 返回 `{ output }`，其中 `output` 为 `DocumentJSON`（`{ document, schema, selection? }`）：将 `output.document` 传递给 `useCreateEditor({ initialValue })`，并将 `output` 保存回存储系统。在离线 Node.js（`tsx`）迁移脚本中，请从 `platejs/*` 导入无头插件，而不是从导入了浏览器样式表（如 `katex.min.css`）的 `*-static.tsx` UI Kit 中导入。如果存储的 v53 文档中对媒体进行了对齐（`<himg align>`、`<hmediaembed align>`、`<haudio align>`），请传入 `TextAlignPlugin.configure({ targetPlugins: ['paragraph', 'heading', 'image', 'video', 'audio', 'mediaEmbed', 'file'] })`，使 `textAlign` 也能作用于媒体元素。
+
+```ts title="src/editor/migrations.ts"
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  LinkPlugin,
+  ParagraphPlugin,
+  valueOf,
+  type Editor,
+} from 'platejs';
+import {
+  defineDocumentMigrations,
+  migrateDocument,
+  migrateV54,
+} from 'platejs/migrations';
+
+const plugins = [
+  ParagraphPlugin,
+  HeadingPlugin,
+  BoldPlugin,
+  LinkPlugin,
+] as const;
+
+export const EditorMigrations = defineDocumentMigrations({
+  plugins,
+  schema: { id: 'app-document', unknown: 'reject', version: 54 },
+  steps: { 54: migrateV54 },
+});
+
+export function loadStoredDocument(stored: unknown) {
+  if (
+    typeof stored === 'object' &&
+    stored !== null &&
+    'schema' in stored &&
+    'document' in stored
+  ) {
+    return migrateDocument(stored, { migrations: EditorMigrations });
+  }
+  return migrateDocument(stored, {
+    migrations: EditorMigrations,
+    source: 53,
+  });
+}
+
+export function serializeForStorage(editor: Editor) {
+  return valueOf(editor);
+}
+```
+
+### 边界情况 1：v53 评论标记（`comment: true` / `comment_<id>`） [#edge-case-1-v53-comment-marks-comment-true--comment]
+
+`migrateV54` 本身不会自动提取旧版的评论文本标记。在调用 `migrateDocument` 之前，请配合 `extractLegacyCommentRanges` 运行两步式的离线流程：
+
+1. 将原始 v53 `NodeJSON[]` 数组（而不是 `{ children }`）以及已知的 `threadIds` 传递给 `extractLegacyCommentRanges(raw, { threadIds })`。
+2. 检查 `report` 中的异常（`split-group`、带有 `reason: 'caption-text' | 'empty-text' | 'non-boolean-mark' | 'non-text-node'` 的 `invalid-range`、`anonymous-comment`、`draft-only`、`orphan-id`、`missing-thread`），并根据产品策略进行处理。
+3. 将净化后的 `extracted.document` 和 `extracted.ranges` 一同传入单次 `migrateDocument` 调用中，然后原子性地保存 `migrated.output` 和 `migrated.anchors` 中的非空条目。
+
+```ts title="src/editor/migrate-comments.ts"
+import type { NodeJSON } from 'platejs';
+import { CommentsPlugin } from 'platejs/comments';
+import {
+  defineDocumentMigrations,
+  extractLegacyCommentRanges,
+  migrateDocument,
+  migrateV54,
+} from 'platejs/migrations';
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+
+const CommentMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, CommentsPlugin],
+  schema: { id: 'app-document', unknown: 'reject', version: 54 },
+  steps: { 54: migrateV54 },
+});
+
+export function migrateV53DocumentWithComments(
+  rawV53Nodes: readonly NodeJSON[],
+  threadIds: readonly string[]
+) {
+  const extracted = extractLegacyCommentRanges(rawV53Nodes, { threadIds });
+
+  const migrated = migrateDocument(
+    { children: extracted.document },
+    {
+      migrations: CommentMigrations,
+      ranges: extracted.ranges,
+      source: 53,
+    }
+  );
+
+  const anchors = Object.fromEntries(
+    Object.entries(migrated.anchors).filter(([, anchor]) => anchor !== null)
+  );
+
+  return {
+    anchors,
+    output: migrated.output,
+    report: extracted.report,
+  };
+}
+```
+
+### 边界情况 2：旧版自定义属性、经典列表与建议 [#edge-case-2-legacy-custom-props-classic-lists-and-suggestions]
+
+- **未声明的自定义属性与经典 `ul`/`ol`/`li` 包装器：** 默认迁移 Schema 策略为 `unknown: 'preserve'`，它会保留未知的元素类型和未声明的属性。使用 `unknown: 'reject'` 时，校验会对未声明的 v53 属性（如行内文本 `style` 对象或经典的嵌套 `ul`/`ol`/`li`/`lic` 列表树）以及缺失的插件立即阻断报错，防止在版本 54 中残留损坏的数据。请在插件的 `schemaContribution` 中声明合法的自定义属性，或者在 `migrateDocument(..., { source: 53 })` 之前运行简单的预处理步骤来扁平化经典列表并剥离不支持的遗留属性：
+
+```ts title="src/editor/prepass-v53.ts"
+import type { NodeJSON } from 'platejs';
+
+type LegacyNode = Record<string, unknown>;
+
+export function prepassLegacyV53Nodes(
+  nodes: readonly unknown[],
+  indent = 0
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
+
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const node = raw as LegacyNode;
+
+    if (typeof node.text === 'string') {
+      const { style: _dropStyle, ...rest } = node;
+      out.push(rest as NodeJSON);
+      continue;
+    }
+
+    if (node.type === 'ul' || node.type === 'ol') {
+      const listStyleType = node.type === 'ol' ? 'decimal' : 'disc';
+      const items = Array.isArray(node.children) ? node.children : [];
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const itemChildren = Array.isArray((item as LegacyNode).children)
+          ? ((item as LegacyNode).children as unknown[])
+          : [];
+        for (const child of itemChildren) {
+          if (
+            child &&
+            typeof child === 'object' &&
+            ((child as LegacyNode).type === 'ul' ||
+              (child as LegacyNode).type === 'ol')
+          ) {
+            out.push(...prepassLegacyV53Nodes([child], indent + 1));
+          } else if (child && typeof child === 'object') {
+            const lic = child as LegacyNode;
+            const children = Array.isArray(lic.children)
+              ? prepassLegacyV53Nodes(lic.children, indent)
+              : [{ text: '' }];
+            out.push({
+              children,
+              indent: indent + 1,
+              listStyleType,
+              type: 'p',
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    const next: LegacyNode = { ...node };
+    if (Array.isArray(next.children)) {
+      next.children = prepassLegacyV53Nodes(next.children, indent);
+    }
+    out.push(next as NodeJSON);
+  }
+
+  return out;
+}
+```
+
+- **旧版 `suggestion_*` 标记：** 任何包含 `suggestion: true` 或 `suggestion_<id>` 标记的已存储 v53 文档都会抛出异常，除非在 `defineDocumentMigrations({ plugins: [..., AuthoredPlugin], ... })` 中包含了来自 `platejs/authored` 的 `AuthoredPlugin`。
+
+```ts title="src/editor/migrate-suggestions.ts"
+import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import {
+  defineDocumentMigrations,
+  migrateDocument,
+  migrateV54,
+} from 'platejs/migrations';
+
+const ReviewMigrations = defineDocumentMigrations({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, AuthoredPlugin],
+  schema: { id: 'app-document', unknown: 'reject', version: 54 },
+  steps: { 54: migrateV54 },
+});
+
+export function migrateV53ReviewDocument(rawV53Doc: unknown) {
+  return migrateDocument(rawV53Doc, {
+    migrations: ReviewMigrations,
+    source: 53,
+  });
+}
+```
+
+### 边界情况 3：二进制 `@slate-yjs/core` 快照 [#edge-case-3-binary-slate-yjscore-snapshots]
+
+同时持久化了二进制 Yjs 快照与 JSON 内容的应用（例如 `yjsSnapshot` 列优先于 `contentRich`），必须离线迁移二进制快照：
+
+1. 使用现有的 v53 Yjs 解码器（根 `Y.XmlText` 上的 `yTextToSlateElement`）将每个存储的 Yjs 二进制更新解码为 v53 Slate JSON。
+2. 运行 `extractLegacyCommentRanges`（如果文档包含评论）并执行 `migrateDocument(..., { migrations, source: 53 })`。
+3. 用迁移后的 v54 封套初始化一个带有 Schema 版本的新 `platejs/sync` 房间，并归档或清空旧的 Yjs 快照列。切勿将 v53 `@slate-yjs/core` 客户端与 v54 `platejs/sync` 客户端连接到同一个房间。
+
+如果在上线过渡期间外部消费者仍然需要旧版元素类型字符串，请在 `schema.overrides` 中重新映射该类型，而不要打补丁修改插件：
+
+```ts title="src/editor/legacy-paragraph-type.ts"
+import { createEditor, defineEditorSchema, ParagraphPlugin } from 'platejs';
+
+const LegacyParagraphSchema = defineEditorSchema('legacyParagraph', {
+  element: { content: 'inline*', group: 'block', type: 'p' },
+});
+
+export const editor = createEditor({
+  plugins: [ParagraphPlugin, LegacyParagraphSchema],
+});
+```
+
+## 纯文本与编解码器变更 [#plain-text-and-codec-changes]
+
+`serializePlainText` 返回 `{ data, diagnostics }`，并接受活跃的 `editor` 实例或解耦的 `(document, { plugins })` 组合：
+
+```ts title="src/lib/extract-plain-text.ts"
+import {
+  HeadingPlugin,
+  ParagraphPlugin,
+  serializePlainText,
+  type DocumentJSON,
+} from 'platejs';
+
+const plugins = [ParagraphPlugin, HeadingPlugin] as const;
+
+export function extractPlainText(document: DocumentJSON): string {
+  return serializePlainText(document, { plugins }).data;
+}
+```
+
+| 格式 | v54 入口 | 主要导出 |
+| --- | --- | --- |
+| 纯文本 | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
+| Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown(md, editor)` / `parseMarkdown(md, { plugins })` (`{ ok, document, diagnostics }`), `serializeMarkdown(editor, opts)` / `serializeMarkdown(doc, { plugins })` (`{ ok, data, diagnostics }`), `useMarkdownSpanSession` |
+| HTML（浏览器与 Node.js） | `platejs/html` | `HtmlPlugin`, `parseHtml(html, editor)` / `parseHtml(html, { plugins })` (`{ ok, document, diagnostics }`, `{ slice: true }` for slices), `serializeHtml(editor, opts)` / `serializeHtml(document, { plugins })` (`{ ok, data, diagnostics }`) |
+| 静态 React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
+| DOCX 粘贴 / 导入 / 导出 | `platejs/docx/paste`, `platejs/docx` | `WordPastePlugin`, `importDocx`, `exportDocx` |
+
+## 大型应用的渐进式双轨迁移 [#incremental-side-by-side-migration-for-large-apps]
+
+大型应用无需一次性全量重写。可以在 npm 别名下安装 Plate v54，使已升级的路由在运行 `platejs` v54 的同时，未改动的 v53 编辑器继续并行工作。
+
+<Steps>
+
+### 添加双轨 npm 别名 [#add-a-side-by-side-npm-alias]
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@platejs/core": "^53.3.11",
+    "@platejs/basic-nodes": "^53.3.11",
+    "platejs-v54": "npm:platejs@^54.0.0"
+  }
+}
+```
+
+在 `tsconfig.json` 中设置 `"moduleResolution": "bundler"`（或 `"node16"` / `"nodenext"`），以便子路径导入（`platejs-v54/react`、`platejs-v54/markdown`）能通过 `package.json` 的 `exports` 正确解析。
+
+### 一次迁移一个编辑器界面 [#migrate-one-editor-surface-at-a-time]
+
+```bash
+npx @platejs/cli codemod v53-to-v54 ./src/features/notes --no-package-json --json
+```
+
+将该迁移文件夹中的导入指向 `platejs-v54`（`platejs-v54`、`platejs-v54/react`、`platejs-v54/*`），在浏览器中验证输入、粘贴、撤销/重做以及持久化功能，然后即可发布。
+
+### 最终路由升级完成后移除别名 [#remove-the-alias-after-the-final-route-upgrades]
+
+将 `"platejs-v54"` 替换为 `"platejs"`，移除所有遗留的 `@platejs/*` 包以及过期的 `slate*` 覆盖配置，将 `platejs-v54` 导入标识符重写为 `platejs`，并运行类型检查与生产构建。
+
+</Steps>
+
+## 验证清单 [#verification-checklist]
+
+1. 直接运行 `tsc --noEmit`（如果在开发环境中启用了 `ignoreBuildErrors`，请不要依赖 `next build`）。
+2. 如果应用需要提交生成的 Schema 类型，请运行 `npx @platejs/cli generate`。
+3. 针对真实的预发布或生产环境 v53 数据 fixture 运行 `extractLegacyCommentRanges` + `migrateDocument` 流水线，包括包含评论、建议和已解码 Yjs 快照的文档。
+4. 运行生产构建，并在浏览器中验证输入、回车/退格、撤销/重做、复制/粘贴、格式快捷键以及 `onValueChange` 持久化。
+
+## 下一步 [#next-steps]
+
+- 查阅 [安装](/docs/installation) 了解 React 19.2 和 React Compiler 的要求。
+- 查阅 [文档模型](/docs/document-model) 了解 v54 节点契约和 `migrateV54` 规则。
+- 查阅 [编辑器](/docs/editor) 了解 `defineDocumentMigrations` 和 `plate migrate run`。
+- 查阅 [导入与导出](/docs/serializing) 了解纯文本、Markdown、HTML 和 DOCX 编解码器。
+
+## Pro 与 Business [#pro-and-business]
+
+正在升级包含自定义复制 Plate UI 文件的大型应用？Plate Pro 包含了用于在复制的 registry 组件之间执行可重复升级的 `plate-upgrade` skill，以及 `Plate Space`、`Paper` 和 `Plate Agent` Starter。详见 [定价](/pricing)。

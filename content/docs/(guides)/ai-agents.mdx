@@ -1,0 +1,94 @@
+---
+title: AI & Editor Agents
+description: Build inline Ask AI, sidebar agent chat, headless server agents, and WebMCP editor tools.
+docs:
+  - route: /docs/ai
+    title: AI
+  - route: /docs/copilot
+    title: Copilot
+  - route: /docs/prompt-editor
+    title: Prompt Editor
+  - route: /docs/ink
+    title: Ink
+  - route: /docs/agents
+    title: For Coding Agents
+  - route: /pricing
+    title: Pro & Business
+---
+
+Plate ships AI capabilities for end users inside your editor as a layered stack: inline generation and editing, multi-turn sidebar agents, headless document tools for server workers, browser WebMCP registration, pen-markup review, and ghost-text completions.
+
+> Looking for skills, MCP setup, and `/llms.txt` to help coding agents build your app with Plate? See [For Coding Agents](/docs/agents).
+
+## Choose the right surface
+
+| Workflow | Entrypoint or kit | Page |
+| --- | --- | --- |
+| Inline Ask AI menu, draft preview, and suggestion diffs | `AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar` | [AI](/docs/ai) |
+| Multi-turn sidebar chat with `@` context chips, parameterized commands, and tool markers | `AgentChat`, `PromptEditor`, `CommandBar` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor), [Command Bar](/docs/components/command-bar) |
+| Headless document tools, traces, and server-side sync peers | `createEditorAI`, `onTrace` (`platejs/ai`), `loopbackTransport` (`platejs/sync`), `@plate/agent-trace-drawer` | [AI](/docs/ai) |
+| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools` (`platejs/ai`), `useWebMCP` (`platejs/ai/react`) | [AI](/docs/ai) |
+| Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `InkAIPlugin` + `useEditorAI` | [Ink](/docs/ink) |
+| Streaming inline ghost-text completions | `CopilotKit`, `CopilotPlugin`, `GhostText` | [Copilot](/docs/copilot) |
+
+## How editor AI works
+
+All Plate AI surfaces share the same document model, visibility filters, and review primitives:
+
+- **One tool catalog across UI, browser, and server.** `platejs/ai` exports a zero-React, zero-AI-SDK document agent (`createEditorAI`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless `loopbackTransport` sync peers execute the same structured operations against the editor schema.
+- **Reviewable proposals instead of silent overwrites.** Selection edits, multi-cell table edits, and Ink-to-Agent replies land as authored proposals (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`) so users accept or reject changes with full undo support.
+- **Consistent safety boundaries.** Recursive visibility confinement (`lens: 'allow-all' | EditorLens`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
+
+## Quick setup
+
+Install `platejs` and add the copied AI kits you need:
+
+```bash
+npm install platejs
+npx shadcn@latest add @plate/ai @plate/agent-chat
+```
+
+Mount `AIKit` in your editor and render `AgentChat` inside the same `EditorRoot`:
+
+```tsx title="ai-editor.tsx"
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
+
+import { AgentChat } from '@/components/editor/agent-chat';
+import { AIKit } from '@/components/editor/ai';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+export function AIEditor() {
+  const editor = useCreateEditor({
+    initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+    plugins: [...BasicBlocksKit, ...AIKit],
+  });
+
+  return (
+    <EditorRoot editor={editor}>
+      <div className="flex h-full min-w-0">
+        <PlateView />
+        <AgentChat />
+      </div>
+    </EditorRoot>
+  );
+}
+```
+
+Add the backing `/api/ai/command` route and model credentials from [AI](/docs/ai).
+
+## Pair AI with collaboration and pen markup
+
+- **Run multiple agents inside real-time sync rooms.** Connect an ephemeral headless `createEditor` peer with `SyncPlugin` over `loopbackTransport` (`platejs/sync`) and wrap it in `createEditorAI` (`platejs/ai`) under a `'suggest'` grant so server agents publish live presence carets (`syncSetPresence`) and propose reviewable edits under their own author identity without direct-edit privileges. Forward `onTrace` events through room broadcasts and render [Agent Trace Drawer](/docs/components/agent-trace-drawer) (`@plate/agent-trace-drawer`) to inspect each agent's tool calls and jump to affected blocks.
+- **Send handwritten markup straight to the agent.** Pair [Ink](/docs/ink) with `AgentChat` and `useEditorAI` and add `InkAIPlugin`, which registers `editor_read_ink` and `editor_set_ink_digitized`, to capture marked passages as text and pictures and receive inline suggestions or anchored comments without locking typing.
+- **Build multi-source `@` prompt inputs and command palettes.** Use [Prompt Editor](/docs/prompt-editor) with `sources` and parameterized `commands` to serialize `@` context chips into `<mention>` tags, or pair it with [Command Bar](/docs/components/command-bar) (`@plate/command-bar`) for a `Cmd+K` command palette.
+
+## Next steps
+
+- Configure inline Ask AI, `AgentChat`, headless tools, and WebMCP in [AI](/docs/ai).
+- Add ghost-text autocomplete in [Copilot](/docs/copilot).
+- Add pen markup and 1-tap Send to the document agent in [Ink](/docs/ink).
+- Combine AI suggestions with real-time rooms and permissions in [Collaboration](/docs/collaboration).
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) with a Streamable HTTP MCP agent room endpoint, [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for multi-source `@` context expansion and parameterized commands, and [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for server-side handwriting review. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-enforced propose-only agent grants, mutation budgets, and trace redaction, paired with `plate verify --suite ai-sandbox` CI. See [Pricing](/pricing).

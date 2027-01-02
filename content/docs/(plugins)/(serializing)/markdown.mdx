@@ -1,1132 +1,971 @@
 ---
 title: Markdown
-description: Convert Plate content to Markdown and vice-versa.
-toc: true
+description: Parse and serialize Markdown documents, slices, and inline content.
 ---
 
-The `@platejs/markdown` package provides robust, two-way conversion between Markdown and Plate's content structure.
+Markdown conversion has two entry points:
 
-<ComponentPreview name="markdown-to-slate-demo" />
+- Parse a complete Markdown file, a closed insertion slice, or inline content into Plate (`parseMarkdown`).
+- Serialize a schema-valid Plate document into Markdown (`serializeMarkdown`).
 
-<ComponentPreview name="markdown-demo" />
+Use `MarkdownPlugin` for editor-bound conversion into a rich Plate AST. Use the standalone functions
+from `platejs/markdown` for detached browser, server, worker, and CLI work. For Bear 2 or Obsidian-style plain-text Markdown editing with cursor-revealed delimiters, use [Live Markdown](/docs/live-markdown) (`LiveMarkdownPlugin`).
 
-<PackageInfo>
+## Parse Markdown
 
-## Features
-
-- **Markdown to Plate JSON:** Convert Markdown strings to Plate's editable format (`deserialize`).
-- **Plate JSON to Markdown:** Convert Plate content back to Markdown strings (`serialize`).
-- **Safe by Default:** Handles Markdown conversion without `dangerouslySetInnerHTML`.
-- **Customizable Rules:** Define how specific Markdown syntax or custom Plate elements are converted using `rules`. Supports MDX.
-- **Extensible:** Utilize [remark plugins](https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins) via the `remarkPlugins` option.
-- **Compliant:** Supports CommonMark, with GFM (GitHub Flavored Markdown) available via [`remark-gfm`](https://github.com/remarkjs/remark-gfm).
-- **Round-Trip Serialization:** Preserves custom elements through MDX syntax during conversion cycles.
-
-</PackageInfo>
-
-## Why Use Plate Markdown?
-
-While libraries like `react-markdown` render Markdown to React elements, `@platejs/markdown` offers deeper integration with the Plate ecosystem:
-
-- **Rich Text Editing:** Enables advanced editing features by converting Markdown to Plate's structured format.
-- **WYSIWYG Experience:** Edit content in a rich text view and serialize it back to Markdown.
-- **Custom Elements & Data:** Handles complex custom Plate elements (mentions, embeds) by converting them to/from MDX.
-- **Extensibility:** Leverages Plate's plugin system and the unified/remark ecosystem for powerful customization.
-
-<Callout type="note">
-  If you only need to display Markdown as HTML without editing or custom
-  elements, `react-markdown` might be sufficient. For a rich text editor with
-  Markdown import/export and custom content, `@platejs/markdown` is the
-  integrated solution.
-</Callout>
-
-## Kit Usage
-
-<Steps>
-
-### Installation
-
-The fastest way to add Markdown functionality is with the `MarkdownKit`, which includes pre-configured `MarkdownPlugin` with essential remark plugins for [Plate UI](/docs/installation/plate-ui) compatibility.
-
-<ComponentSource name="markdown-kit" />
-
-### Add Kit
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownKit } from '@/components/editor/plugins/markdown-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    ...MarkdownKit,
-  ],
-});
-```
-
-</Steps>
-
-## Manual Usage
-
-<Steps>
-
-### Installation
-
-```bash
-npm install platejs @platejs/markdown
-```
-
-### Add Plugin
-
-```tsx
-import { MarkdownPlugin } from '@platejs/markdown';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...otherPlugins,
-    MarkdownPlugin,
-  ],
-});
-```
-
-### Configure Plugin
-
-Configuring `MarkdownPlugin` is recommended to enable Markdown paste handling and set default conversion `rules`.
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import {
-  MarkdownPlugin,
-  remarkMention,
-  remarkMdx,
-} from '@platejs/markdown';
-import remarkEmoji from 'remark-emoji';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...other Plate plugins
-    MarkdownPlugin.configure({
-      options: {
-        // Add remark plugins for syntax extensions (GFM, emoji shortcodes, Math, MDX)
-        remarkPlugins: [remarkMath, remarkGfm, remarkEmoji, remarkMdx, remarkMention],
-        // Define custom rules if needed
-        rules: {
-          // date: { /* ... rule implementation ... */ },
-        },
-      },
-    }),
-  ],
-});
-
-// To disable Markdown paste handling:
-const editorWithoutPaste = createPlateEditor({
-  plugins: [
-    // ...other Plate plugins
-    MarkdownPlugin.configure(() => ({ parser: null })),
-  ],
-});
-```
-
-<Callout type="info">
-  If you don't use `MarkdownPlugin` with `configure`, you can still use
-  `editor.api.markdown.deserialize` and `editor.api.markdown.serialize`
-  directly, but without plugin-configured default rules or paste handling.
-</Callout>
-
-### Markdown to Plate (Deserialization)
-
-Use `editor.api.markdown.deserialize` to convert a Markdown string into a Plate `Value` (an array of nodes). This is often used for the editor's initial content.
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-// ... import other necessary Plate plugins for rendering elements
-
-const markdownString = '# Hello, *Plate*!';
-
-const editor = createPlateEditor({
-  plugins: [
-    // MarkdownPlugin must be included
-    MarkdownPlugin,
-    // ... other plugins needed to render the deserialized elements (e.g., HeadingPlugin, ItalicPlugin)
-  ],
-  // Use deserialize in the value factory for initial content
-  value: (editor) =>
-    editor.getApi(MarkdownPlugin).markdown.deserialize(markdownString),
-});
-```
-
-<Callout type="warning" title="Plugin Requirements">
-  Ensure all Plate plugins required to render the deserialized Markdown (e.g.,
-  `HeadingPlugin` for `#`, `TablePlugin` for tables) are included in your
-  editor's `plugins` array.
-</Callout>
-
-### Plate to Markdown (Serialization)
-
-Use `editor.api.markdown.serialize` to convert the current editor content (or a specific array of nodes) into a Markdown string.
-
-**Serializing Current Editor Content:**
-
-```tsx
-// Assuming `editor` is your Plate editor instance with content
-const markdownOutput = editor.api.markdown.serialize();
-console.info(markdownOutput);
-```
-
-**Serializing Specific Nodes:**
-
-```tsx
-const specificNodes = [
-  { type: 'p', children: [{ text: 'Serialize just this paragraph.' }] },
-  { type: 'h1', children: [{ text: 'And this heading.' }] },
-];
-
-// Assuming `editor` is your Plate editor instance
-const partialMarkdownOutput = editor.api.markdown.serialize({
-  value: specificNodes,
-});
-console.info(partialMarkdownOutput);
-```
-
-### Round-Trip Serialization with Custom Elements (MDX)
-
-A key feature is handling custom Plate elements that lack standard Markdown representation (e.g., underline, mentions). `@platejs/markdown` converts these to [MDX][github-mdx] elements during serialization and parses them back during deserialization.
-
-**Example:** Handling a custom `date` element.
-
-**Plate Node Structure:**
+### Installed editor
 
 ```ts
-{
-  type: 'p',
-  children: [
-    { text: 'Today is ' },
-    { type: 'date', date: '2025-03-31', children: [{ text: '' }] } // Leaf elements need a text child
-  ],
+import {
+  BoldPlugin,
+  createEditor,
+  HeadingPlugin,
+  ParagraphPlugin,
+  rootsReplace,
+} from 'platejs';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
+});
+
+const result = parseMarkdown('# Hello\n\n**Plate** document', editor);
+
+if (result.ok) {
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, result.document.children)
+  );
+}
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+```
+
+`parseMarkdown` returns one complete `DocumentJSON`, including the roots that
+mappings read and a leading [front matter](#front-matter) block in `meta`. Pass
+`mode: 'slice'` for block insertion and
+`mode: 'inline'` for inline insertion. Both return a closed, rootless
+`Slice`.
+
+```ts
+import { insertSlice, sliceOf } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
+
+const blocks = parseMarkdown('- One\n- Two', editor, { mode: 'slice' });
+const inline = parseMarkdown('Hello **world**', editor, { mode: 'inline' });
+
+if (blocks.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        blocks.slice.content,
+        blocks.slice.openStart,
+        blocks.slice.openEnd
+      )
+    )
+  );
+}
+if (inline.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        inline.slice.content,
+        inline.slice.openStart,
+        inline.slice.openEnd
+      )
+    )
+  );
 }
 ```
 
-**Plugin Configuration with `rules`:**
+`mode: 'inline'` accepts one paragraph of content; block content fails with
+`markdown-inline-blocks`. Direct syntax parsing does not preserve arbitrary open
+edges or detached roots. Those are native transfer properties owned by
+`DataTransferFormat`.
 
-```tsx title="lib/plate-editor.ts"
-import type { MdMdxJsxTextElement } from '@platejs/markdown';
-import { MarkdownPlugin, remarkMdx } from '@platejs/markdown';
-// ... other imports
+### Detached conversion
 
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // Key matches:
-      // 1. Plate element's plugin 'key' or 'type'.
-      // 2. mdast node type.
-      // 3. MDX tag name.
-      date: {
-        // Markdown -> Plate
-        deserialize(mdastNode: MdMdxJsxTextElement, deco, options) {
-          const dateValue = (mdastNode.children?.[0] as any)?.value || '';
-          return {
-            type: 'date', // Your Plate element type
-            date: dateValue,
-            children: [{ text: '' }], // Valid Plate structure
-          };
-        },
-        // Plate -> Markdown (MDX)
-        serialize: (slateNode): MdMdxJsxTextElement => {
-          return {
-            type: 'mdxJsxTextElement',
-            name: 'date', // MDX tag name
-            attributes: [], // Optional: [{ type: 'mdxJsxAttribute', name: 'date', value: slateNode.date }]
-            children: [{ type: 'text', value: slateNode.date || '1999-01-01' }],
-          };
-        },
-      },
-      // ... rules for other custom elements
-    },
-    remarkPlugins: [remarkMdx /*, ... other remark plugins like remarkGfm */],
-  },
+```ts
+import { BoldPlugin, HeadingPlugin } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
+
+const plugins = [HeadingPlugin, BoldPlugin] as const;
+const source = '# Hello\n\n**Plate** document';
+
+const result = parseMarkdown(source, { plugins });
+```
+
+Standalone calls compile the supplied plugin declarations for one
+operation. They do not activate an editor runtime, handlers, effects, or React
+hooks.
+
+## Serialize Markdown
+
+### Installed editor
+
+```ts
+import { serializeMarkdown } from 'platejs/markdown';
+
+const result = serializeMarkdown(editor, {
+  projection: 'proposed',
+});
+
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
+if (result.ok) console.log(result.data);
+```
+
+Pass a captured document when the operation should not read the current value:
+
+```ts
+import { valueOf } from 'platejs';
+import { serializeMarkdown } from 'platejs/markdown';
+
+const result = serializeMarkdown(editor, {
+  document: valueOf(editor),
+  projection: 'accepted',
 });
 ```
 
-**Conversion Process:**
+### Detached conversion
 
-1.  **Serialization (Plate → Markdown):** The Plate `date` node writes as `<date value="2025-03-31" />`.
-2.  **Deserialization (Markdown → Plate):** Both `<date value="2025-03-31" />` and `<date>2025-03-31</date>` convert back to the Plate `date` node.
+```ts
+import { serializeMarkdown } from 'platejs/markdown';
 
-</Steps>
+const result = serializeMarkdown(doc, {
+  plugins,
+  projection: 'accepted',
+});
+```
+
+In plain Node, pass base plugins rather than a static kit such as
+`BaseEditorKit`. Its `math-static` component imports the KaTeX stylesheet, and
+Node throws on a CSS import.
+
+Serialization asserts the document and the selected authored projection.
+Invalid model data and mapping bugs throw. Expected format loss returns a
+diagnosed result.
+
+`lossPolicy` defaults to `'reject'`. Unsupported visible content returns
+`{ ok: false, diagnostics }` without `data`. `lossPolicy: 'allow'` can publish
+only a drop, replacement, or unwrap that the format reports as a warning. A
+loss that keeps the content, such as a paragraph boundary folded into `<br/>`
+in a [table cell](#table-cells), warns under every policy.
+
+## Syntax
+
+Plate reads and writes CommonMark plus the tags that installed feature plugins
+register, after a leading [front matter](#front-matter) block. The
+[`syntax` option](#syntax-options) of `MarkdownPlugin` adds GFM, math, emoji,
+[CJK emphasis](#cjk-emphasis), and [MDX](#mdx). Registered tags look like HTML,
+but only registered names are tags and nothing is evaluated. Other HTML stays
+plain text.
+
+### Syntax options
+
+Set `syntax` once on `MarkdownPlugin`. Every parse, stream, and serialize
+operation of that editor uses it. `MarkdownKit` turns on GFM, math, emoji, and
+CJK emphasis:
+
+<ComponentSource name="markdown" />
+
+In your own plugin list, turn on the parts you need:
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+const plugins = [
+  ...BasicBlocksKit,
+  MarkdownPlugin.configure({ syntax: { gfm: true, math: true } }),
+];
+```
+
+| Option | Value | Adds |
+| --- | --- | --- |
+| `gfm` | `true`, or an object with `autolinks`, `footnotes`, `strikethrough`, `tables`, and `tasks` | GitHub Flavored Markdown. In an object, a part set to `false` is off and the other parts stay on. |
+| `math` | `true`, or `{ singleDollarTextMath: false }` | Math between `$` or `$$`. Prices such as `$5` stay text. With `singleDollarTextMath: false`, only `$$` opens math. |
+| `emoji` | `(name) => string \| undefined` | `:name:` as the emoji that the function returns. A name without an emoji stays text. |
+| `cjk` | `true` | [CJK emphasis](#cjk-emphasis). |
+| `mdx` | `true` | [JSX tags and expressions](#mdx). |
+
+Every option is off until you set it, and an unknown option throws. Detached
+functions read the configured `MarkdownPlugin` from `plugins`.
+
+### Registered tags
+
+| Tag | Feature |
+| --- | --- |
+| `<callout icon="💡">…</callout>` | [Callout](/docs/callout) |
+| `<columnGroup>`, `<column width="2">` | [Column](/docs/column) |
+| `<details>`, `<summary>` | [Details](/docs/details) |
+| `<toc />` | [Table of Contents](/docs/toc) |
+| `<date value="2025-01-01" />` | [Date](/docs/date) |
+| `<img>`, `<figure>` with `<figcaption>` | [Image](/docs/media) |
+| `<video src="…" />`, `<audio>`, `<file>`, `<mediaEmbed>` | [Media](/docs/media) |
+| `<u>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<del>` | [Basic marks](/docs/basic-marks) |
+| `<span style="color: red;">` | [Font](/docs/font) colors, family, size, and weight |
+
+A tag is registered only while its feature plugin is installed. Element tags
+use the schema type, so an application that renames a type also renames its
+tag.
+
+### Writer output
+
+```md
+<callout icon="💡">Remember to save.</callout>
+
+<details>
+
+<summary>Title</summary>
+
+Body text.
+
+</details>
+
+Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
+```
+
+- Block tags are separated from their content by blank lines, with no
+  indentation.
+- A block holding one single-line paragraph stays on one line.
+- Attribute values are double-quoted. `&` is written as `&amp;`, `"` as
+  `&quot;`, a newline as `&#10;`, and `|` as `&#124;`.
+- Footnote labels that CommonMark would merge, such as `A` and `a`, are written
+  as distinct labels.
+- A file without front matter whose opening lines would read back as a block,
+  such as two `---` rules written with `rule: '-'`, opens with a line ending so
+  it reads back as written.
+
+### Reading rules
+
+- Every string parses. Raw HTML that no mapping accepts stays literal text and
+  reports a lossless `markdown-unsupported-node` warning under every policy.
+- An HTML block that holds only closed comments drops with a lossless warning.
+- `<br>`, `<br/>`, and `<br />` become line breaks.
+- A line holding only a registered block tag is a block, even next to paragraph
+  text. A block tag elsewhere in a paragraph or heading stays text. A table cell
+  also accepts childless registered block tags, such as a sized image.
+- Tags pair within one container, such as a paragraph, list item, or block
+  quote. An unclosed tag closes at the end of its container, and an unmatched
+  closing tag stays text. Each repair reports a `markdown-tag-repair` warning
+  with `reason: 'unclosed' | 'unmatched' | 'misplaced'`.
+- Inside a Plate block tag, only fenced code is code. Indented lines are read
+  as Markdown, so indented tag bodies parse like unindented ones. Attribute
+  values accept double-quoted, single-quoted, or unquoted HTML text.
+- Reference-style links and images, `[text][ref]` with a `[ref]: url`
+  definition, resolve to ordinary links and images.
+- An image keeps its title. A link title has no place in the document, so it
+  drops with a lossy `markdown-unsupported-node` warning under every policy.
+- Half of a surrogate pair becomes `U+FFFD`. One `markdown-malformed-text`
+  diagnostic names the first place. It is an error under `'reject'` and a
+  warning under `'allow'`.
+- Destinations no reader or page may act on are removed before any mapping
+  reads them. A link keeps its label and reports a `markdown-unsafe-content`
+  warning under every policy: lossless when the destination could run script,
+  such as `javascript:` or `data:`, and lossy otherwise, such as a
+  protocol-relative or malformed URL. An image whose source cannot load keeps
+  its alt text and reports a lossy one; a script source never rendered, so its
+  removal is lossless. Link's `allowedSchemes` sets the schemes that a link may
+  open above that floor: `http`, `https`, `mailto`, and `tel` by default. A link
+  it rejects keeps its label and reports a lossy `markdown-unsupported-node`
+  warning.
+
+### MDX
+
+`syntax: { mdx: true }` reads JSX tags and `{}` expressions, for files that keep
+components in Markdown. Map each component with a plugin whose Markdown `tag` is
+the name of the component. See [Define Markdown
+mappings](#define-markdown-mappings).
+
+```mdx
+<Tip type="info">
+  Save your work first.
+</Tip>
+```
+
+- An attribute keeps its value when it is a quoted string, JSON such as
+  `{3}` or `{["a", "b"]}`, or a template without `${…}`.
+- A document holds no code. A strict parse therefore refuses any other
+  expression, a spread attribute, an `import` or `export` line, a component
+  without a mapping, and a tag without its partner. Under
+  `lossPolicy: 'allow'`, an unknown component and a lone tag stay as text, and
+  the rest drops with a warning.
+- Comments drop with a lossless warning. To keep them in the file, save with a
+  [span-preserving round-trip](#span-preserving-round-trip).
+- Tags must stand where the document has a place for them. A block component
+  inside a line of text splits that line, which is an error under `'reject'`.
+- Serializing indents the content of a component by two spaces, and escapes `<`
+  and `{` in text.
+
+### Table cells
+
+A GFM row is one line, so Plate writes a table cell's blocks inline on that
+line:
+
+```md
+| Plan |
+| ---- |
+| Intro<ul><li><input type="checkbox" checked disabled /> ship</li></ul><ol start="3"><li>step</li></ol> |
+```
+
+- Plate writes list paragraphs as `<ul>`, `<ol start="n">`, and `<li>` HTML,
+  with a disabled checkbox leading each task item. With [List](/docs/list)
+  installed, parsing reads that HTML back as list paragraphs; without it, the
+  HTML stays literal text.
+- Plate joins other paragraphs with `<br/>`. Parsing reads them back as one
+  paragraph with line breaks, so serializing reports the folded boundary as a
+  lossy warning.
+- A heading or quote keeps its inline content, and a code or math block keeps
+  its text, each with a lossy warning. Childless registered block tags, such as
+  `<img src="…" width="200" />`, keep their attributes and read back as blocks.
+  Serializing drops other unsupported blocks, such as a horizontal rule or a
+  captioned image, and reports it under `lossPolicy`.
+- Plate writes a merged cell in its first slot and empty cells in the slots it
+  covers. Each span reports `markdown-property-omitted`.
+- No line ending or `|` ends a cell early. In inline math, serializing writes
+  `|` as `\vert` and `\|` as `\Vert`, writes `|` in a text-mode group such as
+  `\text{…}` as `\textbar{}`, and gives `\verb` a delimiter other than `|`.
+  Inline math with a `|` or `\|` it cannot place, such as one in another
+  command's argument, an array column spec or `\verb` text, becomes text.
+  Links containing `|` write explicit resource-link syntax with escaped pipes,
+  serializing writes `|` as `&#124;` in raw HTML, turns a line ending in inline
+  math or raw HTML into a space, and writes inline code holding `\|` as text.
+  Each kind of rewrite reports one lossy warning per cell.
+
+### Mentions
+
+Mentions are links with a `mention:` URL. Bare `@jane` text stays text.
+
+```md
+Hello [Jane Smith](mention:user_123).
+```
+
+See [Mention](/docs/mention#markdown).
+
+### Wikilinks and embeds
+
+When `ReferencePlugin` from `platejs/labs/reference` is installed, Markdown parses both `ref:` links and native Obsidian wikilinks and embeds:
+
+```md
+See [[Architecture]], [[Architecture|Spec]], [[Architecture#Storage]], and [[Architecture#^blk-1]].
+
+Embed a target with ![[Architecture]] or ![[Architecture#Storage|Summary]].
+```
+
+- Parsing always accepts both `ref:` links and `[[wikilink]]`/`![[embed]]` syntax regardless of `markdownFormat`.
+- `![[...]]` sets `embed: true`, `#Heading` sets `heading`, `#^blockId` sets `blockId`, and `|Alias` sets `alias`. Inside GFM table cells, pipe aliases accept and serialize `\|`.
+- `markdownFormat` controls serialization on `ReferencePlugin`: `'ref'` (default) writes `[display](ref:...)`, and `'wikilink'` writes `[[...]]` or `![[...]]`.
+
+```ts
+import { ReferencePlugin } from 'platejs/labs/reference';
+
+const WikilinkReferencePlugin = ReferencePlugin.configure({
+  initialState: { markdownFormat: 'wikilink' },
+});
+```
+
+Even with `markdownFormat: 'wikilink'`, serialization falls back to `[display](ref:...)` when a reference carries leaf marks, `quote`, `revision`, `root`, `label`, both `blockId` and `heading`, or characters unsafe in wikilinks (such as line breaks, tabs, backslashes, brackets, pipes, or `#` inside a target or anchor).
+
+Wikilink parsing activates only when a plugin registers a wikilink decoder. It leaves CommonMark syntax intact: `[[label]](url)` and `![[alt]](url)` stay ordinary links and images, `[[Note]]` inside a CommonMark link or image alt text stays literal text, and CommonMark shortcut reference definitions (`[x]: url`) take precedence over bare wikilinks.
+
+See [Reference](/docs/reference).
+
+### Block IDs
+
+Markdown does not carry element IDs, and serialization writes none. Parsing
+reads a `<block id="…">` wrapper around one block and keeps that non-empty `id`
+on the block; a wrapper around anything else or with an empty `id` is removed
+with a `markdown-unsupported-node` warning. Mappings cannot claim the `block`
+tag.
+
+### Front matter
+
+`parse` reads one leading YAML or TOML block, as Obsidian, Jekyll, and Hugo
+notes open with, into the document's metadata instead of a rule and a heading:
+
+```md
+---
+title: Hello
+tags: [a, b]
+---
+
+# Body
+```
+
+```ts
+import { getMarkdownFrontmatter, parseMarkdown } from 'platejs/markdown';
+
+const result = parseMarkdown(source, editor);
+
+if (result.ok) {
+  getMarkdownFrontmatter(result.document);
+  // { format: 'yaml', value: 'title: Hello\ntags: [a, b]' }
+}
+```
+
+The block is stored at `meta['markdown.frontmatter']` as
+`{ format: 'yaml' | 'toml', value: string }`, where `value` is the text between
+the fences with LF line endings. `serialize` writes it first, then the body
+right after the closing line. A note with no other content exports as the
+block alone.
+
+- The file opens with the fence, after at most one byte-order mark: `---` for
+  YAML or `+++` for TOML, with optional trailing spaces or tabs. A YAML block
+  closes on a `---` or `...` line, a TOML block on a `+++` line.
+- The first line inside that is not blank or a `#` comment must be a setting,
+  such as `title: Hello` in YAML, or `title = 'Hello'` or `[params]` in TOML.
+  A note that opens with a rule and plain text keeps them.
+- Two fence lines with nothing between are an empty block.
+- An unclosed block and a JSON block read as CommonMark.
+- Only document-mode `parseMarkdown` reads front matter. Slice mode (`mode: 'slice'`), inline mode (`mode: 'inline'`), paste, and AI
+  streaming read the same lines as CommonMark.
+
+Parse `value` with a parser for its format. Add a line ending to a non-empty
+value first, because the last line of a YAML block scalar keeps its line break
+only when one follows:
+
+```ts
+import type { DocumentJSON } from 'platejs';
+import { getMarkdownFrontmatter } from 'platejs/markdown';
+
+export function parseFrontmatter(
+  parsedDoc: DocumentJSON,
+  parsers: {
+    toml: (input: string) => unknown;
+    yaml: (input: string) => unknown;
+  }
+) {
+  const frontmatter = getMarkdownFrontmatter(parsedDoc);
+  const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
+  return frontmatter?.format === 'toml'
+    ? parsers.toml(text)
+    : parsers.yaml(text);
+}
+```
+
+To change the block, change it on the copy of the document you pass to
+`serializeMarkdown`. Replacing a live editor's value with new `meta` resets its caret,
+undo history, and local fields. Edit YAML with a round-trip YAML parser that
+preserves quoting, and store the result minus
+exactly one final line ending. Never trim it, because a `|+` block scalar keeps
+its trailing line breaks:
+
+```ts
+import { valueOf } from 'platejs';
+import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
+
+export function serializeWithUpdatedFrontmatter(
+  updateYaml: (text: string) => string
+) {
+  const currentDoc = valueOf(editor);
+  const frontmatter = getMarkdownFrontmatter(currentDoc);
+
+  if (frontmatter?.format !== 'yaml') return;
+
+  const text = updateYaml(frontmatter.value ? `${frontmatter.value}\n` : '');
+  const value = text.endsWith('\n') ? text.slice(0, -1) : text;
+
+  return serializeMarkdown(editor, {
+    document: {
+      ...currentDoc,
+      meta: {
+        ...currentDoc.meta,
+        'markdown.frontmatter': { format: 'yaml', value },
+      },
+    },
+  });
+}
+```
+
+A document replaced with only its `children` has no `meta`, so it loses the
+block. In a collaborative editor, sync does not synchronize `meta`, so a peer that did
+not import the file exports the note without its front matter.
+
+Two rules around text read as front matter when the first line between them
+that is not blank or a comment reads as a YAML setting. That includes a line of
+text holding `: `, such as `_Note_: read this`, and a line that opens with `{`.
+Export writes those lines back unchanged. A block of only blank lines or
+comments reads as CommonMark.
+
+## Streaming previews
+
+Create a stateful stream with `markdownStream(editor)`, feed arriving
+chunks with `append()` (or full prefixes with `set()`), and call `finish()`
+when the stream ends or the user stops it:
+
+```ts
+import type { NodeJSON } from 'platejs';
+import { markdownStream } from 'platejs/markdown';
+
+const stream = markdownStream(editor);
+const snapshot = stream.append('# Streaming');
+
+export function handleStreamChunk(
+  chunk: string,
+  renderPreview: (nodes: readonly NodeJSON[]) => void
+) {
+  const next = stream.append(chunk);
+  if (next.ok) {
+    renderPreview(next.nodes);
+  }
+}
+
+export function finishStream() {
+  const final = stream.finish();
+  if (final.ok) {
+    editor.update((tx) =>
+      insertSlice(
+        tx,
+        sliceOf(
+          final.slice.content,
+          final.slice.openStart,
+          final.slice.openEnd
+        )
+      )
+    );
+  }
+}
+```
+
+`append()` and `set()` return a `MarkdownStreamSnapshot` discriminated union:
+`{ ok: true, nodes, diagnostics }` with warning-only diagnostics on success, or
+`{ ok: false, diagnostics }` with an error-first diagnostic tuple on failure.
+`finish()` returns a `MarkdownSliceParseResult` matching `parseMarkdown(..., { mode: 'slice' })` (or
+`mode: 'inline'` in inline mode), with `final.slice` available whenever
+`final.ok` is `true`.
+
+During streaming, the preview runs under `lossPolicy: 'allow'`, so incomplete
+constructs stay visible instead of failing the preview. Emphasis, code, math,
+tables, and registered tags that are still open show with the content they have
+so far. Marks without content, a half-typed tag such as `Before <callo`, and
+half of an emoji stay hidden until the next chunk. An unfinished link previews
+its label with a safe destination until the URL closes. Pass
+`incompleteLinks: 'text'` to preview it as plain text instead of the default
+`'placeholder'`.
+
+Settled blocks and GFM table rows keep `===` object identity and list ids across
+snapshots while the plugins and limits stay unchanged. Each chunk reads only the
+blocks that can still change. When a link or footnote definition arrives, the
+stream converts the blocks that use its label again. A wider table row converts
+its table again.
+
+`finish()` parses under the stream's configured `lossPolicy` (strict
+`'reject'` by default). Its result matches `parseMarkdown(source, editor, { mode: 'slice' })`
+up to list ids, and settled blocks that reported no diagnostics keep their
+identity in `final.slice.content`. Pass `mode: 'inline'` to stream inline
+content whose `finish()` matches `parseMarkdown(source, editor, { mode: 'inline' })`.
+
+Render a read-only preview as a fragment of `snapshot.nodes` (which safely
+renders empty previews such as an incomplete tag or comment); the editor
+supplies the plugins and is not edited:
+
+```tsx
+import { EditorStatic } from '@/components/editor/editor-shell';
+
+export function StreamPreview() {
+  return snapshot.ok ? (
+    <EditorStatic editor={editor} fragment={snapshot.nodes} />
+  ) : null;
+}
+```
+
+To publish a stream into an editable editor outside undo history, compare
+consecutive frozen snapshots by `===` identity and verify each anchored block
+and table-row `NodeKey` still matches before splicing only changed blocks or
+trailing table rows. If user edits moved or removed a streamed anchor, fall
+back to a full document replace. An editor with authored changes records every
+node write as an authored change, so an editable preview with authored changes
+always replaces the value.
+
+The consumer owns the transport, abort signal, stream lifetime, and render
+cadence:
+
+- Publish the first chunk at once, then flush arriving chunks at most every
+  32 ms.
+- Keep one `MarkdownStream` per active response. Call `reset()` or discard it
+  when the response finishes, cancels, is replaced, or unmounts.
+- Call `finish()` once when the response completes or the user stops it. A
+  failed final result clears the preview.
+- Cancel, replacement, and unmount abort the transport and drop the stream
+  without calling `finish()`.
+
+AI chat previews follow the same rules; see [AI streaming](/docs/ai#streaming).
+
+<ComponentPreview name="markdown-streaming-demo" caption="Click Replay to watch incremental Markdown tokens parse and render into a live Plate document." />
+
+## List identity
+
+Markdown has no list identity, so each parse gives every Markdown list a new
+`listId`. Two parses of one source are equal up to their list ids. A
+`MarkdownStream` keeps the list ids of committed blocks it reuses across chunks
+and `finish()`, and gives new ids to any list it converts again. To compare
+parses, rename each `listId` in order of first appearance. See
+[List](/docs/list#html-and-markdown) for how Plate reads and writes lists.
+
+## Authored content
+
+Markdown represents visible `accepted` or `proposed` content. It does not append
+a hidden Plate document and cannot restore exact review state.
+
+```ts
+const proposed = serializeMarkdown(editor, { projection: 'proposed' });
+const accepted = serializeMarkdown(editor, { projection: 'accepted' });
+```
+
+Use authored JSON for exact proposals, decisions, roots, and metadata. Use DOCX
+review export for Word revisions. See
+[Authored Changes](/docs/authored-changes#export-explicit-projections).
+
+## Span-preserving round-trip
+
+Use `parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans` when editing existing `.md` files where untouched blocks, YAML or TOML front matter comments, HTML comments, link reference definitions, footnotes, CRLF line endings, and UTF-8 BOM bytes must stay verbatim on disk.
+
+<ComponentPreview name="vault-bridge-workbench-demo" caption="Type in Plate and watch the raw .md file on the right: only the edited block changes, wikilinks stay plain, and no block IDs reach the file." />
+
+```ts
+import { HeadingPlugin, type DocumentJSON } from 'platejs';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
+import { ReferencePlugin } from 'platejs/labs/reference';
+
+const plugins = [
+  HeadingPlugin,
+  ReferencePlugin.configure({
+    initialState: { markdownFormat: 'wikilink' },
+  }),
+] as const;
+
+export function roundtripMarkdownFile(
+  baseText: string,
+  nextDoc: DocumentJSON
+) {
+  const parsed = parseMarkdownWithSpans(baseText, { plugins });
+
+  if (!parsed.ok) return null;
+
+  const baseDoc: DocumentJSON = {
+    children: parsed.document.children.map((block, index) => ({
+      ...block,
+      id: `blk-${index}`,
+    })),
+    ...(parsed.document.roots && { roots: parsed.document.roots }),
+  };
+  const baseSpans = Object.fromEntries(
+    parsed.blockSpans.map((span, index) => [
+      `blk-${index}`,
+      { ...span, blockId: `blk-${index}` },
+    ])
+  );
+
+  return serializeMarkdownPreservingSpans({
+    baseDoc,
+    baseSpans,
+    baseText,
+    nextDoc,
+    options: { plugins },
+  });
+}
+```
+
+- `parseMarkdownWithSpans` returns `blockSpans` (disposable UTF-16 source spans with `fidelity: 'exact' | 'lossy'` and optional Obsidian trailing `^block-id` hints), `frontmatterSpan`, and `rawLineEnding` (`'\n'` or `'\r\n'`).
+- `serializeMarkdownPreservingSpans` changes only the lines that an edit touches, in the style of the file: its bullets, emphasis marks, fences, heading form, and table padding. Everything else, including comments, link definitions, and front matter, keeps its bytes.
+- Before returning, it reads the changed part back, together with the blocks beside it, and compares the result with `nextDoc` (list ids only have to be consistent). When a definition or an open tag could reach further, it reads the whole output. If the change reads differently in place, it writes the neighboring blocks again too, and at last the whole document (`fellBackToFresh: true`, `preservedSpanCount: 0`), with untouched front matter kept verbatim.
+
+## Define Markdown mappings
+
+Declare mappings on the plugin that owns the node or mark. Most mappings are
+declarations: Plate builds the node, converts its properties, and reads and
+writes its children from the plugin's schema.
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const CalloutPlugin = definePlugin({
+  key: 'callout',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          properties: { tone: { kind: 'string' } },
+        },
+      },
+      'callout'
+    ),
+  ],
+});
+```
+
+This mapping reads and writes `<callout tone="info">Text</callout>`.
+
+- `tag` registers a Plate tag. For an element, use its schema `type`, so an
+  application that renames the type also renames the tag.
+- The element's content model decides the children. A void element has none;
+  a text block holds one paragraph of inline content, written only when it is
+  not empty; any other block holds blocks.
+- Attributes carry the element's non-metadata properties: the plugin's own
+  properties first, in schema order, then other plugins' properties, such as
+  `textAlign`, by key. List properties never become attributes, because the
+  Markdown list around the element carries them. A property with a default
+  that is not omitted is filled in when its attribute is absent.
+- `attributes` renames the plugin's own properties on the wire:
+
+```ts
+const imageFormat = {
+  markdown: { tag: 'img', attributes: { url: 'src' } },
+};
+```
+
+- Every element uses the names `type` and `children` itself. For a component
+  with a `type` attribute, declare a property of another name and rename it:
+  `attributes: { tone: 'type' }`.
+
+- An attribute value is decoded by the property's kind and checked by its
+  schema validator. An invalid value is left out with a
+  `markdown-property-omitted` warning. When a required value is invalid, such
+  as an unsafe `src`, the element is removed and its content kept. A script
+  URL reports a lossless `markdown-unsafe-content` warning instead.
+
+### Marks
+
+A plugin whose schema declares a `mark` maps a mark. Its declarations name
+where the mark comes from and how it is written:
+
+```ts
+// A standard Markdown container.
+const strongMark = { markdown: { node: 'strong' } };
+
+// A tag: `<kbd>` reads as `true` and a `true` mark writes `<kbd>`.
+const kbdMark = { markdown: { tag: 'kbd' } };
+
+// One tag per value of an enum mark.
+const scriptMarks = {
+  markdown: [
+    { tag: 'sub', value: 'sub' },
+    { tag: 'sup', value: 'sup' },
+  ],
+};
+
+// A CSS-valued mark: `<span style="color: red;">` reads as `'red'`.
+const colorMark = { markdown: { tag: 'span', style: 'color' } };
+```
+
+- `node` accepts `'strong'`, `'emphasis'`, `'delete'`, and `'inlineCode'`.
+- A mark is written by the first declaration whose `value` matches, so a
+  later declaration for the same value only reads, as `<del>` does next to
+  `{ node: 'delete' }`.
+- Every mark mapping on one tag contributes, so
+  `<span style="color: red; background-color: yellow;">` sets both marks. A
+  tag no mark mapping reads keeps its source text.
+- A text property no mapping writes keeps its text and reports a
+  `markdown-property-omitted` warning.
+
+### Custom callbacks
+
+Use `decode` and `encode` for a real format difference. Image chooses between
+`![alt](src)`, `<img>`, and `<figure>`; Date writes a value it cannot normalize
+as text.
+
+```ts
+const headingFormat = {
+  markdown: {
+    node: 'heading',
+    decode: ({
+      decode,
+      marks,
+      node,
+    }: {
+      decode: (children: unknown, marks: unknown) => unknown;
+      marks: unknown;
+      node: { children: unknown; depth: number };
+    }) => ({
+      children: decode(node.children, marks),
+      level: node.depth,
+      type: 'heading',
+    }),
+    encode: ({
+      encodePhrasing,
+      node,
+      preserve,
+    }: {
+      encodePhrasing: (children: unknown) => unknown;
+      node: { children: unknown; level: number };
+      preserve: (...keys: string[]) => void;
+    }) => {
+      preserve('level');
+
+      return {
+        children: encodePhrasing(node.children),
+        depth: node.level,
+        type: 'heading',
+      };
+    },
+  },
+};
+```
+
+- `node` selects a standard Markdown node kind, such as `'blockquote'`,
+  `'link'`, or `'image'`. Select one of `node` or `tag`. `nestedTags` names
+  tags read only inside this tag, such as Image's `figcaption`.
+- Returning `undefined` from `decode` declines the node; the next mapping for
+  the same source runs, in descending `priority` order. Mention decodes
+  `mention:` links this way before Link.
+- `marks` contains the inherited persisted text marks. Pass it to `decode` when
+  nested content must keep those marks.
+- On a mark mapping, `wrap` returns a childless inline wrapper (`strong`,
+  `emphasis`, `delete`, or `mdxJsxTextElement`), `refuse(message)`, or
+  `undefined` when a mark needs custom output beyond `node`, `tag`, `value`, or
+  `style`; Markdown supplies the encoded children. Returning `undefined` from
+  element `encode` or mark `wrap` declines the node so the next lower-priority
+  mapping runs (or the default paragraph/unmapped fallback if none accepts it).
+- `readTagAttributes(tag?)` returns `{ attributes, properties }`: every
+  attribute as written, and the node's properties decoded as a declared tag
+  decodes them.
+- `refuse(message)` reports content the feature cannot represent as
+  `markdown-unsupported-node`. A refused tag keeps its source text.
+- `report({ action, kind, message, nodeType })` reports a loss the mapping
+  handled itself. `kind: 'property'` marks a loss that keeps the content, such
+  as a link destination the editor does not allow; it warns under every
+  policy. The default `kind: 'element'` follows the loss policy.
+- In `decode`, `report({ key, message })` reports a property that the mapping
+  left off the node it built, such as `indent` on a block the schema cannot
+  indent. The report is `markdown-property-omitted` with that `key`, and it
+  warns under every policy. An encoder does not report a property it leaves
+  out, because serialization reports every property the encoder does not
+  claim.
+- `caption(children)` returns inline content when `children` is one paragraph,
+  and `null` otherwise.
+- `preserve(...keys)` claims that the returned output carries these properties
+  of the plugin. Every other content property on the node is reported as
+  `markdown-property-omitted`. Claims count only when `encode` returns output.
+- `encodeNodeAttributes()` writes the node's attributes as a declared tag does
+  and claims them. `encodeAttributes(properties)` writes the given property
+  values and claims each property whose attribute the returned output keeps.
+- `encodeLine(children)` writes block children on one line, as Plate writes a
+  [table cell](#table-cells). `encodePhrasing(children)` writes inline
+  children. `decodeLine(children, marks?)` reads that line back into blocks.
+
+Register Markdown codec rules inside `definePlugin({ build })` with `markdownRule(key, codec, isMark?)` from `platejs` (pass an array of rule entries to declare several mappings for one plugin). Set `priority` to override a built-in element encoder, mark decoder, or mark `wrap` writer: higher priority runs first, returning `undefined` declines to the next lower-priority mapping, returning `refuse(message)` stops without falling through, and equal priorities on the same element encoder or cross-owner overlapping mark writer throw. Format codecs use `htmlRule`, `markdownRule`, `plainTextRule`, and `docxRule`; MIME payloads belong in `dataTransferFormatFacet`.
+
+### Content roots
+
+An element that owns a [content root](/docs/roots#content-roots) writes that
+root's blocks through `contentRoot(slot)`. It returns the blocks of the root
+that `slot` names on the node, in stored order. `encode` may return an array of
+Markdown nodes, which are written as siblings in the element's place.
+
+```ts
+import { definePlugin, schemaContribution } from 'platejs';
+
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
+        },
+      },
+      'aside'
+    ),
+  ],
+});
+```
+
+Markdown has no syntax for a separate root, so parsing this output reads the
+blocks as ordinary blocks of the document. Serialization reports each named
+root that no mapping reads through `contentRoot` as
+`markdown-unsupported-root`. Reading a slot the node does not own throws.
+
+### CJK emphasis
+
+CommonMark leaves `**` literal when punctuation ends the bold text and a letter
+follows, so `这是**重点。**然后继续` stays plain text. With
+`syntax: { cjk: true }`, bold, strikethrough, and `*` italic beside Chinese,
+Japanese, or Korean text read as marks. A source without CJK characters reads as
+CommonMark does. `MarkdownKit` turns the option on:
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
+```
+
+Serializing follows the same rules, so it writes bold, italic, and strikethrough
+next to CJK text with plain `**`, `*`, and `~~`, without HTML character
+references. Other CommonMark readers leave `*` and `**` literal when CJK
+punctuation precedes the closing delimiter. To write italic with underscores
+instead, pass `format: { emphasis: '_' }`.
+
+## Results and diagnostics
+
+Parse success contains warnings and exactly one carrier. Failure contains a
+nonempty error-first diagnostic tuple and no carrier. Serialization follows the
+same rule for `data`.
+
+```ts
+import type { MarkdownDocumentParseResult } from 'platejs/markdown';
+
+export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
+  if (!parsedResult.ok) {
+    console.error(parsedResult.diagnostics);
+    return;
+  }
+
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, parsedResult.document.children)
+  );
+  if (parsedResult.diagnostics.length > 0) {
+    console.warn(parsedResult.diagnostics);
+  }
+}
+```
+
+| Code | Severity | Reports |
+| --- | --- | --- |
+| `markdown-unsupported-node` | Warning when `lossless` or when the content stays; other `lossy` follows `lossPolicy` | Content no mapping accepts, refused content, or nodes dropped on export (`lossy`), such as a table without `syntax: { gfm: true }`. Raw HTML kept as text, HTML comments and removed `<block>` wrappers are `lossless`. A [table cell](#table-cells)'s folded paragraph boundary or collapsed block keeps its content and warns. |
+| `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination. |
+| `markdown-tag-repair` | Warning (`impact: 'lossless'`); with [MDX](#mdx), lossy and follows `lossPolicy` | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
+| `markdown-malformed-text` | Lossy: error under `'reject'`, warning under `'allow'` | Half of a surrogate pair in the source or the document, which `U+FFFD` replaces. |
+| `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
+| `markdown-limit-exceeded` | Error | Source bytes, character count, node count, or depth above `limits`. |
+| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` input that produced blocks. |
+| `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document or slice. |
+| `markdown-schema-invalid` | Error | Parsed content the schema rejects. |
+| `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning (`impact: 'lossy'`) | A named root that no mapping read through [`contentRoot`](#content-roots), or document metadata other than [front matter](#front-matter), omitted on export. |
+| `markdown-frontmatter-omitted` | Lossy: error under `'reject'`, warning under `'allow'` | Stored [front matter](#front-matter) that export cannot write back. Its `reason` is `shape` for a value that is not `{ format, value }` strings, `format` for a format other than `yaml` or `toml`, or `unreadable` for a value that holds a CR, is not well-formed Unicode, or would not read back the same. Under the default policy the export fails; `lossPolicy: 'allow'` exports the file without the block. |
+
+Authored projection diagnostics use the same result. Configuration failures and
+mapping contract violations throw.
+
+The defaults are 5 MiB of UTF-8 source, 100,000 parsed nodes, and depth 256.
+Each override in `limits` must be a positive safe integer; invalid values throw a `TypeError`.
+Markdown checks bytes before parsing, depth while it parses, and nodes before it
+converts the tree.
 
 ## API Reference
 
-### `MarkdownPlugin`
+<ApiReference entrypoint="platejs/markdown" runtimeOnly />
 
-The core plugin configuration object. Use `MarkdownPlugin.configure({ options: {} })` to set global options for Markdown processing.
+### Editor methods and shared options
 
-<API name="MarkdownPlugin">
-  <APIOptions>
-    <APIItem name="allowedNodes" type="PlateType | null">
-      Whitelist specific node types (Plate types and Markdown AST types like
-      `strong`). Cannot be used with `disallowedNodes`. If set, only listed
-      types are processed, inside marks such as bold, italic and
-      strikethrough too, so list `text` to keep text. With `remark-mdx`,
-      `mdxJsxTextElement` admits inline HTML and MDX elements and
-      `mdxJsxFlowElement` admits block ones.
-      An admitted element with a deserialize rule converts without its rule key
-      listed. Default: `null` (all allowed).
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType | null">
-      Blacklist specific node types. Cannot be used with `allowedNodes`. Listed
-      types are filtered out. With `remark-mdx`, this includes HTML and MDX
-      elements by the key of their deserialize rule, such as `a` for
-      `<a href>`, `underline` for `<u>` or `br` for `<br>`. Default: `null`.
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig">
-      Fine-grained node filtering with custom functions, applied *after*
-      `allowedNodes`/`disallowedNodes`. - `deserialize?: (mdastNode: any) =>
-      boolean`: Filter for Markdown → Plate. Return `true` to keep. -
-      `serialize?: (slateNode: any) => boolean`: Filter for Plate → Markdown.
-      Return `true` to keep. Default: `null`.
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null">
-      Custom conversion rules between Markdown AST and Plate elements. See
-      [Round-Trip
-      Serialization](#round-trip-serialization-with-custom-elements-mdx) and
-      [Customizing Conversion Rules](#appendix-b-customizing-conversion-rules).
-      For marks/leaves, ensure the rule object has `mark: true`. Default: `null`
-      (uses internal `defaultRules`).
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]">
-      Array of [remark
-      plugins](https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins)
-      (e.g., `remark-gfm`, `remark-math`, `remark-mdx`). Operates on Markdown
-      AST (`mdast`). Default: `[]`.
-    </APIItem>
-  </APIOptions>
-  <APIAttributes>
-    <APIItem name="parser" type="Parser | null">
-      Configuration for pasted content. Set to `null` to disable Markdown paste
-      handling. Default enables pasting `text/plain` as Markdown. See
-      [PlatePlugin API > parser](/docs/api/core/plate-plugin#parser).
-    </APIItem>
-  </APIAttributes>
-</API>
+When `MarkdownPlugin` is installed, `parseMarkdown`, `serializeMarkdown`, and `markdownStream` from `platejs/markdown` accept an editor instance and run against its installed `plugins` and `schema`. Standalone detached calls pass `{ plugins, schema? }` instead of an editor.
 
----
+- **Parse:** `mode` (`'document'` default, `'slice'`, or `'inline'`), `limits` (`maxBytes`, `maxNodes`, `maxDepth`), and `lossPolicy` (`'reject'` default or `'allow'`).
+- **Stream:** `mode` (`'blocks'` default or `'inline'`), `incompleteLinks` (`'placeholder'` default or `'text'`), `limits`, and `lossPolicy` on `finish()`.
+- **Serialize:** `document` (editor call only), `lossPolicy`, `projection` (`'accepted'` or `'proposed'`, required when pending suggestions exist), `plainMarks`, `preserveEmptyParagraphs` (default `true`), `format`, and `spread` (default `false`).
+- **Plugin state:** `MarkdownPlugin` stores `syntax`, `format`, and `plainMarks`. `format` configures delimiter and table formatting (`tablePipeAlign: false` writes a new table without padding).
 
-### `api.markdown.deserialize`
+## Git/MDX Sync Workbench
 
-Converts a Markdown string into a Plate `Value` (`Descendant[]`).
+For visual editing over Git `.md` and `.mdx` repositories without reformatting untouched blocks, YAML/TOML comments, reference definitions, or MDX islands, install the copied MIT workbench (`npx shadcn@latest add @plate/gitsync`) or try the live demo at [Git/MDX Sync & Living RFCs](/blocks/gitsync-demo).
 
-<API name="deserialize">
-  <APIParameters>
-    <APIItem name="markdown" type="string">
-      The Markdown string to deserialize.
-    </APIItem>
-    <APIItem name="options" type="DeserializeMdOptions" optional>
-      Options for this call, overriding plugin defaults.
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="DeserializeMdOptions">
-    <APIItem name="allowedNodes" type="PlateType" optional>
-      Override plugin `allowedNodes`.
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType" optional>
-      Override plugin `disallowedNodes`.
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig" optional>
-      Override plugin `allowNode`.
-    </APIItem>
-    <APIItem name="memoize" type="boolean" optional>
-      Adds `_memo` property with raw Markdown to top-level blocks for
-      memoization (e.g., with `PlateStatic`). Default: `false`.
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null" optional>
-      Override plugin `rules`.
-    </APIItem>
-    <APIItem name="parser" type="ParseMarkdownBlocksOptions" optional>
-      Options for the underlying Markdown block parser (`parseMarkdownBlocks`).
-      See below.
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]" optional>
-      Override plugin `remarkPlugins`.
-    </APIItem>
-    <APIItem name="splitLineBreaks" type="boolean" optional>
-      If `true`, single line breaks (`\\n`) in paragraphs become paragraph
-      breaks. Default: `false`.
-    </APIItem>
-    <APIItem name="withoutMdx" type="boolean" optional>
-      If `true`, skips the MDX preprocessing pass and filters `remarkMdx` out
-      of the plugin list. Default: `false`.
-    </APIItem>
-    <APIItem name="preserveEmptyParagraphs" type="boolean" optional>
-      Preserves empty paragraph nodes during deserialization.
-    </APIItem>
-    <APIItem name="onError" type="(error: Error) => void" optional>
-      Receives parser errors before the safe fallback path runs.
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="Descendant[]">An array of Plate nodes.</APIReturns>
-</API>
+## Pro and Business
 
----
-
-### `api.markdown.deserializeInline`
-
-Converts inline Markdown text into Slate children.
-
-<API name="deserializeInline">
-  <APIParameters>
-    <APIItem name="markdown" type="string">
-      Inline Markdown text to deserialize.
-    </APIItem>
-    <APIItem name="options" type="DeserializeMdOptions" optional>
-      Options for this call, overriding plugin defaults.
-    </APIItem>
-  </APIParameters>
-  <APIReturns type="Descendant[]">Slate children for inline content.</APIReturns>
-</API>
-
----
-
-### `api.markdown.serialize`
-
-Converts a Plate `Value` (`Descendant[]`) into a Markdown string.
-
-<API name="serialize">
-  <APIParameters>
-    <APIItem name="options" type="SerializeMdOptions" optional>
-      Options for this call, overriding plugin defaults.
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="SerializeMdOptions">
-    <APIItem name="value" type="Descendant[]" optional>
-      Plate nodes to serialize. Defaults to `editor.children`.
-    </APIItem>
-    <APIItem name="allowedNodes" type="PlateType" optional>
-      Override plugin `allowedNodes`.
-    </APIItem>
-    <APIItem name="disallowedNodes" type="PlateType" optional>
-      Override plugin `disallowedNodes`.
-    </APIItem>
-    <APIItem name="allowNode" type="AllowNodeConfig" optional>
-      Override plugin `allowNode`.
-    </APIItem>
-    <APIItem name="rules" type="MdRules | null" optional>
-      Override plugin `rules`.
-    </APIItem>
-    <APIItem name="remarkPlugins" type="Plugin[]" optional>
-      Override plugin `remarkPlugins` (affects stringification).
-    </APIItem>
-    <APIItem name="remarkStringifyOptions" type="RemarkStringifyOptions | null" optional>
-      Options passed to `remark-stringify`. Defaults to plugin options, with
-      Plate setting emphasis to `_` and resource links to `false`.
-    </APIItem>
-    <APIItem name="plainMarks" type="PlateType[] | null" optional>
-      Marks to serialize as plain text instead of Markdown formatting.
-    </APIItem>
-    <APIItem name="spread" type="boolean" optional>
-      Controls spread formatting for list output. Default: `false`.
-    </APIItem>
-    <APIItem name="preserveEmptyParagraphs" type="boolean" optional>
-      Preserves empty paragraph nodes during serialization.
-    </APIItem>
-    <APIItem name="withBlockId" type="boolean" optional>
-      When true, preserves block IDs in markdown serialization to enable AI
-      comment tracking. Wraps blocks with `<block id="...">content</block>`
-      syntax. - **Default:** `false`
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="string">A Markdown string.</APIReturns>
-</API>
-
----
-
-### `parseMarkdownBlocks`
-
-Utility to parse a Markdown string into block-level tokens (used by `deserialize`, useful with `memoize`).
-
-<API name="parseMarkdownBlocks">
-  <APIParameters>
-    <APIItem name="markdown" type="string">
-      The Markdown string.
-    </APIItem>
-    <APIItem name="options" type="ParseMarkdownBlocksOptions" optional>
-      Parsing options.
-    </APIItem>
-  </APIParameters>
-  <APIOptions type="ParseMarkdownBlocksOptions">
-    <APIItem name="exclude" type="string[]" optional>
-      Marked token types (e.g., `'space'`) to exclude. Default: `['space']`.
-    </APIItem>
-    <APIItem name="trim" type="boolean" optional>
-      Trim trailing whitespace from input. Default: `true`.
-    </APIItem>
-  </APIOptions>
-  <APIReturns type="Token[]">
-    Array of marked `Token` objects with raw Markdown.
-  </APIReturns>
-</API>
-
-## Examples
-
-<Steps>
-
-### Using a Remark Plugin (GFM)
-
-Add support for GitHub Flavored Markdown (tables, strikethrough, task lists, autolinks).
-
-**Plugin Configuration:**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import remarkGfm from 'remark-gfm';
-// Import Plate plugins for GFM elements
-import { TablePlugin } from '@platejs/table/react';
-import { TodoListPlugin } from '@platejs/list-classic/react'; // Ensure this is the correct List plugin for tasks
-import { StrikethroughPlugin } from '@platejs/basic-nodes/react';
-import { LinkPlugin } from '@platejs/link/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...other plugins
-    TablePlugin,
-    TodoListPlugin, // Or your specific task list plugin
-    StrikethroughPlugin,
-    LinkPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkGfm],
-      },
-    }),
-  ],
-});
-```
-
-**Usage:**
-
-```tsx
-const markdown = `
-A table:
-
-| a | b |
-| - | - |
-
-~~Strikethrough~~
-
-- [x] Task list item
-
-Visit https://platejs.org
-`;
-
-// Assuming `editor` is your configured Plate editor instance
-const slateValue = editor.api.markdown.deserialize(markdown);
-// editor.tf.setValue(slateValue); // To set editor content
-
-const markdownOutput = editor.api.markdown.serialize();
-// markdownOutput will contain GFM syntax
-```
-
-### Customizing Rendering (Syntax Highlighting)
-
-This example shows two approaches: customizing the rendering component (common for UI changes) and customizing the conversion rule (advanced, for changing Plate structure).
-
-**Background:**
-
-- `@platejs/markdown` converts Markdown fenced code blocks (e.g., \`\`\`js ... \`\`\`) to Plate `code_block` elements with `code_line` children.
-- The Plate `CodeBlockElement` (often from `@platejs/code-block/react`) renders this structure.
-- Syntax highlighting typically occurs within `CodeBlockElement` using a library like `lowlight` (via `CodeBlockPlugin`). See [Code Block Plugin](/docs/code-block) for details.
-
-**Approach 1: Customizing Rendering Component (Recommended for UI)**
-
-To change how code blocks appear, customize the component for the `code_block` plugin key.
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor } from 'platejs/react';
-import {
-  CodeBlockPlugin,
-  CodeLinePlugin,
-  CodeSyntaxPlugin,
-} from '@platejs/code-block/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import { MyCustomCodeBlockElement } from './my-custom-code-block'; // Your custom component
-
-const editor = createPlateEditor({
-  plugins: [
-    CodeBlockPlugin.withComponent(MyCustomCodeBlockElement), // Base plugin for structure/logic
-    CodeLinePlugin.withComponent(MyCustomCodeLineElement),
-    CodeSyntaxPlugin.withComponent(MyCustomCodeSyntaxElement),
-    MarkdownPlugin, // For Markdown conversion
-    // ... other plugins
-  ],
-});
-
-// MyCustomCodeBlockElement.tsx would then implement the desired rendering
-// (e.g., using react-syntax-highlighter), consuming props from PlateElement.
-```
-
-Refer to the [Code Block Plugin documentation](/docs/code-block) for complete examples.
-
-**Approach 2: Customizing Conversion Rule (Advanced - Changing Plate Structure)**
-
-To fundamentally alter the Plate JSON for code blocks (e.g., storing code as a single string prop), override the `deserialize` rule.
-
-```tsx title="lib/plate-editor.ts"
-import { MarkdownPlugin } from '@platejs/markdown';
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // Override deserialization for mdast 'code' type
-      code: {
-        deserialize: (mdastNode, deco, options) => {
-          return {
-            type: KEYS.codeBlock, // Use Plate's type
-            lang: mdastNode.lang ?? undefined,
-            rawCode: mdastNode.value || '', // Store raw code directly
-            children: [{ text: '' }], // Plate Element needs a dummy text child
-          };
-        },
-      },
-      // A custom `serialize` rule for `code_block` would also be needed
-      // to convert `rawCode` back to an mdast 'code' node.
-      [KEYS.codeBlock]: {
-        serialize: (slateNode, options) => {
-          return {
-            // mdast 'code' node
-            type: 'code',
-            lang: slateNode.lang,
-            value: slateNode.rawCode,
-          };
-        },
-      },
-    },
-    // remarkPlugins: [...]
-  },
-});
-
-// Your custom rendering component (MyCustomCodeBlockElement) would then
-// need to read the code from the `rawCode` property.
-```
-
-Choose based on whether you're changing UI (Approach 1) or data structure (Approach 2).
-
-### Using Remark Plugins for Math (`remark-math`)
-
-Enable TeX math syntax (`$inline$`, `$$block$$`).
-
-**Plugin Configuration:**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-import remarkMath from 'remark-math';
-// Import Plate math plugins for rendering
-import { MathPlugin } from '@platejs/math/react'; // Main Math plugin
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...other plugins
-    MathPlugin, // Renders block and inline equations
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMath],
-        // Default rules handle 'math' and 'inlineMath' mdast types from remark-math,
-        // converting them to Plate's 'equation' and 'inline_equation' types.
-      },
-    }),
-  ],
-});
-```
-
-**Usage:**
-
-```tsx
-const markdown = `
-Inline math: $E=mc^2$
-
-Block math:
-$$
-\\int_a^b f(x) dx = F(b) - F(a)
-$$
-`;
-
-// Assuming `editor` is your configured Plate editor instance
-const slateValue = editor.api.markdown.deserialize(markdown);
-// slateValue will contain 'inline_equation' and 'equation' nodes.
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// markdownOutput will contain $...$ and $$...$$ syntax.
-```
-
-### Using Mentions (`remarkMention`)
-
-Enable mention syntax using the link format for consistency and special character support.
-
-**Plugin Configuration:**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin, remarkMention } from '@platejs/markdown';
-import { MentionPlugin } from '@platejs/mention/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...other plugins
-    MentionPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMention],
-      },
-    }),
-  ],
-});
-```
-
-**Supported Format:**
-
-```tsx
-const markdown = `
-Mention: [Alice](mention:alice)
-Mention with spaces: [John Doe](mention:john_doe)
-Full name with ID: [Jane Smith](mention:user_123)
-`;
-
-// Assuming `editor` is your configured Plate editor instance
-const slateValue = editor.api.markdown.deserialize(markdown);
-// Creates mention nodes with appropriate values and display text
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// All mentions use the link format: [Alice](mention:alice), [John Doe](mention:john_doe), etc.
-```
-
-The `remarkMention` plugin uses the **[display text](mention:id)** format - a Markdown link-style format that supports spaces and custom display text.
-
-When serializing, all mentions use the link format to ensure consistency and support for special characters.
-
-### Using Columns
-
-Enable column layouts with MDX support for multi-column documents.
-
-**Plugin Configuration:**
-
-```tsx title="lib/plate-editor.ts"
-import { createPlateEditor } from 'platejs/react';
-import { MarkdownPlugin, remarkMdx } from '@platejs/markdown';
-import { ColumnPlugin, ColumnItemPlugin } from '@platejs/layout/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...other plugins
-    ColumnPlugin,
-    ColumnItemPlugin,
-    MarkdownPlugin.configure({
-      options: {
-        remarkPlugins: [remarkMdx], // Required for column MDX syntax
-      },
-    }),
-  ],
-});
-```
-
-**Supported Format:**
-
-```tsx
-const markdown = `
-<column_group>
-  <column width="50%">
-    Left column content with 50% width
-  </column>
-  <column width="50%">
-    Right column content with 50% width
-  </column>
-</column_group>
-
-<column_group>
-  <column width="33%">First</column>
-  <column width="33%">Second</column>
-  <column width="34%">Third</column>
-</column_group>
-`;
-
-// Assuming `editor` is your configured Plate editor instance
-const slateValue = editor.api.markdown.deserialize(markdown);
-// Creates column_group with nested column elements
-
-const markdownOutput = editor.api.markdown.serialize({ value: slateValue });
-// Preserves column structure with width attributes
-```
-
-**Column Features:**
-
-- Supports arbitrary number of columns
-- Width attributes are optional (defaults to equal distribution)
-- Nested content fully supported within columns
-- Width normalization ensures columns always sum to 100%
-
-</Steps>
-
-## Remark Plugins
-
-`@platejs/markdown` leverages the [unified][github-unified] / [remark][github-remark] ecosystem. Extend its capabilities by adding remark plugins via the `remarkPlugins` option in `MarkdownPlugin.configure`. These plugins operate on the [mdast (Markdown Abstract Syntax Tree)][github-mdast].
-
-**Finding Plugins:**
-
-- [List of remark plugins][github-remark-plugins] (Official)
-- [`remark-plugin` topic on GitHub][github-topic-remark-plugin]
-- [Awesome Remark][github-awesome-remark]
-
-**Common Uses:**
-
-- **Syntax Extensions:** `remark-gfm` (tables, etc.), `remark-math` (TeX), `remark-frontmatter`, `remark-mdx`.
-- **Linting/Formatting:** `remark-lint` (often separate tooling).
-- **Custom Transformations:** Custom plugins to modify mdast.
-
-<Callout type="info" title="Remark vs. Rehype">
-  Plate components (e.g., `TableElement`, `CodeBlockElement`) render Plate JSON.
-  `remarkPlugins` modify the Markdown AST. Unlike some renderers,
-  `rehypePlugins` (for HTML AST) are not part of `MarkdownPlugin`'s conversion
-  pipeline. Run HTML transforms before Plate, or model controlled HTML-like
-  content as MDX plus explicit `rules`.
-</Callout>
-
-## Syntax Support
-
-`@platejs/markdown` uses [`remark-parse`][github-remark-parse], adhering to [CommonMark][commonmark-spec]. Enable GFM or other syntaxes via `remarkPlugins`.
-
-- **Learn Markdown:** [CommonMark Help][commonmark-help]
-- **GFM Spec:** [GitHub Flavored Markdown Spec][gfm-spec]
-
-## Architecture Overview
-
-`@platejs/markdown` bridges Markdown strings and Plate's editor format using the unified/remark ecosystem.
-
-```
-                                             @platejs/markdown
-          +--------------------------------------------------------------------------------------------+
-          |                                                                                            |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |  |           |        |                |        |               |      |           |       |
- markdown-+->+ remark    +-mdast->+ remark plugins +-mdast->+ mdast-to-slate+----->+   nodes   +-plate-+->react elements
-          |  |           |        |                |        |               |      |           |       |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |       ^                                                                      |             |
-          |       |                                                                      v             |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |  |           |        |                |        |               |      |           |       |
-          |  | stringify |<-mdast-+ remark plugins |<-mdast-+ slate-to-mdast+<-----+ serialize |       |
-          |  |           |        |                |        |               |      |           |       |
-          |  +-----------+        +----------------+        +---------------+      +-----------+       |
-          |                                                                                            |
-          +--------------------------------------------------------------------------------------------+
-```
-
-**Key Steps:**
-
-1.  **Parse (Deserialization):**
-    - Markdown string → `remark-parse` → mdast.
-    - `remarkPlugins` transform mdast (e.g., `remark-gfm`).
-    - `mdast-to-slate` converts mdast to Plate nodes using `rules`.
-    - Plate renders nodes via its component system.
-2.  **Stringify (Serialization):**
-    - Plate nodes → `slate-to-mdast` (using `rules`) → mdast.
-    - `remarkPlugins` transform mdast.
-    - `remark-stringify` converts mdast to Markdown string.
-
-<Callout type="note" title="Comparison with react-markdown">
-  - **Direct Node Rendering:** Plate directly renders its nodes via components,
-  unlike `react-markdown` which often uses rehype to convert Markdown to HTML,
-  then to React elements. - **Bidirectional:** Plate's Markdown processor is
-  fully bidirectional. - **Rich Text Integration:** Nodes are integrated with
-  Plate's editing capabilities. - **Plugin System:** Components are managed via
-  Plate's plugin system.
-</Callout>
-
-## Migrating from `react-markdown`
-
-Migrating involves mapping `react-markdown` concepts to Plate's architecture.
-
-**Key Differences:**
-
-1.  **Rendering Pipeline:** `react-markdown` (MD → mdast → hast → React) vs. `@platejs/markdown` (MD ↔ mdast ↔ Plate JSON; Plate components render Plate JSON).
-2.  **Component Customization:**
-    - `react-markdown`: `components` prop replaces HTML tag renderers.
-    - Plate:
-      - `MarkdownPlugin` `rules`: Customize mdast ↔ Plate JSON conversion.
-      - `createPlateEditor` `components`: Customize React components for Plate node types. See [Appendix C](#appendix-c-components).
-3.  **Plugin Ecosystem:** `@platejs/markdown` primarily uses `remarkPlugins`. `rehypePlugins` are less common.
-
-**Mapping Options:**
-
-| `react-markdown` Prop           | `@platejs/markdown` Equivalent/Concept                                                                           | Notes                                                                                  |
-| :------------------------------ | :--------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
-| `children` (string)             | Pass to `editor.api.markdown.deserialize(string)`                                                                | Input for deserialization; often in `createPlateEditor` `value` option.                |
-| `remarkPlugins`                 | `MarkdownPlugin.configure({ options: { remarkPlugins: [...] }})`                                                 | Direct mapping; operates on mdast.                                                     |
-| `rehypePlugins`                 | Not part of `MarkdownPlugin`'s conversion pipeline.                                                              | Run any HTML pipeline before passing Markdown or Plate nodes to Plate.                 |
-| `components={{ h1: MyH1 }}`     | `createPlateEditor({ components: { h1: MyH1 } })`                                                                | Configures Plate rendering component. Key depends on `HeadingPlugin` config.           |
-| `components={{ code: MyCode }}` | 1. **Conversion**: `MarkdownPlugin > rules > code`. 2. **Rendering**: `components: { [KEYS.codeBlock]: MyCode }` | `rules` for mdast (`code`) to Plate (`code_block`). `components` for Plate rendering.  |
-| `allowedElements`               | `MarkdownPlugin.configure({ options: { allowedNodes: [...] }})`                                                  | Filters nodes during conversion (mdast/Plate types).                                   |
-| `disallowedElements`            | `MarkdownPlugin.configure({ options: { disallowedNodes: [...] }})`                                               | Filters nodes during conversion.                                                       |
-| `unwrapDisallowed`              | No direct equivalent. Filtering removes nodes.                                                                   | Custom `rules` could implement unwrapping.                                             |
-| `skipHtml`                      | Default behavior strips most HTML.                                                                               | Sanitize or convert raw HTML before calling `editor.api.markdown.deserialize`.          |
-| `urlTransform`                  | Customize via `rules` for `link` (deserialize) or plugin type (serialize).                                       | Handle URL transformations in conversion rules.                                        |
-| `allowElement`                  | `MarkdownPlugin.configure({ options: { allowNode: { ... } } })`                                                  | Function-based filtering during conversion.                                            |
-
-## Appendix A: HTML in Markdown
-
-By default, `@platejs/markdown` does **not** process raw HTML tags. Standard Markdown syntax still becomes Plate nodes, but literal HTML like `<div>` or `<!-- comment -->` stays editable source text: a text leaf with `rawHtml: true`, written back to Markdown unchanged. Handle HTML outside Plate or model it as MDX/custom nodes to get real editor nodes.
-
-`MarkdownPlugin` runs `remark-parse`, configured `remarkPlugins`, and Plate conversion rules. It does not run a rehype HTML stage, so `rehype-raw` and `rehype-sanitize` are not `MarkdownPlugin` options.
-
-For raw HTML from a trusted source, convert it in your own content pipeline before calling Plate. For untrusted input, sanitize with a strict element and attribute whitelist before deserializing.
-
-```tsx
-const safeMarkdown = await sanitizeMarkdownBeforePlate(untrustedMarkdown);
-
-const value = editor.api.markdown.deserialize(safeMarkdown);
-```
-
-For HTML-like custom nodes that you control, prefer MDX syntax with `remarkMdx` and explicit `rules`. That keeps the conversion in Plate's supported Markdown pipeline.
-
-<Callout type="destructive" title="Security Warning">
-  Raw HTML can carry XSS payloads. Treat untrusted Markdown as unsafe until your
-  own pipeline sanitizes it with a strict element and attribute whitelist.
-</Callout>
-
-## Appendix B: Customizing Conversion Rules (`rules`)
-
-The `rules` option in `MarkdownPlugin.configure` offers fine-grained control over mdast ↔ Plate JSON conversion. Keys in the `rules` object match node types.
-
-- **Deserialization (Markdown → Plate):** Keys are `mdast` node types (e.g., `paragraph`, `heading`, `strong`, `link`, MDX types like `mdxJsxTextElement`). The `deserialize` function takes `(mdastNode, deco, options)` and returns a Plate `Descendant` or `Descendant[]`.
-- **Serialization (Plate → Markdown):** Keys are Plate element/text types (e.g., `p`, `h1`, `a`, `code_block`, `bold`). The `serialize` function takes `(slateNode, options)` and returns an `mdast` node.
-
-**Example: Overriding Link Deserialization**
-
-```tsx title="lib/plate-editor.ts"
-MarkdownPlugin.configure({
-  options: {
-    rules: {
-      // Rule for mdast 'link' type
-      link: {
-        deserialize: (mdastNode, deco, options) => {
-          // Default creates { type: 'a', url: ..., children: [...] }
-          // Add a custom property:
-          return {
-            type: 'a', // Plate link element type
-            url: mdastNode.url,
-            title: mdastNode.title,
-            customProp: 'added-during-deserialize',
-            children: convertChildrenDeserialize(
-              mdastNode.children,
-              deco,
-              options
-            ),
-          };
-        },
-      },
-      // Rule for Plate 'a' type (if serialization needs override for customProp)
-      a: {
-        // Assuming 'a' is the Plate type for links
-        serialize: (slateNode, options) => {
-          // Default creates mdast 'link'
-          // Handle customProp if needed in MDX attributes or similar
-          return {
-            type: 'link', // mdast type
-            url: slateNode.url,
-            title: slateNode.title,
-            // customProp: slateNode.customProp, // MDX attribute?
-            children: convertNodesSerialize(slateNode.children, options),
-          };
-        },
-      },
-    },
-    // ... remarkPlugins ...
-  },
-});
-```
-
-**Default Rules Summary:**
-Refer to [`defaultRules.ts`](https://github.com/udecode/plate/blob/main/packages/markdown/src/lib/rules/defaultRules.ts) for the complete list. Key conversions include:
-
-| Markdown (mdast)    | Plate Type             | Notes                                          |
-| :------------------ | :--------------------- | :--------------------------------------------- |
-| `paragraph`         | `p`                    |                                                |
-| `heading` (depth)   | `h1` - `h6`            | Based on depth.                                |
-| `blockquote`        | `blockquote`           |                                                |
-| `list` (ordered)    | `ol` / `p`\*           | `ol`/`li`/`lic` or `p` with list indent props. |
-| `list` (unordered)  | `ul` / `p`\*           | `ul`/`li`/`lic` or `p` with list indent props. |
-| `code` (fenced)     | `code_block`           | Contains `code_line` children.                 |
-| `inlineCode`        | `code` (mark)          | Applied to text.                               |
-| `strong`            | `bold` (mark)          | Applied to text.                               |
-| `emphasis`          | `italic` (mark)        | Applied to text.                               |
-| `delete`            | `strikethrough` (mark) | Applied to text.                               |
-| `link`              | `a`                    |                                                |
-| `image`             | `img`                  | Wraps in paragraph during serialization.       |
-| `thematicBreak`     | `hr`                   |                                                |
-| `table`             | `table`                | Contains `tr`.                                 |
-| `math` (block)      | `equation`             | Requires `remark-math`.                        |
-| `inlineMath`        | `inline_equation`      | Requires `remark-math`.                        |
-| `mdxJsxFlowElement` | _Custom_               | Requires `remark-mdx` and custom `rules`.      |
-| `mdxJsxTextElement` | _Custom_               | Requires `remark-mdx` and custom `rules`.      |
-
-\* List conversion depends on `ListPlugin` detection.
-
-**Emoji shortcodes:** Add [`remark-emoji`](https://github.com/rhysd/remark-emoji) to `remarkPlugins` to turn `:fire:` into unicode `🔥` on deserialization and back to unicode on serialization.
-
-**Reference links:** `[text][id]`, `[id][]`, `[id]` and `![alt][id]` deserialize as `a` and `img` nodes with the URL from the matching definition, and serialize back as inline links and images.
-
-**GFM footnotes:** With `remark-gfm` enabled, footnotes deserialize into `footnoteReference` and `footnoteDefinition` nodes. Add the matching [Footnote plugins](/docs/footnote) to render them as real editor nodes instead of falling back to unknown types.
-
----
-
-**Default MDX Conversions (with `remark-mdx`):**
-
-| MDX (mdast)                            | Plate Type               | Notes                                       |
-| :------------------------------------- | :----------------------- | :------------------------------------------ |
-| `<del>...</del>`                       | `strikethrough` (mark)   | Alt for `~~strikethrough~~`                 |
-| `<sub>...</sub>`                       | `subscript` (mark)       | H<sub>2</sub>O                              |
-| `<sup>...</sup>`                       | `superscript` (mark)     | E=mc<sup>2</sup>                            |
-| `<u>...</u>`                           | `underline` (mark)       | <u>Underlined</u>                           |
-| `<mark>...</mark>`                     | `highlight` (mark)       | <mark>Highlighted</mark>                    |
-| `<span style="font-family: ...">`      | `fontFamily` (mark)      |                                             |
-| `<span style="font-size: ...">`        | `fontSize` (mark)        |                                             |
-| `<span style="font-weight: ...">`      | `fontWeight` (mark)      |                                             |
-| `<span style="color: ...">`            | `color` (mark)           |                                             |
-| `<span style="background-color: ...">` | `backgroundColor` (mark) |                                             |
-| `<date>...</date>`                     | `date`                   | Custom Date element                         |
-| `[text](mention:id)`                   | `mention`                | Custom Mention element                      |
-| `<file name="..." />`                  | `file`                   | Custom File element                         |
-| `<audio src="..." />`                  | `audio`                  | Custom Audio element                        |
-| `<video src="..." />`                  | `video`                  | Custom Video element                        |
-| `<toc />`                              | `toc`                    | Table of Contents                           |
-| `<callout>...</callout>`               | `callout`                | Callout block                               |
-| `<column_group>...</column_group>`     | `column_group`           | Multi-column layout container               |
-| `<column width="50%">...</column>`     | `column`                 | Single column with optional width attribute |
-| `<ul><li>...</li></ul>` in `td`/`th`   | `p` (list indent props)  | Table cells only; needs `ListPlugin`        |
-| `<ol start="n"><li>...</li></ol>`      | `p` (list indent props)  | `start` sets `listStart`; checkboxes: todo  |
-
-## Appendix C: Components for Rendering
-
-While `rules` handle MD ↔ Plate conversion, Plate uses React components to _render_ Plate nodes. Configure these in `createPlateEditor` via the `components` option or plugin `withComponent` method.
-
-**Example:**
-
-```tsx title="components/my-editor.tsx"
-import { createPlateEditor, ParagraphPlugin, PlateLeaf } from 'platejs/react';
-import { BoldPlugin } from '@platejs/basic-nodes/react';
-import { CodeBlockPlugin } from '@platejs/code-block/react';
-import { ParagraphElement } from '@/components/ui/paragraph-node'; // Example UI component
-import { CodeBlockElement } from '@/components/ui/code-block-node'; // Example UI component
-
-const editor = createPlateEditor({
-  plugins: [
-    ParagraphPlugin.withComponent(ParagraphElement),
-    CodeBlockPlugin.withComponent(CodeBlockElement),
-    BoldPlugin,
-    /* ... */
-  ],
-});
-```
-
-Refer to [Plugin Components](/docs/plugin-components) for more on creating/registering components.
-
-## Appendix D: `PlateMarkdown` Component (Read-Only Display)
-
-For a `react-markdown`-like component for read-only display:
-
-```tsx title="components/plate-markdown.tsx"
-import React, { useEffect } from 'react';
-import { Plate, PlateContent, usePlateEditor } from 'platejs/react';
-import { MarkdownPlugin } from '@platejs/markdown';
-// Import necessary Plate plugins for common Markdown features
-import { HeadingPlugin } from '@platejs/basic-nodes/react';
-// ... include other plugins like BlockquotePlugin, CodeBlockPlugin, ListPlugin, etc.
-// ... and mark plugins like BoldPlugin, ItalicPlugin, etc.
-
-export interface PlateMarkdownProps {
-  children: string; // Markdown content
-  remarkPlugins?: any[];
-  components?: Record<string, React.ComponentType<any>>; // Plate component overrides
-  className?: string;
-}
-
-export function PlateMarkdown({
-  children,
-  remarkPlugins = [],
-  components = {},
-  className,
-}: PlateMarkdownProps) {
-  const editor = usePlateEditor({
-    plugins: [
-      // Include all plugins needed to render your Markdown
-      HeadingPlugin /* ... other plugins ... */,
-      MarkdownPlugin.configure({ options: { remarkPlugins } }),
-    ],
-    components, // Pass through component overrides
-  });
-
-  useEffect(() => {
-    editor.tf.reset(); // Clear previous content
-    editor.tf.setValue(
-      editor.getApi(MarkdownPlugin).markdown.deserialize(children)
-    );
-  }, [children, editor, remarkPlugins]); // Re-deserialize if markdown or plugins change
-
-  return (
-    <Plate editor={editor}>
-      <PlateContent readOnly className={className} />
-    </Plate>
-  );
-}
-
-// Usage Example:
-// const markdownString = "# Hello\nThis is *Markdown*.";
-// <PlateMarkdown className="prose dark:prose-invert">
-//   {markdownString}
-// </PlateMarkdown>
-```
-
-<Callout type="info" title="Initial Value">
-  This `PlateMarkdown` component provides a **read-only** view. For full
-  editing, see the [Installation guides](/docs/installation).
-</Callout>
-
-## Security Considerations
-
-`@platejs/markdown` prioritizes safety by converting Markdown to a structured Plate format, avoiding direct HTML rendering. However, security depends on:
-
-- **Custom `rules`:** Ensure `deserialize` rules don't introduce unsafe data.
-- **`remarkPlugins`:** Vet third-party remark plugins for potential security risks.
-- **Raw HTML Processing:** Sanitize or convert raw HTML before passing Markdown to Plate. Treat untrusted Markdown as unsafe until your own pipeline has applied a strict whitelist.
-- **Plugin Responsibility:** URL validation in `LinkPlugin` ([`isUrl`](/docs/link#linkplugin)) or `MediaEmbedPlugin` ([`parseMediaUrl`](/docs/media#parsemediaurl)) is crucial.
-
-**Recommendation:** Treat untrusted Markdown input cautiously. Sanitize if allowing complex features or raw HTML.
-
-## Related Links
-
-- **[remark][github-remark]:** Markdown processor.
-- **[unified][github-unified]:** Core processing engine.
-- **[MDX][github-mdx]:** JSX in Markdown.
-- **[react-markdown][github-react-markdown]:** Alternative React Markdown component.
-- **[remark-slate-transformer][github-remark-slate-transformer]:** Initial mdast ↔ Plate conversion work by [inokawa](https://github.com/inokawa).
-
-[commonmark-help]: https://commonmark.org/help/
-[commonmark-spec]: https://spec.commonmark.org/
-[gfm-spec]: https://github.github.com/gfm/
-[github-awesome-remark]: https://github.com/remarkjs/awesome-remark
-[github-mdast]: https://github.com/syntax-tree/mdast
-[github-mdx]: https://mdxjs.com/
-[github-react-markdown]: https://github.com/remarkjs/react-markdown
-[github-remark-slate-transformer]: https://github.com/inokawa/remark-slate-transformer
-[github-rehype-raw]: https://github.com/rehypejs/rehype-raw
-[github-rehype-sanitize]: https://github.com/rehypejs/rehype-sanitize
-[github-remark]: https://github.com/remarkjs/remark
-[github-remark-gfm]: https://github.com/remarkjs/remark-gfm
-[github-remark-parse]: https://github.com/remarkjs/remark/tree/main/packages/remark-parse
-[github-remark-plugins]: https://github.com/remarkjs/remark/blob/main/doc/plugins.md#list-of-plugins
-[github-remark-stringify]: https://github.com/remarkjs/remark/tree/main/packages/remark-stringify
-[github-topic-remark-plugin]: https://github.com/topics/remark-plugin
-[github-unified]: https://github.com/unifiedjs/unified
+Plate Pro ships [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `llmstxt.org` v2.1 `/llms.txt`, per-page `.md`, and `Accept: text/markdown` content negotiation, [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for clean audience Markdown exports, and [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for diff-minimal GitHub and GitLab `.md`/`.mdx` pull requests, frontmatter preservation, and living RFC checklists deployed with `plate-deploy-cloudflare`. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for redacted `/llms.txt` feeds plus pre-merge secret scanning, internal-section redaction, offline link/anchor checks, signed `pgs1.` seals, and `plate verify` CI probes. See [Pricing](/pricing).

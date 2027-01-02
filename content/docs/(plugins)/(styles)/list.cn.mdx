@@ -1,342 +1,234 @@
 ---
-title: 列表
+title: List
+description: 带有派生编号的扁平语义列表项。
 docs:
   - route: /docs/components/list-toolbar-button
-    title: 列表工具栏按钮
+    title: List Toolbar Button
 ---
 
-<ComponentPreview name="list-demo" />
+List 将支持的块转换为扁平列表项。类型、标记样式、列表标识、编号起始值、任务状态和缩进均为独立字段。
+
+<ComponentPreview
+  name="list-focused-demo"
+  caption="Try pressing Tab to indent, Shift+Tab to outdent, Mod+Enter on a task item, or Enter on an empty item to exit the list."
+/>
 
 <PackageInfo>
 
-## 特性
+## 特性 [#features]
 
-- **灵活的块缩进**：通过缩进将任何块类型（段落、标题等）转换为列表项。
-- **简化结构**：扁平的DOM结构，每个缩进的块都是独立的，不同于[List Classic插件](/docs/list-classic)。
-- **列表类型**：支持项目符号列表（无序）和编号列表（有序）。
-- **Markdown 快捷输入**：通过注册列表 input rules，可使用 `-`、`*`、`1.`、`[]` 等触发方式创建列表。
-
-有关底层缩进系统的更多信息，请参阅[缩进插件](/docs/indent)。
+- listType 为 bulleted、numbered 或 task。
+- listStyle 可选配置 CSS 标记，或在任务列表上设置为 `'no-strikethrough'` 以保持勾选项目不显示删除线。
+- listId 标识列表项所属的列表。列表编号可跨越其他块继续递增，两个列表也可相互穿插交错。
+- listLevels 存储列表每个层级的起始值、重新编号、样式以及标签规则，类似于 Word 的存储方式。
+- defaultLevelStyles 通过 `ListStyleScheme` 为整个编辑器配置按嵌套深度的默认无序和有序列表样式。
+- 当列表项开启其所在层级时应用 listStart；listRestart 则强制指定该项的编号。
+- checked 属性用于任务项。按 `Mod+Enter` 可切换任务状态，在已完成任务末尾按 `Enter` 会创建一个未勾选的任务项。
+- 显示序号和复合大纲标签（`1.1.`、`1.1.1.`）无需重写后续节点即可派生得出。
+- 提供“重新编号”与“继续上一列表编号”命令。
+- Markdown 规则覆盖无序列表、有序列表和任务列表。
 
 </PackageInfo>
 
-## 套件使用
+## Kit 用法 [#kit-usage]
 
 <Steps>
 
-### 安装
+### 安装 [#installation]
 
-添加列表功能的最快方式是使用`ListKit`，它包含预配置的`ListPlugin`、自带的列表 input rules，以及必需的[缩进插件](/docs/indent)，针对段落、标题、引用块、代码块和折叠元素。
+添加列表支持最快捷的方式是 `ListKit`，它包含 `IndentKit`、`ListPlugin`、Markdown 列表输入规则、`BlockList`，以及用于右键点击列表标记以切换预设或重新编号的 `ListMarkerContextMenu`。
 
-<ComponentSource name="list-kit" />
+<ComponentSource name="list" />
 
-- [`BlockList`](/docs/components/block-list)：渲染列表包装元素，支持待办事项列表。
-- 包含[`IndentKit`](/docs/indent)用于底层缩进系统。
-- 配置`Paragraph`、`Heading`、`Blockquote`、`CodeBlock`和`Toggle`元素以支持列表功能。
+### 添加 kit [#add-kit]
 
-### 添加套件
+~~~tsx
+import { ListKit } from '@/components/editor/list';
+import { createEditor } from 'platejs';
 
-将套件添加到插件中：
-
-```tsx
-import { createPlateEditor } from 'platejs/react';
-import { ListKit } from '@/components/editor/plugins/list-kit';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    ...ListKit,
-  ],
+const editor = createEditor({
+  plugins: [...ListKit],
 });
-```
-
-### 添加工具栏按钮
-
-您可以将[`ListToolbarButton`](/docs/components/list-toolbar-button)添加到[工具栏](/docs/toolbar)以创建和管理列表。
+~~~
 
 </Steps>
 
-## 转换为工具栏按钮
+## 数据值 [#value]
 
-您可以将以下项添加到[转换为工具栏按钮](/docs/toolbar#turn-into-toolbar-button)中，将块转换为列表：
+~~~ts
+const value = [
+  {
+    type: 'paragraph',
+    listType: 'numbered',
+    listId: 'steps',
+    listStart: 4,
+    indent: 1,
+    children: [{ text: 'Four' }],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: 'A note between the steps.' }],
+  },
+  {
+    type: 'paragraph',
+    listType: 'numbered',
+    listId: 'steps',
+    indent: 1,
+    children: [{ text: 'Five' }],
+  },
+  {
+    type: 'paragraph',
+    listType: 'task',
+    listId: 'todo',
+    checked: false,
+    indent: 1,
+    children: [{ text: 'Ship it' }],
+  },
+];
+~~~
 
-```tsx
-{
-  icon: <ListIcon />,
-  label: '项目符号列表',
-  value: KEYS.ul,
-}
-```
+第三个块中并未存储 5。Plate 会通过 `listMarker(editor, at)`（或仅获取数字序号的 `listOrdinal(editor, at)`）派生其标记，其中 `at` 为列表项的 path、node 或 key；已知路径的静态渲染器可以直接传入该 path。
 
-```tsx
-{
-  icon: <ListOrderedIcon />,
-  label: '编号列表',
-  value: KEYS.ol,
-}
-```
+### 层级样式与复合标记 [#level-styles-and-compound-markers]
 
-```tsx
-{
-  icon: <SquareIcon />,
-  label: '待办列表',
-  value: KEYS.listTodo,
-}
-```
+在 `ListPlugin` 上通过 `initialState.defaultLevelStyles` 配置各嵌套深度的默认样式：
 
-## 手动使用
+~~~ts
+import { ListPlugin } from 'platejs';
 
-<Steps>
+ListPlugin.configure({
+  initialState: {
+    defaultLevelStyles: {
+      bulleted: ['disc', 'circle', 'square'],
+      numbered: ['decimal', 'lower-alpha', 'lower-roman'],
+    },
+  },
+});
+~~~
 
-### 安装
+标记解析时会优先检查列表项上显式声明的 `listStyle`，然后检查 `listLevels[depth].style` 和 `listLevels[depth].label`，最后检查 `defaultLevelStyles`。像 `'%1.%2.'` 这样的 `label` 模板会根据有效的祖先序号展开 `%N` 标记，而无需向文档中写入派生文本。
+
+### 编号 [#numbering]
+
+Plate 会在文档顺序中独立对每个列表进行编号。不同列表的块以及穿插在其列表项之间的普通块不会中断该列表。有序列表项显示规则如下：
+
+- 若设置了 listRestart，则显示其值；
+- 否则，若该层级处于开启状态，则显示该列表上一相同层级项的编号加一；
+- 否则依次取其 listStart、该层级的 listLevels start，最后默认为 1。
+
+列表的任意项都会关闭其更深层级，因此嵌套列表会在每个父项下重新开始编号。listLevels 中的层级 `restartAfter` 规则可以改变这一行为。设为 `0` 时该层级永不重新编号；设为 `n` 时，仅在出现深度在 `n` 或更浅的项之后才会重新开始编号。每个有序项均从自身的 listLevels 中读取该规则，等于或深于其自身层级的值将作为默认值。
+
+没有 listId 的列表项构成其根级的默认列表。在包含多个列表的值中，应为每个列表赋予独立的 id。命令和键入的列表标记会为新项赋予 id。它会优先加入其前方同深度的兼容项，否则加入其嵌套的父项，否则加入其后方的兼容项。如果在 64 个块以内未找到匹配项，则开启新列表。通过任何其他编辑操作插入的无 id 列表项将保留在其根级的默认列表中。
+
+listStart 代表作者潜在的排版意图。Plate 在该项延续其所属列表时保留该值，并在后续编辑使其开启自身层级时应用该值。listRestart 则即使在列表中间也会强制指定编号。
+
+两个字段均为有符号安全整数，因此零和负数的有序列表起始值均有效。
+
+## 命令 [#commands]
+
+~~~ts
+import {
+  indentDecrease,
+  indentIncrease,
+  listClear,
+  listContinue,
+  listInsert,
+  listIsActive,
+  listRestart,
+  listSet,
+  listToggle,
+  listUpsert,
+} from 'platejs';
+
+listSet(editor, { type: 'bulleted', style: 'square' });
+listSet(editor, { type: 'numbered', style: null });
+listSet(editor, {
+  levels: {
+    1: { label: '%1.', style: 'decimal' },
+    2: { label: '%1.%2.', style: 'decimal' },
+  },
+  type: 'numbered',
+});
+listSet(editor, { type: 'task', checked: true });
+listSet(editor, { style: 'no-strikethrough', type: 'task' });
+
+listToggle(editor, { type: 'bulleted' });
+listToggle(editor, { type: 'numbered' });
+listToggle(editor, { type: 'task' });
+
+listRestart(editor);
+listRestart(editor, { start: 4 });
+listContinue(editor);
+
+indentIncrease(editor);
+indentDecrease(editor);
+listClear(editor);
+listInsert(editor, { type: 'numbered' }, { replaceEmpty: true, select: true });
+listUpsert(editor, { type: 'task' });
+listIsActive(editor, { type: 'numbered' });
+listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
+~~~
+
+`set` 应用列表语义，而不会意外关闭已有列表。若项已具有相同的 `listType`，省略 `style` 会保留当前的 `listStyle`，传入 `style: null` 则重置为默认标记。传入 `levels` 会在匹配的 `(listId, listType)` 成员间应用统一的层级覆盖记录（当同级项被锁定或具有其他类型时拆分为新的 `listId`，无 id 序列的作用域仅限连续的列表项序列）；传入 `levels: null` 可清除 `listLevels`。对于任务项，`checked` 显式设置任务状态，`style: 'no-strikethrough'` 可在清单中禁用完成时的划线样式（`style: null` 恢复默认删除线）。传入显式 `at` 仅更新指定目标，不会扩展至同级列表项序列。
+
+`toggle` 在匹配的可写块上设置或移除列表类型；仅当所有目标块已具备该 `type` 时才会移除列表。
+
+`restart` 强制指定所选有序项的编号，默认为 1。`continue` 移除该重新编号设置。在列表的第一项上执行时，它会将整个列表迁移到同深度的上一个邻近有序列表上，以便延续编号。
+
+`clear` 从所选列表项中移除列表字段和缩进，而不扩展至未选中的同级项，同时保留各块的类型和文本，并在有块发生更改时返回 `true`。传入 `at` 可指定定位或节点选区。`insert` 在当前块后创建段落列表项；`replaceEmpty` 在同一历史记录步骤中替换空源块。`upsert` 在当前块为空时替换它，或者在其后插入，除非当前块已拥有该 `listType`。显式传入 `at` 保持节点插入位置，而 `after` 则指定在其旁插入的块。`read.isActive({ type, style? })` 检查选区中是否包含匹配的列表项。
+
+Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 均会将列表项及其下属块（如嵌套项和续接段落）一起移动，直到与其同深度或更浅的下一个块为止。减少最外层列表项的缩进会清除其列表字段；Shift+Tab 会使外层列表项保留在引用块外部，并将引用块内部的项提升出来。拖拽和剪切会通过 `sliceOf(editor)` 作用于相同的块。
+
+在 Details 标题上执行 `set` 和 `toggle` 会将标题转为列表项，并将正文置于其下一层级。当正文块无法缩进或结果无法容纳在其父级中时，它们会返回 `false` 且不作任何更改。其他选中的块也会保持不变。
+
+## 粘贴列表 [#pasting-lists]
+
+原生粘贴以及单次调用的 `tx.run(insertSlice, ...)` 方法均应用 List 的深度、编号与空目标规则。回调事务替换和脱离上下文的契合操作（detached fitting）会绕过此命令策略。
+
+在文本光标处，将允许的整项粘贴到空段落或标题中时，会保留 schema 允许的复制文本属性。目标处允许的属性（例如 id 或对齐方式）会保留，除非复制的项提供了这些属性。对象和 void 项不会继承这些目标属性。空目标的显式 start 和 restart 优先级高于复制的值。替换项会获得其自身的运行时节点 key。
+
+在 `maxLength` 限制下，粘贴只会置入容纳得下的内容。当限制截断第一个复制项时，剩余项将置入光标所在的深度。包裹在引用块中的列表一旦其文本超出容量限制，将不粘贴任何内容。
+
+## HTML 与 Markdown [#html-and-markdown]
+
+HTML 的 ul 和 ol 标签映射为 listType。显式 CSS list-style-type 映射为 listStyle。Plate HTML 使用 `data-editor-html-list-id` 标识每个项所属的列表，使用 `data-editor-html-list-levels` 标识其层级规则。每次粘贴或解析都会为每个源列表分配一个全新的 id，因此粘贴的列表绝不会与共享同一 id 的无关列表合并。当类型和标题角色匹配时，第一个顶层粘贴列表将加入目标列表。其根项采用目标标记样式。复制的同级项置于目标项的深度，子项则保持相对于已复制父项的深度。包含多个块或闭合切片的列表粘贴操作会在空段落或标题中保留第一个项的类型，如果 schema 允许，在引用块、表格单元格或分栏内也是如此。兼容列表下方的空行会延续该列表。空目标自有的 start 和 restart 优先级高于复制的值。仅存在于已粘贴表格内部的列表会保留其自身的 id。在其他 HTML 中，每个 ul 或 ol 是一个独立列表。start 值延续同深度上一个 ol 的 ol 将与之合并，项下的第一个嵌套列表将加入该项的列表。Word HTML 保留 Word 的列表标识。在其块内部绘制的列表（例如静态 kit 中的 `<h2><ol data-editor-html-list-id="…"><li>…</li></ol></h2>`）会还原为带有列表字段的该块，且项自有的 `data-editor-html-list-style` 优先级高于其列表的标记。
+
+正文位于独立内容根中的自定义对象需要进行整对象复制以保留该正文。仅复制其说明（caption）可能会遗漏正文；该部分复制无法保证对象类型或列表编号。
+
+MDAST 的 `list.ordered` 映射为 `listType`。解析出的每个 Markdown 列表都会获得一个新的 listId，非 1 的起始值解析为 `listStart`。某项下的第一个嵌套列表会加入该项的列表，同一项下的后续嵌套列表则开启自身的新列表。序列化时，Plate 会在列表发生变更、列表项在有序和无序之间切换、或者 listStyle 发生变化的位置开启新的 Markdown 列表，因此同一列表中的任务项和无序项将保持在同一个 Markdown 列表中。它将每个有序列表第一项的可见数字写入为其 `list.start`；如果列表数字变为负数或超过 CommonMark 读取的 9 位数字，则写为 1。Markdown 无法承载强制的 `listRestart`。它也无法保留在反向解析时表现不一致的列表归属关系（例如跨越其他块继续延续的列表）；Plate 仅对带有 listId 的项检查成员归属。序列化会将每次丢失作为 `markdown-property-omitted` 诊断信息报告。Markdown 会将列表项的后续段落解析为没有 `listType` 的块，比该项深一级，并且此类块在序列化时位于其前一项内部。任务复选框映射为任务 `listType` 加 `checked`。在 GFM 表格单元格内，列表段落被写为内联的 `<ul>`、`<ol start>` 和 `<li>` HTML，从而保留任意起始值并可反向解析为列表；参见 [Markdown](/docs/markdown#table-cells)。
+
+列表项的后续块（例如第二个段落、代码块或图像）在两种格式中均解析为该项下一层级的块，且不带 listType：缩进 1 的项后面的 `{ type: 'codeBlock', indent: 2 }`。Plate HTML 会将它们写入列表之后。当 HTML 将它们嵌套在 `li` 内时，项的 `margin-inline-start` 或 `margin-left` 计为其层级，在从右到左（RTL）的 HTML 中则计为其 `margin-right`。由 `li` 或包裹元素设置的样式（例如加粗）不会延伸到移出该元素的内容中，解析时会通过 `html-unsupported-content` 诊断信息发出一次警告，指出第一个此类样式。这包括 `white-space`，因此原本由 `pre-wrap` 保留的换行会变成空格。列表项段落内部的图像会保持在 HTML 运行时放置的位置，即位于列表项文本之后、列表之外，其后的文本则成为另一个列表项。当编辑器无法将列表属性应用到块上时（例如 IndentPlugin 不支持的代码块上的 `indent`），该块会保留其类型并丢弃该属性。HTML 将其报告为 `html-unsupported-content`，Markdown 将其报告为 `markdown-property-omitted`（属性名位于 `key` 中），这在任何 `lossPolicy` 下都是一条警告。如果 Markdown 列表项的第一个块无法被列表容纳（例如 ListPlugin 仅支持段落时的标题），则会读取为列表段落。第一个块如果不是文本行（例如分割线或引用块），则保留其类型并脱离列表。解析会报告这两种变更，因此 `lossPolicy: 'reject'` 会拒绝该解析。
+
+## API 参考 [#api-reference]
+
+| API | 用途 |
+| --- | --- |
+| `ListType` | 类型联合 `'bulleted' \| 'numbered' \| 'task'`。 |
+| `ListStyle` | 用于 CSS `list-style-type` 标记与任务 `'no-strikethrough'` 样式的类型联合。 |
+| `ListStyleScheme` | 全编辑器的 `defaultLevelStyles` 配置，包含 `bulleted` 和 `numbered` 样式数组。 |
+| `ListMarker` | `read.marker(at)` 返回的解析后标记对象（`type`、`style`、`cssStyle`、可选的 `ordinal`、可选的 `label`）。 |
+| `ListDefinition` | 类型化列表定义接口。 |
+| `update.set(options)` | 应用列表类型、可选的 `style`（`null` 重置）、可选的 `levels`（`null` 清除）或任务 `checked` 状态，而不进行切换关闭。 |
+| `update.toggle(options)` | 为匹配的可写块切换列表类型的开启或关闭。 |
+| `update.restart(options?)` | 强制指定所选有序项的编号；`start` 默认为 1。 |
+| `update.continue(options?)` | 移除所选列表项的重新编号设置，或者从第一项开始将该列表与上一列表合并。 |
+| `update.clear(options?)` | 从确切选中的列表项中移除列表语义，并返回是否有块发生更改。 |
+| `update.insert(input, options?)` | 自行构建并定位插入列表项。 |
+| `update.upsert(input, options?)` | 插入或替换空块为列表项，除非目标块已匹配 `input.type`。 |
+| `read.isActive(options)` | 检查当前选区是否包含匹配 `type` 和可选 `style` 的列表项。 |
+| `read.marker(at)` | 派生列表项解析后的 `ListMarker`（样式、CSS 样式、序号和展开的复合标签）。 |
+| `read.ordinal(at)` | 派生有序列表项的显示序号；当 `at` 不是编辑器根节点中的有序项时返回 `undefined`。 |
+
+## 验证行为 [#verified-behavior]
+
+<SpecList spec="list" />
+
+## 组件 [#components]
+
+安装此插件复制的 UI 组件：
 
 ```bash
-npm install @platejs/list @platejs/indent
+npx shadcn@latest add @plate/block-list
 ```
 
-### 添加插件
-
-在创建编辑器时，将`IndentPlugin`和`ListPlugin`都包含在Plate插件数组中。列表插件依赖于缩进插件。
-
-```tsx
-import { IndentPlugin } from '@platejs/indent/react';
-import { ListPlugin } from '@platejs/list/react';
-import { createPlateEditor } from 'platejs/react';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    IndentPlugin,
-    ListPlugin,
-  ],
-});
-```
-
-### 配置插件
-
-您可以配置这两个插件以针对特定元素、自定义列表行为，并注册内置的 Markdown rules。
-
-```tsx
-import { IndentPlugin } from '@platejs/indent/react';
-import {
-  BulletedListRules,
-  OrderedListRules,
-  TaskListRules,
-} from '@platejs/list';
-import { ListPlugin } from '@platejs/list/react';
-import { KEYS } from 'platejs';
-import { createPlateEditor } from 'platejs/react';
-import { BlockList } from '@/components/ui/block-list';
-
-const editor = createPlateEditor({
-  plugins: [
-    // ...其他插件,
-    IndentPlugin.configure({
-      inject: {
-        targetPlugins: [...KEYS.heading, KEYS.p, KEYS.blockquote, KEYS.codeBlock],
-      },
-    }),
-    ListPlugin.configure({
-      inputRules: [
-        BulletedListRules.markdown({ variant: '-' }),
-        OrderedListRules.markdown({ variant: '.' }),
-        TaskListRules.markdown({ checked: false }),
-      ],
-      inject: {
-        targetPlugins: [...KEYS.heading, KEYS.p, KEYS.blockquote, KEYS.codeBlock],
-      },
-      render: {
-        belowNodes: BlockList,
-      },
-    }),
-  ],
-});
-```
-
-- `inject.targetPlugins`：插件键的数组，指示哪些元素类型可以成为列表项。
-- `inputRules`：注册项目符号、编号和待办列表的 feature-owned Markdown 快捷输入。
-- `render.belowNodes`：分配[`BlockList`](/docs/components/block-list)以渲染列表包装元素。
-
-完整运行时模型和其他变体请参阅 [Plugin Input Rules](/docs/plugin-input-rules)。
-
-</Steps>
-
-## 插件
-
-### `ListPlugin`
-
-用于创建和管理列表的插件。它与[缩进插件](/docs/indent)配合使用，提供灵活的列表功能，任何块都可以通过缩进转换为列表项。
-
-<API name="ListPlugin">
-<APIOptions>
-  <APIItem name="getSiblingListOptions" type="GetSiblingListOptions<TElement>" optional>
-    用于确定兄弟元素缩进列表选项的函数。
-  </APIItem>
-  <APIItem name="getListStyleType" type="(element: HTMLElement) => ListStyleType" optional>
-    将HTML元素映射到列表样式类型的函数。
-  </APIItem>
-</APIOptions>
-</API>
-
-## API
-
-### `getNextList`
-
-获取具有缩进列表的下一个兄弟entry。
-
-<API name="getNextList">
-<APIParameters>
-  <APIItem name="entry" type="ElementEntryOf">
-    当前元素的entry。
-  </APIItem>
-  <APIItem name="options" type="Partial<GetSiblingListOptions>" optional>
-    获取下一个缩进列表的选项。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="NodeEntry | undefined">
-  具有缩进列表的下一个兄弟entry，如果未找到则为`undefined`。
-</APIReturns>
-</API>
-
-### `getPreviousList`
-
-获取具有缩进列表的上一个兄弟entry。
-
-<API name="getPreviousList">
-<APIParameters>
-  <APIItem name="entry" type="ElementEntryOf">
-    当前元素的entry。
-  </APIItem>
-  <APIItem name="options" type="Partial<GetSiblingListOptions>" optional>
-    获取上一个缩进列表的选项。
-  </APIItem>
-</APIParameters>
-
-<APIReturns type="NodeEntry | undefined">
-  具有缩进列表的上一个兄弟entry，如果未找到则为`undefined`。
-</APIReturns>
-</API>
-
-### `indentList`
-
-增加所选块的缩进。
-
-<API name="indentList">
-<APIOptions type="ListOptions">
-  <APIItem name="listStyleType" type="ListStyleType | string" optional>
-    使用的列表样式类型。
-    - **默认值:** `ListStyleType.Disc`
-  </APIItem>
-</APIOptions>
-</API>
-
-### `outdentList`
-
-减少所选块的缩进。
-
-<API name="outdentList">
-<APIOptions type="ListOptions">
-  <APIItem name="listStyleType" type="ListStyleType | string" optional>
-    使用的列表样式类型。
-    - **默认值:** `ListStyleType.Disc`
-  </APIItem>
-</APIOptions>
-</API>
-
-### `someList`
-
-检查所选块是否具有特定的列表样式类型。
-
-<API name="someList">
-<APIParameters>
-  <APIItem name="type" type="string | string[]">
-    要检查的列表样式类型。
-  </APIItem>
-</APIParameters>
-</API>
-
-### `toggleList`
-
-切换缩进列表。
-
-<API name="toggleList">
-<APIOptions type="ListOptions">
-  <APIItem name="listStyleType" type="ListStyleType | string" optional>
-    使用的列表样式类型。
-  </APIItem>
-
-  <APIItem name="listRestart" type="number" optional>
-    覆盖列表项的编号。
-  </APIItem>
-
-  <APIItem name="listRestartPolite" type="number" optional>
-    覆盖列表项的编号，仅在列表项是列表中的第一个时生效。
-  </APIItem>
-</APIOptions>
-</API>
-
-## 类型
-
-### `GetSiblingListOptions`
-
-用于提供在文本块中获取兄弟缩进列表的选项。
-
-<API name="GetSiblingListOptions">
-<APIOptions>
-  <APIItem name="getPreviousEntry" type="function">
-    此函数用于从给定entry获取上一个兄弟entry。
-  </APIItem>
-  <APIItem name="getNextEntry" type="function">
-    此函数用于从给定entry获取下一个兄弟entry。
-  </APIItem>
-  <APIItem name="query" type="function">
-    此函数用于在查找过程中验证兄弟节点。
-    如果返回false，则检查下一个兄弟节点。
-  </APIItem>
-  <APIItem name="eqIndent" type="boolean">
-    指示当兄弟节点具有与当前节点相同的缩进级别时是否中断查找。如果为true，则在找到具有相同缩进级别的兄弟节点时停止查找。
-  </APIItem>
-  <APIItem name="breakQuery" type="(node: TNode) => boolean | undefined">
-    一个函数，接受`TNode`并返回布尔值或undefined。
-    此函数用于指定查找过程应停止的条件。
-  </APIItem>
-  <APIItem name="breakOnLowerIndent" type="boolean">
-    指示当找到具有较低缩进级别的兄弟节点时是否中断查找。如果为true，则在找到具有较低缩进级别的兄弟节点时停止查找。
-  </APIItem>
-  <APIItem name="breakOnEqIndentNeqListStyleType" type="boolean">
-    指示当找到具有相同缩进级别但不同列表样式类型的兄弟节点时是否中断查找。如果为true，则在找到这样的兄弟节点时停止查找。
-  </APIItem>
-</APIOptions>
-</API>
-
-## 钩子
-
-### `useListToolbarButton`
-
-缩进列表工具栏按钮的行为钩子。
-
-<API name="useListToolbarButton">
-<APIState>
-  <APIItem name="nodeType" type="string">
-    列表样式类型。
-  </APIItem>
-  <APIItem name="pressed" type="boolean">
-    按钮是否被按下。
-  </APIItem>
-</APIState>
-
-<APIReturns type="object">
-  <APIItem name="props" type="object">
-    工具栏按钮的属性。
-     <APISubList>
-      <APISubListItem parent="props" name="pressed" type="boolean">
-        按钮是否被按下。
-      </APISubListItem>
-      <APISubListItem parent="props" name="onClick" type="function">
-        处理点击事件的回调。切换指定节点类型的缩进列表并聚焦编辑器。
-      </APISubListItem>
-    </APISubList>
-  </APIItem>
-</APIReturns>
-</API>
+<ComponentProps name="block-list" />

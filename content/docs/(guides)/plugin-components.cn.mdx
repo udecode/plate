@@ -1,125 +1,288 @@
 ---
 title: 插件组件
-description: 学习如何为Plate插件创建和样式化自定义组件。
+description: 使用 React 组件渲染 Plate 插件节点。
 ---
 
-默认情况下，Plate插件是无头(headless)的，意味着所有节点都将以纯文本形式渲染。本指南将展示如何为编辑器创建和样式化自定义组件。
+对于带样式的块使用 DOM spec，对于可交互的块使用 React 组件。
+当注册表中已有你需要的节点时，优先从复制 Plate UI 组件开始。
 
-## Plate UI
+## 从 Plate UI 开始 [#start-with-plate-ui]
 
-除非您希望从零开始构建所有内容，否则我们建议使用[Plate UI](/docs/components)作为起点。Plate UI是一组可直接复制到您的应用中并根据需求修改的组件集合。
+Plate UI 组件会被直接复制到你的应用中。这使得它们成为生产环境样式开发最快的路径，也是进行自定义最安全的起点。
 
-无论您使用Plate UI还是从零开始构建自己的组件，创建和注册组件的过程都是相似的。
+| 从这里开始 | 适用场景 |
+| --- | --- |
+| [Plate UI](/docs/installation/plate-ui) | 你希望将注册表中的组件复制到自己的应用中。 |
+| [功能套件 (Feature Kits)](/docs/installation/plate-ui#feature-kits) | 你需要已预先连接好组件、快捷键和选项的插件组。 |
+| 当前页面 | 你需要手动编写或替换组件。 |
 
-## 定义组件
+插件包负责插件的行为逻辑。你的应用则拥有复制出来的组件文件及其样式。
 
-使用`PlateElement`处理元素节点（如段落、标题），使用`PlateLeaf`处理文本叶子节点（如粗体、斜体）。这些组件负责将必要的Plate属性应用到您的自定义HTML元素上。
+## 选择渲染层级 [#choose-a-rendering-tier]
 
-确保无条件渲染`children`属性，即使对于void节点，这也是编辑器正常工作的必要条件。
+使用来自 `platejs/react` 的 `nodeView` 注册块。`spec` 直接描述 DOM。`component` 则在块挂载时挂载一个即时的 React portal。使用 `renderStatic` 为静态渲染提供 HTML。
 
-### 元素组件
+### DOM spec
 
-```tsx
-import { type PlateElementProps, PlateElement } from 'platejs/react';
+从 `spec` 返回一个 `DOMSpec`（`tag`、`attrs`、`style`、`children`），以便 DOM 协调器以零 React portal 的方式渲染块：
 
-export function BlockquoteElement(props: PlateElementProps) {
-  // props包含attributes, children, element, editor等属性
-  // 以及您的插件可能传递的任何自定义属性
+```ts title="components/editor/styled-paragraph.ts" showLineNumbers
+import {
+  ParagraphPlugin,
+  domElementSpecFacet,
+  draw,
+  provide,
+} from 'platejs';
+
+export const StyledParagraphView = provide(domElementSpecFacet, {
+  renderer: () => draw({ className: 'my-1 leading-7', tag: 'p' }),
+  type: ParagraphPlugin.key,
+});
+```
+
+### React 组件 [#react-component]
+
+当块需要 Hooks、本地状态或事件处理程序时，使用组件。
+此图表通过读取选区状态来高亮其边框：
+
+```tsx title="components/editor/chart-node-view.tsx" showLineNumbers
+'use client';
+
+import type { ElementNode } from 'platejs';
+import {
+  type EditorElementProps,
+  EditorElement,
+  nodeView,
+  useSelected,
+} from 'platejs/react';
+
+type ChartElementNode = ElementNode & { title?: string };
+
+function ChartElement(props: EditorElementProps<ChartElementNode>) {
+  const selected = useSelected() === 'node';
+  const title =
+    typeof props.element.title === 'string' ? props.element.title : 'Chart';
+
   return (
-    <PlateElement
+    <EditorElement
+      className={selected ? 'rounded border ring-2' : 'rounded border'}
+      {...props}
+    >
+      <div contentEditable={false} data-editor-root-chrome-ignore="true">
+        {title}
+      </div>
+      {props.children}
+    </EditorElement>
+  );
+}
+
+export const ChartView = nodeView<ChartElementNode>({
+  component: ChartElement,
+  type: 'chart',
+});
+```
+
+<Callout type="warning" title="复制的 Plate UI domSpec 双重表现">
+  被动复制的 Plate UI 组件（如 `ParagraphElement` 和 `HeadingElement`）附带有静态 `.domSpec` 方法（`ParagraphElement.domSpec`），它们的套件通过 `spec` 渲染以确保实时编辑保持零 Fiber 状态。当组件具有 `.domSpec` 时，实时编辑会使用 `.domSpec` 并跳过挂载其 React JSX。如果你编辑了被动复制组件的 JSX，请相应地更新其 `.domSpec`，或者在添加 Hooks 或交互式控件时移除 `.domSpec` 并注册 React `nodeView`。
+</Callout>
+
+## 组件基元 [#component-primitives]
+
+对于元素节点使用 `EditorElement`，对于 mark 或 leaf 节点使用 `EditorLeaf`。这两个组件都会将编辑器属性与节点 props、`className` 和 `style` 合并到渲染的 DOM 元素上。
+
+<Callout type="info" title="渲染 children">
+  务必渲染 `children`。即使元素是 void 元素或可见 UI 来自外围控件，Plate 依然需要 DOM 中存在 children。
+</Callout>
+
+### EditorElement
+
+Element 组件用于渲染块级、行内以及 void 元素节点。
+
+```tsx title="components/editor/blockquote.tsx" showLineNumbers
+'use client';
+
+import { type EditorElementProps, EditorElement } from 'platejs/react';
+
+export function BlockquoteElement({
+  children,
+  ...props
+}: EditorElementProps) {
+  return (
+    <EditorElement
       as="blockquote"
-      className="my-1 border-l-2 pl-6 italic" // 直接应用自定义样式
-      {...props} // 传递所有原始属性(attributes, children, element等)
-    />
+      className="my-1 border-l-2 pl-6 italic"
+      {...props}
+    >
+      {children}
+    </EditorElement>
   );
 }
 ```
 
-此示例定义了一个`BlockquoteElement`。`PlateElement`上的`as`属性指定它应渲染为HTML `<blockquote>`。`PlateElement`负责处理通过`{...props}`传递的`children`渲染。
+`EditorElement` 默认渲染为 `div`。当节点需要渲染为特定 HTML 元素时，请传递 `as`。
 
-### 叶子组件
+### EditorLeaf
 
-```tsx
-import { type PlateLeafProps, PlateLeaf } from 'platejs/react';
+Leaf 组件用于渲染带有 mark 和装饰效果的文本范围。
 
-export function CodeLeaf(props: PlateLeafProps) {
-  // props包含attributes, children, leaf, text, editor等属性
-  // 以及您的插件可能传递的任何自定义属性
+```tsx title="components/editor/code.tsx" showLineNumbers
+'use client';
+
+import type { CodePlugin } from 'platejs';
+import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
+
+export function CodeLeaf({
+  children,
+  ...props
+}: EditorLeafProps<typeof CodePlugin>) {
   return (
-    <PlateLeaf
+    <EditorLeaf
       as="code"
-      className="rounded-md bg-muted px-[0.3em] py-[0.2em] font-mono text-sm" // 应用自定义样式
-      {...props} // 传递所有原始属性(attributes, children, leaf, text等)
-    />
+      className="whitespace-pre-wrap rounded-md bg-muted px-[0.3em] py-[0.2em] font-mono text-sm"
+      {...props}
+    >
+      {children}
+    </EditorLeaf>
   );
 }
 ```
 
-### 样式设计
+`EditorLeaf` 默认渲染为 `span`。将其用于声明了 `schema.mark` 的插件。
 
-我们推荐使用Tailwind CSS来样式化组件，如Plate UI中所示。
+## 注册组件 [#register-components]
 
-或者，Plate会生成类似`slate-<节点类型>`的类名（例如段落为`slate-p`，H1标题为`slate-h1`），您可以通过全局CSS定位这些类名：
+在新的 Plate 插件中声明 `component`，或将其包含在现有描述符的单个末端 `.configure()` 调用中。
 
-```css
-.slate-p {
-  margin-bottom: 1rem;
-}
-.slate-bold {
-  font-weight: bold;
-}
-```
+### 现有插件 [#existing-plugin]
 
-## 注册组件
+使用 `.configure({ component })` 为插件绑定 React 组件。
 
-要使用您的自定义组件，需要将它们注册到相应的插件或直接注册到编辑器配置中。
+```tsx title="components/editor/plugins.tsx" showLineNumbers
+import { BlockquotePlugin, CodePlugin } from 'platejs';
 
-### 方法1：插件的`withComponent`（推荐）
+import { BlockquoteElement } from '@/components/editor/blockquote';
+import { CodeLeaf } from '@/components/editor/code';
 
-`withComponent`方法是关联组件与插件最直接的方式。
-
-```tsx
-const plugins = [
-  // 这等同于：
-  // ParagraphPlugin.configure({ node: { component: MyParagraphElement }});
-  ParagraphPlugin.withComponent(MyParagraphElement),
-  CodeBlockPlugin.withComponent(MyCodeBlockElement),
-  CodeLinePlugin.withComponent(MyCodeLineElement),
-  CodeSyntaxPlugin.withComponent(MyCodeSyntaxLeaf),
-]
-```
-
-### 方法2：插件的`override.components`
-
-对于管理多个组件部分的插件（如`CodeBlockPlugin`包含`code_block`、`code_line`和`code_syntax`），或者当您需要为特定插件实例覆盖组件时，在`configure`中使用`override.components`选项。
-
-```tsx
-const plugins = [
-  CodeBlockPlugin.configure({
-    override: {
-      components: {
-        [CodeBlockPlugin.key]: MyCodeBlockElement,
-        [CodeLinePlugin.key]: MyCodeLineElement,
-        [CodeSyntaxPlugin.key]: MyCodeSyntaxLeaf,
-      },
-    },
-  }),
+export const plugins = [
+  BlockquotePlugin.configure({ component: BlockquoteElement }),
+  CodePlugin.configure({ component: CodeLeaf }),
 ];
 ```
 
-### 方法3：编辑器的`components`选项
+### 带有使用者覆盖项的组件 [#component-with-consumer-overrides]
 
-您可以在`createPlateEditor`（或`usePlateEditor`）中全局映射插件键到组件。这对于在一个地方管理所有组件，或由多个插件组成的插件特别有用。
+当同一插件还需要规则、快捷键、初始状态或输入规则时，请将所有覆盖项合并到同一个末端 `.configure()` 调用中。
 
-```tsx
-const editor = createPlateEditor({
-  plugins: [ParagraphPlugin, CodeBlockPlugin /* ...其他插件 */],
-  components: {
-    [ParagraphPlugin.key]: MyParagraphElement,
-    [CodeBlockPlugin.key]: MyCodeBlockElement,
-    [CodeLinePlugin.key]: MyCodeLineElement,
-    [CodeSyntaxPlugin.key]: MyCodeSyntaxLeaf,
-    // ...其他组件覆盖
-  },
+```tsx title="components/editor/plugins.tsx" showLineNumbers
+import { CodeRules, keymap } from 'platejs';
+import { CodePlugin } from 'platejs';
+
+import { CodeLeaf } from '@/components/editor/code';
+
+export const plugins = [
+  CodePlugin.configure({
+    component: CodeLeaf,
+    inputRules: [CodeRules.markdown()],
+  }),
+  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
+];
+```
+
+## 原生内建组件 [#intrinsic-components]
+
+当默认的 `EditorElement` 或 `EditorLeaf` 行为已足够满足需求时，可直接绑定 HTML 标签。
+
+```ts title="quote-plugin.ts" showLineNumbers
+import {
+  componentFacet,
+  definePlugin,
+  provide,
+  schemaContribution,
+} from 'platejs';
+
+export const QuotePlugin = definePlugin({
+  key: 'quote',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: 'text*' },
+      },
+      'quote'
+    ),
+    provide(componentFacet, { component: 'blockquote', type: 'quote' }),
+  ],
 });
 ```
+
+一旦在渲染树内部需要类名、嵌套控件、Popover、工具栏、大小调整手柄或插件状态，请改用自定义组件。
+
+## 嵌入式微件 (Widgets) [#embedded-widgets]
+
+void 元素可以承载一个自行处理指针、键盘、剪贴板和焦点的微件，例如绘图画布。将该微件包裹在一个带有 `contentEditable={false}` 和 `data-editor-root-chrome-ignore="true"` 的元素中。
+
+```tsx showLineNumbers
+'use client';
+
+import { type EditorElementProps, EditorElement } from 'platejs/react';
+
+export function BoardElement({
+  children,
+  ...props
+}: EditorElementProps) {
+  return (
+    <EditorElement {...props}>
+      <div contentEditable={false} data-editor-root-chrome-ignore="true">
+        {/* Render the canvas here. */}
+      </div>
+      {children}
+    </EditorElement>
+  );
+}
+```
+
+在标记的包裹层内部，编辑器会将指针、键盘、剪贴板和焦点事件以及 DOM 变更全权交由微件处理。它对诸如 `input`、`textarea` 和 `button` 等原生控件的处理方式相同。在包裹层外部点击仍会选中该节点。[Board](/docs/board) 元素是一个完整的示例。
+
+<Callout type="info" title="编辑器仍会拦截的按键">
+  在非输入法合成状态下，微件会最先接收到撤销 (Undo) 和重做 (Redo) 按键。如果微件阻止了该按键或阻止了其默认行为，微件将保留该操作，原生文本字段也会应用浏览器自身的撤销。否则，可编辑的编辑器将运行它自己的历史记录，即使它没有任何可撤销的内容。只读编辑器则只会阻止该按键。独立的嵌套编辑器（例如 [Editable Voids](/blocks/editable-voids-demo) 的内部编辑器）会运行其自身的历史记录。仅当嵌套编辑器显示的是同一编辑器的另一个根时，编辑器才会在嵌套编辑器的按键处理程序运行之前拦截 Undo 和 Redo。此外，当编辑器的自身选区位于另一个根中时，它也会从嵌套编辑器以及任何微件中拦截 Shift+方向键。当编辑器持有其自身绘制的选区（例如跨越多个根的选区）时，除非按住 Alt、Ctrl 或 Meta，否则它还会从任何微件中拦截 Backspace、Delete 和 Enter。
+</Callout>
+
+## 样式 [#styling]
+
+建议优先使用组件局部样式。Plate 在渲染插件节点时还会添加 `editor-<node-type>` 类名，因此在需要编辑器范围的样式时，全局 CSS 可以定位到稳定的节点类型。
+
+```css title="app/globals.css"
+.editor-paragraph {
+  margin-block: 0.25rem;
+}
+
+.editor-code {
+  border-radius: 0.375rem;
+  font-family: var(--font-mono);
+}
+```
+
+请谨慎使用全局选择器。组件文件更容易从注册表中复制、检查和替换。
+
+## 订阅规范 [#subscription-discipline]
+
+让自定义组件和工具栏保持细粒度订阅，以避免在一个块中输入内容时触发无关 UI 的重新渲染：
+
+- 向 `useEditorSelector(fn, { dependsOn })` 传递 `dependsOn`（例如工具栏按钮上的 `{ dependsOn: ['selection', 'marks'] }`；传递 `[]` 会抛出 `TypeError`）。
+- 向 `useNodeSelection({ mode })` 传递 `mode`（`'intersects' | 'collapsed' | 'node' | 'object' | 'text'`）。
+- 使用 `usePluginStore` 读取每编辑器维度的 `initialState`，使用 `useViewStore` 读取每视图维度的 `initialViewState`，以及使用 `usePluginStore` 读取事务作用域的 `pluginStoreFacet` 值。
+
+有关所有选择器和依赖 token，请参阅 [React Hooks](/docs/api/react-hooks)。
+
+## API 参考 [#api-reference]
+
+| API | 适用场景 | 说明 |
+| --- | --- | --- |
+| `nodeView` | 块渲染。 | 提供 `spec` 用于直接 DOM 渲染，或提供 `component` 用于即时 React portal。 |
+| `domLeafSpecFacet` | 自定义 mark 渲染。 | 为匹配的 mark 返回 `tags`、`className`、`attrs` 或 `style`。 |
+| `EditorElement` | 元素节点。 | 默认为 `div`；接受 `as`、`className`、`style` 和 Plate 渲染 props。 |
+| `EditorLeaf` | 带有 mark 和装饰效果的文本。 | 默认为 `span`；用于声明了 `schema.mark` 的插件。 |
+| `plugin.configure({ component: Component })` | 插件描述符上的即时组件覆盖。 | 在一次末端调用中包含所有使用者覆盖项；带有 `.domSpec` 的组件仍会以零 Fiber DOM 的形式渲染。 |
+| `plugin.configure({ component: 'tag' })` | 带有原生标签的默认包裹层。 | 接受 HTML 标签，如 `'blockquote'`、`'strong'` 或 `'code'`。 |
+| `data-editor-root-chrome-ignore="true"` | 自行接管输入的微件的包裹层。 | 与 `contentEditable={false}` 配合使用；除非微件阻止，否则撤销和重做仍会传递到编辑器。 |
+
+有关插件方法的详细信息，请参阅 [Plugin Methods](/docs/plugin-methods)。有关静态渲染组件，请参阅 [Static Rendering](/docs/static)。

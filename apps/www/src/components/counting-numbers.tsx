@@ -1,8 +1,9 @@
 'use client';
 
+import { useInView } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 
-import { useInView } from 'framer-motion';
+const numberFormatter = new Intl.NumberFormat();
 
 export const useCounting = ({
   duration,
@@ -45,21 +46,13 @@ export const useCounting = ({
       }, interval);
     }
 
-    return () => clearInterval(timer); // Cleanup timer
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isInView]);
+    return () => {
+      clearInterval(timer);
+      // Cleanup timer
+    };
+  }, [end, increment, interval, isInView, reverse]);
 
   return number;
-};
-
-export type CountingNumbersProps = {
-  value: number;
-  className?: string;
-  duration?: number;
-  interval?: number;
-  noAnimation?: boolean;
-  reverse?: boolean;
-  start?: number;
 };
 
 export function CountingNumbers({
@@ -70,7 +63,15 @@ export function CountingNumbers({
   reverse = false,
   start = reverse ? 1000 : 0,
   value,
-}: CountingNumbersProps) {
+}: {
+  value: number;
+  className?: string;
+  duration?: number;
+  interval?: number;
+  noAnimation?: boolean;
+  reverse?: boolean;
+  start?: number;
+}) {
   const ref = useRef(null);
   const isInView = useInView(ref);
   const animatedNumber = useCounting({
@@ -83,7 +84,7 @@ export function CountingNumbers({
   });
   const number = noAnimation ? value : animatedNumber;
 
-  const formattedNumber = Intl.NumberFormat().format(number);
+  const formattedNumber = numberFormatter.format(number);
 
   return (
     <p ref={ref} className={className}>

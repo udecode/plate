@@ -1,0 +1,25 @@
+---
+id: 2026-12-31-workspace-doc-source-cutover
+date: 2026-12-31
+status: draft
+kind: wiring
+summary: 'Run synced blocks, the branch inbox and the vault workbench on the open documents of your app'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-synced-block","kind":"wiring","migrationNotes":["Pass a `DocCatalog` with `list`, `editor` and `subscribe` to `useWorkspaceSyncedTransclusion(source)`, in place of a `Workspace`. Pass the same object to `<WorkspaceProvider source={source}>`."]} -->
+
+- **`synced-block`**: Read the open documents of your app from a `DocCatalog`.
+- **`open-documents`**, **`document-branch`**: Add a small in-memory `DocCatalog`, and staged edits across its documents with merge and rebase.
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-branch-inbox","kind":"wiring","migrationNotes":["Return `{ branch, documents }` from the `create` function of `useWorkspaceBranchInbox`. Make them with `createDocumentBranch` and `createOpenDocuments`."]} -->
+- **`workspace-branch-inbox`**: Review a `DocumentBranch` in place of a `WorkspaceBranch`.
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-branch-inbox-fixes","kind":"fix","migrationNotes":[]} -->
+- **`workspace-branch-inbox`**: Fix edits and merges in documents with a locked clause, rebase onto live edits, and Enter at the end of a document, which could add the line to the next document.
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-supertags","kind":"fix","migrationNotes":[]} -->
+- **`supertags-demo`**: Fix the crash on load from a blockquote with bare text.
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-vault","kind":"behavior","migrationNotes":[]} -->
+- **`vault-bridge-workbench`**: Remove the "Cloud sends" count, which was always 0.
+<!-- entry: {"id":"2026-12-31-workspace-doc-source-cutover-deck","kind":"remove","migrationNotes":["Use `createDeckSlideLens` to show one slide in its own editor."]} -->
+- **`deck`**: Remove `createDeckMultiBuffer` and `createDeckSlideExcerpt`.

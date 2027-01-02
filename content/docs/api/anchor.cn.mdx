@@ -1,0 +1,93 @@
+---
+title: Location Ref
+description: "随着文档编辑引起的位置变动，实时跟踪路径、点和范围。"
+---
+
+锚点（anchor）可在规范的 `Change` 值变更过程中持续映射 path、point 或 range。你可以根据生命周期选择相应的 API：`editor.anchor` 是持久的，而 `tx.anchor` 仅限于单个事务回调中使用。
+
+## 持久锚点（Persistent anchors） [#persistent-anchors]
+
+#### `editor.anchor(value, options) => Anchor`
+
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
+
+export function captureSelectionAnchor(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+
+  if (!range) return null;
+
+  return editor.doc.anchor(range);
+}
+```
+
+`deletion` 是必填参数：
+
+- `"drop"`：当目标被删除时解析为 `null`。撤销操作不会恢复被丢弃的值。
+- `"nearest"`：解析为最近的有效位置。保存的撤销和重做会恢复历史批次两端记录的准确值。
+
+一个被设置为 `"nearest"` 且文本被删除的 range，仍然会跨越该文本原来所在的位置。[`rangesIsEmpty`](/docs/api/range#editor-reads) 可以指示它是否仍覆盖任何内容，并且撤销操作会将文本带回到其中。
+
+当拖拽操作（或紧随剪切之后的粘贴操作）在同一个 root 内移动了 `"nearest"` range 的全部文本时，该 range 会随文本一起移动，撤销和重做也会来回移动它。当该手势仅移动部分文本时，range 会保留未移动的部分，手势从 range 外部带入的文字绝不会并入其中。如果放置操作重建了包含该部分的块，则会改为按位置映射该 range。在提议更改（proposes changes）的视图中记录的移动操作，会使 range 保持在被划掉的原始内容上，直到该移动被决定。复制、二次粘贴、无格式粘贴、在其他编辑之后粘贴、粘贴到其他编辑器或 root 中，以及绑定到同步协作房间（sync room）的编辑器，都会按位置映射该 range。
+
+Paths 和 points 接受 `"backward"` 或 `"forward"` 关联性（association）。Ranges 还额外接受 `"inward"` 和 `"outward"`。Ranges 默认为 `"inward"`，因此在任一边缘插入的文本都会保持在锚定跨度之外；paths 和 points 默认为 `"forward"`。对于属于命名文档 root 的无 root 值，可以传递 `root`。
+
+持久锚点在 commit 和历史操作中保持有效，直到调用 `release()` 为止。
+
+#### `anchor.resolve(view?: Editor): TValue | null`
+
+省略 `view` 则在捕获该锚点的视图中进行解析。传入同一编辑器模型和文档 root 的另一个视图可读取其当前投影。传入外部模型或不同的 root 会抛出错误。同一个保留的目标在不同的投影视图中可能会解析为不同的位置，或者不可用；解析它不会创建另一个锚点，也不会更改任一视图的投影。
+
+```typescript
+import type { Anchor, Editor } from "platejs";
+
+export function locateAnchor(
+  target: Anchor,
+  editor: Editor,
+  otherView: Editor
+) {
+  const current = editor.doc.locate(target);
+  const inOtherView = otherView.doc.locate(target);
+
+  return { current, inOtherView };
+}
+```
+
+在这里，`otherView` 是同一模型和 root 的另一个视图。`resolve` 读取映射后的值而不会终止跟踪。在中止的事务中捕获的锚点是不可用的。已释放的锚点在所有视图中都返回 `null`。
+
+`release()` 返回捕获视图中的当前值，并永久分离共享的目标。释放锚点不仅仅是分离单个投影视图。对于已丢弃的目标或释放后，这两个方法都会返回 `null`。
+
+持久锚点适用于应用程序拥有的运行时状态，例如本地批注。当它们的所有者被移除时，请释放它们。
+
+## 事务级锚点跟踪（Transaction-scoped anchor tracking） [#transaction-scoped-anchor-tracking]
+
+在执行变更之前使用 `editor.anchor(value)` 创建锚点，在更新内部解析其映射的 range，并在完成时调用 `release()`。
+
+```typescript
+import {
+  type Editor,
+  type Span,
+  deleteRange,
+  select,
+} from "platejs";
+
+export function trackRange(editor: Editor, range: Span) {
+  const target = editor.doc.anchor(range);
+
+  editor.update((tx) => {
+    deleteRange(tx, range);
+
+    const mapped = tx.state.doc.locate(target).pieces[0];
+
+    if (mapped) select(tx, mapped);
+  });
+}
+```
+
+`EditorTransactionAnchor` 仅暴露 `resolve()`。事务会自动释放其底层的锚点。在回调结束后调用 `resolve()` 会抛出错误，因为此时事务已不再处于活动状态。
+
+锚点是运行时值。仅当应用程序拥有持久序列化策略时才持久化已解析的 path、point 或 range；或者使用 `captureTextQuoteAnchor` 捕获弹性 `TextQuoteAnchor`，并使用 `relocateTextQuoteAnchor(editor, anchor, { maxErrorRatio, root })` 进行恢复。将 `maxErrorRatio: 0` 设置为故障关闭的精确匹配（例如 Agent 或法律引用），或者保留默认值（`0.25`）以在微小编辑之间恢复引用。有关基于 `TextQuoteAnchor`、`editor.anchor`、`RangeLayer` 和 `decoration` 的带外引用固定的信息，请参阅 [Pins demo](/blocks/pins-demo)。
+
+## 导出（Exports） [#exports]
+
+<ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'relocateTextQuoteAnchor', 'TextQuoteAnchor']} />

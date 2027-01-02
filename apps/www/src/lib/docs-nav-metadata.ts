@@ -1,13 +1,29 @@
 import type { SidebarNavItem } from '@/types/nav';
 
 import docsMeta from '../../../../content/docs/meta.json';
+import {
+  type DocsCategory,
+  foldNestedNavItems,
+  getLocalizedNavTitle,
+  getSidebarSectionCategory,
+  isDocsCategory,
+  normalizeDocsHref,
+} from './docs-nav-helpers';
 
-const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
+export {
+  type DocsCategory,
+  foldNestedNavItems,
+  getLocalizedNavTitle,
+  getSidebarSectionCategory,
+  normalizeDocsHref,
+};
 
-export type DocsCategory = 'api' | 'component' | 'example' | 'guide' | 'plugin';
+const SEPARATOR_REGEX = /^---(.+)---$/;
+const LINK_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
 
 type DocsMetaOverlayItem = {
   description?: string;
+  experimental?: true;
   keywords?: string[];
   label?: string | string[];
   title?: string;
@@ -15,49 +31,33 @@ type DocsMetaOverlayItem = {
 };
 
 type DocsMetaOverlay = {
-  categoryGroups?: Partial<Record<DocsCategory, SidebarNavItem[]>>;
-  docSections?: SidebarNavItem[];
   items?: Record<string, DocsMetaOverlayItem>;
   sections?: Record<string, string>;
 };
 
-const fallbackDocSections: SidebarNavItem[] = [
+const EXAMPLE_FALLBACK_GROUPS: SidebarNavItem[] = [
   {
     items: [
-      { href: '/docs', title: 'Guides', titleCn: '指南', value: 'guide' },
       {
-        href: '/docs/plugins',
-        title: 'Plugins',
-        titleCn: '插件',
-        value: 'plugin',
+        description: 'Render Plate documents to static HTML.',
+        href: '/docs/examples/html-export',
+        title: 'HTML Export',
+        titleCn: 'HTML 导出',
       },
       {
-        href: '/docs/components',
-        title: 'Components',
-        titleCn: '组件',
-        value: 'component',
-      },
-      {
-        href: '/docs/examples',
-        title: 'Examples',
-        titleCn: '示例',
-        value: 'example',
-      },
-      {
-        href: '/docs/api',
-        title: 'API Reference',
-        titleCn: 'API 参考',
-        value: 'api',
+        description: 'Create and transform Plate documents in Node.js.',
+        href: '/docs/examples/server-side',
+        title: 'Server-Side',
+        titleCn: '服务端',
       },
     ],
+    title: 'Examples',
+    titleCn: '示例',
   },
 ];
 
 const docsOverlay = (docsMeta as { _plate?: DocsMetaOverlay })._plate ?? {};
-
-export function normalizeDocsHref(href: string) {
-  return href.replace(CN_DOCS_PREFIX_REGEX, '');
-}
+const rawPages = (docsMeta as { pages?: string[] }).pages ?? [];
 
 export function getDocsNavMeta(href: string) {
   return docsOverlay.items?.[normalizeDocsHref(href)];
@@ -67,85 +67,66 @@ export function getDocsSectionTitleCn(title: string) {
   return docsOverlay.sections?.[title];
 }
 
-export function getDocSections() {
-  return docsOverlay.docSections?.length
-    ? docsOverlay.docSections
-    : fallbackDocSections;
+function parseMetaPagesToSections(): SidebarNavItem[] {
+  const sections: SidebarNavItem[] = [];
+  let current: SidebarNavItem | undefined;
+
+  for (const entry of rawPages) {
+    const sep = SEPARATOR_REGEX.exec(entry);
+    if (sep) {
+      const title = sep[1].trim();
+      current = {
+        items: [],
+        title,
+        titleCn: getDocsSectionTitleCn(title),
+      };
+      sections.push(current);
+      continue;
+    }
+
+    const link = LINK_REGEX.exec(entry);
+    if (!link) continue;
+
+    const [, rawTitle, rawHref] = link;
+    const href = normalizeDocsHref(rawHref);
+    const overlay = getDocsNavMeta(href);
+
+    if (!current) {
+      current = {
+        items: [],
+        title: 'Overview',
+        titleCn: getDocsSectionTitleCn('Overview'),
+      };
+      sections.push(current);
+    }
+
+    current.items?.push({
+      description: overlay?.description,
+      experimental: overlay?.experimental,
+      href,
+      keywords: overlay?.keywords,
+      label: overlay?.label,
+      title: rawTitle,
+      titleCn: overlay?.titleCn,
+    });
+  }
+
+  return sections
+    .filter((section) => section.items && section.items.length > 0)
+    .map((section) => ({
+      ...section,
+      items: foldNestedNavItems(section.items ?? []),
+    }));
 }
 
-export function getDocsCategoryGroups(category: DocsCategory | string) {
+const parsedSections = parseMetaPagesToSections();
+
+export function getDocsCategoryGroups(category: string): SidebarNavItem[] {
   if (!isDocsCategory(category)) return [];
+  if (category === 'example') return EXAMPLE_FALLBACK_GROUPS;
 
-  return docsOverlay.categoryGroups?.[category] ?? [];
-}
-
-const guideSidebarSections: Record<string, string> = {
-  'Get Started': 'Overview',
-  Guides: 'Guides',
-  Installation: 'Installation',
-  Migration: 'Migration',
-  Migrations: 'Migration',
-  Overview: 'Overview',
-};
-
-const categorySidebarSections: Record<string, DocsCategory> = {
-  API: 'api',
-  'API Reference': 'api',
-  Components: 'component',
-  Examples: 'example',
-  Plugins: 'plugin',
-};
-
-function unwrapSingleUntitledGroup(items: SidebarNavItem[]) {
-  const [group] = items;
-
-  if (
-    items.length === 1 &&
-    group &&
-    !group.href &&
-    !group.title &&
-    group.items?.length
-  ) {
-    return group.items;
-  }
-
-  return items;
-}
-
-export function getSidebarCategoryItems(title: string | undefined) {
-  if (!title) return;
-
-  const guideSectionTitle = guideSidebarSections[title];
-
-  if (guideSectionTitle) {
-    return docsOverlay.categoryGroups?.guide?.find(
-      (group) => group.title === guideSectionTitle
-    )?.items;
-  }
-
-  const category = categorySidebarSections[title];
-
-  if (!category) return;
-
-  return unwrapSingleUntitledGroup(
-    docsOverlay.categoryGroups?.[category] ?? []
-  );
-}
-
-export function getLocalizedNavTitle(
-  item: Pick<SidebarNavItem, 'title' | 'titleCn'>,
-  locale: string
-) {
-  return locale === 'cn' && item.titleCn ? item.titleCn : item.title;
-}
-
-function isDocsCategory(value: string): value is DocsCategory {
-  return (
-    value === 'api' ||
-    value === 'component' ||
-    value === 'example' ||
-    value === 'guide' ||
-    value === 'plugin'
+  return parsedSections.filter(
+    (section) => getSidebarSectionCategory(section.title) === category
   );
 }
 
@@ -163,8 +144,7 @@ export function slugToCategory(slug?: string[]): DocsCategory {
   const path = normalizeDocsHref(`/docs/${slug?.join('/') || ''}`);
 
   if (name === 'examples') return 'example';
-  if (name === 'components') return 'component';
-  if (name === 'plugins') return 'plugin';
+  if (name === 'components' || name === 'plugins') return 'plugin';
   if (name === 'api') return 'api';
   if (navGroupsHaveHref(getDocsCategoryGroups('plugin'), path)) {
     return 'plugin';

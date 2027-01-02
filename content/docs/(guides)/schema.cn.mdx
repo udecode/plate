@@ -1,0 +1,174 @@
+---
+title: Schema
+description: 声明 Plate 文档结构、校验已保存的值并适配导入的内容。
+---
+
+Plate 将已安装的插件与应用 schema 编译为单一文档契约（document contract）。该契约控制元素结构、属性、root、构造以及插入适配。
+
+## 声明元素 [#declare-an-element]
+
+```ts title="notice-plugin.ts" showLineNumbers
+import { createEditor, definePlugin, schemaContribution } from 'platejs';
+
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          defaults: { tone: 'info' },
+          properties: {
+            tone: { kind: 'enum', values: ['info', 'warning'] },
+          },
+        },
+      },
+      'notice'
+    ),
+  ],
+});
+
+const editor = createEditor({
+  plugins: [NoticePlugin],
+});
+```
+
+`schema.element.textBlock()` 声明一个普通的可编辑块。`ownsExit: true` 使 [退出换行（exit break）](/docs/exit-break) 离开 notice 本身并停留在其外层容器中，正如代码块或 callout 那样。元素属性以扁平方式保留在元素上。Mark 和横切属性属于其归属的功能插件；参见 [插件配置](/docs/plugin#schema-plugins)。
+
+## 应用语法 [#application-grammar]
+
+插件元组提供词汇表。编辑器的 `schema` 选项负责 root 语法、覆盖配置、可选的持久化标识（`id` 和 `version`）以及 `unknown` 策略（`'preserve' | 'reject'`）。命名 schema（包含 `id` 和 `version`）默认采用 `unknown: 'preserve'`，以便无法识别的远端节点能够不透明地往返传输，同时保持本地写入闭合；未命名的派生 schema 默认采用 `unknown: 'reject'`。
+
+```ts
+import { createEditor, defineEditorSchema } from 'platejs';
+
+const NoticeRootPlugin = defineEditorSchema('noticeRoot', {
+  root: 'notice+',
+});
+
+const editor = createEditor({
+  plugins: [NoticePlugin, NoticeRootPlugin],
+});
+```
+
+省略 `root` 将使用 Plate 标准的非空段落语法。标准段落块使用 `type: 'paragraph'`（在 React 中由 `ParagraphPlugin` 注册，或无头环境中的 `ParagraphPlugin`），而非 `type: 'p'`。自定义 root 必须要求至少一个子节点，可以通过 `min` 或必选前缀指定。将已安装的插件描述符传递给 `schema.content.element`；若允许多个元素族，使用 `schema.content.elements`。其中的第一个描述符提供构造默认值。
+
+结构子节点使用相同的内容语法。对于不得参与正常流块内容的内部结构，设置 `blockContent: false`。在插件的 `schema: ({ plugins }) => ...` 回调中，当容器接受正常流块时，使用 `plugins.blockContent(...)`。
+
+## 内容规则 [#content-rules]
+
+| 构建器 | 接受的内容 |
+| --- | --- |
+| `schema.content.text(...)` | 文本子节点 |
+| `schema.content.element(Plugin, ...)` | 单个已安装的元素族 |
+| `schema.content.elements(plugins, ...)` | 列表中列出的任意已安装元素族 |
+| `schema.content.type(type, ...)` | 在动态边界选择的持久化类型 |
+| `schema.content.types(types, ...)` | 列表中列出的任意持久化类型 |
+| `schema.content.group(group, ...)` | 编译分组的成员 |
+| `schema.content.openBlocks(...)` | 所有已安装的块级元素类型，以及当 schema 的 `unknown` 策略为 `'preserve'` 时的未声明类型 |
+| `schema.content.any(rules, ...)` | 至少满足一个嵌套规则 |
+| `schema.content.all(rules, ...)` | 满足全部嵌套规则 |
+| `schema.content.not(rule, ...)` | 嵌套规则之外的内容 |
+| `schema.content.prefix(required, rest)` | 严格的必选位置，后跟一个普通内容规则 |
+
+每个元素要么容纳文本和行内元素，要么容纳块级元素，二者不可兼得；且每个 root 仅容纳块级元素。对于可编辑文本块使用 `schema.element.textBlock()`，对于开放式块容器使用 `schema.content.openBlocks()`，当主 Plate root 需要开放式块语法时使用 `schema.content.openBlocks({ default: { type: 'paragraph' }, min: 1 })`。
+
+`min`、`max` 和 `default` 控制基数与构造。内容允许文本的元素绝不会保持为空。一旦被清空，它会保留一个空文本节点，用于定位该行并计入 `min`，因此 Plate 仅在其之后构建 `default` 元素。Plate 逐个单元添加缺失的内容，因此行内 `default` 会连同周围的空文本一起生成。必选规则需要可构造的默认值，而如果在 `max` 范围内没有规范内容能达到 `min`（例如 `schema.content.text({ min: 2 })`），则编译失败。已编译的 schema 使用相同的语法来构造节点、寻找包裹层、校验值并适配导入的内容。
+
+`not` 是补集运算，可以容纳被排除规则之外的文本、行内元素和未声明类型，因此开放块内容应优先使用 `schema.content.openBlocks(...)`。当集成需要区分开放和闭合语法时，可以检查编译后元素内容上的 `allowsUnknownElements`、`allowedElementTypes` 和 `allowsText`。
+
+编译器负责管理诸如 `element`、`text`、`block`、`inline` 和 `textBlock` 等结构分组。应用分组可以扩展其他分组。不要在每个插件中重复派生成员关系。
+
+## 要求标题 [#require-a-title]
+
+当第一个块必须具有特定类型和属性值时，请使用 prefix。其余块遵循普通内容规则：
+
+```ts
+import {
+  createEditor,
+  defineEditorSchema,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from 'platejs';
+
+const ArticleRootPlugin = defineEditorSchema('articleRoot', {
+  root: 'heading block+',
+});
+
+const editor = createEditor({
+  plugins: [ParagraphPlugin, HeadingPlugin, ArticleRootPlugin],
+});
+```
+
+描述符为 `properties` 提供推导的键与值。也可以使用原始持久化类型代替；编译器随后会根据已安装的 schema 校验其属性。每个必选位置为 root 最小值贡献一个子节点。rest 规则提供任何额外的最小值以及用于构造缺失正文块的默认值。相同的契约用于校验本地编辑、构造缺失位置并适配导入的内容。例如，在标题前粘贴表格可以在 rest 规则接受表格的前提下创建缺失的标题并保留表格。若用户操作试图将标题改为 H2，则会被拒绝。对于不需要此结构的编辑器，请使用独立的应用 schema。
+
+## 属性 [#properties]
+
+属性描述符定义 JSON 值规则：`property.boolean`、`string`、`number`、`counter`、`enum`、`json` 和 `set`。对于自定义 JSON 值，请使用验证器（validator）。默认值和结构相等性是描述符契约的一部分。`{ default, omitDefault: true }` 会在事务写入该属性前将默认值排除在节点之外。即使写入的值等于默认值，Plate 也会存储写入的值。
+
+验证器与一个正整数 `validationVersion` 配对；每当验证器接受的值集合发生变化时，都应将其递增，因为描述符和 `validationVersion` 会计入 schema 标识，而验证器函数本身的引用标识则不会。
+
+在 `schema.element.properties` 中声明元素拥有的字段。在 `schema.mark` 中声明主 mark。对于拥有多个属性的功能，使用插件带键名的 `schema.properties`。它们的 placement 和 target 决定了这些值在何处被接受。
+
+将插件描述符传递给感知 schema 的构造和查找 API。已安装的元素 portal 通过 `plugin.schema.type` 暴露其持久化类型；主 mark portal 通过 `plugin.schema.key` 暴露。插件的 `name` 标识功能能力，不能替代持久化标识。
+
+普通领域代码直接读取节点的字段。通用代码可以检查运行时发现的已编译属性。读取默认值绝不会将该默认值写入文档。
+
+当属性值为簿记（bookkeeping）用途、不应使节点被视为实质非空或出现在纯内容序列化中时，在属性 placement 上设置 `role: 'metadata'`。在允许文本的元素上设置 `contentMarks: false`（默认为 `true`），以在该元素内部拒绝 `role: 'content'` 格式化 mark，同时保持 `role: 'metadata'` 文本属性有效；void 和不允许文本的元素会在编译时拒绝 `contentMarks`。属性生命周期策略决定了值在类型更改后是否保留；默认值和 target 检查依然生效。
+
+## 只读元素 [#read-only-elements]
+
+当编辑命令不得修改元素内部或后代时，在元素声明上设置 `readOnly: true`。通过 `editor.state.schema.nodes[element.type]` 检查已编译的节点规则。
+
+- **全祖先拒绝（Full-ancestor refusal）：** 文本输入、换行和分块（包括 `tx.break.exit`）、slice 编辑、`tx.blocks.*` 以及 `Selection` 删除均会拒绝在 `readOnly` 元素、其任意后代或由 `readOnly` 元素拥有的任意 `contentRoots` 内部进行写入。在可写父级内，`readOnly` 块旁的兄弟节点插入、复制和退出仍然允许，从外部删除整个块也是允许的。
+- **Mark：** 展开状态下的 mark 命令（`addMark`、`removeMark`、`toggleMark`）会跳过 `readOnly` 祖先内部的文本叶子节点，同时更新同一范围内的可写叶子节点。光标折叠时的待写入 mark 会在 `readOnly` 子树内被拒绝。
+- **只读行内元素（Read-only inlines）：** 每当光标或任意选区边缘位于 `readOnly` 行内元素内部时，Backspace、Delete、剪切、键入、Return 和粘贴均会被拒绝。从行内元素外部的相邻文本处按 Backspace 或 Delete 会整体删除该行内元素，严格包裹其两端的选区则会将其整体替换。
+
+Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子节点），而非权限授权边界。底层结构变换（`insertBlocks`、`setProps`、`deleteRange` 等）、撤销重做历史和远程同步仍可更新文档；若需提交时写入锁，请使用 `LockPlugin`。
+
+## 校验文档 [#validate-a-document]
+
+```ts
+const errors = editor.state.schema.validate(doc);
+```
+
+校验会依据已编译的 schema 检查完整文档或闭合子节点。它不会发布内容。除 `children`、`roots`、`meta` 和 `records` 之外的顶层字段、未知词汇、无效属性值、非法的 root 归属以及语法违规均无法转化为被部分接受的文档。
+
+当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `Error`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或无头环境中的 `ParagraphPlugin`），或者在遗留的 v53 文档上运行 `platejs/migrations` 中的 `migrateV54`。
+
+通过 `editor.state.schema.nodes[type]`（包含 `content`、`group`、`inline`、`void`、`isolating`、`allowMarks`、`defaults`）检查已编译的元素定义，并使用 `platejs` 中的 `isInline` 和 `isTextblock` 进行结构检查。具体的读取方法请参见 [Editor API](/docs/api/editor-api#schema-behavior)。
+
+当命名 schema 或 `unknown: 'preserve'` 保留来自较新客户端的无法识别元素时，将 `unknownWidget={renderUnknownElement}`（来自 `@/registry/components/editor/unknown-element`）传递给 `EditorRoot` 或 `PlateView`，以渲染锁定的不透明块级卡片和行内胶囊标签（pill），直到用户刷新。
+
+## 适配外部内容 [#fit-external-content]
+
+| 输入 | 操作 |
+| --- | --- |
+| 完整文档快照 | `rootsReplace(tx, ...)` |
+| 针对命名 root 的定向变更 | `tx.roots.create`、`fork`、`replace` 或 `delete` |
+| 闭合或开放的 slice 内容 | `Slice`（`Slice.closed(...)`）与 `tx.slice.replace(...)` |
+| 游离适配预览 | `state.slice.fitContent(...)` |
+
+`Slice` 保留开放边界和游离 root 载荷。通用校验检查其 JSON 结构和开放深度；适配则检查目标语法，并根据该语法包裹或拒绝内容。预览不会进行提交。发布操作会在实际的事务目标处进行适配。
+
+## 命名 root [#named-roots]
+
+将结构内容保留在常规 `children` 中。当元素需要一个具有独立挂载生命周期或共享归属权、且单独寻址的可编辑区域时，使用 `contentRoots`。
+
+每个插槽声明其语法以及 `exclusive`（独占）或 `shared`（共享）归属权。元素将 key 保存在 `childRoots` 下；内容则保存在文档的 `roots` 中。这些关联会参与校验、剪贴板适配、历史记录以及持久化。参见 [Roots](/docs/roots)。
+
+## 标识与升级 [#identity-and-upgrades]
+
+`editor.state.schema.identity()` 返回派生标识或命名标识。同时省略 `id` 和 `version` 表示派生标识；同时提供二者表示应用自有的谱系（lineage）。指纹包含已编译的语义，包括 root 语法。
+
+当存储的数据需要不同语义时，更改 schema 版本。保存 `{ document, schema }`，并在适配当前 schema 之前使用 `platejs/migrations` 中的 `defineDocumentMigrations` 和 `migrateDocument` 升级持久化信封（envelope）。请勿将 normalizer 用作历史迁移运行器。
+
+对于运行时选择的插件配置，候选 schema 的校验及任何随附的文档迁移均在发布之前完成。失败的候选既不会发布配置，也不会发布文档。创建时配置可保留静态推导；动态安装不会重写编辑器的 TypeScript 类型。
+
+使用 [`@platejs/cli/compiler`](/docs/api/compiler) 中的 `diffEditorSchemaContracts` 计算两个已编译 schema 契约之间的结构化差异。请使用精确的标识和迁移输入；仅凭匹配的名称并不能证明两个 schema 接受相同的文档。
+
+## Pro 与 Business [#pro-and-business]
+
+- **Business CI 校验：** [`plate verify`](/docs/business/verify) 会对从已编译 schema 生成的文档和编辑历史进行模糊测试（fuzz），并在 CI 中检查 `unknown: 'preserve'` / `unknown: 'reject'` 不变量、视图限制（view confinement）、编解码器往返以及静态 HTML 一致性。
+- **工作区迁移：** [`@plate-pro/connectors`](/docs/pro/slices/connectors) 在 Plate 的 MIT 迁移管线之上提供了批量 Notion、Confluence、GitBook 和 Mintlify 导入工具。
+- 在 [定价](/pricing) 页面对比 MIT、Pro 和 Business 交付项。

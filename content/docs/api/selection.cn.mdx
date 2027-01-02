@@ -1,0 +1,112 @@
+---
+title: 选区
+description: "读取活动范围、检查选区类型，并在事务内部写入选区。"
+---
+
+`selectionOf(editor)` 返回活动的 `Selection | null`，`rangeOf(selection)` 返回其主要文本 `Span | null`。Plate 内置五种可序列化的选区类型：`text`、`multi-range`、`node`、`grid` 和 `record`。
+
+```typescript
+import type { NodeKey, Span } from "platejs";
+
+type Selection =
+  | Readonly<{ kind: "text"; range: Span }>
+  | Readonly<{ kind: "multi-range"; ranges: readonly Span[]; primary: number }>
+  | Readonly<{ kind: "node"; keys: readonly NodeKey[]; mode?: string }>
+  | Readonly<{ kind: "grid"; table: NodeKey; anchor: NodeKey; focus: NodeKey }>
+  | Readonly<{ kind: "record"; collection: string; ids: readonly string[] }>;
+```
+
+## 读取选区 [#reading-selection]
+
+#### `selectionOf(reader) => Selection | null`
+
+从 `Editor`、`EditorState` 或 `Transaction` 读取活动选区。
+
+#### `rangeOf(selection: Selection | null) => Span | null`
+
+返回 `text` 选区的文本 `Span` 或 `multi-range` 选区的主要 `Span`。对于 `node`、`grid`、`record` 或 `null` 选区，返回 `null`。
+
+```typescript
+import { ends, isCollapsed, rangeOf, selectionOf } from "platejs";
+
+const selection = selectionOf(editor);
+const range = rangeOf(selection);
+
+if (range) {
+  const collapsed = isCollapsed(range);
+  const { from, to, root } = ends(range);
+}
+```
+
+#### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
+
+创建一个文档位置，可包含可选的命名 `root` 和亲和性 `assoc`（默认为 `1`）。
+
+#### `span(from: number, to?: number, root?: string) => Span`
+
+创建从 `from` 到 `to` 的文本范围（折叠光标时默认为 `from`）。
+
+#### `ends(range: Span) => { from: number; to: number; root: string | undefined }`
+
+返回正向或反向 `Span` 的有序数值边界 `{ from, to, root }`。
+
+#### `isCollapsed(range: Span) => boolean`
+
+当 `range.anchor.pos === range.focus.pos` 时返回 `true`。
+
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
+
+返回当前选区焦点处、指定 `Point` 处或指定 `NodeKey` 对应的文本块。对于 `node` 选区，解析第一个被选中的节点 key。
+
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
+
+按文档顺序返回由 `range` 或当前选区覆盖的所有文本块。
+
+## 写入选区 [#writing-selection]
+
+#### `select(tx, target: Selection | Span | Point | null)`
+
+在 `editor.update((tx) => ...)` 内部更新选区。接受 `Point`、`Span`、结构化的 `Selection`，或传入 `null` 进行清除。
+
+```typescript
+import { type Editor, type NodeKey, point, select, span } from "platejs";
+
+export function selectTextRange(editor: Editor, from: number, to: number) {
+  editor.update((tx) => {
+    select(tx, span(from, to));
+  });
+}
+
+export function selectBlockKeys(editor: Editor, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
+}
+
+export function collapseAtStart(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
+  });
+}
+```
+
+## 跨编辑操作的锚点 [#anchors-across-edits]
+
+使用 `doc.anchor(target)` 和 `doc.locate(anchor)` 在后续编辑、同步更新或历史步骤中固定 `Point` 或 `Span`：
+
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
+
+export function pinCurrentRange(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
+
+  const anchor = editor.doc.anchor(range);
+  return () => editor.doc.locate(anchor);
+}
+```
+
+## React 选区组件 [#react-selection-components]
+
+在 Plate React 中，`node`、`grid` 和 `record` 选区仅存在于模型层。可以使用 `platejs/react` 提供的 `NodeSelectionHighlight` 和 `NodeSelectionDrag` 渲染选中文本块的高亮与拖拽选择，并使用 `useSelectionGeometry` 测量 DOM 选区几何信息。

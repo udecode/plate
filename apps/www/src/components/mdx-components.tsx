@@ -1,14 +1,16 @@
-import * as React from 'react';
-import type { HTMLAttributes, ReactNode } from 'react';
-
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
+import type { HTMLAttributes, ReactNode } from 'react';
+import * as React from 'react';
 
+import { ApiReference, ComponentProps } from '@/components/api-reference';
 import { Card, Cards } from '@/components/cards';
 import { CodeTabs } from '@/components/code-tabs';
 import { ComponentInstallation } from '@/components/component-installation';
 import { File, Files, Folder } from '@/components/docs-files';
 import { TypeTable } from '@/components/docs-type-table';
+import { SpecList } from '@/components/spec-list';
+import { ToolbarButtonsCatalog } from '@/components/toolbar-buttons-catalog';
 import {
   type CalloutType,
   type CalloutVariant,
@@ -37,14 +39,17 @@ import { BadgeList, BadgePopover } from './badge-popover';
 import { Code } from './code';
 import { CodeBlockCommand } from './code-block-command';
 import { CodeBlockWrapper } from './code-block-wrapper';
+import { BusinessModuleInfo, ProSliceInfo } from './commercial-doc-info';
 import { ComponentExample } from './component-example';
-import { ComponentPreview } from './component-preview';
-import { ComponentPreviewPro } from './component-preview-pro';
+import { ServerComponentPreview } from './component-preview-server';
 import { ComponentSource } from './component-source';
+import { QuickstartPrompt } from './copy-prompt-dialog';
+import { OwnershipTable, TierCallout, TierTable } from './docs-tiers';
 import { FrameworkDocs } from './framework-docs';
 import { Link } from './link';
 import { PackageInfo } from './package-info';
 import { PlateUiChangelog } from './plate-ui-changelog';
+import { TemplateSpotlight } from './template-embed-modal';
 import * as Typography from './typography';
 import {
   AccordionContent,
@@ -55,19 +60,18 @@ import {
 import { Alert, AlertDescription, AlertTitle } from './ui/alert';
 import { AspectRatio } from './ui/aspect-ratio';
 import { Button } from './ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from './ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
-const ReleaseIndex = dynamic(() =>
-  import('./release-index').then((module) => module.ReleaseIndex)
+const ReleaseIndex = dynamic(
+  () => import('./release-index').then((module) => module.ReleaseIndex),
+  { loading: () => null }
 );
+
+const DevelopmentOnly = ({ children }: { children: ReactNode }) => {
+  if (process.env.NODE_ENV !== 'development') return null;
+
+  return children;
+};
 
 export const mdxComponents = {
   a: Link,
@@ -93,10 +97,12 @@ export const mdxComponents = {
   APISubList,
   APISubListItem,
   APITransforms,
+  ApiReference,
   AspectRatio,
   BadgeList,
   BadgePopover,
   blockquote: Typography.Blockquote,
+  BusinessModuleInfo,
   Button,
   Callout,
   Card,
@@ -106,9 +112,10 @@ export const mdxComponents = {
   CodeTabs,
   ComponentExample,
   ComponentInstallation,
-  ComponentPreview,
-  ComponentPreviewPro,
+  ComponentPreview: ServerComponentPreview,
+  ComponentProps,
   ComponentSource,
+  DevelopmentOnly,
   File,
   Files,
   Folder,
@@ -123,16 +130,23 @@ export const mdxComponents = {
   img: Typography.Image,
   li: Typography.LI,
   ol: Typography.OL,
+  OwnershipTable,
   p: Typography.P,
   PackageInfo,
   PlateUiChangelog,
   pre: Typography.Pre,
+  ProSliceInfo,
+  QuickstartPrompt,
   ReleaseIndex,
+  SpecList,
   Step: Typography.Step,
   Steps: Typography.Steps,
   table: Typography.Table,
   td: Typography.TD,
+  TemplateSpotlight,
   th: Typography.TH,
+  TierCallout,
+  TierTable,
   tr: Typography.TR,
   TypeTable,
   ul: Typography.UL,
@@ -149,16 +163,16 @@ export const mdxComponents = {
     children,
     className,
     ...props
-  }: React.ComponentProps<typeof Table>) => (
-    <Table className={cn('my-4', className)} {...props}>
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-[100px]">Key</TableHead>
-          <TableHead>Description</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>{children}</TableBody>
-    </Table>
+  }: React.ComponentProps<typeof Typography.Table>) => (
+    <Typography.Table className={className} {...props}>
+      <thead>
+        <Typography.TR>
+          <Typography.TH className="w-[140px]">Key</Typography.TH>
+          <Typography.TH>Description</Typography.TH>
+        </Typography.TR>
+      </thead>
+      <tbody>{children}</tbody>
+    </Typography.Table>
   ),
   KeyTableItem: ({
     children,
@@ -167,14 +181,14 @@ export const mdxComponents = {
     children: ReactNode;
     hotkey: string;
   }) => (
-    <TableRow>
-      <TableCell>
-        <kbd className="inline-flex min-w-[8px] items-center justify-center whitespace-nowrap rounded bg-muted px-2 shadow-[rgba(255,_255,_255,_0.1)_0px_0.5px_0px_0px_inset,_rgb(248,_249,_250)_0px_1px_5px_0px_inset,_rgb(193,_200,_205)_0px_0px_0px_0.5px,_rgb(193,_200,_205)_0px_2px_1px_-1px,_rgb(193,_200,_205)_0px_1px_0px_0px] dark:shadow-[rgba(255,_255,_255,_0.1)_0px_0.5px_0px_0px_inset,_rgb(26,_29,_30)_0px_1px_5px_0px_inset,_rgb(76,_81,_85)_0px_0px_0px_0.5px,_rgb(76,_81,_85)_0px_2px_1px_-1px,_rgb(76,_81,_85)_0px_1px_0px_0px]">
+    <Typography.TR>
+      <Typography.TD className="whitespace-nowrap">
+        <kbd className="inline-flex min-w-[8px] items-center justify-center rounded bg-muted px-2 py-0.5 font-mono text-xs whitespace-nowrap shadow-[rgba(255,_255,_255,_0.1)_0px_0.5px_0px_0px_inset,_rgb(248,_249,_250)_0px_1px_5px_0px_inset,_rgb(193,_200,_205)_0px_0px_0px_0.5px,_rgb(193,_200,_205)_0px_2px_1px_-1px,_rgb(193,_200,_205)_0px_1px_0px_0px] dark:shadow-[rgba(255,_255,_255,_0.1)_0px_0.5px_0px_0px_inset,_rgb(26,_29,_30)_0px_1px_5px_0px_inset,_rgb(76,_81,_85)_0px_0px_0px_0.5px,_rgb(76,_81,_85)_0px_2px_1px_-1px,_rgb(76,_81,_85)_0px_1px_0px_0px]">
           {hotkey}
         </kbd>
-      </TableCell>
-      <TableCell>{children}</TableCell>
-    </TableRow>
+      </Typography.TD>
+      <Typography.TD>{children}</Typography.TD>
+    </Typography.TR>
   ),
   LinkedCard: ({ className, ...props }: React.ComponentProps<typeof Link>) => (
     <Link
@@ -224,6 +238,7 @@ export const mdxComponents = {
       {...props}
     />
   ),
+  ToolbarButtonsCatalog,
 };
 
 // Fumadocs
@@ -294,7 +309,7 @@ function Callout({
     <Alert
       data-variant={resolvedVariant}
       className={cn(
-        'md:-mx-1 mt-6 w-auto rounded-xl border-surface bg-surface text-surface-foreground **:[code]:border',
+        'md:-mx-1 mt-6 w-auto rounded-xl border-surface bg-surface text-surface-foreground **:[a]:font-medium **:[a]:underline **:[a]:decoration-current/30 **:[a]:hover:decoration-current **:[code]:border',
         getCalloutVariantClassName(resolvedVariant),
         className
       )}

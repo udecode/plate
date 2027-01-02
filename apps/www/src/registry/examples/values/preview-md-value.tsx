@@ -1,24 +1,47 @@
-/** @jsxRuntime classic */
-/** @jsx jsx */
-import { jsx } from '@platejs/test-utils';
+import type { NodeJSON } from 'platejs';
 
-jsx;
-
-export const previewMdValue: any = (
-  <fragment>
-    <hh2>👀 Preview Markdown</hh2>
-    <hp>
-      Slate is flexible enough to add **decorations** that can format text based
-      on its content. For example, this editor has **Markdown** preview
-      decorations on it, to make it _dead_ simple to make an editor with
-      built-in `Markdown` previewing.
-    </hp>
-    <hp>- List item.</hp>
-    <hp>&gt; Blockquote paragraph.</hp>
-    <hp>&gt; &gt; Nested blockquote.</hp>
-    <hp>&gt; - Quoted list item.</hp>
-    <hp>---</hp>
-    <hp>## Try it out!</hp>
-    <hp>Try it out for yourself!</hp>
-  </fragment>
-);
+export const previewMdValue: readonly NodeJSON[] = [
+  { type: 'paragraph', children: [{ text: '# Release 4.2' }] },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'Ships **Thursday** behind the `sync-v2` flag. Rollback stays _manual_ until Monday.',
+      },
+    ],
+  },
+  { type: 'paragraph', children: [{ text: '## Before we ship' }] },
+  {
+    type: 'paragraph',
+    children: [{ text: '- Run the `orders` migration on staging' }],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: '- Confirm the export fix with support' }],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: '> Offline edits now merge instead of overwriting.' }],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      { text: '> > Tested with two devices on a dropped connection.' },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [{ text: '> - Keep the fallback banner active through Friday.' }],
+  },
+  { type: 'paragraph', children: [{ text: '---' }] },
+  { type: 'paragraph', children: [{ text: '## Known issues' }] },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'See the [guide](https://platejs.org/docs/markdown) before retiring ~~legacy sync~~.',
+      },
+    ],
+  },
+  { type: 'paragraph', children: [{ text: '' }] },
+];

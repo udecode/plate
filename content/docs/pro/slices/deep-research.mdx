@@ -1,0 +1,99 @@
+---
+title: Deep Research
+description: Run multi-step resumable Deep Research workflows on your own Cloudflare Worker and D1 database, with editable plans, BYO search adapters, and verified Plate citations.
+---
+
+<ComponentPreview
+  name="deep-research-demo"
+  caption="Confirm an editable Research Plan, watch the Source & Tool Progress Rail with an Effort/Persistent budget dial, and review a co-editable Plate report where every claim carries verified citations."
+/>
+
+<ProSliceInfo name="deep-research" />
+
+## What it solves
+
+- Runs multi-step Deep Research workflows on your own Cloudflare Worker and D1 database with atomic pre-dispatch lease and budget reservations, so Worker restarts resume from the last committed checkpoint.
+- Connects to your own Tavily, Exa, Brave, Firecrawl, or MCP search keys with transport-only credential injection and per-hop SSRF redirect checks.
+- Supports `Persistent` async runs scheduled via Cloudflare Cron Triggers (`triggers.crons`) with bounded runs and steps per tick.
+- Publishes verified reports as tracked Plate `AuthoredPlugin` suggestions with clickable IEEE `[1]` citations backed by exact snippet hashes.
+- With Plate Business, adds domain allowlists, per-hop SSRF and DNS-rebinding defense, secret-taint egress blocking, untrusted-web spotlighting, and signed append-only audit logs verified by `plate verify --suite ai-sandbox`.
+
+## Quickstart
+
+```ts
+import {
+  type DeepResearchD1Database,
+  D1DeepResearchStore,
+} from '@/lib/deep-research/deep-research-store';
+import {
+  type BusinessDeepResearchWorkerGuard,
+  createDeepResearchWorker,
+  type DeepResearchWorkerOptions,
+} from '@/lib/deep-research/deep-research-worker';
+
+export function buildDeepResearchWorker(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+  readonly env: {
+    readonly TAVILY_API_KEY: string;
+    readonly WORKSPACE_DB: DeepResearchD1Database;
+  };
+}) {
+  return createDeepResearchWorker({
+    allowedOrigins: ['https://app.example.com'],
+    authenticate: deps.authenticate,
+    businessGuard: deps.businessGuard,
+    providers: {
+      tavily: {
+        apiKey: deps.env.TAVILY_API_KEY,
+        provider: 'tavily',
+      },
+    },
+    requireBusinessGuard: true,
+    store: new D1DeepResearchStore(deps.env.WORKSPACE_DB),
+  });
+}
+
+export function createCloudflareDeepResearchHandlers(deps: {
+  readonly authenticate: DeepResearchWorkerOptions['authenticate'];
+  readonly businessGuard: BusinessDeepResearchWorkerGuard;
+}) {
+  return {
+    fetch(
+      request: Request,
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database }
+    ) {
+      return buildDeepResearchWorker({ ...deps, env }).fetch(request);
+    },
+    scheduled(
+      controller: { readonly scheduledTime: number },
+      env: { TAVILY_API_KEY: string; WORKSPACE_DB: DeepResearchD1Database },
+      ctx: { waitUntil(promise: Promise<unknown>): void }
+    ) {
+      ctx.waitUntil(
+        buildDeepResearchWorker({ ...deps, env }).handleScheduled({
+          scheduledTime: controller.scheduledTime,
+        })
+      );
+    },
+  };
+}
+```
+
+## Private reference included
+
+Running `npx shadcn@latest add @plate-pro/deep-research` or `npx @platejs/cli sync @plate-pro/deep-research` copies `@lib/deep-research/README.md` into your repository with setup steps, `DEEP_RESEARCH_D1_SCHEMA_SQL` constant reference, Cron Trigger config, BYO provider list, and `plate-deploy-cloudflare` deploy and smoke commands.
+
+## Deploy and Business pack
+
+Deploy on Cloudflare Workers with `deploy-deep-research-worker.mjs` from `plate-deploy-cloudflare`. For egress allowlists, SSRF guards, secret-taint DLP, and spotlighting, compose [`@plate-business/agent-security`](/docs/business/agent-security) (`deep-research`) onto [`@plate-business/security-kernel`](/docs/business/security-kernel).
+
+## Related
+
+- [Deep Research](/docs/deep-research)
+- [Plate Agent Starter](/docs/pro/slices/agent-starter)
+- [Docs Press](/docs/pro/slices/docs-press)
+- [Security Kernel](/docs/business/security-kernel)
+- [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
+- [Pricing](/pricing)
