@@ -63,6 +63,7 @@ export function reportMetadata(
 export function ReportPage({
   backLabel,
   currentSuiteId,
+  note,
   secondaryAction,
   section,
   title,
@@ -73,6 +74,7 @@ export function ReportPage({
   /** Names the link from a detail page back to its section index. */
   backLabel?: string;
   currentSuiteId?: string;
+  note?: ReactNode;
   secondaryAction?: ReactElement;
   section: Section;
   title: string;
@@ -131,6 +133,11 @@ export function ReportPage({
         <p className="mt-3 max-w-2xl text-base leading-relaxed text-pretty text-muted-foreground">
           {description}
         </p>
+        {note && (
+          <p className="mt-2 max-w-2xl text-xs text-pretty text-muted-foreground tabular-nums">
+            {note}
+          </p>
+        )}
         <div className="mt-5 flex flex-wrap items-center gap-2.5">
           <Button
             asChild

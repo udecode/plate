@@ -193,40 +193,55 @@ export function Overview({
 
   return (
     <section aria-labelledby="bench-overview" className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2
-            id="bench-overview"
-            className="text-xl font-semibold tracking-tight"
-          >
-            At a glance
-          </h2>
-          <p className="mt-1 text-sm text-pretty text-muted-foreground">
-            Cold load, memory kept, and gzipped bundle size in one view.
-          </p>
-        </div>
-        <div
-          role="group"
-          aria-label="Rendering group"
-          className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-sm"
-        >
-          {groups.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={group === option}
-              onClick={() => setGroup(option)}
-              className={cn(
-                'rounded-md px-3 py-1 font-medium transition-colors',
-                group === option
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h2
+              id="bench-overview"
+              className="text-xl font-semibold tracking-tight"
             >
-              {option}
-            </button>
-          ))}
+              At a glance
+            </h2>
+            <p className="mt-1 text-sm text-pretty text-muted-foreground">
+              Cold open, memory kept, and gzipped bundle size in one view.
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="Rendering group"
+            className="inline-flex rounded-lg border bg-muted/50 p-0.5 text-sm"
+          >
+            {groups.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={group === option}
+                onClick={() => setGroup(option)}
+                className={cn(
+                  'rounded-md px-3 py-1 font-medium transition-colors',
+                  group === option
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
         </div>
+        <p className="text-xs leading-relaxed text-pretty text-muted-foreground">
+          <span
+            aria-hidden
+            className="mr-1.5 inline-block size-2 rounded-full bg-chart-3 dark:bg-chart-2"
+          />
+          Two blue bars in React:{' '}
+          <span className="font-medium text-foreground">Plate</span> (headless
+          React hooks + DOM) and{' '}
+          <span className="font-medium text-foreground">Plate UI</span>{' '}
+          (pre-styled toolbar and blocks kit).{' '}
+          <span className="font-medium text-foreground">Vanilla</span> runs
+          zero-React direct DOM.
+        </p>
       </div>
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-3 lg:gap-y-0">
@@ -266,12 +281,22 @@ export function Overview({
             size="compact"
             unit="B"
           />
+          {heapMin < 0 && (
+            <p className="mt-3 text-xs text-pretty text-muted-foreground">
+              Negative bars show net heap shrinkage after garbage collection,
+              not a chart error.
+            </p>
+          )}
         </OverviewCard>
 
         <OverviewCard
           id="overview-download"
           title="Browser download"
-          description="Minified JavaScript and CSS sent over the network, gzipped. Lower is better."
+          description={
+            downloadData.hasPeers
+              ? 'Minified JavaScript and CSS sent over the network, gzipped. Lower is better.'
+              : 'Plate gzipped package sizes (peer bundle sizes vary by plugin set). Lower is better.'
+          }
           controls={
             downloadData.hasPeers && downloadData.tiers.length > 1 ? (
               <CompactMenu
@@ -291,8 +316,8 @@ export function Overview({
                 {downloadData.hasPeers
                   ? `${downloadData.tier} tier · ${group === 'React' ? 'React external' : 'direct DOM'}`
                   : group === 'React'
-                    ? 'Plate React bundles · React external'
-                    : 'Plate Vanilla bundle · direct DOM'}
+                    ? 'Plate React only · React external'
+                    : 'Plate Vanilla only · direct DOM'}
               </ScopeCaption>
             )
           }

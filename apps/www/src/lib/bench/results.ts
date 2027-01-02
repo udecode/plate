@@ -10,12 +10,20 @@ import type {
 export type Section = 'bench' | 'compare';
 
 export const checkpoints = [
-  ['baseline', 'Baseline'],
-  ['ready', 'Ready'],
-  ['input', 'Input'],
-  ['firstCall', 'First call'],
-  ['holdingOutput', 'Holding output'],
-  ['releasedOutput', 'Released output'],
+  ['baseline', 'Baseline', 'Empty worker heap before loading editor code.'],
+  ['ready', 'Ready', 'After loading editor modules and setup.'],
+  ['input', 'Input', 'After building the benchmark input document.'],
+  ['firstCall', 'First call', 'Right after the first measured run.'],
+  [
+    'holdingOutput',
+    'Holding output',
+    'While keeping references to the run output.',
+  ],
+  [
+    'releasedOutput',
+    'Released output',
+    'After dropping output references and running GC.',
+  ],
 ] as const;
 
 export function matrixRows(suites: Suite[], surfaces: Surface[]) {
@@ -96,7 +104,7 @@ export const metrics = [
     id: 'retainedHeapBytes',
     label: 'Memory kept',
     description:
-      'JavaScript heap still held after garbage collection. Lower is better.',
+      'Net JavaScript heap change after garbage collection. Lower is better; negative values mean GC freed baseline memory.',
     unit: 'B',
     higherIsBetter: false,
   },
@@ -131,15 +139,16 @@ const fixed = (digits: number) =>
   });
 const milliseconds = fixed(1);
 const binarySize = fixed(2);
+const ratioDecimal = fixed(1);
 
 export function formatValueParts(value: number, unit: Metric['unit'] = 'B') {
   if (unit === 'ms') return { amount: milliseconds.format(value), unit: 'ms' };
   const size = Math.abs(value);
   if (size >= 1024 ** 2) {
-    return { amount: binarySize.format(value / 1024 ** 2), unit: 'MiB' };
+    return { amount: binarySize.format(value / 1024 ** 2), unit: 'MB' };
   }
   if (size >= 1024) {
-    return { amount: binarySize.format(value / 1024), unit: 'KiB' };
+    return { amount: binarySize.format(value / 1024), unit: 'KB' };
   }
   return { amount: count.format(value), unit: 'B' };
 }
@@ -201,12 +210,145 @@ function pairedResults({ surfaces, suites }: Benchmark, peer?: Peer) {
   );
 }
 
-export function peerWins(report: Benchmark) {
-  return pairedResults(report).flatMap(({ plate, matches, ...row }) =>
-    matches[0].value < plate[0].value
-      ? [{ ...row, best: matches[0], plate: plate[0] }]
-      : []
+/** Opens the full comparison section on editing so it does not repeat the overview mount chart. */
+export function defaultCompareSuite(suites: Suite[]) {
+  return suites.find((suite) => suite.id === 'editing') ?? suites[0];
+}
+
+export const TIME_ANCHOR =
+  '16.7 ms = 1 frame at 60 fps; under 50 ms feels instant.';
+
+function formatMultiple(ratio: number) {
+  return Math.round(ratio * 10) >= 100
+    ? `${Math.round(ratio)}×`
+    : `${ratioDecimal.format(ratio)}×`;
+}
+
+function formatMultipleRange(min: number, max: number) {
+  const low = formatMultiple(min);
+  const high = formatMultiple(max);
+  return low === high ? low : `${low} to ${high}`;
+}
+
+function formatValueRange(min: number, max: number, unit: Metric['unit']) {
+  const low = formatValue(min, unit);
+  const high = formatValue(max, unit);
+  return low === high ? low : `${low} to ${high}`;
+}
+
+export function benchTakeaway(report: Pick<Benchmark, 'suites' | 'surfaces'>) {
+  const lane = overviewLanes(report.suites)[0];
+  if (!lane) {
+    return 'Compare paint time and memory use across rich-text editors, plus Plate bundle sizes.';
+  }
+  const reactSurfaces = report.surfaces.filter(
+    (surface) => surface.group === 'React'
   );
+  const paintRows = rank(lane, reactSurfaces, metrics[0]);
+  const heapRows = rank(lane, reactSurfaces, metrics[3]);
+  const platePaint = paintRows.find(
+    (row) => row.surface.editor === 'plate'
+  )?.value;
+  const peerPaints = paintRows
+    .filter((row) => row.surface.editor !== 'plate')
+    .map((row) => row.value);
+  const plateHeap = heapRows.find(
+    (row) => row.surface.editor === 'plate'
+  )?.value;
+  const peerHeaps = heapRows
+    .filter((row) => row.surface.editor !== 'plate')
+    .map((row) => row.value);
+
+  let paintClause: string | undefined;
+  let paintBeatsAll = false;
+  if (platePaint != null && peerPaints.length) {
+    const minPeer = Math.min(...peerPaints);
+    const maxPeer = Math.max(...peerPaints);
+    if (platePaint > 0 && minPeer > platePaint) {
+      paintBeatsAll = true;
+      paintClause = `paints ${formatMultipleRange(minPeer / platePaint, maxPeer / platePaint)} faster`;
+    } else {
+      paintClause = `paints in ${formatValue(platePaint, 'ms')} (React peers: ${formatValueRange(minPeer, maxPeer, 'ms')})`;
+    }
+  }
+
+  let heapClause: string | undefined;
+  let heapBeatsAll = false;
+  if (plateHeap != null && peerHeaps.length) {
+    const minPeer = Math.min(...peerHeaps);
+    const maxPeer = Math.max(...peerHeaps);
+    if (plateHeap > 0 && minPeer > plateHeap) {
+      heapBeatsAll = true;
+      heapClause = `keeps ${formatMultipleRange(minPeer / plateHeap, maxPeer / plateHeap)} less memory`;
+    } else {
+      heapClause = `keeps ${formatValue(plateHeap, 'B')} (React peers: ${formatValueRange(minPeer, maxPeer, 'B')})`;
+    }
+  }
+
+  if (!paintClause && !heapClause) {
+    return 'Compare paint time and memory use across rich-text editors, plus Plate bundle sizes.';
+  }
+
+  const doc = formatDocumentLabel(lane.label);
+  const prefix = `Opening a ${doc} cold in React, Plate`;
+  if (paintClause && heapClause) {
+    if (paintBeatsAll && heapBeatsAll) {
+      return `${prefix} ${paintClause} and ${heapClause} than tested React peers.`;
+    }
+    if (paintBeatsAll) {
+      return `${prefix} ${paintClause} than tested React peers and ${heapClause}.`;
+    }
+    if (heapBeatsAll) {
+      return `${prefix} ${paintClause} and ${heapClause} than tested React peers.`;
+    }
+    return `${prefix} ${paintClause} and ${heapClause}.`;
+  }
+  if (paintClause) {
+    return paintBeatsAll
+      ? `${prefix} ${paintClause} than tested React peers.`
+      : `${prefix} ${paintClause}.`;
+  }
+  return heapBeatsAll
+    ? `${prefix} ${heapClause} than tested React peers.`
+    : `${prefix} ${heapClause}.`;
+}
+
+export const PEER_WIN_MIN_MS = 1;
+export const PEER_WIN_MIN_RATIO = 0.1;
+
+export function isClearPeerWin(peerMs: number, plateMs: number) {
+  const diffMs = plateMs - peerMs;
+  return (
+    diffMs > PEER_WIN_MIN_MS &&
+    plateMs > 0 &&
+    diffMs / plateMs > PEER_WIN_MIN_RATIO
+  );
+}
+
+export type PeerWin = {
+  best: { surface: Surface; value: number };
+  group: Group;
+  lane: Lane;
+  plate: { surface: Surface; value: number };
+  suite: Suite;
+};
+
+export function peerWins(report: Benchmark) {
+  const clear: PeerWin[] = [];
+  const close: PeerWin[] = [];
+  for (const { plate, matches, ...row } of pairedResults(report)) {
+    const best = matches[0];
+    const fastestPlate = plate[0];
+    if (best.value < fastestPlate.value) {
+      const entry = { ...row, best, plate: fastestPlate };
+      if (isClearPeerWin(best.value, fastestPlate.value)) {
+        clear.push(entry);
+      } else {
+        close.push(entry);
+      }
+    }
+  }
+  return { clear, close };
 }
 
 export function peerSlices(report: Benchmark, peer: Peer) {
@@ -214,23 +356,23 @@ export function peerSlices(report: Benchmark, peer: Peer) {
 }
 
 const ACTION_LABELS: Record<string, string> = {
-  apply: 'apply',
+  apply: 'highlight matches',
   'backspace-char': 'backspace',
-  'backspace-merge': 'backspace merge',
+  'backspace-merge': 'merge paragraphs',
   'cell-type': 'type in cell',
-  clear: 'clear',
-  cold: 'cold mount',
+  clear: 'clear highlights',
+  cold: 'cold open',
   'delete-col': 'delete column',
   'delete-row': 'delete row',
   'enter-split': 'split paragraph',
   'format-bold': 'toggle bold',
   'insert-col': 'insert column',
   'insert-row': 'insert row',
-  mount: 'mount',
+  mount: 'open',
   'multi-cell-select': 'select cells',
   'paste-large-32kb': 'paste 32 KB',
   'paste-plain': 'paste text',
-  prebuilt: 'prebuilt mount',
+  prebuilt: 'warm open',
   redo: 'redo',
   'replace-selection': 'replace selection',
   'scroll-sweep': 'scroll sweep',
@@ -240,7 +382,7 @@ const ACTION_LABELS: Record<string, string> = {
   type: 'type',
   'type-active': 'type with active matches',
   'type-end': 'type at end',
-  'type-in-node': 'type in node',
+  'type-in-node': 'type in card',
   'type-inside': 'type inside',
   'type-middle': 'type in middle',
   'type-sibling': 'type in sibling',
@@ -251,7 +393,7 @@ const ACTION_LABELS: Record<string, string> = {
 const STANDALONE_LANE_LABELS: Record<string, string> = {
   'ai-stream-40-chunks': 'AI stream (40 chunks)',
   'continuous-scroll-10k': 'Continuous scroll (10,000 blocks)',
-  'hover-chrome-sweep-10k': 'Hover chrome sweep (10,000 blocks)',
+  'hover-chrome-sweep-10k': 'Pointer hover sweep (10,000 blocks)',
   'ime-composition-500': 'IME composition (500 blocks)',
   'paste-html-200-blocks': 'Paste 200 HTML blocks',
   'paste-html-table-30x8': 'Paste 30×8 HTML table',
@@ -273,6 +415,8 @@ function formatSubject(raw: string) {
   const table = /^table-(\d+)x(\d+)$/.exec(raw);
   if (table) return `${table[1]}×${table[2]} table`;
   if (raw === 'table-in-doc-2k') return 'Table in 2,000-block doc';
+  const multiIsolated = /^multi-(\d+)-isolated$/.exec(raw);
+  if (multiIsolated) return `${multiIsolated[1]} isolated editors`;
   const multi = /^multi-(\d+)$/.exec(raw);
   if (multi) return `${multi[1]} editors`;
   const cards = /^hooks-cards-(\d+)$/.exec(raw);
@@ -319,7 +463,7 @@ const ACTION_DESCRIPTIONS: Record<string, string> = {
   'backspace-merge': 'Press Backspace at a block start to merge paragraphs.',
   'cell-type': 'Type a character inside a table cell.',
   clear: 'Clear all active search match highlights.',
-  cold: 'Parse initial data and mount a fresh editor.',
+  cold: 'Parse initial data and open a fresh editor.',
   'delete-col': 'Delete a column from the table.',
   'delete-row': 'Delete a row from the table.',
   'enter-split': 'Press Enter to split a paragraph into two blocks.',
@@ -329,7 +473,7 @@ const ACTION_DESCRIPTIONS: Record<string, string> = {
   'multi-cell-select': 'Drag a selection across multiple table cells.',
   'paste-large-32kb': 'Paste 32 KB of plain text into the document.',
   'paste-plain': 'Paste plain text at the current cursor position.',
-  prebuilt: 'Mount an editor from a prebuilt document state.',
+  prebuilt: 'Open an editor from already-parsed document state.',
   redo: 'Redo the last undone document edit.',
   'replace-selection': 'Replace a selected text range with typed text.',
   'scroll-sweep': 'Scroll across the viewport of a large document.',
@@ -357,21 +501,24 @@ export function formatLaneDescription(label: string, fallback?: string) {
   const [subject, action] = label.split(':');
   if (action === 'mount') {
     if (subject === 'table-in-doc-2k') {
-      return 'Mount a table inside a 2,000-block document.';
+      return 'Open a table inside a 2,000-block document.';
     }
     if (subject.startsWith('table-')) {
-      return 'Render a fresh table with all cells mounted.';
+      return 'Open a fresh table with all cells rendered.';
+    }
+    if (subject.startsWith('multi-') && subject.endsWith('-isolated')) {
+      return 'Open isolated editor instances in separate containers.';
     }
     if (subject.startsWith('multi-')) {
-      return 'Mount all editor instances together on one page.';
+      return 'Open all editor instances together on one page.';
     }
     if (subject.startsWith('hooks-cards-')) {
-      return 'Mount cards with live React hook subscribers.';
+      return 'Open cards with live React hook subscribers.';
     }
     if (subject.startsWith('hooks-container-')) {
-      return 'Mount containers with live React hook subscribers.';
+      return 'Open containers with live React hook subscribers.';
     }
-    return 'Mount the editor and paint its initial content.';
+    return 'Open the editor and paint its initial content.';
   }
   if (action === 'type') {
     if (subject.startsWith('multi-')) {
@@ -558,7 +705,7 @@ export function methodFields({ provenance: p, downloadRun }: Benchmark) {
     Checkout: p.dirty ? 'Dirty' : 'Clean',
     Status: p.draft ? 'Draft' : 'Published',
     CPU: p.cpu,
-    Memory: `${decimal.format(p.memoryBytes / 1024 ** 3)} GiB`,
+    Memory: `${decimal.format(p.memoryBytes / 1024 ** 3)} GB`,
     OS: p.os,
     Chrome: p.chrome,
     Bun: p.bun,

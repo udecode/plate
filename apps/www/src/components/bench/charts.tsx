@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
+  defaultCompareSuite,
   formatLaneDescription,
   formatLaneLabel,
   groups,
@@ -175,7 +176,8 @@ export function Charts({
 }) {
   const [suiteId, setSuiteId] = useState<string>();
   const [laneId, setLaneId] = useState<string>();
-  const suite = suites.find((row) => row.id === suiteId) ?? suites[0];
+  const suite =
+    suites.find((row) => row.id === suiteId) ?? defaultCompareSuite(suites);
   const lane =
     suite.lanes.find((row) => row.id === laneId) ?? widestLane(suite);
   const workloads = suite.lanes.map(({ id, label }) => ({
@@ -289,6 +291,12 @@ export function Charts({
         ))}
       </div>
       <div className="mt-4 space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+        {metric.id === 'retainedHeapBytes' && minimum < 0 && (
+          <p>
+            Negative bars show net heap shrinkage after garbage collection, not
+            a chart error.
+          </p>
+        )}
         <p>
           <span
             aria-hidden

@@ -28,11 +28,18 @@ function Stages({ stages }: { stages: NonNullable<Measurement['stages']> }) {
   return (
     <details className="mt-1 text-xs">
       <summary className="cursor-pointer font-medium">Memory stages</summary>
-      <dl className="mt-2 space-y-1">
-        {checkpoints.map(([key, label]) => (
-          <div className="flex justify-between gap-3" key={key}>
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd title={`${stages[key]} B`}>{formatValue(stages[key])}</dd>
+      <dl className="mt-2 space-y-1.5">
+        {checkpoints.map(([key, label, gloss]) => (
+          <div className="flex items-baseline justify-between gap-3" key={key}>
+            <dt className="min-w-0 text-muted-foreground">
+              <span className="font-medium text-foreground/85">{label}</span>
+              <span className="block leading-snug text-muted-foreground">
+                {gloss}
+              </span>
+            </dt>
+            <dd className="shrink-0" title={`${stages[key]} B`}>
+              {formatValue(stages[key])}
+            </dd>
           </div>
         ))}
       </dl>

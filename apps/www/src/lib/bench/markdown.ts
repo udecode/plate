@@ -1,8 +1,10 @@
 import type { getBenchmark } from './loader';
 import { plateFeatures } from './peers';
 import {
+  benchTakeaway,
   checkpoints,
   formatDownloadConditions,
+  formatLaneLabel,
   formatMachineConditions,
   formatValue,
   matrixRows,
@@ -13,6 +15,7 @@ import {
   peerWins,
   recordedMetrics,
   type Section,
+  TIME_ANCHOR,
   warning,
 } from './results';
 
@@ -64,10 +67,28 @@ export function renderBenchMarkdown(report: Report) {
   const usedMetrics = recordedMetrics(
     report.suites.flatMap((suite) => suite.lanes)
   );
+  const { clear: clearPeerWins, close: closePeerTies } = peerWins(report);
+  const hasPeerDownloads = report.downloads.some(
+    (row) =>
+      report.surfaces.find((surface) => surface.id === row.surface)?.editor !==
+      'plate'
+  );
+  const banner = warning(report);
+  const formatPeerWinLine = ({
+    suite,
+    lane,
+    group,
+    best,
+    plate,
+  }: (typeof clearPeerWins)[number]) =>
+    `- ${suite.label}, ${formatLaneLabel(lane.label)} (${group}) · ${best.surface.label} ${formatValue(best.value, 'ms')} vs ${plate.surface.label} ${formatValue(plate.value, 'ms')}`;
   return [
     '# Editor benchmarks',
     '',
-    warning(report),
+    ...(banner ? [banner, ''] : []),
+    benchTakeaway(report),
+    '',
+    TIME_ANCHOR,
     '',
     '[Interactive charts](/bench) · [Compare editors](/compare.md)',
     '',
@@ -92,7 +113,7 @@ export function renderBenchMarkdown(report: Report) {
         ],
         ...matrixRows([suite], report.surfaces).map(
           ({ lane, surface, result }) => [
-            lane.label,
+            formatLaneLabel(lane.label),
             surface.label,
             report.provenance.versions[surface.package],
             surface.mode,
@@ -107,16 +128,29 @@ export function renderBenchMarkdown(report: Report) {
     ]),
     '## Where peers win',
     '',
-    'Lower time to paint than the fastest Plate configuration in the same rendering group.',
+    `Workloads where the fastest peer finished painting more than 1 ms and more than 10% ahead of every Plate configuration in its group (${clearPeerWins.length} ${clearPeerWins.length === 1 ? 'result' : 'results'}).`,
     '',
-    ...peerWins(report).map(
-      ({ suite, lane, group, best, plate }) =>
-        `- ${suite.label}, ${lane.label} (${group}) · ${best.surface.label} ${formatValue(best.value, 'ms')} vs ${plate.surface.label} ${formatValue(plate.value, 'ms')}`
-    ),
+    ...(clearPeerWins.length
+      ? clearPeerWins.map(formatPeerWinLine)
+      : [
+          'No peer beat Plate by more than 1 ms and 10% in the available pairs.',
+        ]),
     '',
+    ...(closePeerTies.length
+      ? [
+          '### Close ties (within 1 ms or 10%)',
+          '',
+          `Workloads where the fastest peer finished slightly ahead of Plate within 1 ms or 10% (${closePeerTies.length} ${closePeerTies.length === 1 ? 'result' : 'results'}).`,
+          '',
+          ...closePeerTies.map(formatPeerWinLine),
+          '',
+        ]
+      : []),
     ...(memory.length
       ? [
           '## Memory checkpoints (bytes)',
+          '',
+          ...checkpoints.map(([, label, gloss]) => `- **${label}** ${gloss}`),
           '',
           ...table([
             [
@@ -132,6 +166,12 @@ export function renderBenchMarkdown(report: Report) {
       : []),
     '## Browser downloads',
     '',
+    ...(!hasPeerDownloads
+      ? [
+          'Plate gzipped package sizes (peer bundle sizes vary by plugin set).',
+          '',
+        ]
+      : []),
     ...table([
       ['Surface', 'Tier', 'JS gzip', 'CSS gzip'],
       ...report.downloads.map((row) => [
