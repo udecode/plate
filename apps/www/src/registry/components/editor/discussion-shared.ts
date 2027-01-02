@@ -564,3 +564,41 @@ export function resolveDiscussionBlockBadge({
     totalCount,
   };
 }
+
+/** Resolves the first DOM range carrying `id` inside `host`. */
+export function resolveSuggestionDOMRange(host: HTMLElement, id: string) {
+  const el = host.querySelector(`[data-suggestion~="${CSS.escape(id)}"]`);
+  if (!el) return null;
+  const range = host.ownerDocument.createRange();
+  range.selectNodeContents(el);
+  return range;
+}
+
+/** Resolves every rendered client rect and trailing element for a suggestion group. */
+export function resolveSuggestionDOMRects(host: HTMLElement, id: string) {
+  const els = Array.from(
+    host.querySelectorAll<HTMLElement>(`[data-suggestion~="${CSS.escape(id)}"]`)
+  );
+  const rects = els
+    .flatMap((el) => [...el.getClientRects()])
+    .filter((rect) => rect.width || rect.height);
+  return { lastEl: els.at(-1) ?? null, rects };
+}
+
+/** Filters non-empty client rects from a DOM range. */
+export const nonEmptyClientRects = (dom: Range | null | undefined) =>
+  dom ? [...dom.getClientRects()].filter((r) => r.width || r.height) : [];
+
+export const normDiscussionRoot = (
+  root: string | undefined
+): string | undefined => (root === 'main' ? undefined : root);
+
+export const discussionRangeStart = <P extends { pos: number }>(r: {
+  anchor: P;
+  focus: P;
+}): P => (r.anchor.pos <= r.focus.pos ? r.anchor : r.focus);
+
+export const discussionRangeEnd = <P extends { pos: number }>(r: {
+  anchor: P;
+  focus: P;
+}): P => (r.anchor.pos <= r.focus.pos ? r.focus : r.anchor);

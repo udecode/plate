@@ -423,6 +423,26 @@ function ToolbarContent({
 const FADE =
   'pointer-events-none absolute inset-y-0 z-10 w-7 from-popover via-popover/85 to-transparent data-[table-toolbar-fade=left]:left-0 data-[table-toolbar-fade=left]:bg-linear-to-r data-[table-toolbar-fade=right]:right-0 data-[table-toolbar-fade=right]:bg-linear-to-l';
 
+const COMPACT_VIEWPORT_QUERY = '(max-width: 639px)';
+
+function useCompactViewport(doc?: Document) {
+  const view = doc?.defaultView;
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        const media = view?.matchMedia?.(COMPACT_VIEWPORT_QUERY);
+        media?.addEventListener('change', onChange);
+
+        return () => media?.removeEventListener('change', onChange);
+      },
+      [view]
+    ),
+    () => view?.matchMedia?.(COMPACT_VIEWPORT_QUERY).matches ?? false,
+    () => false
+  );
+}
+
 export function TableFloatingToolbar({
   surface: { cellCount, menu },
   table,
@@ -444,7 +464,9 @@ export function TableFloatingToolbar({
     holdOnBarFocusWhenYielded: true,
   });
   // Touch docks the keyboard toolbar at the viewport bottom, so the table toolbar sits above the table instead of stacking on it.
+  // Compact fine-pointer viewports prefer bottom below the table and flip above only when the bottom edge would cover table cells.
   const isTouch = useCoarsePointer(table.wrapperEl.ownerDocument);
+  const isCompact = useCompactViewport(table.wrapperEl.ownerDocument);
   return (
     <FloatingPopover
       isInside={(target) => table.wrapperEl.contains(target)}
@@ -475,7 +497,7 @@ export function TableFloatingToolbar({
             ) ?? undefined
           }
           className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
-          collisionBehavior="dock"
+          collisionBehavior={isCompact && !isTouch ? 'flip' : 'dock'}
           contentEditable={false}
           side={isTouch ? 'top' : 'bottom'}
           sideOffset={8}

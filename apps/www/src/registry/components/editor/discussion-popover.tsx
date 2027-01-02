@@ -65,8 +65,14 @@ import {
   DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX,
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   DISCUSSION_MARGIN_SIDE_OFFSET_PX,
+  discussionRangeEnd as rangeEnd,
+  discussionRangeStart as rangeStart,
   isDiscussionMarginVariantEligible,
+  nonEmptyClientRects,
+  normDiscussionRoot as normRoot,
   resolveEnclosingBlockBounds,
+  resolveSuggestionDOMRange,
+  resolveSuggestionDOMRects,
   syncDiscussionHostAttr,
 } from '@/registry/components/editor/discussion-shared';
 import {
@@ -107,24 +113,8 @@ import {
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
-const normRoot = (root: string | undefined): string | undefined =>
-  root === 'main' ? undefined : root;
-
-const rangeStart = (r: Span) =>
-  r.anchor.pos <= r.focus.pos ? r.anchor : r.focus;
-const rangeEnd = (r: Span) =>
-  r.anchor.pos <= r.focus.pos ? r.focus : r.anchor;
-
 const rangeEquals = (a: Span | null, b: Span | null) =>
   sameCommentAnchor({ range: a, changeId: null }, { range: b, changeId: null });
-
-function resolveSuggestionDOMRange(host: HTMLElement, id: string) {
-  const el = host.querySelector(`[data-suggestion~="${CSS.escape(id)}"]`);
-  if (!el) return null;
-  const range = host.ownerDocument.createRange();
-  range.selectNodeContents(el);
-  return range;
-}
 
 const resolveDOMRange = (editor: Editor, range: Span): Range | null => {
   const mounted = mountedOf(editor, { root: ends(range).root });
@@ -716,14 +706,18 @@ function DiscussionPopover({
     return () => {
       const block = blockKey ? resolveDOMNode(editor, blockKey) : null;
       if (preview && block) return [block.getBoundingClientRect()];
+      const suggestion =
+        !margin && group && !pending && !anchor?.range
+          ? resolveSuggestionDOMRects(host, group.id)
+          : null;
       const marked =
         group && (!range || range.anchor.pos === range.focus.pos)
           ? resolveSuggestionDOMRange(host, group.id)
           : null;
       const dom = marked ?? (range && resolveDOMRange(editor, range));
-      let rects = dom
-        ? [...dom.getClientRects()].filter((rect) => rect.width || rect.height)
-        : [];
+      let rects = suggestion?.rects.length
+        ? suggestion.rects
+        : nonEmptyClientRects(dom);
       if (!rects.length) {
         const box = dom?.getBoundingClientRect();
         const fallback =
@@ -751,7 +745,8 @@ function DiscussionPopover({
       const end = range && blockOf(editor, rangeEnd(range));
       const bounds = resolveEnclosingBlockBounds(dom, {
         startFallback: block,
-        endFallback: end ? resolveDOMNode(editor, end.key) : null,
+        endFallback:
+          suggestion?.lastEl ?? (end ? resolveDOMNode(editor, end.key) : null),
       });
       return anchorRectsToEnclosingBlock(
         rects,
@@ -760,12 +755,14 @@ function DiscussionPopover({
       );
     };
   }, [
+    anchor,
     blockKey,
     clip,
     editor,
     group,
     host,
     margin,
+    pending,
     preview,
     range,
     store,

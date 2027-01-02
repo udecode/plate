@@ -121,16 +121,18 @@ export const buildActiveSuggestionCss = ({
   const scope = `[${scopeAttr}="${escapeSuggestionCssString(scopeId)}"]`;
   const escaped = escapeSuggestionCssString(groupId);
   const color = `var(--editor-suggestion-${colorSlot + 1})`;
-  const activeBg = `color-mix(in oklab, ${color} 28%, transparent)`;
-  const activeFg = `color-mix(in oklab, ${color} 78%, var(--foreground))`;
+  const activeBg = `color-mix(in oklab, ${color} 22%, transparent)`;
+  const activeFg = `color-mix(in oklab, ${color} 72%, var(--foreground))`;
   const activeRing = `color-mix(in oklab, var(--suggestion-fg, ${color}) 58%, transparent)`;
   const delBg = 'color-mix(in oklab, var(--destructive) 20%, transparent)';
   const delRing = 'color-mix(in oklab, var(--destructive) 75%, transparent)';
-  const sel = `${scope} [data-suggestion="${escaped}"]`;
+  const attr = `[data-suggestion="${escaped}"]`;
+  const sel = `${scope} ${attr}`;
 
   return [
     `${sel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
     `${sel}:not([data-suggestion-kind="delete"]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:inset 0 0 0 1px ${activeRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
+    `${sel}:not([data-suggestion-kind="delete"]) ${attr}:not([data-suggestion-kind="delete"]){background-color:transparent;box-shadow:none;}`,
     `${sel}[data-suggestion-kind="delete"]{background-color:${delBg};box-shadow:inset 0 0 0 1px ${delRing};border-radius:3px;}`,
   ].join('');
 };

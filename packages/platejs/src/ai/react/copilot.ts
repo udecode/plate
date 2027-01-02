@@ -600,7 +600,7 @@ function start(editor: Editor) {
   const isReady = (): boolean => {
     const all = views();
     return (
-      controllers.get(editor) === self &&
+      controllers.get(store) === self &&
       !editor.readOnly &&
       (!hasView || all.some(takesInput)) &&
       !isTaken(editor)
@@ -860,23 +860,26 @@ type Copilot = ReturnType<typeof start>;
 
 const controllers =
   /*#__PURE__*/
-  new WeakMap<Editor, Copilot>();
+  new WeakMap<StateStore<CopilotState>, Copilot>();
 /** What runs completions in an editor. Null when it has no Copilot. */
 export const copilotIn = (editor: Editor): Copilot | null =>
-  controllers.get(editor) ?? null;
+  hasPlugin(editor, COPILOT)
+    ? (controllers.get(storeOf(editor)) ?? null)
+    : null;
 /** Starts Copilot in an editor. The result ends it. */
 export function mountCopilot(editor: Editor): () => void {
-  if (!storeOf(editor).get('lens')) {
+  const store = storeOf(editor);
+  if (!store.get('lens')) {
     throw new TypeError(
       'CopilotPlugin needs a lens. Pass "allow-all" when nothing in the document is hidden from the service.'
     );
   }
   const own = start(editor);
-  controllers.set(editor, own);
+  controllers.set(store, own);
   const stopListening = editor.subscribe((receipt) => own.onCommit(receipt));
   return () => {
     stopListening();
     own.stop();
-    if (controllers.get(editor) === own) controllers.delete(editor);
+    if (controllers.get(store) === own) controllers.delete(store);
   };
 }
