@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import * as React from 'react';
 import type { PanelImperativeHandle } from 'react-resizable-panels';
 import type { RegistryItem, RegistryItemFile } from 'shadcn/schema';
+import { toast } from 'sonner';
 
 import { Spinner } from '@/components/ui/spinner';
 import { BLOCK_FRAME_HEIGHT_PX } from '@/lib/block-frame-height';
@@ -141,6 +142,7 @@ export function BlockViewerProvider({
   const setIframeKey: React.Dispatch<React.SetStateAction<number>> =
     React.useCallback(
       (action) => {
+        toast.dismiss();
         setIframeKeyState(action);
         onReset?.();
       },
