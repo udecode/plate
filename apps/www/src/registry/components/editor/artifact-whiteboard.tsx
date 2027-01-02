@@ -338,6 +338,7 @@ export function ArtifactWhiteboardWorkspace({
   syncEnabled = false,
   syncStatusSlot,
   title = 'Whiteboard & Ink',
+  userId,
 }: Readonly<{
   className?: string;
   initialDocument?: DocumentJSON;
@@ -347,6 +348,7 @@ export function ArtifactWhiteboardWorkspace({
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
   title?: string;
+  userId?: string;
 }>) {
   const [inkEnabled, setInkEnabled] = React.useState(false);
   const editor = useCreateEditor({
@@ -354,6 +356,7 @@ export function ArtifactWhiteboardWorkspace({
       ? SYNCED_PLACEHOLDER_DOC
       : (initialDocument ?? INITIAL_WHITEBOARD_DOC),
     plugins: [...ArtifactWhiteboardKit, ...(plugins ?? [])],
+    ...(userId ? { userId } : {}),
   });
 
   const addStickyNote = () => {

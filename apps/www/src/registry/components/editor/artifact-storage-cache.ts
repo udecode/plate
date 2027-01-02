@@ -114,11 +114,38 @@ export const isBlankArtifactDocument = (
   );
 };
 
+const hasLegacyAuthoredTextMark = (nodes: readonly unknown[]): boolean => {
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    if (typeof node.text === 'string') {
+      if (Object.hasOwn(node, 'authored')) return true;
+      continue;
+    }
+    if (
+      Array.isArray(node.children) &&
+      hasLegacyAuthoredTextMark(node.children)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /** Parses a JSON-encoded `EditorDocumentValue`, returning `null` on invalid shapes. */
 export const parseArtifactDocumentJson = (raw: string): DocumentJSON | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || !Array.isArray(parsed.children)) return null;
+    if (hasLegacyAuthoredTextMark(parsed.children)) return null;
+    if (
+      isRecord(parsed.roots) &&
+      Object.values(parsed.roots).some(
+        (rootNodes) =>
+          Array.isArray(rootNodes) && hasLegacyAuthoredTextMark(rootNodes)
+      )
+    ) {
+      return null;
+    }
     return {
       children: parsed.children as DocumentJSON['children'],
       ...(isRecord(parsed.records)

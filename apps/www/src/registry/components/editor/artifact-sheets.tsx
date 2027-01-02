@@ -941,6 +941,7 @@ export function ArtifactSheetsWorkspace({
   syncEnabled = false,
   syncStatusSlot,
   title = 'Q4 Pricing & Capacity Model',
+  userId,
 }: {
   /** Fills the cells of an AI column. */
   aiAutofill?: DatabaseHost['autofill'];
@@ -952,6 +953,7 @@ export function ArtifactSheetsWorkspace({
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
   title?: string;
+  userId?: string;
 }) {
   const [peek, setPeek] = React.useState<OpenRow | null>(null);
   const editor = useCreateEditor({
@@ -960,6 +962,7 @@ export function ArtifactSheetsWorkspace({
       : (initialDocument ?? createInitialSheetDocument()),
     plugins: [...ArtifactSheetsKit, ...(plugins ?? [])],
     ...(schema ? { schema } : {}),
+    ...(userId ? { userId } : {}),
   });
 
   const tables = React.useMemo(
