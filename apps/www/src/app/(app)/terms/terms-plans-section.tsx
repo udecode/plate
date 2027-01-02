@@ -135,15 +135,15 @@ export function TermsPlans() {
           refund, credit, or price adjustment.
         </p>
       </TrustClause>
-      <TrustClause title="Founding Plus lifetime scope and legacy portal">
+      <TrustClause title="Founding Plus lifetime scope">
         <p>
           For Founding Plus plans, &quot;lifetime&quot; means the commercial
           lifetime of the Plate Pro product line, not perpetual operation of
-          legacy infrastructure. UDECODE SRL may retire the legacy
-          pro.platejs.org portal with at least 90 days&apos; advance notice via
-          email or <Link href="/account">/account</Link>, provided Founding Plus
-          holders retain access to current Plate Pro deliverables at{' '}
-          <Link href="/account">/account</Link>.
+          legacy infrastructure. Legacy pro.platejs.org links redirect to{' '}
+          <Link href="/account">/account</Link> and{' '}
+          <Link href="/pricing">/pricing</Link>, where Founding Plus holders
+          retain access to current Plate Pro deliverables and archived Plate v53
+          Plus repositories.
         </p>
       </TrustClause>
     </>
