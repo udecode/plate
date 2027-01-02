@@ -50,7 +50,10 @@ export function LanguagesDropdownMenu({ className }: { className?: string }) {
         <Button
           size="icon"
           variant="ghost"
-          className={cn('extend-touch-target size-8 px-0', className)}
+          className={cn(
+            'extend-touch-target size-8 px-0 data-[state=open]:bg-accent dark:data-[state=open]:bg-accent/50',
+            className
+          )}
         >
           <LanguagesIcon className="size-4" />
           <span className="sr-only">Language</span>

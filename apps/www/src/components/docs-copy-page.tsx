@@ -193,7 +193,7 @@ function DocsCopyPageTrigger({
       size="sm"
       variant="secondary"
       className={cn(
-        'extend-touch-target size-8 shadow-none max-sm:size-10 hover:bg-background/20 focus-visible:relative focus-visible:z-10 md:size-7 pointer-coarse:after:-left-1',
+        'extend-touch-target size-8 shadow-none hover:bg-background/20 focus-visible:relative focus-visible:z-10 data-[state=open]:bg-foreground/10 max-sm:size-10 md:size-7 pointer-coarse:after:-left-1',
         className
       )}
     >
@@ -272,7 +272,7 @@ export function DocsCopyPage({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="animate-none! rounded-lg shadow-none"
+              className="animate-none! rounded-lg"
             >
               <DropdownMenuItem onSelect={handleCopyMarkdownUrl}>
                 {isUrlCopied ? <Check /> : <Link2 />}
@@ -299,7 +299,7 @@ export function DocsCopyPage({
           <PopoverContent
             align="end"
             collisionPadding={16}
-            className="w-56 animate-none! rounded-lg p-1 shadow-none"
+            className="w-56 animate-none! rounded-lg p-1"
           >
             <Button
               size="lg"

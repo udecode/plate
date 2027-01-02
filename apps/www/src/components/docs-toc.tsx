@@ -198,7 +198,7 @@ export function DocsTableOfContents({
             size="sm"
             variant="secondary"
             className={cn(
-              'extend-touch-target h-8 shadow-none max-sm:h-10 md:h-7 md:text-[0.8rem]',
+              'extend-touch-target h-8 shadow-none data-[state=open]:bg-foreground/10 max-sm:h-10 md:h-7 md:text-[0.8rem]',
               className
             )}
           >
@@ -207,7 +207,7 @@ export function DocsTableOfContents({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          className="w-56 max-w-[calc(100vw-2rem)] animate-none! overflow-hidden rounded-lg p-0 shadow-none sm:w-auto sm:min-w-44"
+          className="w-56 max-w-[calc(100vw-2rem)] animate-none! overflow-hidden rounded-lg p-0 sm:w-auto sm:min-w-44"
           collisionPadding={16}
           onCloseAutoFocus={(event) => {
             const hash = pendingHashRef.current;

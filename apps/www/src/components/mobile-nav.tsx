@@ -85,6 +85,7 @@ export function MobileNav({
         className="no-scrollbar h-(--radix-popper-available-height) w-(--radix-popper-available-width) overflow-y-auto overscroll-contain rounded-none border-none bg-background p-0 shadow-none duration-100"
         align="start"
         alignOffset={-16}
+        collisionPadding={0}
         side="bottom"
         sideOffset={12}
       >
