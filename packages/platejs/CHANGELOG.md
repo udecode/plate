@@ -1,5 +1,68 @@
 # platejs
 
+## 54.0.0-beta.216
+
+### Patch Changes
+
+- [`f80c64e`](https://github.com/udecode/plate/commit/f80c64ec5ebe5d6f2fa6678baf047f2afc9fb313) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `renderStaticHtml` and `createBranch` failing with `SyncPlugin needs a room` when `SyncReactPlugin` or another sync-dependent plugin is installed.
+  - Fix `dndMenuBlocks` returning an empty list when the caret is inside a nested container block (such as a callout or blockquote).
+
+- [`8fa2c96`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) by [@zbeyens](https://github.com/zbeyens) – Fix features that missed v54 names or properties in a document:
+
+  - Render a table cell with `header: true` as a header cell, and text with `script` as `<sub>` or `<sup>`, in email and RSS from `platejs/labs/emailpress`
+  - Read a list item as a list item, and skip a `horizontalRule`, in speech from `platejs/labs/doc-audio`
+  - Scan the `latex` of an equation in `platejs/labs/guardrails`
+  - Read `<sub>` and `<sup>` as `script` when HTML is parsed without a DOM
+  - Migrate v53 lists with `migrateV54` when its plugins include `ListPlugin`, and drop an old property that holds the same value as its v54 name
+  - Number lists in email, RSS and plain text from `platejs/labs/emailpress` by `listId`, `listStart` and `listRestart`, as the editor does
+  - Keep the table, list, spacing and code properties of a block in `sanitizeBuildingBlockNodes` from `platejs/labs/format-blocks`, and use `textAlign` for its style blueprints
+  - Report table content that DOCX export leaves out as `unsupported-content`
+  - Leave footnote definitions without a `ref` out of `createPageFootnotesLens`
+
+- [`8fa2c96`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) by [@zbeyens](https://github.com/zbeyens) – Fix `parseMarkdown` with `mode: 'slice'` and `markdownStream().finish()` to repair a block that the schema refuses, such as a column group with one column, instead of failing
+
+- [`8fa2c96`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) by [@zbeyens](https://github.com/zbeyens) – Remove exports and options that duplicate another one or that nothing uses:
+
+  - **`platejs`:** `ColumnElement` (use `ColumnItemElement`), `tocExpandAll`, `tocGetHeadings`, and the `PLUGINS` keys `hr`, `img` and `tableHeader`. Column commands take `columns` instead of `count`, and `listUpsert` takes `type` instead of `listType`. `FootnotePlugin` takes its numbering only in `initialState`.
+  - **`platejs/authored`:** `rewriteContent`. Import it from `platejs`.
+  - **`platejs/diff`:** `ConflictHunkResolution`. Use `MergeResolution`.
+  - **`platejs/field`:** `fieldUpdate`. Use `fieldSet`.
+  - **`platejs/migrations`:** the type `MigrateV54Options`.
+  - **`platejs/react`:** `StoreEqOption`, `isPluginHandleLike`, the object form of `slotView`, and the element props `contentRoots` and `childRoot`. Use `childRoots`.
+  - **`platejs/sync/e2ee`:** the `previousEpoch` option of `rotateKeyEpoch`. Use `previousEpochs`.
+  - **`platejs/table`:** the node type names that `createEmptyCell`, `createEmptyRow` and `createTableNode` take.
+  - **`platejs/labs/emailpress`:** the `stripLegacyReviewMarks` option.
+  - **`platejs/labs/explainer`:** `normalizeLiveBlockSpec` and `LIVE_BLOCK_SPEC_SCHEMA_VERSION`.
+  - **`platejs/labs/reference`:** the field `name` of `ReferencePlugin`, which was `'reference'`. Use `key`.
+  - **`platejs/labs/template`:** the node type option `tableHeaderCell`.
+  - **`platejs/labs/workspace`:** the `spec` field of a shape request and the messages `shape-data` and `shape-control`. Send `shape`, and the server answers with `shape-delta` or `shape-reset`.
+  - **DOM:** the attribute `data-editor-foreign-surface`. Use `data-foreign-surface`.
+
+  **Migration:** Pass footnote numbering in `initialState`, and pass `slotView` its place and component:
+
+  ```tsx
+  const plugins = [
+    FootnotePlugin.configure({ initialState: { numbering: 'document' } }),
+    slotView('afterEditable', FootnoteCombobox),
+  ];
+  ```
+
+- [`8fa2c96`](https://github.com/udecode/plate/commit/8fa2c96046c367612d6a3ec8860caeeb74fd9ec1) by [@zbeyens](https://github.com/zbeyens) – Remove the v53 document names that plugins, codecs and server features read beside the v54 names:
+
+  - **Node types:** `p`, `h1` to `h6`, `hr`, `img`, `code_block`, `column_group`, `table_row`, `table_cell`, `tr`, `td`, `th`, `tableHeader`, `tableHeaderCell`, `inline_equation`, `media_embed`, `footnote` and `footnote_definition`. Use `paragraph`, `heading` with `level`, `horizontalRule`, `image`, `codeBlock`, `columnGroup`, `tableRow`, `tableCell`, `inlineEquation`, `mediaEmbed`, `footnoteReference` and `footnoteDefinition`. A header cell is a `tableCell` with `header: true`.
+  - **Table:** `colSizes`, row `size` and cell `background`. Use `columnWidths`, `height` and `backgroundColor`.
+  - **List:** `listStyleType`, the types `todo`, `decimal` and `disc`, and the node type `list`. Use `listType` (`bulleted`, `numbered` or `task`) and `listStyle`.
+  - **Script:** the marks `subscript` and `superscript`. Use `script: 'sub' | 'sup'`. The shortcut names in `ScriptPlugin` are now `sub` and `sup`.
+  - **Equation and footnote:** `texExpression` and `footnoteId`. Use `latex` and `ref`.
+  - **Playbook:** clauses made of adjacent blocks with the same `clauseId`. Use a `clause` container.
+  - **Live blocks:** the upgrade of a spec with `schemaVersion` below 2.
+
+  **Migration:** Run `migrateV54` on each stored document that still has one of these document names. It renames all node types and properties above, moves `footnoteId` to `ref`, and turns a `list` block into flat paragraphs. It throws when an old and a new name hold different values, and when a `list` block has text beside its blocks.
+
+  `migrateV54` does not change clauses or live blocks. Put the blocks of one clause in a `clause` container. An old live block still renders, in the layout that it was saved with.
+
 ## 54.0.0-beta.215
 
 ### Patch Changes
