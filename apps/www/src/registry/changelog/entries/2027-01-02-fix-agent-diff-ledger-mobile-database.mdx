@@ -1,0 +1,16 @@
+---
+id: 2027-01-02-fix-agent-diff-ledger-mobile-database
+date: 2027-01-02
+status: draft
+kind: fix
+summary: 'Fix pending diff view, ledger table grid, and mobile database layout'
+change: { 'type': 'source', 'date': '2027-01-02', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2027-01-02-agent-artifact-workspace-fix-pending-diff-view-a12e890d","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-artifact-workspace`**: Show pending authored proposals inline in Diff mode and preserve the previous checkpoint base label after accepting.
+- **`records`**: Render ledger table cells as flat `th`/`td` elements via `tableCellDomSpec` and hide raw currency, date, status, and formula source text when not editing.
+- **`database`**: Top-align mobile table cells, clamp narrow mobile text cells to two lines, and pin the primary `New` split button outside the horizontal toolbar scroll fade.

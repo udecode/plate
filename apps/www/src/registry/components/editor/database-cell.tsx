@@ -1070,7 +1070,7 @@ export function CellText({
     }
     case 'text': {
       return (
-        <span className="break-words whitespace-pre-wrap">
+        <span className="break-words whitespace-pre-wrap max-sm:line-clamp-2">
           {view.value ?? ''}
         </span>
       );

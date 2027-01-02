@@ -82,7 +82,7 @@ export const STICKY_SCROLLED_EDGE =
   'sm:border-r-foreground/20 sm:after:pointer-events-none sm:after:absolute sm:after:inset-y-0 sm:after:left-full sm:after:w-4 sm:after:bg-linear-to-r sm:after:from-foreground/[0.11] sm:after:via-foreground/[0.04] sm:after:to-transparent dark:sm:after:from-black/40 dark:sm:after:via-black/15';
 
 export const cellClassName =
-  'border-border border-b border-r px-2 py-1.5 align-middle break-words scroll-mt-13 md:align-top md:scroll-mt-10 pointer-coarse:align-middle pointer-coarse:scroll-mt-13';
+  'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-13 md:scroll-mt-10 pointer-coarse:scroll-mt-13';
 /** Drops touch cell padding where the control itself fills the 48px row. */
 const touchCellClassName = 'py-0 md:py-1.5 pointer-coarse:py-0';
 export const focusRing =

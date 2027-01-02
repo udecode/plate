@@ -25,6 +25,7 @@ import {
   authoredChanges,
   authoredEditor,
   authoredReject,
+  projectAuthoredDocument,
 } from 'platejs/authored';
 import {
   type Editor,
@@ -59,7 +60,11 @@ import {
   type EditorApplicationSchema,
 } from './agent-workspace-types';
 import { renderKindIcon } from './artifact-chrome-menus';
-import { writeCachedWorkspaceArtifact } from './artifact-hydration';
+import {
+  buildDocDiffBaseOptions,
+  type DocDiffBaseOption,
+  writeCachedWorkspaceArtifact,
+} from './artifact-hydration';
 import {
   ARTIFACT_CANVAS_PADDING,
   ARTIFACT_HEADER_BUTTON,
@@ -135,12 +140,26 @@ const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
     'This document cannot sync with the server right now. Copy or export your content.',
 };
 
-type DiffBaseOption = Readonly<{
-  description?: string;
-  document: DocumentJSON;
-  id: string;
-  label: string;
-}>;
+function useProjectedLiveAfter(
+  after: DocumentJSON,
+  enabled = true
+): DocumentJSON {
+  const editor = useEditor();
+  const pendingCount = useEditorSelector(
+    (current) =>
+      enabled && hasPlugin(current, AuthoredPlugin)
+        ? authoredChanges(current).length
+        : 0,
+    { dependsOn: 'document' }
+  );
+  return React.useMemo(
+    () =>
+      enabled && pendingCount > 0 && hasPlugin(editor, AuthoredPlugin)
+        ? projectAuthoredDocument(editor, 'accepted')
+        : after,
+    [after, editor, enabled, pendingCount]
+  );
+}
 
 function TurnDiff({
   after,
@@ -153,7 +172,7 @@ function TurnDiff({
   streaming = false,
 }: Readonly<{
   after: DocumentJSON;
-  baseOptions: readonly DiffBaseOption[];
+  baseOptions: readonly DocDiffBaseOption[];
   before: DocumentJSON;
   currentLabel: string;
   designClassName?: string;
@@ -191,6 +210,7 @@ function TurnDiff({
     baseOptions[0] ??
     null;
   const effectiveBefore = activeBase?.document ?? before;
+  const effectiveAfter = useProjectedLiveAfter(after);
   const beforeLabel = activeBase?.label ?? 'Before this turn';
 
   const headerPrefix = activeBase ? (
@@ -299,7 +319,7 @@ function TurnDiff({
   return (
     <DocumentDiff
       key={activeBase?.id ?? 'default'}
-      after={after}
+      after={effectiveAfter}
       afterLabel={currentLabel}
       before={effectiveBefore}
       beforeLabel={beforeLabel}
@@ -324,6 +344,7 @@ function VersionPreviewPane({
   artifact,
   checkpoint,
   compare,
+  compareAgainstLive = false,
   onExit,
   onRestore,
   onToggleCompare,
@@ -335,15 +356,20 @@ function VersionPreviewPane({
   artifact: AgentArtifactDescriptor;
   checkpoint: ArtifactCheckpoint;
   compare: boolean;
+  compareAgainstLive?: boolean;
   onExit: () => void;
   onRestore: () => void;
   onToggleCompare: () => void;
   plugins: readonly Plugin[];
   snapshot: DocumentJSON;
 }>) {
+  const effectiveAgainstSnapshot = useProjectedLiveAfter(
+    againstSnapshot,
+    compareAgainstLive
+  );
   const designDiffs = diffArtifactDesignRecords(
     readArtifactDesignState(snapshot),
-    readArtifactDesignState(againstSnapshot)
+    readArtifactDesignState(effectiveAgainstSnapshot)
   );
 
   return (
@@ -425,7 +451,7 @@ function VersionPreviewPane({
             </div>
           ) : null}
           <DocumentDiff
-            after={againstSnapshot}
+            after={effectiveAgainstSnapshot}
             afterLabel={againstLabel}
             before={snapshot}
             beforeLabel={`v${checkpoint.version}`}
@@ -438,7 +464,10 @@ function VersionPreviewPane({
             unifiedContentClassName={cn(
               ARTIFACT_CANVAS_PADDING,
               getArtifactDesignClasses(
-                readArtifactDesignRecord(againstSnapshot, ARTIFACT_FRAME_ID)
+                readArtifactDesignRecord(
+                  effectiveAgainstSnapshot,
+                  ARTIFACT_FRAME_ID
+                )
               )
             )}
             variant="frameless"
@@ -887,57 +916,25 @@ export function ArtifactDocPane({
   const baselineDoc = active
     ? (state.baselines[active.id] ?? active.document)
     : undefined;
-  const acceptedBaseline = baselineDoc;
-  const proposedLive = liveDoc;
-  const hasCurrentChanges = React.useMemo(
+  const diffBaseOptions = React.useMemo(
     () =>
-      Boolean(
-        acceptedBaseline &&
-        proposedLive &&
-        (proposedCheckpointIds.size > 0 ||
-          JSON.stringify(proposedLive) !== JSON.stringify(acceptedBaseline))
-      ),
-    [acceptedBaseline, proposedCheckpointIds.size, proposedLive]
+      buildDocDiffBaseOptions({
+        acceptedBaseline: baselineDoc,
+        activeCheckpoints,
+        liveCheckpoint,
+        proposedCheckpointIds,
+        proposedLive: liveDoc,
+        snapshots: state.history.snapshots,
+      }),
+    [
+      activeCheckpoints,
+      baselineDoc,
+      liveCheckpoint,
+      liveDoc,
+      proposedCheckpointIds,
+      state.history.snapshots,
+    ]
   );
-  const diffBaseOptions: readonly DiffBaseOption[] = React.useMemo(() => {
-    const earlierBaseOptions: DiffBaseOption[] = [...activeCheckpoints]
-      .reverse()
-      .flatMap((cp) => {
-        if (cp.id === liveCheckpoint?.id || proposedCheckpointIds.has(cp.id)) {
-          return [];
-        }
-        const snapshot = state.history.snapshots[cp.id];
-        if (!snapshot) return [];
-        return [
-          {
-            description: cp.label,
-            document: snapshot,
-            id: cp.id,
-            label: `v${cp.version}`,
-          },
-        ];
-      });
-    return hasCurrentChanges && acceptedBaseline
-      ? [
-          {
-            description: liveCheckpoint ? liveCheckpoint.label : 'Before edits',
-            document: acceptedBaseline,
-            id: 'baseline',
-            label: liveCheckpoint
-              ? `v${liveCheckpoint.version}`
-              : 'Before turn',
-          },
-          ...earlierBaseOptions,
-        ]
-      : earlierBaseOptions;
-  }, [
-    acceptedBaseline,
-    activeCheckpoints,
-    hasCurrentChanges,
-    liveCheckpoint,
-    proposedCheckpointIds,
-    state.history.snapshots,
-  ]);
   if (!active || !liveDoc || !baselineDoc) return null;
 
   const cacheScope = host.persist?.cacheScope;
@@ -1136,6 +1133,7 @@ export function ArtifactDocPane({
                   artifact={active}
                   checkpoint={previewCheckpoint}
                   compare={activePreview.compare}
+                  compareAgainstLive={!activePreview.againstId}
                   onExit={store.clearPreview}
                   onRestore={() =>
                     onRestoreCheckpoint(editor, activePreview.checkpointId)

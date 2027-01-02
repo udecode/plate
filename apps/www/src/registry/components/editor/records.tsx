@@ -83,11 +83,10 @@ import {
 } from './records-workbook';
 import {
   TableActiveOverlay,
-  TableCellElement,
   TableDataToolsContext,
   TableElement,
 } from './table';
-import { tableRowDomSpec } from './table-spec';
+import { tableCellDomSpec, tableRowDomSpec } from './table-spec';
 
 export {
   type DocumentWorkbook,
@@ -983,72 +982,60 @@ export function LedgerTableCellElement(
 
   if (statusStyle && cellResult) {
     return (
-      <TableCellElement
-        {...props}
-        {...editingDataAttr}
-        className={cn(
-          'overflow-hidden',
-          !isEditingCell && '[&>div:not([data-ledger-status])]:sr-only'
-        )}
-      >
-        {props.children}
+      <div {...editingDataAttr} className="min-w-0">
+        <div className={cn('min-w-0', !isEditingCell && 'sr-only')}>
+          {props.children}
+        </div>
         <LedgerStatusChipDisplay
           cellKey={cellKey}
           display={cellResult.display.trim()}
           isEditing={isEditingCell}
           style={statusStyle}
         />
-      </TableCellElement>
+      </div>
     );
   }
 
   if (isCurrencyPlainNumber && cellResult) {
     return (
-      <TableCellElement
-        {...props}
-        {...editingDataAttr}
-        className={cn(
-          'overflow-hidden text-right tabular-nums',
-          !isEditingCell && '[&>div:not([data-ledger-currency])]:sr-only'
-        )}
-      >
-        {props.children}
+      <div {...editingDataAttr} className="min-w-0 text-right tabular-nums">
+        <div className={cn('min-w-0', !isEditingCell && 'sr-only')}>
+          {props.children}
+        </div>
         <LedgerCurrencyDisplay
           cellKey={cellKey}
           display={formatLedgerDisplayValue(cellResult.display, true)}
           isEditing={isEditingCell}
         />
-      </TableCellElement>
+      </div>
     );
   }
 
   if (formattedShortDate && cellResult) {
     return (
-      <TableCellElement
-        {...props}
+      <div
         {...editingDataAttr}
-        className={cn(
-          'overflow-hidden whitespace-nowrap tabular-nums',
-          !isEditingCell && '[&>div:not([data-ledger-date])]:sr-only'
-        )}
+        className="min-w-0 whitespace-nowrap tabular-nums"
       >
-        {props.children}
+        <div className={cn('min-w-0', !isEditingCell && 'sr-only')}>
+          {props.children}
+        </div>
         <LedgerDateDisplay
           cellKey={cellKey}
           display={formattedShortDate}
           isEditing={isEditingCell}
         />
-      </TableCellElement>
+      </div>
     );
   }
 
   if (!cellResult?.isFormula) {
     const isEditableNumericCell = !readOnly && !element.header && isNumericCol;
     return (
-      <TableCellElement
-        {...props}
+      <div
         {...editingDataAttr}
-        className={isNumericCol ? 'text-right tabular-nums' : undefined}
+        className={cn('min-w-0', isNumericCol && 'text-right tabular-nums')}
+        role="presentation"
         onMouseDown={
           isEditableNumericCell && !isEditingCell
             ? (event: React.MouseEvent) => {
@@ -1061,29 +1048,33 @@ export function LedgerTableCellElement(
               }
             : undefined
         }
-      />
+      >
+        {props.children}
+      </div>
     );
   }
 
   return (
-    <TableCellElement
-      {...props}
+    <div
       {...editingDataAttr}
-      className={cn(
-        'overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-[11px] [&>div:not([data-ledger-result])]:text-muted-foreground sm:[&>div:not([data-ledger-result])]:text-xs',
-        !isEditingCell && '[&>div:not([data-ledger-result])]:sr-only',
-        isNumericCol && 'text-right'
-      )}
+      className={cn('min-w-0', isNumericCol && 'text-right tabular-nums')}
       title={cellResult.formula}
     >
-      {props.children}
+      <div
+        className={cn(
+          'min-w-0 truncate font-mono text-[11px] text-muted-foreground sm:text-xs',
+          !isEditingCell && 'sr-only'
+        )}
+      >
+        {props.children}
+      </div>
       <LedgerFormulaResultBadge
         cellKey={cellKey}
         cellResult={cellResult}
         currency={currencyCol}
         isEditing={isEditingCell}
       />
-    </TableCellElement>
+    </div>
   );
 }
 
@@ -1108,6 +1099,10 @@ export const LedgerTableKit = [
     type: TableRowPlugin.key,
   }),
   TableCellPlugin,
+  provide(domElementSpecFacet, {
+    renderer: tableCellDomSpec,
+    type: TableCellPlugin.key,
+  }),
   nodeView({
     component: LedgerTableCellElement,
     type: TableCellPlugin.key,

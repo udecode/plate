@@ -724,3 +724,85 @@ export const resolveHydratedWorkspaceDocument = (
   }
   return null;
 };
+
+export type DocDiffBaseOption = Readonly<{
+  description?: string;
+  document: DocumentJSON;
+  id: string;
+  label: string;
+}>;
+
+const canonicalDocContent = (doc: DocumentJSON): string =>
+  canonicalizeWorkspaceJson({
+    children: doc.children,
+    ...(doc.roots && Object.keys(doc.roots).length > 0
+      ? { roots: doc.roots }
+      : {}),
+  });
+
+export const buildDocDiffBaseOptions = ({
+  acceptedBaseline,
+  activeCheckpoints,
+  liveCheckpoint,
+  proposedCheckpointIds,
+  proposedLive,
+  snapshots,
+}: Readonly<{
+  acceptedBaseline: DocumentJSON | undefined;
+  activeCheckpoints: readonly ArtifactCheckpoint[];
+  liveCheckpoint: ArtifactCheckpoint | undefined;
+  proposedCheckpointIds: ReadonlySet<string>;
+  proposedLive: DocumentJSON | undefined;
+  snapshots: Readonly<Record<string, DocumentJSON>>;
+}>): readonly DocDiffBaseOption[] => {
+  const liveCheckpointSnapshot = liveCheckpoint
+    ? snapshots[liveCheckpoint.id]
+    : undefined;
+  const hasPendingProposal = proposedCheckpointIds.size > 0;
+  const referenceDoc = liveCheckpointSnapshot ?? acceptedBaseline;
+  const hasCurrentChanges = Boolean(
+    acceptedBaseline &&
+    proposedLive &&
+    (hasPendingProposal ||
+      (referenceDoc &&
+        canonicalDocContent(proposedLive) !==
+          canonicalDocContent(referenceDoc)))
+  );
+  const earlierBaseOptions: DocDiffBaseOption[] = [...activeCheckpoints]
+    .reverse()
+    .flatMap((cp) => {
+      if (cp.id === liveCheckpoint?.id || proposedCheckpointIds.has(cp.id)) {
+        return [];
+      }
+      const snapshot = snapshots[cp.id];
+      if (!snapshot) return [];
+      return [
+        {
+          description: cp.label,
+          document: snapshot,
+          id: cp.id,
+          label: `v${cp.version}`,
+        },
+      ];
+    });
+  const baseDocument = hasPendingProposal
+    ? acceptedBaseline
+    : (liveCheckpointSnapshot ?? acceptedBaseline);
+  return hasCurrentChanges && baseDocument
+    ? [
+        {
+          description:
+            liveCheckpoint && hasPendingProposal
+              ? liveCheckpoint.label
+              : 'Before edits',
+          document: baseDocument,
+          id: 'baseline',
+          label:
+            liveCheckpoint && hasPendingProposal
+              ? `v${liveCheckpoint.version}`
+              : 'Before edits',
+        },
+        ...earlierBaseOptions,
+      ]
+    : earlierBaseOptions;
+};

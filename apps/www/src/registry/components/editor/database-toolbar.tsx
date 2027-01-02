@@ -735,349 +735,360 @@ export function DatabaseQueryToolbar({
     );
 
   return (
-    <div className={cn('relative max-w-full min-w-0', className)}>
-      <div
-        className="flex max-w-full min-w-0 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto text-foreground/75 max-sm:pr-6 md:gap-0.5 pointer-coarse:gap-1"
-        data-database-query-toolbar=""
-        ref={attachToolbar}
-      >
-        {filterCount === 0 ? (
-          <Popover
-            onOpenChange={handleFilterPickerOpenChange}
-            open={filterPickerOpen}
-          >
-            <PopoverTrigger
+    <div
+      className={cn(
+        'flex max-w-full min-w-0 items-center gap-1 md:gap-0.5 pointer-coarse:gap-1',
+        className
+      )}
+    >
+      <div className="relative min-w-0">
+        <div
+          className="flex max-w-full min-w-0 [scrollbar-width:none] flex-nowrap items-center gap-1 overflow-x-auto text-foreground/75 md:gap-0.5 pointer-coarse:gap-1"
+          data-database-query-toolbar=""
+          ref={attachToolbar}
+        >
+          {filterCount === 0 ? (
+            <Popover
+              onOpenChange={handleFilterPickerOpenChange}
+              open={filterPickerOpen}
+            >
+              <PopoverTrigger
+                aria-label="Filter"
+                className={cn(
+                  iconButtonClassName,
+                  (filterPickerOpen || filterBarOpen) &&
+                    'bg-accent text-accent-foreground'
+                )}
+                title="Filter"
+                type="button"
+              >
+                <ListFilterIcon />
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className={cn('w-52 p-1.5 text-xs', NO_MOTION)}
+                onKeyDown={stopNonEscapeKeys}
+              >
+                <PropertySearchList
+                  onSelect={(property) => {
+                    handleFilterPickerOpenChange(false);
+                    onAddFilter(property);
+                  }}
+                  properties={properties}
+                />
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <button
               aria-label="Filter"
+              aria-expanded={filterBarOpen}
               className={cn(
                 iconButtonClassName,
-                (filterPickerOpen || filterBarOpen) &&
-                  'bg-accent text-accent-foreground'
+                'bg-accent text-accent-foreground'
               )}
+              onClick={onToggleFilterBar}
               title="Filter"
               type="button"
             >
               <ListFilterIcon />
-            </PopoverTrigger>
-            <PopoverContent
-              align="start"
-              className={cn('w-52 p-1.5 text-xs', NO_MOTION)}
-              onKeyDown={stopNonEscapeKeys}
-            >
-              <PropertySearchList
-                onSelect={(property) => {
-                  handleFilterPickerOpenChange(false);
-                  onAddFilter(property);
-                }}
-                properties={properties}
-              />
-            </PopoverContent>
-          </Popover>
-        ) : (
-          <button
-            aria-label="Filter"
-            aria-expanded={filterBarOpen}
-            className={cn(
-              iconButtonClassName,
-              'bg-accent text-accent-foreground'
-            )}
-            onClick={onToggleFilterBar}
-            title="Filter"
-            type="button"
-          >
-            <ListFilterIcon />
-            <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
-              {filterCount}
-            </span>
-          </button>
-        )}
-
-        {onGroupByChange &&
-          canGroupLayout(view.layout) &&
-          groupCandidates.length > 0 && (
-            <Popover
-              onOpenChange={(open) => setMenu('group', open)}
-              open={menus.group}
-            >
-              <PopoverTrigger
-                aria-label="Group"
-                className={cn(
-                  iconButtonClassName,
-                  activeGroup &&
-                    view.layout !== 'board' &&
-                    'bg-accent text-accent-foreground'
-                )}
-                title={activeGroup ? `Grouped by ${activeGroup.name}` : 'Group'}
-                type="button"
-              >
-                <LayersIcon />
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className={cn('w-56 space-y-0.5 p-1 text-xs', NO_MOTION)}
-                onKeyDown={stopNonEscapeKeys}
-              >
-                <p className="px-2 pt-1 pb-1.5 text-muted-foreground">
-                  Group by
-                </p>
-                {view.layout !== 'board' && (
-                  <button
-                    className="flex min-h-12 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
-                    onClick={() => {
-                      onGroupByChange(null);
-                      setMenu('group', false);
-                    }}
-                    type="button"
-                  >
-                    <span className="text-muted-foreground">None</span>
-                    {!activeGroup && (
-                      <CheckIcon className="size-3.5 shrink-0" />
-                    )}
-                  </button>
-                )}
-                {groupCandidates.map((property) => (
-                  <button
-                    className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
-                    key={property.id}
-                    onClick={() => {
-                      onGroupByChange(property.id);
-                      setMenu('group', false);
-                    }}
-                    type="button"
-                  >
-                    <span className="truncate">{property.name}</span>
-                    {(activeGroup?.id ??
-                      (view.layout === 'board'
-                        ? groupCandidates[0]?.id
-                        : null)) === property.id && (
-                      <CheckIcon className="size-3.5 shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
+              <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
+                {filterCount}
+              </span>
+            </button>
           )}
 
-        <Popover onOpenChange={handleSortOpenChange} open={sortOpen}>
-          <PopoverTrigger
-            aria-label="Sort"
-            className={cn(
-              iconButtonClassName,
-              sortCount > 0 && 'bg-accent text-accent-foreground'
+          {onGroupByChange &&
+            canGroupLayout(view.layout) &&
+            groupCandidates.length > 0 && (
+              <Popover
+                onOpenChange={(open) => setMenu('group', open)}
+                open={menus.group}
+              >
+                <PopoverTrigger
+                  aria-label="Group"
+                  className={cn(
+                    iconButtonClassName,
+                    activeGroup &&
+                      view.layout !== 'board' &&
+                      'bg-accent text-accent-foreground'
+                  )}
+                  title={
+                    activeGroup ? `Grouped by ${activeGroup.name}` : 'Group'
+                  }
+                  type="button"
+                >
+                  <LayersIcon />
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  className={cn('w-56 space-y-0.5 p-1 text-xs', NO_MOTION)}
+                  onKeyDown={stopNonEscapeKeys}
+                >
+                  <p className="px-2 pt-1 pb-1.5 text-muted-foreground">
+                    Group by
+                  </p>
+                  {view.layout !== 'board' && (
+                    <button
+                      className="flex min-h-12 w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
+                      onClick={() => {
+                        onGroupByChange(null);
+                        setMenu('group', false);
+                      }}
+                      type="button"
+                    >
+                      <span className="text-muted-foreground">None</span>
+                      {!activeGroup && (
+                        <CheckIcon className="size-3.5 shrink-0" />
+                      )}
+                    </button>
+                  )}
+                  {groupCandidates.map((property) => (
+                    <button
+                      className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-sm"
+                      key={property.id}
+                      onClick={() => {
+                        onGroupByChange(property.id);
+                        setMenu('group', false);
+                      }}
+                      type="button"
+                    >
+                      <span className="truncate">{property.name}</span>
+                      {(activeGroup?.id ??
+                        (view.layout === 'board'
+                          ? groupCandidates[0]?.id
+                          : null)) === property.id && (
+                        <CheckIcon className="size-3.5 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </PopoverContent>
+              </Popover>
             )}
-            title="Sort"
-            type="button"
-          >
-            <ArrowUpDownIcon />
-            {sortCount > 0 && (
-              <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
-                {sortCount}
-              </span>
-            )}
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
-            onKeyDown={stopNonEscapeKeys}
-          >
-            <SortPopoverContent
-              onPatchConfig={onPatchConfig}
-              properties={properties}
-              sorts={sorts}
-            />
-          </PopoverContent>
-        </Popover>
 
-        {canEditProperties && valueProps.length > 0 && (
-          <Popover onOpenChange={handlePropsOpenChange} open={propsOpen}>
+          <Popover onOpenChange={handleSortOpenChange} open={sortOpen}>
             <PopoverTrigger
-              aria-label="Properties visibility"
+              aria-label="Sort"
               className={cn(
                 iconButtonClassName,
-                hiddenCount > 0 && 'bg-accent text-accent-foreground'
+                sortCount > 0 && 'bg-accent text-accent-foreground'
               )}
-              title={
-                hiddenCount > 0
-                  ? `Properties (${hiddenCount} hidden)`
-                  : 'Properties'
-              }
+              title="Sort"
               type="button"
             >
-              <SlidersHorizontalIcon />
-              {hiddenCount > 0 && (
+              <ArrowUpDownIcon />
+              {sortCount > 0 && (
                 <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
-                  {hiddenCount}
+                  {sortCount}
                 </span>
               )}
             </PopoverTrigger>
             <PopoverContent
               align="start"
-              className={cn('w-60 space-y-1.5 p-2 text-xs', NO_MOTION)}
+              className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
               onKeyDown={stopNonEscapeKeys}
             >
-              <div className="flex items-center justify-between px-1 text-muted-foreground">
-                <span>Properties</span>
-                {hiddenCount > 0 && (
-                  <button
-                    className="min-h-12 px-1 text-foreground hover:underline md:min-h-0 pointer-coarse:min-h-12"
-                    onClick={() => onPatchConfig({ hiddenProperties: [] })}
-                    type="button"
-                  >
-                    Show all
-                  </button>
-                )}
-              </div>
-              <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                {valueProps.map((property) => {
-                  const hidden = hiddenSet.has(property.id);
-
-                  return (
-                    <button
-                      aria-pressed={!hidden}
-                      className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
-                      key={property.id}
-                      onClick={() => {
-                        const next = hidden
-                          ? view.config.hiddenProperties.filter(
-                              (id) => id !== property.id
-                            )
-                          : [...view.config.hiddenProperties, property.id];
-
-                        onPatchConfig({ hiddenProperties: next });
-                      }}
-                      type="button"
-                    >
-                      <span
-                        className={cn(
-                          'truncate',
-                          hidden && 'text-muted-foreground'
-                        )}
-                      >
-                        {property.name}
-                      </span>
-                      {hidden ? (
-                        <EyeOffIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <EyeIcon className="size-3.5 shrink-0 text-foreground" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <SortPopoverContent
+                onPatchConfig={onPatchConfig}
+                properties={properties}
+                sorts={sorts}
+              />
             </PopoverContent>
           </Popover>
-        )}
 
-        {showSearchInput ? (
-          <div className="flex h-12 min-h-12 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:pr-0 pointer-coarse:pl-2">
-            <SearchIcon className="size-4 shrink-0 text-muted-foreground md:size-3.5 pointer-coarse:size-4" />
-            <input
-              aria-label="Search database"
-              className="h-12 w-36 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:h-auto md:text-xs pointer-coarse:h-12 pointer-coarse:text-base"
-              onChange={(event) => onSearchChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
+          {canEditProperties && valueProps.length > 0 && (
+            <Popover onOpenChange={handlePropsOpenChange} open={propsOpen}>
+              <PopoverTrigger
+                aria-label="Properties visibility"
+                className={cn(
+                  iconButtonClassName,
+                  hiddenCount > 0 && 'bg-accent text-accent-foreground'
+                )}
+                title={
+                  hiddenCount > 0
+                    ? `Properties (${hiddenCount} hidden)`
+                    : 'Properties'
+                }
+                type="button"
+              >
+                <SlidersHorizontalIcon />
+                {hiddenCount > 0 && (
+                  <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
+                    {hiddenCount}
+                  </span>
+                )}
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className={cn('w-60 space-y-1.5 p-2 text-xs', NO_MOTION)}
+                onKeyDown={stopNonEscapeKeys}
+              >
+                <div className="flex items-center justify-between px-1 text-muted-foreground">
+                  <span>Properties</span>
+                  {hiddenCount > 0 && (
+                    <button
+                      className="min-h-12 px-1 text-foreground hover:underline md:min-h-0 pointer-coarse:min-h-12"
+                      onClick={() => onPatchConfig({ hiddenProperties: [] })}
+                      type="button"
+                    >
+                      Show all
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                  {valueProps.map((property) => {
+                    const hidden = hiddenSet.has(property.id);
+
+                    return (
+                      <button
+                        aria-pressed={!hidden}
+                        className="flex min-h-12 w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-1 md:text-xs pointer-coarse:min-h-12 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:py-1.5 pointer-coarse:text-sm"
+                        key={property.id}
+                        onClick={() => {
+                          const next = hidden
+                            ? view.config.hiddenProperties.filter(
+                                (id) => id !== property.id
+                              )
+                            : [...view.config.hiddenProperties, property.id];
+
+                          onPatchConfig({ hiddenProperties: next });
+                        }}
+                        type="button"
+                      >
+                        <span
+                          className={cn(
+                            'truncate',
+                            hidden && 'text-muted-foreground'
+                          )}
+                        >
+                          {property.name}
+                        </span>
+                        {hidden ? (
+                          <EyeOffIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        ) : (
+                          <EyeIcon className="size-3.5 shrink-0 text-foreground" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
+          {showSearchInput ? (
+            <div className="flex h-12 min-h-12 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-12 pointer-coarse:min-h-12 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:pr-0 pointer-coarse:pl-2">
+              <SearchIcon className="size-4 shrink-0 text-muted-foreground md:size-3.5 pointer-coarse:size-4" />
+              <input
+                aria-label="Search database"
+                className="h-12 w-36 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:h-auto md:text-xs pointer-coarse:h-12 pointer-coarse:text-base"
+                onChange={(event) => onSearchChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onSearchChange('');
+                    handleSearchOpenChange(false);
+                    requestAnimationFrame(() =>
+                      searchButtonRef.current?.focus()
+                    );
+                  }
+                }}
+                placeholder="Type to search…"
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+              />
+              <button
+                aria-label="Clear search"
+                className={cn(
+                  'inline-flex size-12 shrink-0 touch-manipulation items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-12',
+                  toolbarFocusRingClassName
+                )}
+                onClick={() => {
                   onSearchChange('');
                   handleSearchOpenChange(false);
                   requestAnimationFrame(() => searchButtonRef.current?.focus());
-                }
-              }}
-              placeholder="Type to search…"
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-            />
-            <button
-              aria-label="Clear search"
-              className={cn(
-                'inline-flex size-12 shrink-0 touch-manipulation items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-12',
-                toolbarFocusRingClassName
-              )}
-              onClick={() => {
-                onSearchChange('');
-                handleSearchOpenChange(false);
-                requestAnimationFrame(() => searchButtonRef.current?.focus());
-              }}
-              type="button"
-            >
-              <XIcon className="size-3.5 md:size-3 pointer-coarse:size-3.5" />
-            </button>
-          </div>
-        ) : (
-          <button
-            aria-label="Search database"
-            className={iconButtonClassName}
-            onClick={() => {
-              handleSearchOpenChange(true);
-              requestAnimationFrame(() => searchInputRef.current?.focus());
-            }}
-            ref={searchButtonRef}
-            title="Search"
-            type="button"
-          >
-            <SearchIcon />
-          </button>
-        )}
-
-        {onAddRow && (
-          <div className="ml-1 inline-flex h-12 min-h-12 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-12 pointer-coarse:min-h-12">
-            <button
-              className={cn(
-                'inline-flex min-h-12 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-12 pointer-coarse:px-3 pointer-coarse:text-sm',
-                hasTemplatesMenu ? 'rounded-l-md' : 'rounded-md',
-                primaryToolbarFocusRingClassName
-              )}
-              data-database-toolbar-new=""
-              onClick={() => onAddRow()}
-              type="button"
-            >
-              New
-            </button>
-            {hasTemplatesMenu && edit && (
-              <Popover
-                onOpenChange={(open) => setMenu('templates', open)}
-                open={menus.templates}
+                }}
+                type="button"
               >
-                <PopoverTrigger
-                  aria-label="New from template"
-                  className={cn(
-                    'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
-                    primaryToolbarFocusRingClassName
-                  )}
-                  type="button"
-                >
-                  <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  className={cn(
-                    'w-72 max-w-[calc(100vw-2rem)] p-1.5 text-sm',
-                    NO_MOTION
-                  )}
-                  onKeyDown={stopNonEscapeKeys}
-                >
-                  <TemplatesMenu
-                    edit={edit}
-                    onUse={(templateId) => {
-                      setMenu('templates', false);
-                      onAddRow({ templateId });
-                    }}
-                    properties={properties}
-                    templates={templates}
-                  />
-                </PopoverContent>
-              </Popover>
-            )}
-          </div>
+                <XIcon className="size-3.5 md:size-3 pointer-coarse:size-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              aria-label="Search database"
+              className={iconButtonClassName}
+              onClick={() => {
+                handleSearchOpenChange(true);
+                requestAnimationFrame(() => searchInputRef.current?.focus());
+              }}
+              ref={searchButtonRef}
+              title="Search"
+              type="button"
+            >
+              <SearchIcon />
+            </button>
+          )}
+        </div>
+        {canScrollToolbarRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-linear-to-l from-background from-20% via-background/85 via-60% to-transparent"
+            data-database-toolbar-scroll-fade="right"
+          />
         )}
       </div>
-      {canScrollToolbarRight && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-linear-to-l from-background from-20% via-background/85 via-60% to-transparent"
-          data-database-toolbar-scroll-fade="right"
-        />
+
+      {onAddRow && (
+        <div className="inline-flex h-12 min-h-12 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-12 pointer-coarse:min-h-12">
+          <button
+            className={cn(
+              'inline-flex min-h-12 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-12 pointer-coarse:px-3 pointer-coarse:text-sm',
+              hasTemplatesMenu ? 'rounded-l-md' : 'rounded-md',
+              primaryToolbarFocusRingClassName
+            )}
+            data-database-toolbar-new=""
+            onClick={() => onAddRow()}
+            type="button"
+          >
+            New
+          </button>
+          {hasTemplatesMenu && edit && (
+            <Popover
+              onOpenChange={(open) => setMenu('templates', open)}
+              open={menus.templates}
+            >
+              <PopoverTrigger
+                aria-label="New from template"
+                className={cn(
+                  'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
+                  primaryToolbarFocusRingClassName
+                )}
+                type="button"
+              >
+                <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className={cn(
+                  'w-72 max-w-[calc(100vw-2rem)] p-1.5 text-sm',
+                  NO_MOTION
+                )}
+                onKeyDown={stopNonEscapeKeys}
+              >
+                <TemplatesMenu
+                  edit={edit}
+                  onUse={(templateId) => {
+                    setMenu('templates', false);
+                    onAddRow({ templateId });
+                  }}
+                  properties={properties}
+                  templates={templates}
+                />
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
       )}
     </div>
   );
