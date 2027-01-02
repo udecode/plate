@@ -28,7 +28,10 @@
     },
     {
       "name": "diff",
-      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/diff-sanitize.ts",
+        "apps/www/src/registry/components/editor/diff.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-verticals.ts"],
       "diagnostics": []
     },

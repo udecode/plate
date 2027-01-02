@@ -62,7 +62,10 @@ import {
 } from 'react';
 
 import type { AiBlockRefreshProvider as RegistryAiBlockRefreshProvider } from '@/registry/components/editor/ai-block';
-import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin';
+import {
+  AI_BLOCK_TYPE,
+  BaseAiBlockPlugin,
+} from '@/registry/components/editor/ai-block-plugin';
 import {
   DISCUSSION_BLOCK_CLASS,
   DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
@@ -702,7 +705,7 @@ export function createLazyStandardKits(lazyLoader: LazyComponentLoader) {
     AiBlockPlugin,
     nodeView({
       component: AiBlockElementShell,
-      type: AiBlockPlugin.key,
+      type: AI_BLOCK_TYPE,
     }),
   ] as const;
 

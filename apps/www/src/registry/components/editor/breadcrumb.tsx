@@ -12,6 +12,7 @@ import * as React from 'react';
 
 import {
   BaseBreadcrumbBlockPlugin,
+  BREADCRUMB_BLOCK_TYPE,
   type BreadcrumbItem,
 } from './breadcrumb-plugin';
 
@@ -151,6 +152,6 @@ export const BreadcrumbBlockKit = [
   BreadcrumbBlockPlugin,
   nodeView({
     component: BreadcrumbBlockElement,
-    type: BreadcrumbBlockPlugin.key,
+    type: BREADCRUMB_BLOCK_TYPE,
   }),
 ];

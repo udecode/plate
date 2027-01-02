@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2027-01-02-fix-ai-block-breadcrumb-nodeview-types",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2027-01-02-fix-ai-block-breadcrumb-nodeview-types.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2027-01-02",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Register breadcrumb block and lazy AI block node views under their schema element types",
+  "targets": [
+    {
+      "name": "breadcrumb-block",
+      "files": ["apps/www/src/registry/components/editor/breadcrumb.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2027-01-02-breadcrumb-block-register-lazy-ai-node-a875b32d",
+      "kind": "fix",
+      "summary": "Register breadcrumb block and lazy AI block node views under their schema element types",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["breadcrumb-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2027-01-02",
+          "entry": "2027-01-02-fix-ai-block-breadcrumb-nodeview-types",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
